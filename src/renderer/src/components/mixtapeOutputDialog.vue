@@ -109,7 +109,7 @@ const effectiveDurationSec = computed(() => {
   return props.durationSec > 0 ? props.durationSec : 0
 })
 const exportEstimateSummary = computed(() => {
-  if (props.sample || effectiveDurationSec.value <= 0) return ''
+  if (effectiveDurationSec.value <= 0) return ''
   const bytes = estimateMixtapeExportBytes(effectiveDurationSec.value, draftFormat.value)
   return t('mixtape.outputEstimateSummary', {
     duration: formatPlayerTime(effectiveDurationSec.value),
@@ -320,6 +320,7 @@ onUnmounted(() => {
                 v-bind="masterGainRange"
                 :aria-valuetext="masterGainDb.toFixed(1) + ' dB'"
                 @dblclick="masterGainDb = 0"
+                @keydown.home.prevent="masterGainDb = 0"
               />
               <button
                 type="button"

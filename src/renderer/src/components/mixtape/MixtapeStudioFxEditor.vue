@@ -436,14 +436,31 @@ function end(e: PointerEvent) {
   if (JSON.stringify(curve) !== JSON.stringify(gesture.original)) applyCurve(curve)
   cancel()
 }
+function resetPoint(i: number) {
+  if (props.fx.busy || gesture) return
+  const list = points.value.slice()
+  const p = list[i]
+  if (!p || p.amount === neutral.value) return
+  list[i] = { ...p, amount: neutral.value }
+  applyCurve(list)
+}
 function remove(i: number) {
   if (i === 0 || i === points.value.length - 1 || gesture) return
   applyCurve(points.value.filter((_, j) => i !== j))
+}
+function doubleClickPoint(i: number) {
+  if (i === 0 || i === points.value.length - 1) resetPoint(i)
+  else remove(i)
 }
 function key(e: KeyboardEvent, i: number) {
   if (props.fx.busy || group.key(e)) return
   if (e.key === 'Escape') {
     cancel()
+    return
+  }
+  if (e.key === 'Home') {
+    e.preventDefault()
+    resetPoint(i)
     return
   }
   if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -681,7 +698,7 @@ function key(e: KeyboardEvent, i: number) {
           :style="{ left: point.at * 100 + '%', top: (1 - point.amount) * 100 + '%' }"
           :aria-label="name(selected) + ' ' + (index + 1) + ' · ' + percent(point.amount)"
           @keydown.stop="key($event, index)"
-          @dblclick.prevent.stop="remove(index)"
+          @dblclick.prevent.stop="doubleClickPoint(index)"
           @contextmenu.prevent.stop="remove(index)"
         />
       </div>
@@ -714,7 +731,13 @@ function key(e: KeyboardEvent, i: number) {
         </select>
         <label
           >{{ t(showSecondary ? 'mixtape.studio.delayCeiling' : 'mixtape.studio.delayFeedback')
-          }}<output>{{ feedbackDraft ?? Math.round(delay.feedback * 100) }}%</output>
+          }}<output
+            @dblclick="
+              !(surface?.busy || fx.busy) &&
+              updateDelay('feedback', defaultDelaySettings(selected).feedback)
+            "
+            >{{ feedbackDraft ?? Math.round(delay.feedback * 100) }}%</output
+          >
           <input
             type="range"
             data-delay-feedback
@@ -727,11 +750,15 @@ function key(e: KeyboardEvent, i: number) {
               updateDelay('feedback', ($event.target as HTMLInputElement).valueAsNumber / 100)
             "
             @dblclick="updateDelay('feedback', defaultDelaySettings(selected).feedback)"
+            @keydown.home.prevent="updateDelay('feedback', defaultDelaySettings(selected).feedback)"
           />
         </label>
       </div>
       <label v-if="!liveSurface"
-        >{{ t('mixtape.studio.fxMix') }} <output>{{ mix }}%</output>
+        >{{ t('mixtape.studio.fxMix') }}
+        <output @dblclick="!(surface?.busy || fx.busy) && adjustSettings({ mix: 1 })"
+          >{{ mix }}%</output
+        >
         <input
           type="range"
           min="0"
@@ -741,6 +768,7 @@ function key(e: KeyboardEvent, i: number) {
           @input="mixDraft = ($event.target as HTMLInputElement).valueAsNumber"
           @change="changeMix"
           @dblclick="adjustSettings({ mix: 1 })"
+          @keydown.home.prevent="adjustSettings({ mix: 1 })"
         />
       </label>
       <div class="reset-row">
