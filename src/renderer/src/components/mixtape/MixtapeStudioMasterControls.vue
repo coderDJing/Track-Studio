@@ -118,6 +118,22 @@ async function saveChannel(id: string, channel: TrackChannel) {
   await save({ tracks: { [id]: channel } })
   previewStudioChannel(id, studioMaster.value?.tracks?.[id] ?? neutralChannel)
 }
+const hasMonitorOverrides = computed(() => {
+  const m = props.mix.laneMonitor
+  return (
+    m.solo.value !== null ||
+    m.trackSolo.value !== null ||
+    m.muted.value.size > 0 ||
+    m.mutedTracks.value.size > 0
+  )
+})
+function clearAllMonitorOverrides() {
+  const m = props.mix.laneMonitor
+  for (const lane of [...m.muted.value]) m.toggleMute(lane)
+  for (const id of [...m.mutedTracks.value]) m.toggleTrackMute(id)
+  if (m.solo.value !== null) m.select(null)
+  if (m.trackSolo.value !== null) m.selectTrack(null)
+}
 const hasModifiedChannels = computed(() => {
   const tracks = studioMaster.value?.tracks
   if (!tracks) return false
@@ -265,6 +281,18 @@ function text(param: Param) {
         @click="toggleMasterBypass"
       >
         {{ t(isMasterBypassed ? 'mixtape.studio.masterBypassed' : 'mixtape.studio.masterBypass') }}
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
+        v-if="mixer && hasMonitorOverrides"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="master-reset-channels"
+        data-master-clear-monitor
+        :title="t('mixtape.studio.channelClearMonitorHint')"
+        @click="clearAllMonitorOverrides"
+      >
+        {{ t('mixtape.studio.channelClearMonitor') }}
       </bubbleBoxTrigger>
       <button
         v-if="mixer && hasModifiedChannels"

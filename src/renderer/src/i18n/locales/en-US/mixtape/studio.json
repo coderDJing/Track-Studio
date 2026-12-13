@@ -926,6 +926,8 @@
   "trackGridFixHint": "Dynamic/warped beatgrid active. Click to lock to a single fixed BPM.",
   "channelReset": "Reset track channel (Gain / Comp / Pan)",
   "channelResetAll": "Reset all channels",
+  "channelClearMonitor": "Unmute / Unsolo all",
+  "channelClearMonitorHint": "Clear all active solo and mute states across decks and tracks",
   "masterPresets": {
     "label": "Mastering presets",
     "club": "Club",

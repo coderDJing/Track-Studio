@@ -926,6 +926,8 @@
   "trackGridFixHint": "当前为动态/微调拍网，点击以首段速度锁定为固定 BPM 拍网",
   "channelReset": "重置当前曲目通道（增益 / 压缩 / 声像）",
   "channelResetAll": "重置全部通道",
+  "channelClearMonitor": "恢复全部发声",
+  "channelClearMonitorHint": "一键取消所有轨道与曲目的独奏和静音状态",
   "masterPresets": {
     "label": "母带预设",
     "club": "俱乐部",
