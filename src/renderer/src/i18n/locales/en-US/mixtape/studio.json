@@ -1098,6 +1098,8 @@
   "nextPhrase": "Next phrase",
   "presetDuplicate": "Duplicate preset",
   "resetDisplay": "Reset to defaults",
+  "playTrackBlockHint": "Audition from 0.5 s before this FX block",
+  "harmonizePrevProposal": "Previous arrangement proposal",
   "cutEntire": "Keep a portion of the track when splicing.",
   "cutLocked": "Unlock the affected transition before splicing.",
   "editFailed": "Could not save this edit. Reopen the project and try again.",

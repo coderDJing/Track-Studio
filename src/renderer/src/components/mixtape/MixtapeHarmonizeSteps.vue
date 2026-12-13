@@ -42,6 +42,15 @@ const total = computed(() => {
       <div v-if="count > 1" class="variations">
         <button
           type="button"
+          data-prev-order
+          :disabled="busy"
+          :aria-label="t('mixtape.studio.harmonizePrevProposal')"
+          @click="choice = (choice - 1 + count) % count"
+        >
+          ‹
+        </button>
+        <button
+          type="button"
           data-change-order
           :disabled="busy"
           @click="choice = (choice + 1) % count"

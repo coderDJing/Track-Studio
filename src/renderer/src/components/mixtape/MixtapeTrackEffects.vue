@@ -35,6 +35,15 @@ function locate(event: Event) {
   )
   if (block) state.locate(block.block)
 }
+const selectedStrip = computed(() =>
+  selectedIndex.value >= 0 ? state.strips[selectedIndex.value] : undefined
+)
+function playSelectedBlock() {
+  const strip = selectedStrip.value
+  if (!strip) return
+  mix.transitionAudio.seek(Math.max(0, strip.at - 0.5))
+  if (!mix.transportPlaying.value) void mix.handleTransportToggle()
+}
 </script>
 <template>
   <div class="track-fx">
@@ -103,6 +112,19 @@ function locate(event: Event) {
               {{ t('mixtape.studio.transitionEffects.' + strip.block.effect) }}
             </option>
           </select>
+          <BubbleBoxTrigger
+            v-if="selectedStrip"
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="block-step-btn"
+            data-track-block-play
+            :disabled="capturing"
+            :title="t('mixtape.studio.playTrackBlockHint')"
+            :aria-label="t('mixtape.studio.playTrackBlockHint')"
+            @click="playSelectedBlock"
+            >▶</BubbleBoxTrigger
+          >
         </template>
         <select
           v-model.number="bars"
