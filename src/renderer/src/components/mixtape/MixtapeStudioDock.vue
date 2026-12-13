@@ -351,6 +351,7 @@ function preparePresetStems() {
         @pitch="toggleTrackPitch"
         @transition="selectStudioTransition($event)"
         @locate="emit('locate', $event)"
+        @resolve-all-clashes="studio.resolveAllStudioTransitionClashes"
       />
       <MixtapeTrackEffects
         v-else-if="panel === 'track' && blocks"

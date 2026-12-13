@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildBatchTransitionClashResolutionChanges,
   buildTransitionClashResolutionChanges,
   detectTransitionClash
 } from './studioTransitionClash'
@@ -150,5 +151,21 @@ describe('studioTransitionClash', () => {
     )
     expect(after?.resolved).toBe(true)
     expect(after?.resolvedBy).toBe('stem')
+  })
+
+  it('batches clash resolution across multiple unresolved transitions', () => {
+    const t1 = makeTrack('t1', [{ startSec: 0, endSec: 60, kind: 'drop' }], true)
+    const t2 = makeTrack('t2', [{ startSec: 0, endSec: 60, kind: 'groove' }], true)
+    const t3 = makeTrack('t3', [{ startSec: 0, endSec: 60, kind: 'drop' }], false)
+    const r1 = makeRow(t1, 0, t2, 48, 48, 60)
+    const r2 = makeRow(t2, 48, t3, 96, 96, 108)
+
+    const batch = buildBatchTransitionClashResolutionChanges({
+      rows: [r1, r2],
+      sourceDurationOf: () => 60,
+      durationOf: () => 60
+    })
+    expect(batch).toHaveLength(2)
+    expect(batch.map((c) => `${c.id}:${c.field}`)).toEqual(['t1:vocalEnvelope', 't2:midEnvelope'])
   })
 })

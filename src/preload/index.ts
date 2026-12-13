@@ -64,6 +64,7 @@ const exactInvokeChannels = new Set([
   'mixtape:audition-stems',
   'mixtape:output-stream',
   'mixtape:export-ableton-als',
+  'mixtape:export-rekordbox-set-xml',
   'mixtape:store-mashup-part',
   'pioneer-device-library:import-history',
   'play-history:sync',

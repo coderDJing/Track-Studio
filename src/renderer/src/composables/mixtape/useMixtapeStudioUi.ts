@@ -38,6 +38,7 @@ import { zoomToTimelineRange } from './timelineRangeZoom'
 import { useStudioTrackFx } from './useStudioTrackFx'
 import { useStudioTransitionFx } from './useStudioTransitionFx'
 import {
+  buildBatchTransitionClashResolutionChanges,
   buildTransitionClashResolutionChanges,
   detectTransitionClash,
   type ClashResolveMode
@@ -764,6 +765,15 @@ export function useMixtapeStudioUi(
     selectStudioCurve(resolvedMode === 'vocalStem' ? 'vocal' : 'mid')
     void applyChanges(changes, key)
   }
+  function resolveAllStudioTransitionClashes() {
+    if (presetBusy.value) return
+    const changes = buildBatchTransitionClashResolutionChanges({
+      rows: studioRows.value,
+      sourceDurationOf: mix.resolveTrackSourceDurationSeconds,
+      durationOf: mix.resolveTrackDurationSeconds
+    })
+    if (changes.length) void applyChanges(changes)
+  }
   function applyStudioStemFade() {
     const stem = selectedStem.value
     const pair = selectedPair.value
@@ -1061,6 +1071,7 @@ export function useMixtapeStudioUi(
     applyStudioStemFade,
     toggleStudioStemMute,
     resolveStudioTransitionClash,
+    resolveAllStudioTransitionClashes,
     toggleStudioTransitionLoop,
     canUndoStudioPreset,
     undoStudioPreset,

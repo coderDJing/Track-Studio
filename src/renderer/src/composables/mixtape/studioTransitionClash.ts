@@ -238,3 +238,33 @@ export function buildTransitionClashResolutionChanges(input: {
   if (JSON.stringify(before) === JSON.stringify(current)) return []
   return [{ id: track.id, field, before, after: current }]
 }
+
+export function buildBatchTransitionClashResolutionChanges(input: {
+  rows: readonly TransitionDirectoryRow[]
+  sourceDurationOf: (track: MixtapeTrack) => number
+  durationOf: (track: MixtapeTrack) => number
+}): AutomationChange[] {
+  const { rows, sourceDurationOf, durationOf } = input
+  const changes: AutomationChange[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    if (row.items.length !== 2) continue
+    const clash = detectTransitionClash(row, sourceDurationOf, durationOf)
+    if (!clash || clash.resolved) continue
+    const mode: ClashResolveMode = clash.hasStems ? 'vocalStem' : 'midCarve'
+    const rowChanges = buildTransitionClashResolutionChanges({
+      row,
+      clash,
+      mode,
+      side: 'outgoing',
+      durationOf
+    })
+    for (const change of rowChanges) {
+      const key = `${change.id}:${change.field}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      changes.push(change)
+    }
+  }
+  return changes
+}

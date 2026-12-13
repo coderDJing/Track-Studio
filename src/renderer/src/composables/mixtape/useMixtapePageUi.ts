@@ -1,4 +1,5 @@
 import type { AbletonExportProjectInput } from '@shared/mixtapeAbletonExport'
+import type { RekordboxSetExportInput } from '@shared/mixtapeRekordboxSetExport'
 import { readMixtapeGlobalTempoSnapshot } from './mixtapeGlobalTempoState'
 import { listTransitionRanges } from './transitionDirectory'
 import { useStudioTrackSplits } from './useStudioTrackSplits'
@@ -119,6 +120,12 @@ export const useMixtapePageUi = ({
       disabled: !canOutputFromTitle.value || projectGainBusy.value
     },
     {
+      name: 'mixtape.studio.exportRekordboxSet',
+      subMenu: [],
+      directAction: 'mixtape.studio.exportRekordboxSet',
+      disabled: !canOutputFromTitle.value || projectGainBusy.value
+    },
+    {
       name: 'mixtape.menuChapters',
       subMenu: [],
       directAction: 'mixtape.menuChapters'
@@ -194,6 +201,51 @@ export const useMixtapePageUi = ({
     await window.electron.ipcRenderer.invoke('mixtape:export-ableton-als', payload)
   }
 
+  const exportRekordboxSetXml = async () => {
+    if (!canOutputFromTitle.value || projectGainBusy.value) return
+    const layout = mixtape.laneTracks.value
+      .flat()
+      .slice()
+      .sort((a, b) => a.startSec - b.startSec || a.track.mixOrder - b.track.mixOrder)
+    const transitions = listTransitionRanges(layout, mixtape.resolveTrackDurationSeconds)
+    const mixInByTrack = new Map<string, number>()
+    const mixOutByTrack = new Map<string, { start: number; end: number }>()
+    for (const row of transitions) {
+      if (row.items.length !== 2) continue
+      const [outItem, inItem] = row.items
+      const outOffset = outItem.track.studioSourceWindow?.startSec ?? 0
+      const inOffset = inItem.track.studioSourceWindow?.startSec ?? 0
+      mixOutByTrack.set(outItem.track.id, {
+        start: Math.max(0, outOffset + (row.start - outItem.startSec)),
+        end: Math.max(0, outOffset + (row.end - outItem.startSec))
+      })
+      mixInByTrack.set(inItem.track.id, Math.max(0, inOffset + (row.start - inItem.startSec)))
+    }
+    const payload: RekordboxSetExportInput = {
+      playlistName: mixtape.displayName.value || 'Mixtape',
+      tracks: layout.map((item) => {
+        const outCue = mixOutByTrack.get(item.track.id)
+        return {
+          id: item.track.id,
+          title: mixtape.resolveTrackTitle(item.track),
+          artist: item.track.artist,
+          filePath: item.track.filePath,
+          durationSec: mixtape.resolveTrackSourceDurationSeconds(item.track),
+          bpm: Number(item.track.originalBpm ?? item.track.bpm) || 120,
+          firstBeatSec:
+            Number.isFinite(item.track.firstBeatMs) && Number(item.track.firstBeatMs) > 0
+              ? Number(item.track.firstBeatMs) / 1000
+              : 0,
+          key: mixtape.formatArrangementKey(item.track) || item.track.key || '',
+          mixInSec: mixInByTrack.get(item.track.id),
+          mixOutSec: outCue?.start,
+          mixOutEndSec: outCue?.end
+        }
+      })
+    }
+    await window.electron.ipcRenderer.invoke('mixtape:export-rekordbox-set-xml', payload)
+  }
+
   const handleTitleMenuOpen = (key: string) => {
     if (key === 'mixtape.menuChapters') {
       mixtape.handleTitleOpenDialog(key)
@@ -202,6 +254,10 @@ export const useMixtapePageUi = ({
     if (projectGainBusy.value) return
     if (key === 'mixtape.studio.exportAbleton') {
       void exportAbletonProject()
+      return
+    }
+    if (key === 'mixtape.studio.exportRekordboxSet') {
+      void exportRekordboxSetXml()
       return
     }
     if (key === 'mixtape.cueOverlapTitle' || key === 'mixtape.studio.autoMixTitle') {

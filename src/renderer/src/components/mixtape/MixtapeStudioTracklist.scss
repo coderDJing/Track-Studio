@@ -472,3 +472,13 @@ tbody tr.linked:not(.selected):not(:hover) {
   border-color: var(--studio-amber);
   font-weight: 600;
 }
+.track-transition.is-clash {
+  border-color: color-mix(in srgb, var(--studio-amber) 60%, var(--border));
+  color: var(--studio-amber);
+}
+.clash-dot {
+  font-style: normal;
+  font-weight: 700;
+  margin-inline-start: 3px;
+  color: var(--studio-amber);
+}

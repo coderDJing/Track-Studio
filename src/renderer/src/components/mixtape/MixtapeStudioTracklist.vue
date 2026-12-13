@@ -21,6 +21,7 @@ import {
   indexTrackEntrances,
   type TransitionDirectoryRow
 } from '../../composables/mixtape/transitionDirectory'
+import { detectTransitionClash } from '../../composables/mixtape/studioTransitionClash'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { harmonyMove } from '@shared/mixtapeHarmony'
 import MixtapeHarmonyMode from './MixtapeHarmonyMode.vue'
@@ -39,6 +40,7 @@ const emit = defineEmits<{
   pitch: [id: string, event: MouseEvent]
   transition: [row: TransitionDirectoryRow]
   locate: [id: string]
+  resolveAllClashes: []
 }>()
 const { t } = useI18n()
 const previewOrder = ref<false | 'order' | 'mix'>(false)
@@ -94,7 +96,15 @@ const entries = computed(() => {
       Number.isFinite(currBpm) &&
       currBpm > 0 &&
       Math.abs(currBpm - prevBpm) / prevBpm > 0.08
-    const hasAlert = move === 'distant' || bpmJump
+    const entrance = entrances.value.get(item.track.id)
+    const clash = entrance
+      ? detectTransitionClash(
+          entrance,
+          mix.resolveTrackSourceDurationSeconds,
+          mix.resolveTrackDurationSeconds
+        )
+      : null
+    const hasAlert = move === 'distant' || bpmJump || !!(clash && !clash.resolved)
     return {
       ...item,
       title,
@@ -102,7 +112,8 @@ const entries = computed(() => {
       path,
       length: end - start,
       previous,
-      entrance: entrances.value.get(item.track.id),
+      entrance,
+      clash,
       group,
       linked,
       move,
@@ -113,6 +124,9 @@ const entries = computed(() => {
 })
 type Row = (typeof entries.value)[number]
 const alertCount = computed(() => entries.value.filter((item) => item.hasAlert).length)
+const unresolvedClashCount = computed(
+  () => entries.value.filter((item) => item.clash && !item.clash.resolved).length
+)
 const mixHealthSummary = computed(() => {
   const bpms = entries.value
     .map((item) => Number(item.track.originalBpm ?? item.track.bpm))
@@ -546,6 +560,19 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     >
       {{ t('mixtape.studio.clashFilter') }} · {{ alertCount }}
     </BubbleBoxTrigger>
+    <BubbleBoxTrigger
+      v-if="unresolvedClashCount > 0"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="auto-order clash-filter"
+      data-tracklist-resolve-clashes
+      :disabled="mix.outputRunning.value"
+      :title="t('mixtape.studio.resolveAllClashesHint', { count: unresolvedClashCount })"
+      @click="emit('resolveAllClashes')"
+    >
+      {{ t('mixtape.studio.resolveAllClashes') }} · {{ unresolvedClashCount }}
+    </BubbleBoxTrigger>
     <span class="multi-hint">{{ t('mixtape.studio.multiHint') }}</span>
     <BubbleBoxTrigger
       tag="span"
@@ -720,10 +747,16 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
             tag="button"
             type="button"
             class="track-transition"
-            :title="t('mixtape.studio.editTransition')"
+            :class="{ 'is-clash': item.clash && !item.clash.resolved }"
+            :title="
+              item.clash && !item.clash.resolved
+                ? `${t('mixtape.studio.editTransition')} · ${t('mixtape.studio.transitionClashHint', { out: item.clash.outgoingLabel, in: item.clash.incomingLabel, sec: item.clash.totalSec.toFixed(1) })}`
+                : t('mixtape.studio.editTransition')
+            "
             @click.stop="item.entrance && emit('transition', item.entrance)"
           >
-            {{ item.entrance.items.map(({ track }) => track.mixOrder).join(' → ') }}
+            {{ item.entrance.items.map(({ track }) => track.mixOrder).join(' → ')
+            }}<em v-if="item.clash && !item.clash.resolved" class="clash-dot">!</em>
           </BubbleBoxTrigger>
           <span v-else>—</span>
         </td>
