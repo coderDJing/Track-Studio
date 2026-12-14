@@ -51,6 +51,9 @@ const emit = defineEmits<{
   muteAllUnusedAudio: [targets: TransitionTailState[]]
   closeGaps: []
   openAutoGain: []
+  batchMasterTempo: [ids: string[], enabled: boolean]
+  batchClearLoops: [ids: string[]]
+  batchClearMutes: [ids: string[]]
 }>()
 const { t } = useI18n()
 const previewOrder = ref<false | 'order' | 'mix'>(false)
@@ -489,8 +492,28 @@ async function menu(e: MouseEvent) {
     if (allPairs.value.some((p) => p.locked))
       lockActions.push({ menuName: 'mixtape.studio.unlockAll' })
   }
+  const batchActions: IMenu[] = []
+  const selectedIds = [...selection.value]
+  if (selectedIds.length && !mix.outputRunning.value) {
+    const selectedTracks = entries.value
+      .filter((row) => selection.value.has(row.track.id))
+      .map((row) => row.track)
+    if (selectedTracks.some((t) => !t.fileMissing && t.masterTempo === false))
+      batchActions.push({ menuName: 'mixtape.studio.batchKeyLockOn' })
+    if (selectedTracks.some((t) => !t.fileMissing && t.masterTempo !== false))
+      batchActions.push({ menuName: 'mixtape.studio.batchKeyLockOff' })
+    if (selectedTracks.some((t) => (t.loopSegments?.length ?? 0) > 0))
+      batchActions.push({ menuName: 'mixtape.studio.batchClearLoops' })
+    if (selectedTracks.some((t) => (t.volumeMuteSegments?.length ?? 0) > 0))
+      batchActions.push({ menuName: 'mixtape.studio.batchClearMutes' })
+  }
+  const menuGroups = [
+    actions,
+    ...(lockActions.length ? [lockActions] : []),
+    ...(batchActions.length ? [batchActions] : [])
+  ]
   const result = await rightClickMenu({
-    menuArr: lockActions.length ? [actions, lockActions] : [actions],
+    menuArr: menuGroups,
     clickEvent: e,
     isValid: () => mix.mixtapePlaylistId.value === project && !!table.value?.isConnected
   })
@@ -498,6 +521,10 @@ async function menu(e: MouseEvent) {
   const name = result.menuName
   if (name === 'mixtape.studio.trackAll' || name === 'mixtape.studio.trackClear')
     selectAll(name === 'mixtape.studio.trackAll')
+  else if (name === 'mixtape.studio.batchKeyLockOn') emit('batchMasterTempo', selectedIds, true)
+  else if (name === 'mixtape.studio.batchKeyLockOff') emit('batchMasterTempo', selectedIds, false)
+  else if (name === 'mixtape.studio.batchClearLoops') emit('batchClearLoops', selectedIds)
+  else if (name === 'mixtape.studio.batchClearMutes') emit('batchClearMutes', selectedIds)
   else if (order.available.value) {
     const useAll = name === 'mixtape.studio.lockAll' || name === 'mixtape.studio.unlockAll'
     const targets = useAll ? allPairs.value : pairs.value

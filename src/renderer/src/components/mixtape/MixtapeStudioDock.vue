@@ -416,6 +416,9 @@ function isolatePhraseStems(
           }
         "
         @open-auto-gain="ui.handleOpenAutoGainDialog"
+        @batch-master-tempo="studio.batchSetMasterTempo"
+        @batch-clear-loops="studio.batchClearTrackLoops"
+        @batch-clear-mutes="studio.batchClearTrackMutes"
       />
       <MixtapeTrackEffects
         v-else-if="panel === 'track' && blocks"

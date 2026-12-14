@@ -296,6 +296,103 @@ export function useStudioTransitionActions({
     ui.showToast(mix.t('mixtape.studio.curveMirrored'))
   }
 
+  async function batchSetMasterTempo(trackIds: string[], enabled: boolean) {
+    if (presetBusy.value || ui.savingPositionLock.value || mix.sampleClips.busy.value) return
+    const idSet = new Set(trackIds)
+    const targets = mix.tracks.value.filter(
+      (t) => idSet.has(t.id) && !t.fileMissing && (t.masterTempo !== false) !== enabled
+    )
+    if (!targets.length) return
+    const playlistId = mix.mixtapePlaylistId.value
+    const beforeMap = new Map(targets.map((t) => [t.id, t.masterTempo !== false]))
+    const applyBatch = async (useAfter: boolean) => {
+      if (mix.mixtapePlaylistId.value !== playlistId) return false
+      await window.electron.ipcRenderer.invoke('mixtape:update-track-start-sec', {
+        entries: targets.map((t) => ({
+          itemId: t.id,
+          masterTempo: useAfter ? enabled : (beforeMap.get(t.id) ?? true)
+        }))
+      })
+      if (mix.mixtapePlaylistId.value !== playlistId) return false
+      mix.tracks.value = mix.tracks.value.map((track) =>
+        beforeMap.has(track.id)
+          ? { ...track, masterTempo: useAfter ? enabled : (beforeMap.get(track.id) ?? true) }
+          : track
+      )
+      if (mix.transportPlaying.value || mix.transportDecoding.value) {
+        void mix.startTransportFrom(mix.playheadSec.value)
+      }
+      return true
+    }
+    if (await applyBatch(true)) {
+      ui.envelopeEditor.pushExternalUndoStep(
+        () => applyBatch(false),
+        () => applyBatch(true)
+      )
+      ui.showToast(
+        mix.t(
+          enabled ? 'mixtape.studio.batchKeyLockOnDone' : 'mixtape.studio.batchKeyLockOffDone',
+          {
+            count: targets.length
+          }
+        )
+      )
+    }
+  }
+
+  async function batchClearTrackLoops(trackIds: string[]) {
+    let cleared = 0
+    for (const id of trackIds) {
+      if (await transitionLoop.clearTrackLoops(id)) cleared += 1
+    }
+    if (cleared > 0) {
+      ui.showToast(mix.t('mixtape.studio.batchLoopsCleared', { count: cleared }))
+    }
+  }
+
+  async function batchClearTrackMutes(trackIds: string[]) {
+    if (presetBusy.value || ui.savingPositionLock.value || mix.sampleClips.busy.value) return
+    const idSet = new Set(trackIds)
+    const targets = mix.tracks.value.filter(
+      (t) => idSet.has(t.id) && (t.volumeMuteSegments?.length ?? 0) > 0
+    )
+    if (!targets.length) return
+    const playlistId = mix.mixtapePlaylistId.value
+    const beforeMap = new Map(
+      targets.map((t) => [
+        t.id,
+        (t.volumeMuteSegments ?? []).map((s) => ({ startSec: s.startSec, endSec: s.endSec }))
+      ])
+    )
+    const applyBatch = async (clear: boolean) => {
+      if (mix.mixtapePlaylistId.value !== playlistId) return false
+      await window.electron.ipcRenderer.invoke('mixtape:update-volume-mute-segments', {
+        entries: targets.map((t) => ({
+          itemId: t.id,
+          segments: clear ? [] : (beforeMap.get(t.id) ?? [])
+        }))
+      })
+      if (mix.mixtapePlaylistId.value !== playlistId) return false
+      mix.tracks.value = mix.tracks.value.map((track) => {
+        if (!beforeMap.has(track.id)) return track
+        const next = clear ? [] : (beforeMap.get(track.id) ?? [])
+        return { ...track, volumeMuteSegments: next.length ? next : undefined }
+      })
+      mix.scheduleTimelineDraw()
+      if (mix.transportPlaying.value || mix.transportDecoding.value) {
+        void mix.startTransportFrom(mix.playheadSec.value)
+      }
+      return true
+    }
+    if (await applyBatch(true)) {
+      ui.envelopeEditor.pushExternalUndoStep(
+        () => applyBatch(false),
+        () => applyBatch(true)
+      )
+      ui.showToast(mix.t('mixtape.studio.batchMutesCleared', { count: targets.length }))
+    }
+  }
+
   return {
     toggleStudioTransitionLoop,
     resolveStudioTransitionClash,
@@ -307,6 +404,9 @@ export function useStudioTransitionActions({
     addQuickTrackLoop,
     clearTrackLoops,
     clearTrackMutes,
-    mirrorStudioTransitionCurve
+    mirrorStudioTransitionCurve,
+    batchSetMasterTempo,
+    batchClearTrackLoops,
+    batchClearTrackMutes
   }
 }
