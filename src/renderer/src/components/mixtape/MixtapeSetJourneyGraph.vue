@@ -12,10 +12,25 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   locate: [id: string]
+  play: [id: string]
 }>()
 
+const STORAGE_KEY = 'frkb.mixtape.setJourneyCollapsed'
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 const { t } = useI18n()
-const collapsed = ref(false)
+const collapsed = ref(readCollapsed())
+function toggleCollapsed() {
+  collapsed.value = !collapsed.value
+  try {
+    localStorage.setItem(STORAGE_KEY, collapsed.value ? '1' : '0')
+  } catch {}
+}
 const graph = computed(() => buildSetJourneyGraph(props.items, 600, 52))
 </script>
 
@@ -29,7 +44,7 @@ const graph = computed(() => buildSetJourneyGraph(props.items, 600, 52))
         class="set-journey-toggle"
         :aria-expanded="!collapsed"
         :title="t('mixtape.studio.setJourneyHint')"
-        @click="collapsed = !collapsed"
+        @click="toggleCollapsed"
       >
         <span class="chevron" aria-hidden="true">{{ collapsed ? '▸' : '▾' }}</span>
         <span>{{ t('mixtape.studio.setJourneyTitle') }}</span>
@@ -82,13 +97,15 @@ const graph = computed(() => buildSetJourneyGraph(props.items, 600, 52))
               node.key || '',
               typeof node.energy === 'number'
                 ? `${t('mixtape.studio.setJourneyEnergy')} ${Math.round(node.energy * 100)}%`
-                : ''
+                : '',
+              t('mixtape.studio.channelPlayHint')
             ]
               .filter(Boolean)
               .join(' · ')
           "
           :aria-label="`#${node.order} ${node.title}`"
           @click="emit('locate', node.id)"
+          @dblclick.stop="emit('play', node.id)"
         />
       </div>
     </div>

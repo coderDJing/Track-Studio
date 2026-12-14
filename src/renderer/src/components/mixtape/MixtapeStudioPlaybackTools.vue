@@ -63,6 +63,10 @@ function toggleClick(event: MouseEvent) {
   if (!event.detail || !suppressClick) metronome.toggle()
   suppressClick = false
 }
+function jumpLoopPoint(edge: 'start' | 'end') {
+  const existing = region[edge].value
+  if (existing !== null) mix.transitionAudio.seek(existing)
+}
 function handleLoopPointClick(edge: 'start' | 'end', event: MouseEvent) {
   const existing = region[edge].value
   if (event.altKey && existing !== null) {
@@ -120,6 +124,7 @@ function handleMetronomeKeydown(event: KeyboardEvent) {
         (region[edge].value === null ? '' : ' · ' + formatPlayerTime(region[edge].value!))
       "
       @click="handleLoopPointClick(edge, $event)"
+      @contextmenu.prevent.stop="jumpLoopPoint(edge)"
       >{{ edge === 'start' ? 'IN' : 'OUT' }}</BubbleBoxTrigger
     >
     <template v-if="region.range.value">
@@ -129,7 +134,8 @@ function handleMetronomeKeydown(event: KeyboardEvent) {
         type="button"
         popovertarget="studio-loop-options"
         :aria-label="t('mixtape.studio.loopEdit.length')"
-        :title="t('mixtape.studio.loopEdit.length')"
+        :title="`${t('mixtape.studio.loopEdit.length')} · ${t('mixtape.studio.loopEdit.zoom')}`"
+        @dblclick.stop="zoomLoop"
       >
         {{ formatTransitionTime(region.range.value.end - region.range.value.start) }} ▴
       </BubbleBoxTrigger>

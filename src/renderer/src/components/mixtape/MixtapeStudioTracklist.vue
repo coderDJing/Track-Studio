@@ -425,6 +425,10 @@ function onTableKeydown(event: KeyboardEvent) {
     playFromRow(row)
   }
 }
+function playFromJourneyNode(id: string) {
+  const row = entries.value.find((item) => item.track.id === id)
+  if (row) playFromRow(row)
+}
 function isRowPlaying(item: Row): boolean {
   if (!mix.transportPlaying.value) return false
   const at = mix.playheadSec.value
@@ -640,6 +644,7 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     v-if="entries.length >= 2 && !previewOrder"
     :items="journeyItems"
     @locate="emit('locate', $event)"
+    @play="playFromJourneyNode"
   />
   <table
     v-if="entries.length && !previewOrder"
