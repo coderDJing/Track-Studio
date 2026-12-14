@@ -92,6 +92,7 @@ const emit = defineEmits<{
   audition: []
   toggleLock: []
   close: []
+  editTrack: [trackId: string]
   applyOverlap: [bars: number | null, fade: OverlapFade]
   applyOverlapAll: [bars: number, fade: OverlapFade]
   prepareStems: []
@@ -337,6 +338,36 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
         >
           ⌖
         </BubbleBoxTrigger>
+        <template v-if="row.items.length === 2">
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-transition-edit-outgoing
+            :title="
+              t('mixtape.studio.editOutgoingTrackHint', {
+                title: mix.resolveTrackTitle(row.items[0].track)
+              })
+            "
+            @click="emit('editTrack', row.items[0].track.id)"
+          >
+            A
+          </BubbleBoxTrigger>
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-transition-edit-incoming
+            :title="
+              t('mixtape.studio.editIncomingTrackHint', {
+                title: mix.resolveTrackTitle(row.items[1].track)
+              })
+            "
+            @click="emit('editTrack', row.items[1].track.id)"
+          >
+            B
+          </BubbleBoxTrigger>
+        </template>
       </div>
       <BubbleBoxTrigger
         tag="strong"

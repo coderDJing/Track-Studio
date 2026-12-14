@@ -1249,6 +1249,8 @@
   "zoomToTrackHint": "Zoom timeline to fit this track",
   "jumpIncomingTransitionHint": "Jump to this track's incoming transition editor",
   "jumpOutgoingTransitionHint": "Jump to this track's outgoing transition editor",
+  "editOutgoingTrackHint": "Edit outgoing track (A): {title}",
+  "editIncomingTrackHint": "Edit incoming track (B): {title}",
   "channelPlayHint": "Click to locate track, double-click to play from track start",
   "fxFlipCurve": "Mirror FX curve horizontally",
   "fxInvertCurve": "Invert FX curve vertically",

@@ -696,10 +696,23 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
         @dragover="overRow($event, item.group)"
         @drop="dropRow($event, item.group)"
       >
-        <td>
+        <td class="order-cell">
           <span class="track-order" :class="{ 'deck-b': item.laneIndex === 1 }">{{
             item.track.mixOrder
           }}</span>
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="row-play-btn"
+            data-tracklist-row-play
+            :disabled="item.track.fileMissing"
+            :title="t('mixtape.studio.playFromTrackHint')"
+            :aria-label="t('mixtape.studio.playFromTrackHint') + ' · ' + item.title"
+            @click.stop="playFromRow(item)"
+          >
+            ▶
+          </BubbleBoxTrigger>
         </td>
         <td>
           <div class="name-line">

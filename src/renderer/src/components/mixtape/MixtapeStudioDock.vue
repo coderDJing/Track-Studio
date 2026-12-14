@@ -776,6 +776,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
         @mirror-curve="studio.mirrorStudioTransitionCurve"
         @audition="auditionStudioTransition()"
         @close="closeStudioTransition"
+        @edit-track="
+          (trackId) => {
+            emit('locate', trackId)
+            selectStudioPanel('track')
+          }
+        "
       >
         <template #tempo-sync>
           <BubbleBoxTrigger

@@ -45,6 +45,39 @@
 .order {
   width: 5%;
 }
+.order-cell {
+  position: relative;
+}
+.row-play-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  color: var(--text);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+}
+.row-play-btn:hover {
+  background: color-mix(in srgb, var(--accent) 30%, var(--bg));
+}
+.row-play-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+tbody tr:hover .order-cell .track-order,
+tbody tr:focus-within .order-cell .track-order {
+  display: none;
+}
+tbody tr:hover .order-cell .row-play-btn,
+tbody tr:focus-within .order-cell .row-play-btn {
+  display: inline-flex;
+}
 /* Leave the title column flexible after reserving the interactive key controls. */
 .artist {
   width: 16%;
