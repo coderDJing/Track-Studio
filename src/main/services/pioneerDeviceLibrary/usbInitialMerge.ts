@@ -251,6 +251,10 @@ export function initialUsbMerge(
   const choices = new UsbChoices(selections)
   if (one.recommendedLike.length) throw new Error('暂不能合并推荐关联')
   const catalog = structuredClone(device)
+  // The merged SQL catalog also serves as the common snapshot. Keep its own
+  // device name when present, even if the two libraries were named differently.
+  catalog.property[0].deviceName =
+    s(one.property[0], 'deviceName') || s(device.property[0], 'deviceName')
   const resolve = importRelated(catalog, one)
   const ids = new Map<number, number>(),
     paired = new Set<number>()

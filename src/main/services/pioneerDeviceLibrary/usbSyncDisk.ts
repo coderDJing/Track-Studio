@@ -303,7 +303,11 @@ export async function stageSyncCatalog(
     let bytes = disk.pdb,
       ext = disk.ext
     if (!device || !bytes || action === 'merge') {
-      const generated = generateDevice(catalog)
+      // Rebuilding the PDB must not overwrite a distinct Device Library name.
+      const deviceName = device && s(device.property[0], 'deviceName')
+      const generated = generateDevice(
+        deviceName ? { ...catalog, property: [{ ...catalog.property[0], deviceName }] } : catalog
+      )
       bytes = generated.device
       ext = generated.extended
     } else {

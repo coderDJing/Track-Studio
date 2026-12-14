@@ -110,7 +110,7 @@ function header(c: UsbCatalog) {
       date,
       bytesOf(14 + date.length, 14 + date.length + version.length),
       version,
-      bytesOf(3)
+      deviceText(s(c.property[0], 'deviceName'))
     ],
     7
   )
@@ -259,6 +259,8 @@ export function generateDevice(c: UsbCatalog) {
   db.appendRow(19, header(c), true)
   const device = db.toBuffer(),
     extended = generateDeviceExtension(c)
-  readDeviceCatalog(device, extended)
+  const saved = readDeviceCatalog(device, extended)
+  if (saved.property[0].deviceName !== s(c.property[0], 'deviceName'))
+    throw new Error('设备名称写入后核对失败')
   return { device, extended }
 }

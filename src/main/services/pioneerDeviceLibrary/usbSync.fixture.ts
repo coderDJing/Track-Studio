@@ -25,6 +25,7 @@ async function run() {
   const file = (name: string) => path.join(database, name)
   const catalog = testUsbCatalog(),
     grid = testUsbGridFiles()
+  catalog.property[0].deviceName = 'Coder'
   const generated = generateDevice(catalog)
   configureUsbRecovery(path.join(dir, 'local'))
   const store = usbRecovery()!
@@ -71,6 +72,7 @@ async function run() {
     const source = path.join(dir, 'reused.db')
     const wal = file(oneName + '-wal')
     const one = structuredClone(catalog)
+    one.property[0].deviceName = '演出盘'
     const cover = '/PIONEER/Artwork/cover.jpg'
     one.image.push({ image_id: 1, path: cover })
     one.playlist[0].image_id = 1
@@ -111,8 +113,13 @@ async function run() {
     }
     await fs.writeFile(wal, bytes)
     await manage('merge')
+    assert.equal(
+      readDeviceCatalog(await fs.readFile(file(pdbName))).property[0].deviceName,
+      'Coder'
+    )
     for (const name of [oneName, baseName]) {
       const saved = readSqlCatalog(file(name))
+      assert.equal(saved.property[0].deviceName, '演出盘')
       assert.deepEqual(
         saved.playlist.map((row) => [row.name, row.image_id]),
         [['Set', 1]]
@@ -209,6 +216,7 @@ async function run() {
     }
     assert.equal((await inspect()).state, 'single')
     await manage('complete')
+    assert.equal(readSqlCatalog(file(oneName)).property[0].deviceName, 'Coder')
     await undo()
     await fs.access(file(oneName)).then(
       () => assert.fail('unexpected OneLibrary'),
@@ -327,6 +335,10 @@ async function run() {
     await fs.unlink(file(pdbName))
     await fs.unlink(file(extName))
     await manage('complete')
+    assert.equal(
+      readDeviceCatalog(await fs.readFile(file(pdbName))).property[0].deviceName,
+      'Coder'
+    )
     await fs.unlink(file(baseName))
     assert.equal((await inspect()).state, 'repair')
     await assert.rejects(prepare({ kind: 'reorder', playlistId: 1, trackIds: [2, 1, 1] }))

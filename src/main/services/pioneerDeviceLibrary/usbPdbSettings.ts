@@ -102,17 +102,28 @@ export const isKnownUsbPdbSettingsTable = (db: UsbPdbContainer, type: number): b
   })
 }
 
-export const validateUsbPdbExportMetadata = (db: UsbPdbContainer, row: UsbPdbRow): void => {
+export const readUsbPdbExportMetadata = (db: UsbPdbContainer, row: UsbPdbRow) => {
   db.requireRowBytes(row, 0, 31)
+  const unsupported = 'Cannot edit USB DeviceSQL database: unsupported export metadata layout'
+  const versionOffset = db.u8(row, 23)
+  const nameOffset = db.u8(row, 24)
   if (
     db.u16(row, 0) !== 0x280 ||
     db.u32(row, 8) !== 0 ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(db.string(row, 12)) ||
-    db.u8(row, 23) !== 25 ||
-    db.u8(row, 24) !== 30 ||
-    db.string(row, 25) !== '1000' ||
-    db.string(row, 30) !== ''
+    versionOffset !== 25 ||
+    nameOffset !== 30
   ) {
-    throw new Error('Cannot edit USB DeviceSQL database: unsupported export metadata layout')
+    throw new Error(unsupported)
   }
+  const createdDate = db.string(row, 12)
+  const dbVersion = db.string(row, versionOffset)
+  const deviceName = db.string(row, nameOffset)
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(createdDate) ||
+    dbVersion !== '1000' ||
+    deviceName.includes('\0')
+  ) {
+    throw new Error(unsupported)
+  }
+  return { createdDate, dbVersion, deviceName }
 }

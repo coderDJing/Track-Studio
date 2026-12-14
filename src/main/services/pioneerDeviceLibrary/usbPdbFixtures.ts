@@ -102,15 +102,16 @@ export const pdbSettingsRow = (id: number, pointer: number, flags: number): Buff
   return row
 }
 
-export const pdbExportMetadata = (trackCount: number): Buffer => {
-  const row = Buffer.alloc(40)
+export const pdbExportMetadata = (trackCount: number, deviceName = ''): Buffer => {
+  const name = pdbString(deviceName)
+  const row = Buffer.alloc(align4(30 + name.length + 7))
   row.writeUInt16LE(0x280, 0)
   row.writeUInt32LE(trackCount, 4)
   pdbString('2024-02-29').copy(row, 12)
   row[23] = 25
   row[24] = 30
   pdbString('1000').copy(row, 25)
-  pdbString('').copy(row, 30)
+  name.copy(row, 30)
   return row
 }
 

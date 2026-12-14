@@ -297,7 +297,7 @@ describe('legacy USB DeviceSQL editor', () => {
       { type: 16, rows: [pdbColumn(1, 0x80, 'GENRE'), pdbColumn(2, 0x81, 'ARTIST')] },
       { type: 17, rows: [pdbSettingsRow(1, 1, 0x563), pdbSettingsRow(2, 2, 0x10002)] },
       { type: 18, rows: [pdbSettingsRow(1, 6, 1), pdbSettingsRow(2, 2, 0x202)] },
-      { type: 19, rows: [pdbExportMetadata(2)] }
+      { type: 19, rows: [pdbExportMetadata(2, 'Coder')] }
     ])
     const original = new UsbPdbContainer(bytes)
     const editor = new UsbPdbEditor(bytes)
@@ -305,6 +305,7 @@ describe('legacy USB DeviceSQL editor', () => {
     const output = editor.toBuffer()
     const db = new UsbPdbContainer(output)
     expect(db.u32(db.rows(19)[0], 4)).toBe(1)
+    expect(db.string(db.rows(19)[0], 30)).toBe('Coder')
     for (const type of [16, 17, 18]) {
       const page = original.rows(type)[0].pageIndex * 4096
       expect(output.subarray(page, page + 4096)).toEqual(bytes.subarray(page, page + 4096))
