@@ -61,6 +61,14 @@ export function useStudioListening(
     if (solo.value) clear()
     else listen(target.value, false)
   }
+  function toggleTrackSolo(id: string) {
+    if (solo.value?.id === id) {
+      clear()
+      return
+    }
+    const row = rows.value.find((entry) => entry.id === id)
+    if (row) listen(row, false)
+  }
   function bypass() {
     listen(target.value, !solo.value?.dry)
   }
@@ -148,6 +156,7 @@ export function useStudioListening(
     target,
     blocked,
     toggle,
+    toggleTrackSolo,
     cycle,
     bypass,
     inOverlap,

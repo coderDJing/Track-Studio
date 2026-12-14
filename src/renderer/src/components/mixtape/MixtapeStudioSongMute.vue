@@ -10,9 +10,16 @@ const { listening, item } = defineProps<{
 }>()
 const { t } = useI18n()
 const muted = computed(() => listening.muted.value.has(item.track.id))
+const soloed = computed(() => listening.solo.value?.id === item.track.id)
 const hint = computed(
   () =>
     t(muted.value ? 'mixtape.studio.unmuteSong' : 'mixtape.studio.muteSong') +
+    ' · ' +
+    item.track.title
+)
+const soloHint = computed(
+  () =>
+    t(soloed.value ? 'mixtape.studio.returnMix' : 'mixtape.studio.soloTrack') +
     ' · ' +
     item.track.title
 )
@@ -34,6 +41,24 @@ const hint = computed(
     @mousedown.stop
     @click.stop="listening.toggleMute(item.track.id)"
     >M</BubbleBoxTrigger
+  >
+  <BubbleBoxTrigger
+    v-if="!item.track.fileMissing && (soloed || item.width >= 152)"
+    tag="button"
+    wrapper-tag="span"
+    wrapper-class="clip-mute-anchor"
+    type="button"
+    class="clip-mute clip-solo"
+    data-clip-solo
+    :aria-label="soloHint"
+    :title="soloHint"
+    :shortcut="listening.target.value?.id === item.track.id ? 'S' : ''"
+    :disabled="listening.blocked.value"
+    :aria-pressed="soloed"
+    @pointerdown.stop
+    @mousedown.stop
+    @click.stop="listening.toggleTrackSolo(item.track.id)"
+    >S</BubbleBoxTrigger
   >
 </template>
 <style scoped>
@@ -64,5 +89,10 @@ const hint = computed(
   color: var(--text);
   border-color: var(--studio-amber);
   background: color-mix(in srgb, var(--studio-amber) 35%, var(--bg));
+}
+.clip-solo[aria-pressed='true'] {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 35%, var(--bg));
 }
 </style>

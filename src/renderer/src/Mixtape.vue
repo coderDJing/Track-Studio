@@ -784,6 +784,7 @@ function toggleMenuReview() {
                                 class="lane-track__meta-title"
                                 :title="t('mixtape.studio.precision.dragHint')"
                                 @mousedown.stop="pageUi.dragStudioHeader(item, $event)"
+                                @dblclick.stop="studio.selectStudioPanel('track')"
                               >
                                 {{ item.track.mixOrder }}.
                                 {{
@@ -791,6 +792,15 @@ function toggleMenuReview() {
                                     ? resolveTrackTitleWithOriginalMeta(item.track)
                                     : resolveTrackTitle(item.track)
                                 }}
+                              </bubbleBoxTrigger>
+                              <bubbleBoxTrigger
+                                v-if="item.track.masterTempo === false && item.width >= 225"
+                                tag="span"
+                                class="studio-clip-vinyl"
+                                data-clip-vinyl
+                                :title="t('mixtape.studio.keyLockOff')"
+                              >
+                                Vinyl
                               </bubbleBoxTrigger>
                               <span v-if="item.width >= 190" class="studio-clip-bpm">
                                 {{ formatTrackBpm(item.track.originalBpm ?? item.track.bpm) }}
