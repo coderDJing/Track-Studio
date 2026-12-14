@@ -49,6 +49,11 @@ function toggle() {
   else if (!active.value) void start()
   else stop()
 }
+function wheelGain(event: WheelEvent) {
+  if (phase.value === 'saving' || phase.value === 'failed' || !event.deltaY) return
+  const step = event.shiftKey ? 1 : 2
+  gainDb.value = Math.max(-24, Math.min(24, gainDb.value + (event.deltaY < 0 ? step : -step)))
+}
 onMounted(() => {
   void refreshDevices()
   navigator.mediaDevices?.addEventListener('devicechange', refreshDevices)
@@ -117,10 +122,12 @@ onScopeDispose(() => navigator.mediaDevices?.removeEventListener('devicechange',
         step="1"
         :aria-valuetext="gainDb + ' dB'"
         :disabled="phase === 'saving' || phase === 'failed'"
+        @wheel.prevent="wheelGain"
         @dblclick="gainDb = 0"
       />
       <span
         class="gain-readout"
+        @wheel.prevent="wheelGain"
         @dblclick="phase !== 'saving' && phase !== 'failed' && (gainDb = 0)"
         >{{ gainDb > 0 ? '+' : '' }}{{ gainDb }} dB</span
       >

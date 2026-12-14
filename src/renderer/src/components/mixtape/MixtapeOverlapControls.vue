@@ -105,6 +105,13 @@ function applyQuickBars(n: number) {
 function apply() {
   if (valid.value && !model.value.reason && !props.busy) emit('apply', bars.value, fade.value)
 }
+function wheelCustomBars(event: WheelEvent) {
+  if (props.locked || props.busy || !event.deltaY) return
+  const base = Number(custom.value)
+  const safe = Number.isFinite(base) && base >= 1 ? Math.round(base) : 8
+  const step = event.shiftKey ? 4 : 1
+  custom.value = Math.max(1, Math.min(128, safe + (event.deltaY < 0 ? step : -step)))
+}
 </script>
 <template>
   <form class="overlap-controls" @submit.prevent="apply">
@@ -128,6 +135,7 @@ function apply() {
       required
       :disabled="locked || busy"
       :aria-label="t('mixtape.studio.overlap.length')"
+      @wheel.prevent="wheelCustomBars"
     />
     <div class="quick-bars" role="group" :aria-label="t('mixtape.studio.overlap.length')">
       <BubbleBoxTrigger
