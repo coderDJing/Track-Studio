@@ -740,7 +740,7 @@
   "splitAtEdge": "请在曲目内有节拍的位置分割，避开端点和留白",
   "splitFirst": "已分割。点击波形选中片段，或再分割一次选中两点之间的部分",
   "splitTime": "分割点 {time}",
-  "splitHint": "点击选右侧，Shift 点击选左侧，拖动调整，右键合并",
+  "splitHint": "点击选右侧，Shift 点击选左侧，拖动调整，双击或右键合并",
   "splitClear": "清除本曲全部分割点",
   "splitChoose": "选中播放头所在片段",
   "splitEdit": "编辑音频选区",

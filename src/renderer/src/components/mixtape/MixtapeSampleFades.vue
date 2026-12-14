@@ -233,6 +233,18 @@ watch(() => [props.duration, props.clip], cancel)
       @keydown="key(edge, $event)"
     >
     </bubbleBoxTrigger>
+    <output
+      v-if="draft"
+      class="sample-fade-readout"
+      :class="draft.edge"
+      :style="
+        draft.edge === 'fadeInSec'
+          ? { left: `clamp(2px,calc(${fraction(draft.edge) * 100}% + 6px),calc(100% - 42px))` }
+          : { right: `clamp(2px,calc(${fraction(draft.edge) * 100}% + 6px),calc(100% - 42px))` }
+      "
+    >
+      {{ t('mixtape.fadeTime', { sec: draft.value.toFixed(2) }) }}
+    </output>
   </div>
 </template>
 <style scoped>
@@ -290,5 +302,20 @@ watch(() => [props.duration, props.clip], cancel)
 .sample-fades .sample-fade-handle:focus-visible {
   opacity: 1;
   pointer-events: auto;
+}
+.sample-fade-readout {
+  position: absolute;
+  top: 2px;
+  z-index: 6;
+  padding: 1px 4px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 9px;
+  line-height: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
 }
 </style>

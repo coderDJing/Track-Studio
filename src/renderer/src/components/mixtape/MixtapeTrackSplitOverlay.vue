@@ -114,7 +114,7 @@ watch([visible, () => props.interactive], () => {
         @lostpointercapture="drag = undefined"
         @mousedown.stop
         @click.stop
-        @dblclick.stop
+        @dblclick.stop="!splits.disabled.value && splits.edit(item, mark.point)"
         @contextmenu.stop.prevent="splits.edit(item, mark.point)"
         @keydown.stop="key($event, mark)"
       >

@@ -740,7 +740,7 @@
   "splitAtEdge": "Choose a beat inside the track, away from its edges and silent gaps.",
   "splitFirst": "Click the waveform to select a part, or split again to select between the points.",
   "splitTime": "Split at {time}",
-  "splitHint": "Click for the right section, Shift-click for the left, drag to move or right-click to join",
+  "splitHint": "Click for the right section, Shift-click for the left, drag to move, double-click or right-click to join",
   "splitClear": "Clear track splits",
   "splitChoose": "Select section at playhead",
   "splitEdit": "Edit audio selection",
