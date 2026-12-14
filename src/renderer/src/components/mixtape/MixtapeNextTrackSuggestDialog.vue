@@ -12,6 +12,8 @@ import {
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
+import MixtapePickerPlay from './MixtapePickerPlay.vue'
+import { useOrderTrackPreview } from '../../composables/mixtape/useOrderTrackPreview'
 
 const props = defineProps<{
   mix: ReturnType<typeof useMixtape>
@@ -37,6 +39,19 @@ const addingPath = ref('')
 const addedPaths = ref(new Set<string>())
 const query = ref('')
 const suggestions = ref<NextTrackSuggestion[]>([])
+const previewVisible = ref(true)
+const previewError = ref('')
+const preview = useOrderTrackPreview(props.mix, previewVisible, (message) => {
+  previewError.value = message
+})
+function togglePreview(item: NextTrackSuggestion) {
+  previewError.value = ''
+  void preview.toggleSource({
+    id: item.filePath,
+    title: item.title,
+    filePath: item.filePath
+  })
+}
 
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -95,6 +110,15 @@ async function appendTrack(item: NextTrackSuggestion) {
         item.filePath,
         isCurrentRendererWindowsPathPlatform()
       )
+      if (
+        preview.activeId.value &&
+        normalizeFilePathForComparison(
+          preview.activeId.value,
+          isCurrentRendererWindowsPathPlatform()
+        ) === targetKey
+      ) {
+        preview.stop()
+      }
       suggestions.value = suggestions.value.filter(
         (s) =>
           normalizeFilePathForComparison(s.filePath, isCurrentRendererWindowsPathPlatform()) !==
@@ -117,6 +141,8 @@ onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
 })
 onBeforeUnmount(() => {
+  previewVisible.value = false
+  preview.stop()
   window.removeEventListener('keydown', onKeyDown)
 })
 </script>
@@ -167,20 +193,35 @@ onBeforeUnmount(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in filtered" :key="item.filePath" data-suggest-row>
+            <tr
+              v-for="item in filtered"
+              :key="item.filePath"
+              data-suggest-row
+              :class="{ 'is-previewing': preview.activeId.value === item.filePath }"
+              @dblclick="togglePreview(item)"
+            >
               <td>
                 <span class="score-pill" :class="{ high: item.score >= 85 }">{{ item.score }}</span>
               </td>
               <td class="title-cell">
-                <BubbleBoxTrigger
-                  tag="span"
-                  class="title-text"
-                  :title="item.title"
-                  only-when-overflow
-                >
-                  {{ item.title }}
-                </BubbleBoxTrigger>
-                <span v-if="item.artist" class="artist-sub">{{ item.artist }}</span>
+                <div class="title-row">
+                  <MixtapePickerPlay
+                    :row="{ id: item.filePath, title: item.title }"
+                    :preview="preview"
+                    @toggle="togglePreview(item)"
+                  />
+                  <div class="title-stack">
+                    <BubbleBoxTrigger
+                      tag="span"
+                      class="title-text"
+                      :title="item.title"
+                      only-when-overflow
+                    >
+                      {{ item.title }}
+                    </BubbleBoxTrigger>
+                    <span v-if="item.artist" class="artist-sub">{{ item.artist }}</span>
+                  </div>
+                </div>
               </td>
               <td>
                 <span class="key-wrap">
@@ -217,6 +258,7 @@ onBeforeUnmount(() => {
           </tbody>
         </table>
       </div>
+      <p v-if="previewError" class="suggest-error" role="status">{{ previewError }}</p>
     </section>
   </div>
 </template>
@@ -316,6 +358,32 @@ onBeforeUnmount(() => {
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
+}
+.suggest-table tbody tr:hover {
+  background: var(--hover);
+}
+.suggest-table tbody tr.is-previewing {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.title-stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.suggest-error {
+  margin: 0;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--mixtape-error-soft);
+  font-size: 11px;
 }
 .score-pill {
   display: inline-flex;
