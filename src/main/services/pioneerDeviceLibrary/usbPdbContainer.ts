@@ -35,6 +35,11 @@ type PageTransaction = { firstSlot: number }
 
 const directoryBytes = (slots: number) => 2 * slots + 4 * Math.ceil(slots / 16)
 
+export class TruncatedDeviceDatabase extends Error {
+  constructor(message: string) {
+    super('Invalid USB DeviceSQL database: ' + message)
+  }
+}
 const ensure = (condition: boolean, message: string): void => {
   if (!condition) throw new Error(`Invalid USB DeviceSQL database: ${message}`)
 }
@@ -58,10 +63,10 @@ export class UsbPdbContainer {
   }
 
   private parse(): void {
-    ensure(this.bytes.length >= PAGE_SIZE, 'missing file header')
+    if (this.bytes.length < PAGE_SIZE) throw new TruncatedDeviceDatabase('missing file header')
     ensure(this.bytes.readUInt32LE(0) === 0, 'unsupported signature')
     ensure(this.bytes.readUInt32LE(4) === PAGE_SIZE, 'unsupported page size')
-    ensure(this.bytes.length % PAGE_SIZE === 0, 'truncated page')
+    if (this.bytes.length % PAGE_SIZE !== 0) throw new TruncatedDeviceDatabase('truncated page')
     const tableCount = this.bytes.readUInt32LE(8)
     ensure(DIRECTORY_START + tableCount * 16 <= PAGE_SIZE, 'table directory exceeds header')
     const nextUnused = this.bytes.readUInt32LE(12)
@@ -108,7 +113,8 @@ export class UsbPdbContainer {
 
   private readPage(index: number, tableType: number): PdbPage {
     const start = index * PAGE_SIZE
-    ensure(start + PAGE_SIZE <= this.bytes.length, `missing page ${index}`)
+    if (start + PAGE_SIZE > this.bytes.length)
+      throw new TruncatedDeviceDatabase(`missing page ${index}`)
     ensure(this.bytes.readUInt32LE(start) === 0, `page ${index} signature`)
     ensure(this.bytes.readUInt32LE(start + 4) === index, `page ${index} self pointer`)
     ensure(this.bytes.readUInt32LE(start + 8) === tableType, `page ${index} table mismatch`)

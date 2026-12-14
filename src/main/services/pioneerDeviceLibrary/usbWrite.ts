@@ -1,3 +1,4 @@
+import { mapUsbFiles } from './usbProgress'
 import { usbRecovery } from './usbLocalRecovery'
 import fs from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
@@ -58,6 +59,7 @@ type PreparedWrite = {
   summary: PioneerUsbWriteSummary
   deviceIdentity?: string
   undoable?: boolean
+  dependencies?: Set<string>
 }
 class SharedAnalysisConfirmation extends Error {
   constructor(readonly revision: string) {
@@ -420,6 +422,7 @@ export const prepareUsbWriteFiles = async (
   await recoverUsbWrite(root, request.libraryType === 'engineLibrary')
   const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-usb-write-'))
   const expected = new Map<string, string | null>()
+  const dependencies = request.operation.kind === 'manage-library' ? new Set<string>() : undefined
   const remember = async (file: string) => {
     await assertUsbFileContainment(root, file)
     const hash = await optionalUsbFileHash(file)
@@ -434,10 +437,21 @@ export const prepareUsbWriteFiles = async (
     summary: PioneerUsbWriteSummary
   ): Promise<PreparedWrite> => {
     for (const file of deletions) await remember(file)
-    for (const [file, hash] of expected)
-      if ((await optionalUsbFileHash(file)) !== hash) throw new Error('准备期间 U 盘内容发生变化')
+    // Read-only resources already have full digests. Verify them again when
+    // applying the preview, immediately before publication and on readback.
+    for (const { target } of replacements) dependencies?.delete(target)
+    for (const file of deletions) dependencies?.delete(file)
+    await mapUsbFiles(
+      [...expected].filter(([file]) => !dependencies?.has(file)),
+      'prepare',
+      async ([file, hash]) => {
+        if ((await optionalUsbFileHash(file)) !== hash) throw new Error('准备期间 U 盘内容发生变化')
+      },
+      2
+    )
     return {
       owner,
+      dependencies,
       undoable:
         request.operation.kind === 'manage-library' &&
         ['merge', 'complete'].includes(request.operation.action),
@@ -465,7 +479,7 @@ export const prepareUsbWriteFiles = async (
       oneSourceHash,
       unified,
       finalize
-    } = await prepareUsbCatalog(root, stage, request, remember)
+    } = await prepareUsbCatalog(root, stage, request, remember, dependencies)
     if (ready) return await finish(ready.replacements, ready.deletions, ready.summary)
     const snapshots: UsbSnapshotMap = {}
     const pdb = pdbBytes ? new UsbPdbEditor(pdbBytes) : undefined

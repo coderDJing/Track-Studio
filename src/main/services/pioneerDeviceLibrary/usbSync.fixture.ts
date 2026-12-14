@@ -8,6 +8,7 @@ import { readSqlCatalog, createSqlCatalog } from './usbCatalog'
 import { readDeviceCatalog } from './usbDeviceCatalog'
 import { generateDevice } from './usbDeviceGeneration'
 import { baseName, oneName, pdbName, extName } from './usbCatalogFiles'
+import { withUsbProgress } from './usbProgress'
 import { inspectUsbSync } from './usbSyncDisk'
 import { openUsbOneLibraryDatabase } from './usbOneLibraryConnection'
 import { prepareUsbWriteFiles } from './usbWrite'
@@ -81,6 +82,11 @@ async function run() {
     const wal = file(oneName + '-wal')
     const one = structuredClone(catalog)
     one.property[0].deviceName = '演出盘'
+    one.property[0].backGroundColorType = 2
+    one.property[0].appVersion = '70301'
+    one.sort[0].sequenceNo = 5
+    one.content[0].titleForSearch = 'search'
+    one.content[0].djPlayCount = 19
     const cover = '/PIONEER/Artwork/cover.jpg'
     one.image.push({ image_id: 1, path: cover })
     one.playlist[0].image_id = 1
@@ -128,12 +134,20 @@ async function run() {
     for (const name of [oneName, baseName]) {
       const saved = readSqlCatalog(file(name))
       assert.equal(saved.property[0].deviceName, '演出盘')
+      assert.equal(saved.property[0].backGroundColorType, 2)
+      assert.equal(saved.property[0].appVersion, '70301')
+      assert.equal(saved.sort[0].sequenceNo, 5)
+      assert.equal(saved.content[0].titleForSearch, 'search')
+      assert.equal(saved.content[0].djPlayCount, 19)
       assert.deepEqual(
         saved.playlist.map((row) => [row.name, row.image_id]),
         [['Set', 1]]
       )
       assert.equal(saved.image[0].path, cover)
     }
+    const legacy = readDeviceCatalog(await fs.readFile(file(pdbName)))
+    assert.equal(legacy.sort[0].sequenceNo, 3)
+    assert.equal(legacy.content[0].djPlayCount, 0)
     await undo()
     assert.deepEqual(await fs.readFile(wal), bytes)
     await fs.unlink(wal)
@@ -240,7 +254,7 @@ async function run() {
       [...new Set(updates.map((update) => update.stage))],
       ['catalog', 'compare', 'files', 'verify']
     )
-    const counts = updates.filter((update) => update.stage === 'files')
+    const counts = updates.filter((update) => 'total' in update)
     assert.equal(counts[0].completed, 0)
     assert.ok(counts[0].total > 0)
     assert.equal(counts.at(-1)?.completed, counts[0].total)
@@ -359,7 +373,20 @@ async function run() {
     await fs.writeFile(companion, 'external')
     await assert.rejects(store.commit(stale), /变化/)
     await fs.unlink(companion)
-    await manage('merge')
+    const phases: UsbInspectionProgress[] = []
+    await withUsbProgress(
+      (update) => phases.push(update),
+      () => manage('merge')
+    )
+    for (const stage of ['resources', 'prepare', 'backup', 'precommit', 'publish', 'readback']) {
+      assert.ok(
+        phases.some(
+          (update) =>
+            update.stage === stage && 'total' in update && update.completed === update.total
+        ),
+        stage
+      )
+    }
     await undo()
     assert.equal((await inspect()).state, 'separate')
     await fs.unlink(file(pdbName))
@@ -383,6 +410,25 @@ async function run() {
     } finally {
       settings.close()
     }
+    assert.equal((await inspect()).state, 'unified')
+    const changed = structuredClone(catalog)
+    changed.playlist[0].name = 'Device edit'
+    const altered = generateDevice(changed)
+    await fs.writeFile(file(pdbName), altered.device)
+    await fs.writeFile(file(extName), 'broken')
+    const brokenExt = await inspect()
+    assert.equal(brokenExt.state, 'repair', brokenExt.detail)
+    assert.match(brokenExt.detail ?? '', /exportExt/)
+    const repair = await prepare({
+      kind: 'manage-library',
+      action: 'repair',
+      revision: brokenExt.revision,
+      choices: {}
+    })
+    assert.ok(!repair.replacements.some((r) => r.target === file(pdbName)))
+    await store.commit(repair)
+    assert.deepEqual(await fs.readFile(file(pdbName)), altered.device)
+    assert.equal(readSqlCatalog(file(oneName)).playlist[0].name, 'Device edit')
     assert.equal((await inspect()).state, 'unified')
     const saved = await prepare(request)
     await store.commit(saved)
@@ -408,6 +454,21 @@ async function run() {
       await assert.rejects(prepare(request), /事务/)
       await fs.unlink(file(name))
     }
+    const changes = openUsbOneLibraryDatabase(file(oneName), false)
+    try {
+      changes.exec(
+        "UPDATE property SET backGroundColorType=1,appVersion='70301'; UPDATE content SET djPlayCount=27,titleForSearch='abc',informationUpdateCount=3; UPDATE playlist_content SET sequenceNo=sequenceNo+5"
+      )
+    } finally {
+      changes.close()
+    }
+    assert.equal((await inspect()).state, 'unified')
+    await fs.unlink(file(pdbName))
+    await manage('repair')
+    const retained = readSqlCatalog(file(oneName))
+    assert.equal(retained.content[0].djPlayCount, 27)
+    assert.equal(retained.property[0].backGroundColorType, 1)
+    assert.equal(retained.property[0].appVersion, '70301')
     const reordered = await prepare({
       kind: 'remove-from-playlist',
       playlistId: 1,

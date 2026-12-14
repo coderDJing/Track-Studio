@@ -1,3 +1,10 @@
+import {
+  related,
+  relatedDifferences,
+  localTrackFields,
+  orderedMembers,
+  syncContent
+} from './usbSyncComparison'
 import type { UsbSyncChoice } from '../../../shared/pioneerUsbSync'
 import {
   catalogDigest,
@@ -30,6 +37,13 @@ const trackFields = [
   'samplingRate',
   'fileName',
   'artist_id_artist',
+  'artist_id_remixer',
+  'artist_id_originalArtist',
+  'artist_id_composer',
+  'album_id',
+  'genre_id',
+  'label_id',
+  'image_id',
   'key_id',
   'djComment'
 ]
@@ -66,15 +80,34 @@ export const sameBankRecords = (a: UsbCatalog, b: UsbCatalog) =>
     cueFields
   )
 
+function differentReference(a: UsbCatalog, b: UsbCatalog) {
+  const differences = relatedDifferences(a, b)
+  if (!differences.size) return
+  const fields = Object.entries(related)
+  for (const row of a.content) {
+    for (const [key, table] of fields) {
+      if (differences.has(table + ':' + row[key])) return key
+    }
+  }
+}
+
 export function synchronizedCatalogs(a: UsbCatalog, b: UsbCatalog) {
   return (
     compatibleRecords(a, b, 'content', [...trackFields, 'analysisDataFilePath', 'rating']) &&
+    !differentReference(a, b) &&
     compatibleRecords(a, b, 'playlist', playlistFields) &&
     compatibleRecords(a, b, 'history', historyFields) &&
     sameBankRecords(a, b) &&
     sameTags(a, b) &&
-    catalogDigest(a, ['playlist_content', 'history_content']) ===
-      catalogDigest(b, ['playlist_content', 'history_content'])
+    compatibleDeviceCues(a, b) &&
+    same(
+      orderedMembers(a.playlist_content, 'playlist_id'),
+      orderedMembers(b.playlist_content, 'playlist_id')
+    ) &&
+    same(
+      orderedMembers(a.history_content, 'history_id'),
+      orderedMembers(b.history_content, 'history_id')
+    )
   )
 }
 
@@ -139,20 +172,22 @@ function mergeHistory(c: UsbCatalog, device: UsbCatalog, base: UsbCatalog, choic
   if (changed) storeHistories(c, o)
 }
 
-// 设备显示偏好由各库独立保存。只在同步比较中排除显示字段，保留菜单项身份、
-// 曲库来源和版本。写入与读回仍校验完整记录。
-function syncContent(c: UsbCatalog): UsbCatalog {
-  return {
-    ...c,
-    property: c.property.map((row) => ({ ...row, deviceName: undefined })),
-    category: c.category.map((row) => ({ ...row, sequenceNo: undefined, isVisible: undefined })),
-    sort: c.sort.map((row) => ({
-      ...row,
-      sequenceNo: undefined,
-      isVisible: undefined,
-      isSelectedAsSubColumn: undefined
-    }))
-  }
+// SQL may also contain precise cues stored in ANLZ. Check ordinary PDB rows
+// against their SQL counterparts without treating SQL-only cue fields as PDB data.
+function compatibleDeviceCues(device: UsbCatalog, one: UsbCatalog) {
+  const byId = catalogIndex(one.cue, 'cue_id')
+  const deviceIds = new Set(device.cue.map((row) => row.cue_id))
+  if (
+    one.cue.some(
+      (row) => row.kind !== 101 && row.inUsec === row.outUsec && !deviceIds.has(row.cue_id)
+    )
+  )
+    return false
+  return device.cue.every((row) => {
+    if (row.kind === 101) return true
+    const peer = byId.get(n(row, 'cue_id'))
+    return peer && cueFields.every((key) => row[key] === peer[key])
+  })
 }
 
 export function reconcileUsbCatalog(
@@ -171,15 +206,27 @@ export function reconcileUsbCatalog(
     throw new Error('空曲库没有共同来源')
   if (
     !compatibleRecords(device, one, 'content', trackFields) ||
-    !compatibleRecords(one, base, 'content', trackFields) ||
-    !sameBankRecords(device, one) ||
-    !sameTags(device, one) ||
-    catalogDigest(current, stable) !== catalogDigest(baseline, stable)
-  )
-    throw new Error('快照与主库的曲目、标点或关联记录不匹配')
+    !compatibleRecords(one, base, 'content', trackFields)
+  ) {
+    const field = trackFields.find(
+      (key) =>
+        !compatibleRecords(device, one, 'content', ['content_id', key]) ||
+        !compatibleRecords(one, base, 'content', ['content_id', key])
+    )
+    throw new Error('曲目或来源不匹配 ' + (field ?? 'content'))
+  }
+  const reference = differentReference(device, one)
+  if (reference) throw new Error('曲目关联记录不匹配 ' + reference)
+  if (!sameBankRecords(device, one) || !compatibleDeviceCues(device, one))
+    throw new Error('设备标点或 Hot Cue Bank 不匹配')
+  if (!sameTags(device, one)) throw new Error('My Tag 目录或关联不匹配')
+  for (const table of stable)
+    if (catalogDigest(current, [table]) !== catalogDigest(baseline, [table]))
+      throw new Error('OneLibrary 与快照记录不匹配 ' + table)
   const catalog = structuredClone(one)
-  const tree = reconcileTree(catalogTree(device), catalogTree(one), catalogTree(base), choices)
-  if (!same(catalogTree(one), tree)) storeTree(catalog, tree)
+  const originalTree = catalogTree(one)
+  const tree = reconcileTree(catalogTree(device), originalTree, catalogTree(base), choices)
+  if (!same(originalTree, tree)) storeTree(catalog, tree)
   const d = catalogIndex(device.content, 'content_id'),
     b = catalogIndex(base.content, 'content_id')
   const owners = new Map<string, string>()
@@ -196,6 +243,7 @@ export function reconcileUsbCatalog(
       const l = left[key],
         r = row[key],
         before = prior[key]
+      if (localTrackFields.has(key)) continue
       if (key !== 'rating' && key !== 'analysisDataFilePath') {
         if (r !== before) throw new Error('快照与 OneLibrary 曲目字段不一致 ' + key)
         continue
@@ -234,10 +282,10 @@ export function reconcileUsbCatalog(
   mergeHistory(catalog, device, base, choices)
   choices.finish()
   validateCatalog(catalog)
-  const baseDigest = catalogDigest(baseline)
+  const mutable = ['content', 'playlist', 'playlist_content', 'history', 'history_content']
   const changed =
     !synchronizedCatalogs(device, catalog) ||
-    catalogDigest(syncContent(catalog)) !== baseDigest ||
-    catalogDigest(current) !== baseDigest
+    !synchronizedCatalogs(device, one) ||
+    catalogDigest(current, mutable) !== catalogDigest(baseline, mutable)
   return { catalog, changed, conflicts: choices.conflicts }
 }

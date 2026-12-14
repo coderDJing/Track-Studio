@@ -22,7 +22,18 @@
       "files": "正在核对设备文件",
       "verify": "正在复核曲库文件",
       "count": "{done} / {total} 项",
-      "elapsed": "已用时 {time}"
+      "elapsed": "已用时 {time}",
+      "resources": "正在核对音频、封面和分析文件",
+      "prepare": "正在复核写入计划",
+      "stageCatalog": "正在生成并校验曲库副本",
+      "backup": "正在核对原盘并备份更改",
+      "precommit": "正在执行写入前的最终核对",
+      "publish": "正在写入曲库",
+      "readback": "正在读回校验",
+      "undoCheck": "正在检查能否撤回上次操作",
+      "recovery": "正在核对中断记录和备份",
+      "restoreFiles": "正在恢复设备文件",
+      "stay": "请保持设备连接"
     },
     "saving": "正在保存并读回校验，请保持连接。",
     "verified": "保存和读回校验完成，可以正常使用此盘。",
@@ -58,6 +69,7 @@
       "undo": "撤回上次合并或补齐"
     },
     "field": {
+      "metadata": "曲目信息与来源",
       "name": "歌单名称",
       "members": "成员与顺序",
       "parent": "父文件夹",

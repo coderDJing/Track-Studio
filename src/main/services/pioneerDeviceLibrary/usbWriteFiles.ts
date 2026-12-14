@@ -1,3 +1,4 @@
+import { mapUsbFiles, reportUsbProgress } from './usbProgress'
 import fs from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import path from 'node:path'
@@ -214,11 +215,15 @@ export const commitUsbFiles = async (
   deletions: string[],
   expected: Map<string, string | null>,
   engine = false,
-  operationId?: string
+  operationId?: string,
+  checkedDependencies?: ReadonlySet<string>
 ): Promise<void> => {
   const directory = journalFolder(root, engine)
   await assertUsbFileContainment(root, directory)
   for (const [target, hash] of expected) {
+    // The recovery store just verified these dependencies while building the
+    // manifest. Never skip the final check after the durable journal below.
+    if (checkedDependencies?.has(target)) continue
     await assertUsbFileContainment(root, target)
     if ((await optionalUsbFileHash(target)) !== hash)
       throw new Error('U 盘内容在预览后发生变化，请重新预览')
@@ -259,11 +264,22 @@ export const commitUsbFiles = async (
     }
     await writeJournal(directory, { operationId, version: 1, status: 'committing', entries })
     // Recheck after all backups, immediately before modifying the first library file.
-    for (const [target, hash] of expected)
-      if ((await optionalUsbFileHash(target)) !== hash) throw new Error('提交前 U 盘内容发生变化')
-    for (let index = 0; index < replacements.length; index++)
-      await fs.rename(path.join(directory, 'after', String(index)), targets[index])
-    for (const target of deletions) await fs.unlink(target)
+    await mapUsbFiles(
+      [...expected],
+      'precommit',
+      async ([target, hash]) => {
+        await assertUsbFileContainment(root, target)
+        if ((await optionalUsbFileHash(target)) !== hash) throw new Error('提交前 U 盘内容发生变化')
+      },
+      2
+    )
+    reportUsbProgress({ stage: 'publish', completed: 0, total: targets.length })
+    for (const [index, target] of targets.entries()) {
+      if (index < replacements.length)
+        await fs.rename(path.join(directory, 'after', String(index)), target)
+      else await fs.unlink(target)
+      reportUsbProgress({ stage: 'publish', completed: index + 1, total: targets.length })
+    }
     for (const [index, entry] of entries.entries()) {
       if ((await optionalUsbFileHash(targets[index])) !== entry.after)
         throw new Error('设备写入后读回校验失败')

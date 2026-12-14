@@ -125,7 +125,12 @@ export function buildUsbComparison(
     }
   }
   report.conflicts = conflicts.map(({ subjectId: id, peerId = id, orderIds, ...row }) => {
-    if (row.field === 'rating' || row.field === 'analysis' || row.field === 'comment') {
+    if (
+      row.field === 'rating' ||
+      row.field === 'analysis' ||
+      row.field === 'comment' ||
+      row.field === 'metadata'
+    ) {
       row.track = d.track(id)
       row.name = row.track.title
       row.context = row.track.artist

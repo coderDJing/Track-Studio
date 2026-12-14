@@ -82,6 +82,7 @@ export function patchDeviceCatalog(bytes: Buffer, before: UsbCatalog, after: Usb
   }
   if (updates.size) updateMembers(db, 12, updates)
   const tracks = catalogIndex(after.content, 'content_id')
+  const previousTracks = catalogIndex(before.content, 'content_id')
   for (const row of db.rows(0)) {
     const track = tracks.get(db.u32(row, 0x48))
     if (!track) throw new Error('更新时曲目编号发生变化')
@@ -90,7 +91,7 @@ export function patchDeviceCatalog(bytes: Buffer, before: UsbCatalog, after: Usb
       track.rating !== db.u8(row, 89) ||
       track.bpmx100 !== db.u32(row, 56)
     ) {
-      const old = before.content.find((r) => r.content_id === track.content_id)!
+      const old = previousTracks.get(n(track, 'content_id'))!
       const record = deviceTrackRecord({
         ...old,
         rating: n(track, 'rating'),

@@ -50,6 +50,7 @@ const successTitle = computed(() => {
 const ipc = window.electron.ipcRenderer
 const progress = shallowRef<UsbInspectionProgress>({ stage: 'detect' })
 let inspectionId = ''
+let writeId = ''
 const cancelInspection = () => {
   if (!inspectionId) return
   ipc.send('pioneer-device-library:cancel-inspect-sync', inspectionId)
@@ -63,7 +64,7 @@ const close = () => {
 const ready = computed(() => report.value?.conflicts.every((row) => !!choices.value[row.key]))
 const tr = (key: string, values?: Record<string, unknown>) => t('pioneerUsb.' + key, values)
 const onProgress = (_event: unknown, id: string, update: UsbInspectionProgress) => {
-  if (id === inspectionId) progress.value = update
+  if (id && (id === inspectionId || id === writeId)) progress.value = update
 }
 const stopProgress = ipc.on('pioneer-device-library:inspect-sync-progress', onProgress)
 onBeforeUnmount(() => {
@@ -78,6 +79,7 @@ async function run(task: () => Promise<void>) {
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
+    writeId = ''
     busy.value = false
   }
 }
@@ -107,13 +109,16 @@ async function execute(action: UsbSyncAction) {
   const current = report.value
   if (busy.value || !current || !ready.value || (comparing.value && !review.value)) return
   await run(async () => {
+    writeId = crypto.randomUUID()
+    progress.value = { stage: 'saving' }
     const drive = props.drive
     if (action === 'undo' || action === 'restore' || action === 'continue') {
       await ipc.invoke(
         'pioneer-device-library:resolve-recovery',
         drive.path,
         action,
-        current.revision
+        current.revision,
+        writeId
       )
     } else {
       const request = {
@@ -129,12 +134,14 @@ async function execute(action: UsbSyncAction) {
       }
       const response = (await ipc.invoke(
         'pioneer-device-library:prepare-write',
-        request
+        request,
+        writeId
       )) as PioneerUsbWriteResponse<PioneerUsbWritePreview>
       if (!response.ok) throw new Error(response.error)
       const result = (await ipc.invoke(
         'pioneer-device-library:apply-write',
-        response.result.token
+        response.result.token,
+        writeId
       )) as PioneerUsbWriteResponse
       if (!result.ok) throw new Error(result.error)
     }
@@ -167,7 +174,7 @@ onMounted(() => {
           <div class="usb-sync-result-title" role="status">{{ successTitle }}</div>
           <p class="usb-sync-result-copy">{{ success }}</p>
         </template>
-        <PioneerUsbSyncProgress v-else-if="busy" :progress="report ? undefined : progress" />
+        <PioneerUsbSyncProgress v-else-if="busy" :progress="progress" :saving="!!report" />
         <p v-else-if="error" role="alert">{{ error }}</p>
         <template v-else-if="report">
           <strong v-if="!comparing || report.state === 'repair'">{{

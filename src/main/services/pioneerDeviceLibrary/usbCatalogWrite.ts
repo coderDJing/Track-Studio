@@ -32,7 +32,8 @@ export async function prepareUsbCatalog(
   root: string,
   stage: string,
   request: PioneerUsbWriteRequest,
-  remember: Remember
+  remember: Remember,
+  dependencies?: Set<string>
 ) {
   const { libraryType, operation } = request
   if (libraryType === 'engineLibrary') throw new Error('无效的设备类型')
@@ -87,12 +88,17 @@ export async function prepareUsbCatalog(
       if (management) {
         if (!report.actions.includes(management.action))
           throw new Error('曲库状态已变化，请重新预览')
+        const resource = async (file: string) => {
+          const known = hashes.has(path.basename(file)) && path.dirname(file) === directory
+          if (!known && file !== path.join(root, '.frkb-usb-id.json')) dependencies?.add(file)
+          return remember(file)
+        }
         const revision =
           management.action === 'merge'
-            ? await mergeReviewRevision(disk, remember, catalog)
+            ? await mergeReviewRevision(disk, resource, catalog)
             : report.revision
         if (revision !== management.revision) throw new Error('曲库状态已变化，请重新预览')
-        if (management.action !== 'merge') await verifyResources(root, catalog, remember)
+        if (management.action !== 'merge') await verifyResources(root, catalog, resource)
         const output = await stageSyncCatalog(disk, catalog, management.action)
         ready = { ...output, summary: summary(output.replacements, true) }
       } else {

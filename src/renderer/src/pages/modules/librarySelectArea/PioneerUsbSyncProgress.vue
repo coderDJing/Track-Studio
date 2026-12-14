@@ -3,12 +3,16 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { UsbInspectionProgress } from '@shared/pioneerUsbSync'
 import { t } from '@renderer/utils/translate'
 
-const props = defineProps<{ progress?: UsbInspectionProgress }>()
+const props = defineProps<{ progress: UsbInspectionProgress; saving: boolean }>()
 const label = computed(() =>
-  t(props.progress ? 'pioneerUsb.inspection.' + props.progress.stage : 'pioneerUsb.saving')
+  t(
+    props.progress.stage === 'saving'
+      ? 'pioneerUsb.saving'
+      : 'pioneerUsb.inspection.' + props.progress.stage
+  )
 )
 const files = computed(() =>
-  props.progress?.stage === 'files' && props.progress.total > 0 ? props.progress : undefined
+  'total' in props.progress && props.progress.total > 0 ? props.progress : undefined
 )
 const percent = computed(
   () => files.value && Math.floor((files.value.completed * 100) / files.value.total)
@@ -52,6 +56,7 @@ const time = computed(() =>
           total: files.total.toLocaleString()
         })
       }}</span>
+      <span v-if="saving" class="stay">{{ t('pioneerUsb.inspection.stay') }}</span>
       <span class="elapsed">{{ t('pioneerUsb.inspection.elapsed', { time }) }}</span>
     </div>
   </div>
@@ -63,6 +68,7 @@ const time = computed(() =>
 .row {
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
 }

@@ -11,6 +11,7 @@ type PioneerDriveEntry = {
   volumeName: string
   engineLibraryUuid?: string
   isPioneerDeviceLibrary: boolean
+  syncDetail?: string
   syncState?: PioneerDriveIcon['syncState']
   supportedLibraryTypes?: IPioneerDeviceLibraryKind[]
   frkbUsbUuid?: string
@@ -49,7 +50,10 @@ export function buildPioneerDriveIcons(result: unknown, iconAsset: string): Pion
           unified ? 'rekordbox' : label,
           ...(syncState &&
           ['pending', 'conflict', 'repair', 'protected', 'interrupted'].includes(syncState)
-            ? [t('pioneerUsb.badge.' + syncState)]
+            ? [
+                t('pioneerUsb.badge.' + syncState),
+                ...(syncState === 'protected' && drive.syncDetail ? [drive.syncDetail] : [])
+              ]
             : [])
         ].join(' · ')
         return {

@@ -11,6 +11,7 @@ import {
 import { type UsbNode, UsbChoices, catalogTree, storeTree, same } from './usbSyncTree'
 import { histories, storeHistories } from './usbReconcile'
 import type { UsbSyncChoice } from '../../../shared/pioneerUsbSync'
+import { localArtwork, related, relatedDifferences } from './usbSyncComparison'
 import { usbPathKey } from './usbWritePlan'
 
 function groupTree(nodes: UsbNode[]) {
@@ -84,23 +85,11 @@ function initialTree(a: UsbNode[], b: UsbNode[], choices: UsbChoices) {
   return output
 }
 
-const related: Record<string, string> = {
-  artist_id_artist: 'artist',
-  artist_id_composer: 'artist',
-  artist_id_remixer: 'artist',
-  artist_id_originalArtist: 'artist',
-  artist_id_lyricist: 'artist',
-  album_id: 'album',
-  image_id: 'image',
-  genre_id: 'genre',
-  key_id: 'key',
-  label_id: 'label',
-  color_id: 'color'
-}
 function importRelated(c: UsbCatalog, source: UsbCatalog) {
   const indexes = new Map<string, Map<number, CatalogRow>>()
   const cache = new Map<string, number>()
   const highest = new Map<string, number>()
+  const byValue = new Map<string, Map<string, number>>()
   function resolve(table: string, id: number): number {
     if (!id) return 0
     const key = table + ':' + id,
@@ -114,14 +103,21 @@ function importRelated(c: UsbCatalog, source: UsbCatalog) {
       row.artist_id = resolve('artist', n(row, 'artist_id'))
       row.image_id = resolve('image', n(row, 'image_id'))
     }
-    const match = c[table].find((entry) =>
-      catalogColumns[table].every((k) => k === field || (entry[k] ?? '') === (row[k] ?? ''))
-    )
+    const signature = (entry: CatalogRow) =>
+      JSON.stringify(catalogColumns[table].filter((k) => k !== field).map((k) => entry[k] ?? ''))
+    let matches = byValue.get(table)
+    if (!matches) {
+      matches = new Map(c[table].map((entry) => [signature(entry), n(entry, field)]))
+      byValue.set(table, matches)
+    }
+    const value = signature(row)
+    const match = matches.get(value)
     let result: number
-    if (match) result = n(match, field)
+    if (match !== undefined) result = match
     else {
       result = (highest.get(table) ?? c[table].reduce((v, r) => Math.max(v, n(r, field)), 0)) + 1
       highest.set(table, result)
+      matches.set(value, result)
       c[table].push({ ...row, [field]: result })
     }
     cache.set(key, result)
@@ -189,11 +185,13 @@ function mergeCues(
     existing.set(id, added)
     return id
   }
+  const cueKey = (id: unknown, row: CatalogRow) => [id, row.kind, row.inUsec].join('/')
+  const ordinary = new Map(
+    c.cue.filter((r) => r.kind !== 101).map((row) => [cueKey(row.content_id, row), row])
+  )
   for (const row of one.cue.filter((r) => r.kind !== 101)) {
     const id = mapId(n(row, 'content_id'))
-    const match = c.cue.find(
-      (r) => r.content_id === id && r.kind === row.kind && r.inUsec === row.inUsec
-    )
+    const match = ordinary.get(cueKey(id, row))
     if (match) Object.assign(match, row, { cue_id: match.cue_id, content_id: id })
     else add(row)
   }
@@ -255,7 +253,30 @@ export function initialUsbMerge(
   // device name when present, even if the two libraries were named differently.
   catalog.property[0].deviceName =
     s(one.property[0], 'deviceName') || s(device.property[0], 'deviceName')
+  // Rebuild each library with its own menus and properties. The tag owner is
+  // resolved separately below, since it describes actual relationships.
+  for (const name of ['category', 'sort', 'menuItem']) catalog[name] = structuredClone(one[name])
+  for (const key of ['backGroundColorType', 'createdDate', 'appName', 'appVersion'])
+    catalog.property[0][key] = one.property[0][key]
+  catalog.image = localArtwork(catalog.image, one.image)
+  const changedReferences = relatedDifferences(catalog, one)
   const resolve = importRelated(catalog, one)
+  // PDB has no search text. Keep OneLibrary's text on matching artists
+  // and albums, without assigning it to an unrelated row with the same ID.
+  for (const table of ['artist', 'album']) {
+    const id = table + '_id'
+    const peers = catalogIndex(one[table], id)
+    for (const entry of catalog[table]) {
+      const peer = peers.get(n(entry, id))
+      if (peer && peer.name === entry.name && peer.artist_id === entry.artist_id) {
+        entry.nameForSearch = peer.nameForSearch
+        if (table === 'album') {
+          entry.isComplation = peer.isComplation
+          entry.image_id = resolve('image', n(peer, 'image_id'))
+        }
+      }
+    }
+  }
   const ids = new Map<number, number>(),
     paired = new Set<number>()
   const old = catalogIndex(catalog.content, 'content_id')
@@ -268,6 +289,21 @@ export function initialUsbMerge(
   }
   let high = catalog.content.reduce((v, r) => Math.max(v, n(r, 'content_id')), 0)
   const start = high
+  const describe = (r: CatalogRow) =>
+    [s(r, 'title') || s(r, 'fileName'), n(r, 'masterDbId') + '/' + n(r, 'masterContentId')].join(
+      ' · '
+    )
+  const metadata = [
+    'title',
+    'masterDbId',
+    'masterContentId',
+    'bpmx100',
+    'length',
+    'fileSize',
+    'fileType',
+    'samplingRate',
+    ...Object.keys(related)
+  ]
   const annotated = new Set(one.cue.map((row) => row.content_id))
   for (const row of one.content) {
     const original = n(row, 'content_id')
@@ -292,6 +328,51 @@ export function initialUsbMerge(
       continue
     }
     const id = n(match, 'content_id')
+    const changedReference = (key: string) =>
+      related[key] && row[key] === match[key]
+        ? changedReferences.get(related[key] + ':' + row[key])
+        : undefined
+    const differences = metadata.filter(
+      (key) => (row[key] ?? 0) !== (match[key] ?? 0) || changedReference(key)
+    )
+    const describeVersion = (r: CatalogRow) =>
+      [
+        describe(r),
+        ...differences
+          .filter((key) => key !== 'title' && !key.startsWith('master'))
+          .map(
+            (key) =>
+              key + ' ' + (changedReference(key)?.[r === match ? 0 : 1] ?? String(r[key] ?? 0))
+          )
+      ].join(' · ')
+    const useModern =
+      differences.length > 0 &&
+      choices.pick({
+        key: 'metadata:' + id,
+        subjectId: id,
+        peerId: original,
+        field: 'metadata',
+        name: s(match, 'title'),
+        device: describeVersion(match),
+        one: describeVersion(row)
+      }) === 'one'
+    if (useModern) {
+      for (const key of metadata)
+        match[key] = related[key] ? resolve(related[key], n(row, key)) : row[key]
+    }
+    for (const key of [
+      'djPlayCount',
+      'titleForSearch',
+      'isrc',
+      'hasModified',
+      'isKuvoDeliverStatusOn',
+      'kuvoDeliveryComment',
+      'cueUpdateCount',
+      'analysisDataUpdateCount',
+      'informationUpdateCount'
+    ]) {
+      match[key] = key === 'titleForSearch' && row.title !== match.title ? '' : row[key]
+    }
     if (
       annotated.has(original) &&
       s(row, 'analysisDataFilePath').toLowerCase() !==
@@ -350,12 +431,16 @@ export function initialUsbMerge(
   storeTree(catalog, initialTree(catalogTree(device), modern, choices))
   const history = histories(device)
   let next = catalog.history.reduce((max, r) => Math.max(max, n(r, 'history_id')), 0)
+  const signatures = new Set(
+    [...history.values()].map((item) => JSON.stringify([item.row.name, item.members]))
+  )
   for (const item of histories(one).values()) {
     const members = item.members.map(mapId)
-    if (
-      ![...history.values()].some((h) => h.row.name === item.row.name && same(members, h.members))
-    )
+    const signature = JSON.stringify([item.row.name, members])
+    if (!signatures.has(signature)) {
+      signatures.add(signature)
       history.set(++next, { row: { ...item.row, sequenceNo: history.size + 1 }, members })
+    }
   }
   storeHistories(catalog, history)
   mergeTags(catalog, one, mapId, choices)

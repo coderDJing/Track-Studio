@@ -4,6 +4,7 @@ import {
   usbRecovery,
   configureUsbRecovery
 } from '../services/pioneerDeviceLibrary/usbLocalRecovery'
+import { withUsbProgress } from '../services/pioneerDeviceLibrary/usbProgress'
 import { inspectUsbLibrary } from '../services/pioneerDeviceLibrary/usbSyncDetection'
 import { app, ipcMain } from 'electron'
 import { getPioneerDeviceWorkerPool } from '../services/pioneerDeviceLibrary/workerPool'
@@ -94,6 +95,18 @@ async function readMatchingPioneerUsb<T>(
   })
 }
 
+function trackUsbWrite<T>(
+  sender: Electron.WebContents,
+  id: string | undefined,
+  task: () => Promise<T>
+) {
+  if (!id) return task()
+  return withUsbProgress((update) => {
+    if (!sender.isDestroyed())
+      sender.send('pioneer-device-library:inspect-sync-progress', id, update)
+  }, task)
+}
+
 export function registerPioneerDeviceLibraryHandlers() {
   ipcMain.handle(
     'pioneer-device-library:list-recordings',
@@ -150,7 +163,11 @@ export function registerPioneerDeviceLibraryHandlers() {
         if (!drives.some((drive) => drive.path === root && drive.isPioneerDeviceLibrary))
           throw new Error('请重新连接原盘')
         return await withPioneerUsbExclusive(root, () =>
-          inspectUsbLibrary(root, usbRecovery(), { cancelFlag, onProgress })
+          withUsbProgress(
+            onProgress,
+            () => inspectUsbLibrary(root, usbRecovery(), { cancelFlag, onProgress }),
+            cancelFlag
+          )
         )
       } catch (error) {
         if (Atomics.load(cancelFlag, 0)) return null
@@ -163,8 +180,8 @@ export function registerPioneerDeviceLibraryHandlers() {
   )
   ipcMain.handle(
     'pioneer-device-library:resolve-recovery',
-    (_event, root: string, action: 'undo' | 'continue' | 'restore', revision: string) =>
-      resolveUsbRecovery(root, action, revision)
+    (event, root: string, action: 'undo' | 'continue' | 'restore', revision: string, id?: string) =>
+      trackUsbWrite(event.sender, id, () => resolveUsbRecovery(root, action, revision))
   )
   ipcMain.handle(
     'pioneer-device-library:import-playlist-to-set',
@@ -211,11 +228,11 @@ export function registerPioneerDeviceLibraryHandlers() {
   )
   ipcMain.handle(
     'pioneer-device-library:prepare-write',
-    async (event, request: PioneerUsbWriteRequest) =>
-      preparePioneerUsbWrite(request, event.sender.id)
+    async (event, request: PioneerUsbWriteRequest, id?: string) =>
+      trackUsbWrite(event.sender, id, () => preparePioneerUsbWrite(request, event.sender.id))
   )
-  ipcMain.handle('pioneer-device-library:apply-write', async (event, token: string) =>
-    applyPioneerUsbWrite(token, event.sender.id)
+  ipcMain.handle('pioneer-device-library:apply-write', async (event, token: string, id?: string) =>
+    trackUsbWrite(event.sender, id, () => applyPioneerUsbWrite(token, event.sender.id))
   )
   const mimeFromExt = (ext: string) =>
     ext === '.png'

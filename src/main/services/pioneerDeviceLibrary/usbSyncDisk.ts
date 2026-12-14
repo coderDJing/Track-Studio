@@ -1,3 +1,4 @@
+import { mapUsbFiles, reportUsbProgress } from './usbProgress'
 import { buildUsbComparison } from './usbSyncPreview'
 import type { UsbSyncProof } from './usbLocalRecovery'
 import fs from 'node:fs/promises'
@@ -17,8 +18,12 @@ import {
   createSqlCatalog,
   patchSqlCatalog,
   readSqlCatalog,
+  supportedExport,
   textField as s
 } from './usbCatalog'
+import { deviceMergeView, localArtwork, sameSyncContent } from './usbSyncComparison'
+import { TruncatedDeviceDatabase } from './usbPdbContainer'
+import { DamagedOneLibrary } from './usbOneLibraryConnection'
 import { readDeviceCatalog } from './usbDeviceCatalog'
 import { generateDevice, generateDeviceExtension } from './usbDeviceGeneration'
 import { patchDeviceCatalog } from './usbCatalogPatch'
@@ -80,7 +85,8 @@ export async function loadSyncDisk(
           }
         })
       } catch (error) {
-        if (/未验证|无法识别|明文/.test(errorText(error))) disk.unsupported = true
+        // A failed open (permissions, codec or unknown schema) is not proof of damage.
+        if (!(error instanceof DamagedOneLibrary)) disk.unsupported = true
         disk.errors.push(name + ' ' + errorText(error))
       }
   }
@@ -88,8 +94,21 @@ export async function loadSyncDisk(
     try {
       disk.device = readDeviceCatalog(disk.pdb, disk.ext)
     } catch (error) {
-      if (/无法转换|未验证|不支持|unsupported/.test(errorText(error))) disk.unsupported = true
-      disk.errors.push(pdbName + ' ' + errorText(error))
+      // Isolate a broken extension before deciding whether the main PDB is lost.
+      // Only a physically truncated file may be replaced without decoding it.
+      let cause = error
+      let failed = pdbName
+      if (disk.ext) {
+        try {
+          disk.device = readDeviceCatalog(disk.pdb)
+          failed = extName
+          disk.ext = undefined
+        } catch (primaryError) {
+          cause = primaryError
+        }
+      }
+      if (!(cause instanceof TruncatedDeviceDatabase)) disk.unsupported = true
+      disk.errors.push(failed + ' ' + errorText(cause))
     }
   if (!disk.base && proof && !disk.unsupported) {
     const copy = path.join(stage, 'local-sync.db')
@@ -102,6 +121,12 @@ export async function loadSyncDisk(
       .digest('hex')
   }
   return disk
+}
+
+function verifyExtension(ext: Buffer, catalog: UsbCatalog) {
+  const generated = generateDevice(catalog)
+  if (!synchronizedCatalogs(readDeviceCatalog(generated.device, ext), catalog))
+    throw new Error('现有扩展库与重建来源的标签不一致，已停止覆盖')
 }
 
 export function planDisk(
@@ -127,33 +152,41 @@ export function planDisk(
   ) => {
     return { report: { ...report, state, actions }, catalog }
   }
-  if (!current || disk.unsupported) return { report }
+  if (!current || disk.unsupported) {
+    report.detail ??= '未找到可验证的曲库或同步快照'
+    return { report }
+  }
   if (
     one &&
-    ((disk.legacyOne && (base || hashes.get(baseName))) ||
-      one.property[0].dbVersion !== '1000' ||
-      one.property[0].appName !== 'rekordbox' ||
-      one.property[0].appVersion !== '70300')
+    ((disk.legacyOne && (base || hashes.get(baseName))) || !supportedExport(one.property[0]))
   ) {
-    report.detail = '未验证的曲库版本组合'
+    const props = one.property[0]
+    report.detail =
+      '未验证的曲库版本组合 ' + [props.appName, props.appVersion, props.dbVersion].join(' / ')
     return { report }
   }
   try {
     if (!hashes.get(baseName) && !disk.recoveredBase) {
       if (disk.errors.length) return { report }
-      if (!device || !one) return result('single', ['complete'], current)
+      if (!device || !one) {
+        if (!device && disk.ext) verifyExtension(disk.ext, current)
+        else if (!device && includeDetails) generateDevice(current)
+        return result('single', ['complete'], current)
+      }
       const plan = initialUsbMerge(device, one, choices)
       report.conflicts = plan.conflicts
       report.deviceOnly = plan.deviceOnly
       report.oneOnly = plan.oneOnly
       report.mergedTracks = plan.catalog.content.length
-      if (includeDetails)
+      if (includeDetails) {
+        generateDevice(deviceMergeView(plan.catalog, device))
         buildUsbComparison(report, plan.conflicts, device, one, undefined, plan.ids)
+      }
       return result('separate', ['merge'], plan.catalog)
     }
     if (device && one && base) {
       // Missing extension can only be regenerated from a verified SQL pair.
-      if (!disk.ext && catalogDigest(one) !== catalogDigest(base))
+      if (!disk.ext && !sameSyncContent(one, base))
         throw new Error('缺少扩展库且两份 SQL 记录不一致')
       const projected = disk.ext
         ? device
@@ -174,12 +207,18 @@ export function planDisk(
     if (
       base &&
       (one || device || base.content.length > 0) &&
-      (!one || catalogDigest(one) === catalogDigest(base)) &&
+      (!one || sameSyncContent(one, base)) &&
       (!device || synchronizedCatalogs(device, base))
-    )
-      return result('repair', ['repair'], base)
+    ) {
+      const healthy = one ?? base
+      if (!device && disk.ext) verifyExtension(disk.ext, healthy)
+      else if (!device && includeDetails) generateDevice(healthy)
+      return result('repair', ['repair'], healthy)
+    }
+    report.detail = [...disk.errors, '缺少可互相验证的曲库和同步快照，无法安全重建'].join('\n')
   } catch (error) {
-    report.detail = errorText(error)
+    report.detail = [...disk.errors, errorText(error)].join('\n')
+    report.conflicts = []
   }
   return { report }
 }
@@ -259,6 +298,10 @@ export async function mergeReviewRevision(
   if (!device || !one) throw new Error('缺少待合并的曲库')
   const { files, companions, audio } = catalogResources(root, [device, one])
   const required = output && catalogResources(root, [output]).files
+  if (output && required) {
+    for (const row of localArtwork(output.image, device.image))
+      if (row.path) required.add(resolveUsbFile(root, s(row, 'path')))
+  }
   const digest = createHash('sha256').update(disk.revision)
   const paths = [...new Set([...files, ...companions])]
   const inspect = async (file: string) => {
@@ -277,26 +320,28 @@ export async function mergeReviewRevision(
     if (!stat.isFile()) throw new Error('音频文件无效 ' + relative)
     return JSON.stringify([relative, String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)])
   }
-  // 预览限量并发读取，按原顺序计算摘要。写入前仍逐个核对并登记文件。
-  const batchSize = output ? 1 : 4
-  const total = paths.length
-  progress?.({ stage: 'files', completed: 0, total })
-  for (let i = 0; i < total; i += batchSize) {
-    const batch = await Promise.allSettled(paths.slice(i, i + batchSize).map(inspect))
-    for (const entry of batch) {
-      if (entry.status === 'rejected') throw entry.reason
-      digest.update(entry.value)
-    }
-    progress?.({ stage: 'files', completed: i + batch.length, total })
-  }
+  const records = await mapUsbFiles(
+    paths,
+    output ? 'resources' : 'files',
+    inspect,
+    output ? 2 : 4,
+    progress
+  )
+  for (const record of records) digest.update(record)
   return digest.digest('hex')
 }
 
 export async function verifyResources(root: string, c: UsbCatalog, remember: Remember) {
   const { files, companions } = catalogResources(root, [c])
-  for (const file of companions) if (!files.has(file)) await remember(file)
-  for (const file of files)
-    if (!(await remember(file))) throw new Error('缺少曲库引用的文件 ' + path.relative(root, file))
+  await mapUsbFiles(
+    [...new Set([...files, ...companions])],
+    'resources',
+    async (file) => {
+      if (!(await remember(file)) && files.has(file))
+        throw new Error('缺少曲库引用的文件 ' + path.relative(root, file))
+    },
+    2
+  )
 }
 
 export async function stageSyncCatalog(
@@ -305,6 +350,7 @@ export async function stageSyncCatalog(
   action: UsbSyncAction | 'edit',
   target: 'deviceLibrary' | 'oneLibrary' | 'both' = 'both'
 ) {
+  reportUsbProgress({ stage: 'stageCatalog' })
   const { hashes, directory, stage, device, one } = disk
   const replacements: UsbReplacement[] = [],
     deletions: string[] = []
@@ -324,12 +370,9 @@ export async function stageSyncCatalog(
       ext = disk.ext
     if (!device || !bytes || action === 'merge') {
       // Rebuilding the PDB must not overwrite a distinct Device Library name.
-      const deviceName = device && s(device.property[0], 'deviceName')
-      const generated = generateDevice(
-        deviceName ? { ...catalog, property: [{ ...catalog.property[0], deviceName }] } : catalog
-      )
+      const generated = generateDevice(device ? deviceMergeView(catalog, device) : catalog)
       bytes = generated.device
-      ext = generated.extended
+      if (!ext || action === 'merge') ext = generated.extended
     } else {
       if (!ext && target === 'both') ext = generateDeviceExtension(catalog)
       if (!synchronizedCatalogs(device, catalog)) bytes = patchDeviceCatalog(bytes, device, catalog)
@@ -341,7 +384,8 @@ export async function stageSyncCatalog(
   }
   if (target !== 'deviceLibrary') {
     const convert = target === 'both' && disk.legacyOne
-    const matches = !convert && one && catalogDigest(one) === catalogDigest(catalog)
+    const outputDigest = catalogDigest(catalog)
+    const matches = !convert && one && catalogDigest(one) === outputDigest
     let sql = path.join(stage, 'source-' + oneName)
     if (!matches) {
       sql = path.join(stage, 'target-' + oneName)
@@ -354,7 +398,7 @@ export async function stageSyncCatalog(
     await put(oneName, sql)
     if (
       target === 'both' &&
-      (disk.recoveredBase || !disk.base || catalogDigest(disk.base) !== catalogDigest(catalog))
+      (disk.recoveredBase || !disk.base || catalogDigest(disk.base) !== outputDigest)
     )
       await put(baseName, sql)
   }
@@ -370,6 +414,8 @@ export function planTreeEdit(
   const plan = separate ? undefined : planDisk(disk)
   if (plan && !['pending', 'unified'].includes(plan.report.state))
     throw new Error('请先处理曲库同步或恢复')
+  if (disk.unsupported || (!disk.ext && disk.hashes.get(extName)))
+    throw new Error(disk.errors.join('\n'))
   const c = plan?.catalog ?? (library === 'deviceLibrary' ? disk.device : disk.one)
   if (!c) throw new Error(disk.errors.join('\n') || '找不到所选曲库')
   const catalog = structuredClone(c)

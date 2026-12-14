@@ -744,7 +744,7 @@ export async function listPioneerRemovableDrives(
     const baseRows = listed.rows
 
     const results: PioneerRemovableDriveInfo[] = []
-    for (const baseRow of baseRows) {
+    const probe = async (baseRow: BaseDriveRow) => {
       try {
         const pioneer = await probePioneerDeviceLibraryRoot(baseRow.path)
         let engineLibraryUuid: string | undefined
@@ -760,7 +760,7 @@ export async function listPioneerRemovableDrives(
           (await fs.pathExists(path.join(pioneer.rekordboxFolderPath, 'exportSyncCore.db')))
         const isDevice = Boolean(pioneer.libraryTypes.length || syncExists)
         const identity = isDevice ? await ensurePioneerUsbIdentity(baseRow.path) : null
-        const syncState = isDevice
+        const sync = isDevice
           ? await cachedUsbSyncState(
               baseRow.path,
               identity?.uuid ?? '',
@@ -768,9 +768,11 @@ export async function listPioneerRemovableDrives(
               usbRecovery()
             )
           : undefined
+        const syncState = sync?.state
         results.push({
           ...baseRow,
           syncState,
+          syncDetail: sync?.detail,
           engineLibraryUuid,
           frkbUsbUuid: identity?.uuid || undefined,
           frkbUsbIdFilePath: identity?.filePath || undefined,
@@ -799,6 +801,8 @@ export async function listPioneerRemovableDrives(
       }
     }
 
+    for (let i = 0; i < baseRows.length; i += 3)
+      await Promise.all(baseRows.slice(i, i + 3).map(probe))
     const sorted = results.sort((left, right) =>
       left.path.localeCompare(right.path, undefined, { sensitivity: 'base' })
     )
