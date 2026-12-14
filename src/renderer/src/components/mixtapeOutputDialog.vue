@@ -84,6 +84,7 @@ const preferences = readExportPreferences(props.sample, props.outputFormat)
 const masterGainDb = ref(0)
 const cueSheet = ref(preferences.cueSheet)
 const splitTracks = ref(false)
+const exportBuses = ref(false)
 const fixedTail = ref(preferences.tailSec === undefined ? 'auto' : 'fixed')
 const tail = ref<number | string>(preferences.tailSec ?? 2)
 const tailValid = computed(
@@ -213,6 +214,7 @@ const confirm = () => {
       cueSheet.value,
     splitTracks:
       !props.sample && !selectedRange.value && draftFormat.value !== 'mp4' && splitTracks.value,
+    exportBuses: !props.sample && draftFormat.value !== 'mp4' && exportBuses.value,
     ...(!props.sample &&
       !selectedRange.value &&
       fixedTail.value === 'fixed' &&
@@ -429,6 +431,13 @@ onUnmounted(() => {
           <bubbleBoxTrigger tag="span" :title="t('mixtape.studio.splitTracksHint')">
             <singleCheckbox v-model="splitTracks" size="compact" data-export-split-tracks>
               {{ t('mixtape.studio.splitTracks') }}
+            </singleCheckbox>
+          </bubbleBoxTrigger>
+        </div>
+        <div v-if="!sample && draftFormat !== 'mp4'" class="limit-option">
+          <bubbleBoxTrigger tag="span" :title="t('mixtape.studio.exportBusesHint')">
+            <singleCheckbox v-model="exportBuses" size="compact" data-export-buses>
+              {{ t('mixtape.studio.exportBuses') }}
             </singleCheckbox>
           </bubbleBoxTrigger>
         </div>

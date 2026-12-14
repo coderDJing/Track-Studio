@@ -9,6 +9,7 @@ export type MixtapeExportSettings = {
   bitDepth?: MixtapeWavDepth
   cueSheet?: boolean
   splitTracks?: boolean
+  exportBuses?: boolean
   limiter?: boolean
   tailSec?: number
 }

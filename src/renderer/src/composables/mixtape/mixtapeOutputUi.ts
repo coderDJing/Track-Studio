@@ -154,6 +154,8 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
       !destination.range &&
       destination.outputFormat !== 'mp4' &&
       destination.splitTracks === true
+    const wantBuses =
+      !sampleId && destination.outputFormat !== 'mp4' && destination.exportBuses === true
     const wantVideoChapters = !sampleId && !destination.range && destination.outputFormat === 'mp4'
     const chapters = wantCue || wantSplit || wantVideoChapters ? ctx.chapters() : undefined
     if (wantCue && chapters) {
@@ -205,7 +207,8 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
             ...(studioProjectId && { studioProjectId }),
             ...(chapters && { chapters }),
             ...(chapters && { cueSheet: wantCue }),
-            ...(wantSplit && { splitTracks: true })
+            ...(wantSplit && { splitTracks: true }),
+            ...(wantBuses && { exportBuses: true })
           },
           onProgress: applyOutputProgressPayload,
           shouldAbort: () => outputCancelRequested

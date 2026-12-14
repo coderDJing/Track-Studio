@@ -264,3 +264,41 @@ it.runIf(existsSync(encoder))(
     }
   }
 )
+
+it.runIf(existsSync(encoder))(
+  'exports aligned Deck A, Deck B, and Samples multi-track bus WAV files into -stems folder',
+  async () => {
+    const rate = 48000
+    const frames = 2400
+    const deckA = Float32Array.from({ length: frames * 2 }, (_, i) => Math.sin(i / 20) * 0.3)
+    const deckB = Float32Array.from({ length: frames * 2 }, (_, i) => Math.cos(i / 15) * 0.25)
+    const samplesBus = Float32Array.from({ length: frames * 2 }, (_, i) => (i % 4 === 0 ? 0.2 : 0))
+    const stream = await startOutputStream(
+      {
+        outputPath: dir,
+        outputFilename: 'multitrack-set',
+        outputFormat: 'wav',
+        bitDepth: 24,
+        exportBuses: true
+      },
+      rate,
+      frames
+    )
+    try {
+      await stream.add(0, deckA, 'deckA')
+      await stream.add(0, deckB, 'deckB')
+      await stream.add(0, samplesBus, 'samples')
+      await stream.peak()
+      const wavPath = await stream.finish(false)
+      const busDir = wavPath.replace(/\.wav$/i, '-stems')
+      const files = (await readdir(busDir)).sort()
+      expect(files).toEqual(['01-Deck-A.wav', '02-Deck-B.wav', '03-Samples.wav'])
+      for (const name of files) {
+        const buf = readFileSync(join(busDir, name))
+        expect(buf.subarray(0, 4).toString('ascii')).toBe('RIFF')
+      }
+    } finally {
+      await stream.close()
+    }
+  }
+)

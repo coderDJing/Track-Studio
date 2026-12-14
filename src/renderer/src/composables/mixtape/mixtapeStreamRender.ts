@@ -3,6 +3,7 @@ import { masterVstTempo } from './mixtapeGlobalTempoState'
 import { entryHasExactEnd } from './timelineTransportPositionMapping'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import type { MixtapeStreamDestination } from '@shared/mixtapeStudioExport'
+import { assignEntryExportBus } from '@shared/mixtapeExportBuses'
 import { isExportTail } from './mixtapeExportPreferences'
 import { materializeExit } from './timelineExitRender'
 import { applyTimelineTransportSync } from './timelineTransportSync'
@@ -124,9 +125,13 @@ export async function streamMixEntries(
         await new Promise((r) => setTimeout(r, 0))
       }
     }
+    const trackDeckMap = new Map<string, 'deckA' | 'deckB'>()
     for (const [i, entry] of entries.entries()) {
       check()
       if (muted.has(entry) || entry.startSec >= renderEnd) continue
+      const exportBus = options.destination.exportBuses
+        ? assignEntryExportBus(entry, trackDeckMap)
+        : undefined
       const startFrame = Math.max(0, Math.floor(((entry.startSec - origin) * rate) / 128) * 128)
       const lastFrame = Math.min(
         Math.ceil((renderEnd - origin) * rate),
@@ -157,7 +162,11 @@ export async function streamMixEntries(
           block[2 * k] = l[from + k]
           block[2 * k + 1] = r[from + k]
         }
-        await streamCommand(id, 'add', { frame: startFrame + from - firstFrame, samples: block })
+        await streamCommand(id, 'add', {
+          frame: startFrame + from - firstFrame,
+          samples: block,
+          ...(exportBus ? { bus: exportBus } : {})
+        })
       }
       release(entry)
       onProgress({

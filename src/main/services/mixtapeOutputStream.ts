@@ -5,6 +5,12 @@ import { open, mkdtemp, mkdir, rename, rm, writeFile, type FileHandle } from 'no
 import { buildMixCueSheet } from '../../shared/mixtapeCueSheet'
 import { planMixtapeSplitTrackSlices } from '../../shared/mixtapeSplitTracks'
 import {
+  MIXTAPE_EXPORT_BUS_ORDER,
+  isValidMixtapeExportBus,
+  resolveMixtapeExportBusFileName,
+  type MixtapeExportBusId
+} from '../../shared/mixtapeExportBuses'
+import {
   buildMixtapeVideoAssSubtitles,
   buildMixtapeVideoFilterComplex
 } from '../../shared/mixtapeVideoExport'
@@ -202,11 +208,34 @@ export async function startOutputStream(
   }
   const trim = destination.trimFrames
   const masterGainDb = destination.masterGainDb ?? 0
+  const busFiles = new Map<MixtapeExportBusId, { path: string; handle: FileHandle }>()
+  async function ensureBusFile(bus: MixtapeExportBusId) {
+    const existing = busFiles.get(bus)
+    if (existing) return existing
+    const busPath = join(dir, `bus-${bus}.f32`)
+    const handle = await open(busPath, 'wx+')
+    try {
+      await handle.truncate(frames * 8)
+    } catch (error) {
+      await handle.close()
+      throw error
+    }
+    const created = { path: busPath, handle }
+    busFiles.set(bus, created)
+    return created
+  }
+  async function accumulateBlock(targetFile: FileHandle, frame: number, samples: Float32Array) {
+    const block = Buffer.alloc(samples.byteLength)
+    await readBlock(targetFile, block, frame * 8)
+    const previous = new Float32Array(block.buffer, block.byteOffset, samples.length)
+    for (let i = 0; i < samples.length; i++) previous[i] += samples[i]
+    await writeBlock(targetFile, block, frame * 8)
+  }
   let scanned = false
   let processed: string | undefined
   return {
     abort: () => controller.abort(),
-    async add(frame: number, samples: Float32Array) {
+    async add(frame: number, samples: Float32Array, bus?: MixtapeExportBusId) {
       check()
       if (
         scanned ||
@@ -220,11 +249,11 @@ export async function startOutputStream(
         frame + samples.length / 2 > frames
       )
         throw Error('MIXTAPE_INVALID_OUTPUT_BLOCK')
-      const block = Buffer.alloc(samples.byteLength)
-      await readBlock(file, block, frame * 8)
-      const previous = new Float32Array(block.buffer, block.byteOffset, samples.length)
-      for (let i = 0; i < samples.length; i++) previous[i] += samples[i]
-      await writeBlock(file, block, frame * 8)
+      await accumulateBlock(file, frame, samples)
+      if (destination.exportBuses && isValidMixtapeExportBus(bus)) {
+        const busFile = await ensureBusFile(bus)
+        await accumulateBlock(busFile.handle, frame, samples)
+      }
     },
     async peak(settings?: MixtapeStudioMaster, offset = 0, bpm = 120, tempo?: VstTempo) {
       const chain = settings?.vst?.filter(activeVstSlot) ?? []
@@ -471,6 +500,51 @@ export async function startOutputStream(
               }
             }
           }
+          if (outputFormat !== 'mp4' && destination.exportBuses && busFiles.size > 0) {
+            const busDir = target.replace(/\.[^.]+$/, '') + '-stems'
+            await mkdir(busDir, { recursive: true })
+            const busCodecArgs =
+              outputFormat === 'mp3'
+                ? ['-c:a', 'libmp3lame', '-b:a', '320k']
+                : outputFormat === 'flac'
+                  ? ['-c:a', 'flac', '-sample_fmt', 's32', '-bits_per_raw_sample', '24']
+                  : ['-c:a', mixtapeWavCodecs[bitDepth ?? 16], '-rf64', 'auto']
+            const busFilters = [
+              ...(masterGainDb !== 0 ? [`volume=${masterGainDb}dB`] : []),
+              ...(trim
+                ? [
+                    'atrim=start_sample=' + trim.start + ':end_sample=' + trim.end,
+                    'asetpts=PTS-STARTPTS'
+                  ]
+                : [])
+            ]
+            for (const busId of MIXTAPE_EXPORT_BUS_ORDER) {
+              const busFile = busFiles.get(busId)
+              if (!busFile) continue
+              check()
+              const busOut = join(busDir, resolveMixtapeExportBusFileName(busId, outputFormat))
+              await runProcess(
+                ffmpeg,
+                [
+                  '-v',
+                  'error',
+                  '-y',
+                  '-f',
+                  'f32le',
+                  '-ar',
+                  String(rate),
+                  '-ac',
+                  '2',
+                  '-i',
+                  busFile.path,
+                  ...(busFilters.length ? ['-af', busFilters.join(',')] : []),
+                  ...busCodecArgs,
+                  busOut
+                ],
+                { signal: controller.signal }
+              )
+            }
+          }
           return target
         } catch (err) {
           if (ownsCue) await rm(cue, { force: true })
@@ -481,6 +555,10 @@ export async function startOutputStream(
       }
     },
     async close() {
+      for (const entry of busFiles.values()) {
+        await entry.handle.close().catch(() => {})
+      }
+      busFiles.clear()
       await file.close()
       await rm(dir, { recursive: true, force: true })
     }

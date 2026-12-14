@@ -12,6 +12,7 @@ export type MixtapeStreamDestination = {
   chapters?: MixtapeChapterTrackInput[]
   cueSheet?: boolean
   splitTracks?: boolean
+  exportBuses?: boolean
   bitDepth?: MixtapeWavDepth
   studioProjectId?: string
 }

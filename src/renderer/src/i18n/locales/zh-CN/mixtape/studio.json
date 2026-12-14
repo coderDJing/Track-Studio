@@ -1038,6 +1038,8 @@
     "masterHint": "32-bit 浮点 WAV + CUE 章节表，适合导入 DAW 做二次母带处理"
   },
   "videoExportHint": "将渲染 1920×1080 30fps H.264 视频，自动叠加热门实时音频波形、当前曲目与下一首预告字幕（AAC 256 kbps）",
+  "exportBuses": "同时导出对齐的多轨分轨（Deck A / Deck B / 采样）",
+  "exportBusesHint": "在同名 -stems 目录额外导出从 0:00 采样级对齐的 Deck A、Deck B 与采样总线音轨，可直接拖入 Logic Pro / FL Studio / Pro Tools 精修",
   "tracklistAutoGain": "自动响度",
   "tracklistAutoGainHint": "打开自动响度平衡，以参考曲目统一整场混音的响度基准",
   "trackGainBadgeHint": "当前曲目综合增益补偿：{gain}（含增益包络与通道条增益）",

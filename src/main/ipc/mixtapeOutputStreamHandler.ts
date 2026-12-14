@@ -2,6 +2,7 @@ import { normalizeStudioMaster } from '../../shared/mixtapeStudioMaster'
 import { readStemWindow } from '../services/mixtapeStemWindow'
 import type { StemWindowRequest } from '../../shared/mixtapeLibraryMatch'
 import type { MixtapeStreamDestination } from '../../shared/mixtapeStudioExport'
+import type { MixtapeExportBusId } from '../../shared/mixtapeExportBuses'
 import { ipcMain } from 'electron'
 import { startOutputStream } from '../services/mixtapeOutputStream'
 import { rememberStudioExport, resolveStudioExportOrigin } from '../services/mixtapeStudioExports'
@@ -15,6 +16,7 @@ type Request = {
   frames: number
   frame: number
   samples: Float32Array
+  bus?: MixtapeExportBusId
   limiter: boolean | 'studio'
   studioMaster?: unknown
   offset?: number
@@ -106,7 +108,7 @@ export function registerOutputStreamHandler() {
           return stems
         }
         case 'add':
-          return job.stream.add(req.frame, req.samples)
+          return job.stream.add(req.frame, req.samples, req.bus)
         case 'peak':
           return job.stream.peak(
             req.studioMaster ? normalizeStudioMaster(req.studioMaster) : undefined,

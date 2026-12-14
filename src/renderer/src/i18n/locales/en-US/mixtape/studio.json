@@ -1038,6 +1038,8 @@
     "masterHint": "32-bit float WAV with CUE sheet for downstream DAW mastering"
   },
   "videoExportHint": "Renders 1920×1080 30fps H.264 video with live audio waveform, current track overlay, and next-track preview (256 kbps AAC)",
+  "exportBuses": "Also export aligned multi-track stems (Deck A / Deck B / Samples)",
+  "exportBusesHint": "Exports sample-aligned Deck A, Deck B, and Samples bus files into a -stems folder ready to drop into Logic Pro, FL Studio, or Pro Tools",
   "tracklistAutoGain": "Auto-Gain",
   "tracklistAutoGainHint": "Open Auto-Gain to normalize loudness across the entire mix against a reference track",
   "trackGainBadgeHint": "Combined track loudness compensation: {gain} (gain envelope + channel strip)",
