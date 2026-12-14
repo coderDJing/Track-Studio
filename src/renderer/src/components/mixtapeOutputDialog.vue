@@ -132,7 +132,7 @@ function rangeName(span?: TransitionRange) {
   if (!span) return props.outputFilename
   const stamp = (sec: number) => formatTransitionTime(sec).replace(':', '-')
   return (
-    props.outputFilename.replace(/\.(wav|mp3|flac)$/i, '') +
+    props.outputFilename.replace(/\.(wav|mp3|flac|mp4)$/i, '') +
     ' · ' +
     stamp(span.start) +
     '–' +
@@ -156,13 +156,15 @@ const formatOptions = computed(() => [
     ? []
     : [
         { label: 'FLAC · 24-bit', value: 'flac' },
-        { label: 'MP3 · 320 kbps', value: 'mp3' }
+        { label: 'MP3 · 320 kbps', value: 'mp3' },
+        { label: 'MP4 · 1080p Video', value: 'mp4' }
       ])
 ])
 
 const exportPresets = [
   { id: 'club', format: 'wav24' as ExportFormatChoice, cueSheet: true, gainDb: 0 },
   { id: 'streaming', format: 'mp3' as ExportFormatChoice, cueSheet: false, gainDb: -1 },
+  { id: 'video', format: 'mp4' as ExportFormatChoice, cueSheet: false, gainDb: -1 },
   { id: 'lossless', format: 'flac' as ExportFormatChoice, cueSheet: false, gainDb: 0 },
   { id: 'master', format: 'wav32f' as ExportFormatChoice, cueSheet: true, gainDb: 0 }
 ] as const
@@ -199,7 +201,9 @@ const confirm = () => {
   emit('confirm', {
     outputPath: draftPath.value,
     outputFormat:
-      draftFormat.value === 'mp3' || draftFormat.value === 'flac' ? draftFormat.value : 'wav',
+      draftFormat.value === 'mp3' || draftFormat.value === 'flac' || draftFormat.value === 'mp4'
+        ? draftFormat.value
+        : 'wav',
     range: selectedRange.value,
     ...(!props.sample && { masterGainDb: masterGainDb.value }),
     cueSheet:
@@ -207,7 +211,8 @@ const confirm = () => {
       !selectedRange.value &&
       draftFormat.value.startsWith('wav') &&
       cueSheet.value,
-    splitTracks: !props.sample && !selectedRange.value && splitTracks.value,
+    splitTracks:
+      !props.sample && !selectedRange.value && draftFormat.value !== 'mp4' && splitTracks.value,
     ...(!props.sample &&
       !selectedRange.value &&
       fixedTail.value === 'fixed' &&
@@ -420,12 +425,17 @@ onUnmounted(() => {
             {{ t('mixtape.writeCueSheet') }}
           </singleCheckbox>
         </div>
-        <div v-if="!sample && !selectedRange" class="limit-option">
+        <div v-if="!sample && !selectedRange && draftFormat !== 'mp4'" class="limit-option">
           <bubbleBoxTrigger tag="span" :title="t('mixtape.studio.splitTracksHint')">
             <singleCheckbox v-model="splitTracks" size="compact" data-export-split-tracks>
               {{ t('mixtape.studio.splitTracks') }}
             </singleCheckbox>
           </bubbleBoxTrigger>
+        </div>
+        <div v-if="!sample && draftFormat === 'mp4'" class="limit-option">
+          <small class="tail-hint" data-export-video-hint>{{
+            t('mixtape.studio.videoExportHint')
+          }}</small>
         </div>
       </div>
       <DialogActionFooter

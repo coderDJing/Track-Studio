@@ -231,3 +231,36 @@ it.runIf(existsSync(encoder))(
     expect(part.equals(full.subarray(trim.start * 6, trim.end * 6))).toBe(true)
   }
 )
+
+it.runIf(existsSync(encoder))(
+  'exports a 1080p MP4 video with live waveform and ASS chapter overlay',
+  async () => {
+    const rate = 48000
+    const frames = 24000
+    const samples = Float32Array.from({ length: frames * 2 }, (_, i) => Math.sin(i / 28) * 0.4)
+    const stream = await startOutputStream(
+      {
+        outputPath: dir,
+        outputFilename: 'friday-night-video',
+        outputFormat: 'mp4',
+        chapters: [
+          { title: 'Opening Track', artist: 'DJ One', startSec: 0 },
+          { title: 'Second Anthem', artist: 'DJ Two', startSec: 0.25 }
+        ]
+      },
+      rate,
+      frames
+    )
+    try {
+      await stream.add(0, samples)
+      await stream.peak()
+      const mp4Path = await stream.finish('studio')
+      expect(mp4Path.endsWith('.mp4')).toBe(true)
+      const bytes = readFileSync(mp4Path)
+      expect(bytes.length).toBeGreaterThan(2048)
+      expect(bytes.subarray(4, 8).toString('ascii')).toBe('ftyp')
+    } finally {
+      await stream.close()
+    }
+  }
+)

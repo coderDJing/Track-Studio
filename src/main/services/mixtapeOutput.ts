@@ -191,7 +191,7 @@ const buildDefaultFilename = () => {
   return `rec-${date}-${time}`
 }
 
-const stripKnownAudioExt = (value: string) => value.replace(/\.(wav|mp3|flac)$/i, '')
+const stripKnownAudioExt = (value: string) => value.replace(/\.(wav|mp3|flac|mp4)$/i, '')
 
 export const resolveOutputFilePath = async (
   outputDir: string,

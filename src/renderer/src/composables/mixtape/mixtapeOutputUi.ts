@@ -149,8 +149,13 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
     if (!sampleId && warnMissingSource()) return
     const wantCue =
       !sampleId && !destination.range && destination.cueSheet && destination.outputFormat === 'wav'
-    const wantSplit = !sampleId && !destination.range && destination.splitTracks === true
-    const chapters = wantCue || wantSplit ? ctx.chapters() : undefined
+    const wantSplit =
+      !sampleId &&
+      !destination.range &&
+      destination.outputFormat !== 'mp4' &&
+      destination.splitTracks === true
+    const wantVideoChapters = !sampleId && !destination.range && destination.outputFormat === 'mp4'
+    const chapters = wantCue || wantSplit || wantVideoChapters ? ctx.chapters() : undefined
     if (wantCue && chapters) {
       try {
         if (!buildMixCueSheet(normalizedFilename, chapters)) throw Error('mixtape.cueNoTracks')

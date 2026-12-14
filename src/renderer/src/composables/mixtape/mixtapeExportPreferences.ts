@@ -28,7 +28,7 @@ export function readExportPreferences(clip: boolean, initial: MixtapeMixFormat) 
     value === 'wav' ||
     value === 'wav24' ||
     value === 'wav32f' ||
-    (!clip && (value === 'mp3' || value === 'flac'))
+    (!clip && (value === 'mp3' || value === 'flac' || value === 'mp4'))
       ? value
       : clip
         ? 'wav'

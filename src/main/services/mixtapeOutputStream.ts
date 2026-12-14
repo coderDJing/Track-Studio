@@ -1,9 +1,13 @@
 import { masterGainRange } from '../../shared/mixtapeStudioExport'
 import { mixtapeWavCodecs } from '../../shared/mixtapeWav'
 import type { MixtapeStreamDestination } from '../../shared/mixtapeStudioExport'
-import { open, mkdtemp, mkdir, rename, rm, type FileHandle } from 'node:fs/promises'
+import { open, mkdtemp, mkdir, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
 import { buildMixCueSheet } from '../../shared/mixtapeCueSheet'
 import { planMixtapeSplitTrackSlices } from '../../shared/mixtapeSplitTracks'
+import {
+  buildMixtapeVideoAssSubtitles,
+  buildMixtapeVideoFilterComplex
+} from '../../shared/mixtapeVideoExport'
 import { basename, join, isAbsolute } from 'node:path'
 import { resolveOutputFilePath } from './mixtapeOutput'
 import { ensureExecutableOnMac, resolveBundledFfmpegPath } from '../ffmpeg'
@@ -161,7 +165,7 @@ export async function startOutputStream(
         destination.masterGainDb > masterGainRange.max)) ||
     (destination.bitDepth !== undefined &&
       !Object.hasOwn(mixtapeWavCodecs, destination.bitDepth)) ||
-    !['wav', 'mp3', 'flac'].includes(destination.outputFormat) ||
+    !['wav', 'mp3', 'flac', 'mp4'].includes(destination.outputFormat) ||
     (destination.trimFrames !== undefined &&
       (!destination.trimFrames ||
         !Number.isSafeInteger(destination.trimFrames.start) ||
@@ -298,30 +302,85 @@ export async function startOutputStream(
           : [])
       ]
       await ensureExecutableOnMac(ffmpeg)
-      await runProcess(
-        ffmpeg,
-        [
-          '-v',
-          'error',
-          '-f',
-          'f32le',
-          '-ar',
-          String(rate),
-          '-ac',
-          '2',
-          '-i',
-          input,
-          ...(comment ? ['-metadata', `comment=${comment}`] : []),
-          ...(filters.length ? ['-af', filters.join(',')] : []),
-          ...(outputFormat === 'mp3'
-            ? ['-c:a', 'libmp3lame', '-b:a', '320k']
-            : outputFormat === 'flac'
-              ? ['-c:a', 'flac', '-sample_fmt', 's32', '-bits_per_raw_sample', '24']
-              : ['-c:a', mixtapeWavCodecs[bitDepth ?? 16], '-rf64', 'auto']),
-          encoded
-        ],
-        { signal: controller.signal }
-      )
+      if (outputFormat === 'mp4') {
+        const assPath = join(dir, 'overlay.ass')
+        const effectiveFrames = trim ? trim.end - trim.start : frames
+        const mixTitle = outputFilename.replace(/\.(wav|mp3|flac|mp4)$/i, '') || 'Mixtape'
+        const assContent = buildMixtapeVideoAssSubtitles({
+          mixTitle,
+          totalDurationSec: effectiveFrames / rate,
+          chapters: destination.chapters
+        })
+        await writeFile(assPath, assContent, 'utf8')
+        const filterComplex = buildMixtapeVideoFilterComplex({
+          assFilePath: assPath,
+          audioFilters: filters
+        })
+        await runProcess(
+          ffmpeg,
+          [
+            '-v',
+            'error',
+            '-f',
+            'f32le',
+            '-ar',
+            String(rate),
+            '-ac',
+            '2',
+            '-i',
+            input,
+            '-filter_complex',
+            filterComplex,
+            '-map',
+            '[vout]',
+            '-map',
+            '[aout]',
+            ...(comment ? ['-metadata', `comment=${comment}`] : []),
+            '-c:v',
+            'libx264',
+            '-preset',
+            'veryfast',
+            '-crf',
+            '22',
+            '-pix_fmt',
+            'yuv420p',
+            '-movflags',
+            '+faststart',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '256k',
+            '-shortest',
+            encoded
+          ],
+          { signal: controller.signal }
+        )
+      } else {
+        await runProcess(
+          ffmpeg,
+          [
+            '-v',
+            'error',
+            '-f',
+            'f32le',
+            '-ar',
+            String(rate),
+            '-ac',
+            '2',
+            '-i',
+            input,
+            ...(comment ? ['-metadata', `comment=${comment}`] : []),
+            ...(filters.length ? ['-af', filters.join(',')] : []),
+            ...(outputFormat === 'mp3'
+              ? ['-c:a', 'libmp3lame', '-b:a', '320k']
+              : outputFormat === 'flac'
+                ? ['-c:a', 'flac', '-sample_fmt', 's32', '-bits_per_raw_sample', '24']
+                : ['-c:a', mixtapeWavCodecs[bitDepth ?? 16], '-rf64', 'auto']),
+            encoded
+          ],
+          { signal: controller.signal }
+        )
+      }
       const chapters =
         outputFormat === 'wav' && destination.cueSheet !== false ? destination.chapters : undefined
       for (;;) {
@@ -354,7 +413,7 @@ export async function startOutputStream(
           }
           check()
           await rename(encoded, target)
-          if (destination.splitTracks && destination.chapters?.length) {
+          if (outputFormat !== 'mp4' && destination.splitTracks && destination.chapters?.length) {
             const albumName = basename(target).replace(/\.[^.]+$/, '')
             const slices = planMixtapeSplitTrackSlices({
               chapters: destination.chapters,

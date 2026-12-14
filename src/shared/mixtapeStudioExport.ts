@@ -1,7 +1,7 @@
 import type { MixtapeChapterTrackInput } from './mixtapeChapterText'
 import type { MixtapeWavDepth } from './mixtapeWav'
 
-export type MixtapeMixFormat = 'wav' | 'mp3' | 'flac'
+export type MixtapeMixFormat = 'wav' | 'mp3' | 'flac' | 'mp4'
 export const masterGainRange = { min: -24, max: 12, step: 0.5 } as const
 export type MixtapeStreamDestination = {
   masterGainDb?: number
@@ -28,14 +28,15 @@ export type StudioExportImportResult =
 
 export const STUDIO_EXPORT_COMMENT_PREFIX = 'FRKB Mixtape ['
 
-export type MixtapeExportEstimateFormat = 'wav' | 'wav24' | 'wav32f' | 'flac' | 'mp3'
+export type MixtapeExportEstimateFormat = 'wav' | 'wav24' | 'wav32f' | 'flac' | 'mp3' | 'mp4'
 
 const EXPORT_BYTES_PER_SEC: Record<MixtapeExportEstimateFormat, number> = {
   wav: 44100 * 2 * 2,
   wav24: 44100 * 2 * 3,
   wav32f: 44100 * 2 * 4,
   flac: Math.round(44100 * 2 * 3 * 0.58),
-  mp3: 40000
+  mp3: 40000,
+  mp4: 220000
 }
 
 export function estimateMixtapeExportBytes(
