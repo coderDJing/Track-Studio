@@ -96,6 +96,20 @@ function save(id: string, key: Param, reset = false) {
   previewStudioChannel(id, channel)
   emit('save', id, channel)
 }
+function wheelChannel(id: string, key: Param, event: WheelEvent) {
+  if (props.disabled) return
+  const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
+  if (!dir) return
+  const { min, max, step } = trackChannelRanges[key]
+  const channel = { ...current(id) }
+  const delta = dir * step * (event.shiftKey ? 1 : 2)
+  const next = Math.min(max, Math.max(min, Number((channel[key] + delta).toFixed(4))))
+  if (next === channel[key]) return
+  channel[key] = next
+  draft.value = undefined
+  previewStudioChannel(id, channel)
+  emit('save', id, channel)
+}
 function text(id: string, key: Param) {
   const n = current(id)[key]
   if (key === 'gain') return (n > 0 ? '+' : '') + n.toFixed(1) + ' dB'
@@ -250,6 +264,7 @@ function playFromChannel(song: { id: string; startSec: number }) {
           @change="save(song.id, key)"
           @pointercancel="cancel"
           @dblclick="save(song.id, key, true)"
+          @wheel.prevent.stop="wheelChannel(song.id, key, $event)"
           @keydown.home.prevent="save(song.id, key, true)"
         />
         <output
