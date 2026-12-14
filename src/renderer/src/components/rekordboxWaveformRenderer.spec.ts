@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { IPioneerPreviewWaveformColumn, IPioneerPreviewWaveformData } from 'src/types/globals'
 import { createPioneerDetailRawWaveform } from '@renderer/composables/horizontalBrowse/horizontalBrowsePioneerDetailWaveform'
-import { paintStoredDetail, paintStoredOverview } from './rekordboxWaveformRenderer'
+import {
+  paintListPreview,
+  paintStoredDetail,
+  paintStoredOverview
+} from './rekordboxWaveformRenderer'
 
 const pixels = (width = 1, height = 100) => ({
   width,
@@ -33,6 +37,63 @@ const preview = (
     frontColorB: 0,
     ...c
   }))
+})
+
+describe('FRKB 列表 RGB 预览', () => {
+  const peaks = Uint8Array.of(255, 255, 0, 255)
+  const red = Uint8Array.of(255, 0, 0, 0)
+  const green = Uint8Array.of(0, 255, 0, 0)
+  const blue = Uint8Array.of(0, 0, 0, 255)
+  const data = {
+    surfaceKind: 'listPreview',
+    version: 1,
+    parameterVersion: 1,
+    duration: 1,
+    sampleRate: 44100,
+    detailRate: 4,
+    overviewRate: 4,
+    bodyRateDivisor: 1,
+    colorRateDivisor: 1,
+    detailPeakTop: peaks,
+    detailPeakBottom: peaks,
+    detailBody: Uint8Array.of(80, 200, 0, 180),
+    overviewTop: peaks,
+    overviewBottom: peaks,
+    colorIndex: new Uint8Array(4),
+    colorLow: red,
+    colorMid: green,
+    colorHigh: blue,
+    colorRed: red,
+    colorGreen: green,
+    colorBlue: blue
+  } as const
+
+  it.each(['dark', 'light'] as const)('同峰值仍能区分强弱，峰顶渐隐且静音留白（%s）', (theme) => {
+    const image = pixels(4, 16)
+    paintListPreview(image, data, true, theme)
+    expect(pixel(image, 0, 15)[0]).toBeGreaterThan(0)
+    expect(pixel(image, 0, 7)[3]).toBe(0)
+    expect(pixel(image, 1, 15)[3]).toBe(255)
+    expect(pixel(image, 1, 0)[3]).toBeGreaterThan(0)
+    for (let y = 1; y < 16; y++) {
+      expect(pixel(image, 1, y)[3]).toBeGreaterThan(pixel(image, 1, y - 1)[3])
+    }
+    expect(pixel(image, 2, 15)[3]).toBe(0)
+    expect(pixel(image, 3, 15)[2]).toBe(theme === 'dark' ? 245 : 173)
+  })
+
+  it('窄列取能量最高一帧的配色，全波形上下对称，零增益不绘制', () => {
+    const image = pixels(2, 16)
+    paintListPreview(image, data, false, 'dark')
+    expect(pixel(image, 0, 7)).toEqual([0, 245, 0, 255])
+    expect(pixel(image, 1, 8)).toEqual([0, 0, 245, 255])
+    for (let y = 0; y < 8; y++) {
+      expect(pixel(image, 0, y)).toEqual(pixel(image, 0, 15 - y))
+    }
+    const muted = pixels(2, 16)
+    paintListPreview(muted, { ...data, displayGain: 0 }, true, 'light')
+    expect(muted.data.some(Boolean)).toBe(false)
+  })
 })
 
 describe('rekordbox 原生波形', () => {

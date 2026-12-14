@@ -2,7 +2,7 @@ import type { IPioneerPreviewWaveformData } from 'src/types/globals'
 import type { MixxxWaveformData } from '@renderer/pages/modules/songPlayer/webAudioPlayer'
 import type { WaveformListPreviewData } from '@shared/waveformSurfaceCache'
 import type { SeratoWaveformOverviewData } from '@shared/seratoWaveformOverview'
-import { drawStoredOverview } from '@renderer/components/rekordboxWaveformRenderer'
+import { drawListPreview, drawStoredOverview } from '@renderer/components/rekordboxWaveformRenderer'
 import {
   mixWaveformBandColor,
   resolveWaveformBandPalette
@@ -254,21 +254,33 @@ export const drawSongListCompactVisualWaveform = (
     isHalf: boolean
     progressColor: string
     playedPercent: number
+    listPreview?: boolean
     themeVariant?: 'light' | 'dark'
   }
 ) => {
-  drawCompactVisualWaveform(ctx, {
-    width: Math.max(1, Math.floor(width)),
-    height: Math.max(1, Math.floor(height)),
-    data: waveformData,
-    rangeStartSec: 0,
-    rangeDurationSec: Math.max(0.0001, Number(waveformData.duration) || 0),
-    waveformGain: waveformData.displayGain,
-    showDetailHighlights: false,
-    showCenterLine: false,
-    waveformLayout: options.isHalf ? 'top-half' : 'full',
-    themeVariant: options.themeVariant
-  })
+  if (options.listPreview && !waveformData.nativeBitmap && !waveformData.nativeColorSource) {
+    drawListPreview(
+      ctx,
+      width,
+      height,
+      waveformData,
+      options.isHalf,
+      options.themeVariant ?? 'dark'
+    )
+  } else {
+    drawCompactVisualWaveform(ctx, {
+      width: Math.max(1, Math.floor(width)),
+      height: Math.max(1, Math.floor(height)),
+      data: waveformData,
+      rangeStartSec: 0,
+      rangeDurationSec: Math.max(0.0001, Number(waveformData.duration) || 0),
+      waveformGain: waveformData.displayGain,
+      showDetailHighlights: false,
+      showCenterLine: false,
+      waveformLayout: options.isHalf ? 'top-half' : 'full',
+      themeVariant: options.themeVariant
+    })
+  }
   const clampedPlayed = clamp01(options.playedPercent)
   if (clampedPlayed > 0 && clampedPlayed < 1) {
     ctx.save()
