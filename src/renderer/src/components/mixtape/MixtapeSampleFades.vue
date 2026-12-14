@@ -98,6 +98,17 @@ function shapeKey(edge: Edge, e: KeyboardEvent) {
     e.key === 'Home' ? 0 : bend(edge) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 0.01 : 0.1)
   )
 }
+function wheelBend(edge: Edge, e: WheelEvent) {
+  if (props.busy || drag || shape.value || !e.deltaY) return
+  const step = e.shiftKey ? 0.02 : 0.1
+  saveShape(edge, bend(edge) + (e.deltaY < 0 ? step : -step))
+}
+function wheelFade(edge: Edge, e: WheelEvent) {
+  if (props.busy || drag || shape.value || !e.deltaY) return
+  const step = e.shiftKey ? 0.01 : 0.1
+  const next = clamp(edge, fades.value[edge] + (e.deltaY < 0 ? step : -step))
+  if (next !== fades.value[edge]) emit('change', { ...props.clip, [edge]: next })
+}
 function clamp(edge: Edge, value: number) {
   const other = edge === 'fadeInSec' ? 'fadeOutSec' : 'fadeInSec'
   return roundSampleSec(Math.max(0, Math.min(props.duration - fades.value[other], value)))
@@ -202,6 +213,7 @@ watch(() => [props.duration, props.clip], cancel)
       @lostpointercapture="cancel"
       @pointercancel="cancel"
       @keydown="shapeKey(edge, $event)"
+      @wheel.stop.prevent="wheelBend(edge, $event)"
       @dblclick.stop="saveShape(edge, 0)"
     />
     <bubbleBoxTrigger
@@ -230,6 +242,7 @@ watch(() => [props.duration, props.clip], cancel)
       @lostpointercapture="cancel"
       @pointercancel="cancel"
       @dblclick.stop="resetFade(edge)"
+      @wheel.stop.prevent="wheelFade(edge, $event)"
       @keydown="key(edge, $event)"
     >
     </bubbleBoxTrigger>
@@ -244,6 +257,18 @@ watch(() => [props.duration, props.clip], cancel)
       "
     >
       {{ t('mixtape.fadeTime', { sec: draft.value.toFixed(2) }) }}
+    </output>
+    <output
+      v-else-if="shape"
+      class="sample-fade-readout"
+      :class="shape.edge"
+      :style="
+        shape.edge === 'fadeInSec'
+          ? { left: `clamp(2px,calc(${fraction(shape.edge) * 50}% + 8px),calc(100% - 36px))` }
+          : { right: `clamp(2px,calc(${fraction(shape.edge) * 50}% + 8px),calc(100% - 36px))` }
+      "
+    >
+      {{ `${shape.bend > 0 ? '+' : ''}${Math.round(shape.bend * 100)}%` }}
     </output>
   </div>
 </template>
