@@ -1,6 +1,6 @@
 import { orderedUsbEntries, resolveUsbRemoval, usbMemberPermutation } from './usbPlaylistMembers'
 import { UsbPdbContainer, type UsbPdbRow } from './usbPdbContainer'
-import { isKnownUsbPdbSettingsTable, validateUsbPdbExportMetadata } from './usbPdbSettings'
+import { isKnownUsbPdbSettingsTable, readUsbPdbExportMetadata } from './usbPdbSettings'
 import { pruneUsbPdbBankTracks, readUsbPdbBanks } from './usbPdbBanks'
 import type { UsbLibraryMutation, UsbLibrarySnapshot } from './usbWriteModel'
 
@@ -199,7 +199,7 @@ export class UsbPdbEditor {
     }
     if (deletedTracks.size) {
       for (const row of db.rows(19)) {
-        validateUsbPdbExportMetadata(db, row)
+        readUsbPdbExportMetadata(db, row)
         db.patchU32(row, 4, tracks.size - deletedTracks.size)
       }
     }

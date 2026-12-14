@@ -1,4 +1,4 @@
-import { validateUsbPdbExportMetadata } from './usbPdbSettings'
+import { readUsbPdbExportMetadata } from './usbPdbSettings'
 import { UsbPdbContainer, type UsbPdbRow } from './usbPdbContainer'
 import { catalogColumns, validateCatalog, type CatalogRow, type UsbCatalog } from './usbCatalog'
 
@@ -96,18 +96,15 @@ export function readDeviceCatalog(bytes: Buffer, extended?: Buffer): UsbCatalog 
   const content = db.rows(0).map((row) => readTrack(db, row))
   const named = (type: number, key: string, offset = 4) =>
     db.rows(type).map((row) => ({ [key]: db.u32(row, 0), name: db.string(row, offset) }))
-  const header = db.rows(19)[0]
-  validateUsbPdbExportMetadata(db, header)
+  const metadata = readUsbPdbExportMetadata(db, db.rows(19)[0])
   const cue = db.rows(15).map((row) => readCue(db, row))
   const owners = new Map(cue.map((c) => [c.cue_id, c.content_id]))
   const result: UsbCatalog = {
     content,
     property: [
       {
-        deviceName: '',
-        dbVersion: db.string(header, db.u8(header, 23)),
+        ...metadata,
         numberOfContents: content.length,
-        createdDate: db.string(header, 12),
         backGroundColorType: 0,
         myTagMasterDBID: ext?.rows(7).length ? ext.u32(ext.rows(7)[0], 24) : 0,
         appName: 'rekordbox',
