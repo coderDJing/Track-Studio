@@ -204,6 +204,19 @@ const cues = computed(() => {
       }).filter((m) => m.localSec < mix.resolveTrackDurationSeconds(track))
     : []
 })
+const activeCueKey = computed(() => {
+  const row = current.value
+  if (!row || !cues.value.length) return ''
+  const at = mix.playheadSec.value
+  const end = row.startSec + mix.resolveTrackDurationSeconds(row.track)
+  if (at < row.startSec - 0.15 || at > end) return ''
+  let active = ''
+  for (const cue of cues.value) {
+    if (row.startSec + cue.localSec <= at + 0.15) active = cue.key
+    else break
+  }
+  return active
+})
 const curveKeys = computed<MixParamId[]>(() =>
   studioCurveKeys(false, mix.mixtapeMixMode.value === 'stem')
 )
@@ -757,7 +770,8 @@ const currentStemIsolateMode = computed(() =>
         :key="cue.key"
         tag="button"
         type="button"
-        :title="cue.title"
+        :class="{ 'is-active': cue.key === activeCueKey }"
+        :title="`${cue.title} · ${t('mixtape.studio.channelPlayHint')}`"
         :style="{ borderInlineStartColor: cue.color }"
         @click="
           $event.shiftKey
@@ -811,6 +825,12 @@ header,
   flex-wrap: wrap;
   gap: 5px;
   margin-bottom: 7px;
+}
+.cue-list button.is-active {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  color: var(--text);
+  font-weight: 600;
 }
 header span,
 p {

@@ -86,8 +86,10 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
       </button>
       <BubbleBoxTrigger
         class="track-title"
-        tag="strong"
-        :title="mix.resolveTrackTitle(state.track)"
+        tag="button"
+        type="button"
+        :title="`${mix.resolveTrackTitle(state.track)} · ${t('mixtape.studio.trackPosition')}`"
+        @click="mix.locateTrackOnTimeline(state.track.id)"
       >
         {{ mix.resolveTrackTitle(state.track) }}
       </BubbleBoxTrigger>
@@ -254,12 +256,21 @@ header {
   gap: 5px;
   margin-bottom: 5px;
 }
-.track-title {
+button.track-title {
   min-width: 40px;
   flex: 1;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  text-align: left;
+  font-weight: 600;
+  border-color: transparent;
+  background: transparent;
+  padding: 0 4px;
+}
+button.track-title:hover:enabled {
+  border-color: transparent;
+  background: var(--hover);
 }
 button,
 select {
