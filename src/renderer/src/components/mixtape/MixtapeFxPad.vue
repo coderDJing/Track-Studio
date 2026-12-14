@@ -160,6 +160,12 @@ function setTrial(change: TrialSettings) {
   held.value = true
   trial.listen(target(), point.value ?? sample.value ?? underlying.value, false)
 }
+function wheelTrialMix(event: WheelEvent) {
+  if (recording.value || loading.value || props.fx.busy || !event.deltaY) return
+  const step = event.shiftKey ? 1 : 5
+  const next = Math.max(0, Math.min(100, previewMix.value + (event.deltaY < 0 ? step : -step)))
+  if (next !== previewMix.value) setTrial({ mix: next / 100 })
+}
 function toggleHold() {
   held.value = !held.value
   if (!held.value) trial.silence()
@@ -458,6 +464,12 @@ function end(event: PointerEvent) {
   if (event.type === 'pointerup') commit()
   else release()
 }
+function resetCenter() {
+  if (recording.value || loading.value || props.fx.busy) return
+  change(0, lo, pitch || trans ? 0.5 : 1)
+  if (!playing.value) place()
+  release()
+}
 function key(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -566,6 +578,7 @@ onScopeDispose(() => {
               :value="previewMix"
               :aria-label="t('mixtape.studio.fxMix')"
               @input="setTrial({ mix: ($event.target as HTMLInputElement).valueAsNumber / 100 })"
+              @wheel.prevent="wheelTrialMix"
               @dblclick="setTrial({ mix: 1 })"
             />
             <b>{{ previewMix }}%</b>
@@ -675,6 +688,7 @@ onScopeDispose(() => {
       @pointerup="end"
       @pointercancel="end"
       @lostpointercapture="end"
+      @dblclick.prevent="resetCenter"
       @keydown="key"
       @keyup="$event.key.startsWith('Arrow') && commit()"
       @blur="release"
@@ -687,6 +701,26 @@ onScopeDispose(() => {
           vector-effect="non-scaling-stroke"
         />
         <path d="M50 0V100" stroke="var(--text-weak)" vector-effect="non-scaling-stroke" />
+        <line
+          :x1="xPos(value)"
+          :x2="xPos(value)"
+          y1="0"
+          y2="100"
+          :stroke="held ? 'var(--studio-sample)' : 'var(--studio-amber)'"
+          stroke-dasharray="2 2"
+          opacity="0.4"
+          vector-effect="non-scaling-stroke"
+        />
+        <line
+          x1="0"
+          x2="100"
+          :y1="yPos(value)"
+          :y2="yPos(value)"
+          :stroke="held ? 'var(--studio-sample)' : 'var(--studio-amber)'"
+          stroke-dasharray="2 2"
+          opacity="0.4"
+          vector-effect="non-scaling-stroke"
+        />
         <polyline
           v-if="!xy"
           :points="line(traceFxCurve(path))"
