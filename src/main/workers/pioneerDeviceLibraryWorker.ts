@@ -1,4 +1,5 @@
 import type { RekordboxWaveformStyle } from '../../shared/rekordboxWaveform'
+import type { UsbInspectionProgress } from '../../shared/pioneerUsbSync'
 import { inspectUsbSync } from '../services/pioneerDeviceLibrary/usbSyncDisk'
 import { parentPort } from 'node:worker_threads'
 
@@ -15,6 +16,7 @@ type WorkerRequest =
       type: 'read-engine-tree' | 'read-engine-identity' | 'inspect-usb-sync'
       root: string
       includeDetails?: boolean
+      cancelFlag?: Int32Array
       proof?: import('../services/pioneerDeviceLibrary/usbLocalRecovery').UsbSyncProof
     }
   | {
@@ -91,10 +93,29 @@ const respond = (payload: WorkerResponse) => {
 parentPort?.on('message', async (request: WorkerRequest) => {
   try {
     if (request.type === 'inspect-usb-sync') {
+      let lastUpdate = 0
+      const progress = (update: UsbInspectionProgress) => {
+        if (request.cancelFlag && Atomics.load(request.cancelFlag, 0)) throw new Error('核对已取消')
+        const now = performance.now()
+        if (
+          update.stage === 'files' &&
+          update.completed > 0 &&
+          update.completed < update.total &&
+          now - lastUpdate < 100
+        )
+          return
+        lastUpdate = now
+        respond({ jobId: request.jobId, type: request.type, progress: update })
+      }
       respond({
         jobId: request.jobId,
         type: request.type,
-        result: await inspectUsbSync(request.root, request.proof, request.includeDetails === true)
+        result: await inspectUsbSync(
+          request.root,
+          request.proof,
+          request.includeDetails === true,
+          request.includeDetails ? progress : undefined
+        )
       })
       return
     }

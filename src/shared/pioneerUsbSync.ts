@@ -1,3 +1,18 @@
+export type UsbCountedStage =
+  | 'files'
+  | 'resources'
+  | 'prepare'
+  | 'backup'
+  | 'precommit'
+  | 'publish'
+  | 'readback'
+  | 'recovery'
+  | 'undoCheck'
+  | 'restoreFiles'
+export type UsbInspectionProgress =
+  | { stage: 'detect' | 'catalog' | 'compare' | 'verify' | 'saving' | 'stageCatalog' }
+  | { stage: UsbCountedStage; completed: number; total: number }
+
 export type UsbSyncState =
   | 'single'
   | 'separate'
@@ -42,6 +57,7 @@ export type UsbSyncConflict = {
     | 'rating'
     | 'analysis'
     | 'comment'
+    | 'metadata'
     | 'playlist'
     | 'bank'
     | 'tags'

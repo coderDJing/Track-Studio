@@ -33,6 +33,8 @@ export const USB_ONE_LIBRARY_KEY =
 
 export const quoteUsbSqlIdentifier = (name: string): string => `"${name.replace(/"/g, '""')}"`
 
+export class DamagedOneLibrary extends Error {}
+
 export function openUsbOneLibraryDatabase(
   databasePath: string,
   readonly: boolean
@@ -41,7 +43,7 @@ export function openUsbOneLibraryDatabase(
   const fd = fs.openSync(databasePath, 'r')
   try {
     if (fs.readSync(fd, header, 0, header.length, 0) !== header.length) {
-      throw new Error('OneLibrary 数据库文件不完整')
+      throw new DamagedOneLibrary('OneLibrary 数据库文件不完整')
     }
     if (header.equals(Buffer.from('SQLite format 3\0'))) {
       throw new Error('OneLibrary 必须保持 SQLCipher 加密，拒绝写入明文数据库')
@@ -153,7 +155,7 @@ export function requireUsbOneLibraryColumns(
 export function validateUsbOneLibraryIntegrity(db: UsbOneLibraryDatabase): void {
   const integrity = usbOneLibraryRows(db, 'PRAGMA integrity_check')
   if (integrity.length !== 1 || Object.values(integrity[0])[0] !== 'ok') {
-    throw new Error('OneLibrary 数据库完整性检查失败')
+    throw new DamagedOneLibrary('OneLibrary 数据库完整性检查失败')
   }
   if (usbOneLibraryRows(db, 'PRAGMA foreign_key_check').length) {
     throw new Error('OneLibrary 外键检查失败')

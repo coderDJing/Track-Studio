@@ -515,7 +515,8 @@ const buildWaveformColumns = (
         : 1
 
     if (hasRaw && rawData && rawFrames > 0 && rawRate > 0) {
-      const rawTimelineColumnIndex = Math.floor(startTime / rawDetailColumnDurationSec)
+      // 与采样帧相同，避免分块起点的浮点误差把整数列划到前一个颜色区间。
+      const rawTimelineColumnIndex = Math.floor(startTime / rawDetailColumnDurationSec + 1e-8)
       let column: WaveformColumn | null
       if (compact && useRawEnergyEnvelope) {
         // 紧凑分析帧已经过降采样。逐帧查峰，避免再次跨列平滑或跳过短瞬态。

@@ -1,3 +1,4 @@
+import type { UsbInspection } from './usbSyncDetection'
 import type { RekordboxWaveformStyle } from '../../../shared/rekordboxWaveform'
 import { Worker } from 'node:worker_threads'
 import { log } from '../../log'
@@ -61,6 +62,7 @@ type PioneerWorkerJob =
         | 'engine-preview'
       root: string
       includeDetails?: boolean
+      cancelFlag?: Int32Array
       proof?: import('./usbLocalRecovery').UsbSyncProof
       includeRuntime?: boolean
       playlistId?: number
@@ -121,7 +123,8 @@ class PioneerDeviceWorkerPool {
     })
 
     worker.on('exit', (code) => {
-      if (code !== 0) {
+      if (this.worker !== worker) return
+      if (code !== 0 || this.pending.size) {
         const error = new Error(`pioneer device worker exited with code ${code}`)
         log.error('[pioneer-device-library] worker exit', error)
         this.failAllPending(error)
@@ -176,15 +179,21 @@ class PioneerDeviceWorkerPool {
   inspectUsbSync(
     root: string,
     proof?: import('./usbLocalRecovery').UsbSyncProof,
-    includeDetails = false
+    includeDetails = false,
+    inspection?: UsbInspection
   ) {
     return this.runJob<
       import('../../../shared/pioneerUsbSync').UsbSyncReport & { verifiedBase?: string }
-    >('inspect-usb-sync', {
-      root,
-      proof,
-      includeDetails
-    })
+    >(
+      'inspect-usb-sync',
+      {
+        root,
+        proof,
+        includeDetails,
+        cancelFlag: inspection?.cancelFlag
+      },
+      inspection
+    )
   }
   readEngineIdentity(root: string) {
     return this.runJob<string>('read-engine-identity', { root })

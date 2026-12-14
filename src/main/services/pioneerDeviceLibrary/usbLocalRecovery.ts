@@ -1,3 +1,5 @@
+import { mapUsbFiles, reportUsbProgress } from './usbProgress'
+import type { UsbCountedStage } from '../../../shared/pioneerUsbSync'
 import { randomUUID, createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -30,6 +32,7 @@ type Save = {
   replacements: UsbReplacement[]
   deletions: string[]
   undoable?: boolean
+  dependencies?: ReadonlySet<string>
 }
 type Pending = {
   root: string
@@ -124,31 +127,40 @@ export class UsbRecoveryStore {
       mode: operation.mode
     })
   }
-  private async verify(root: string, operation: Operation): Promise<Pending> {
+  private async verify(
+    root: string,
+    operation: Operation,
+    stage: UsbCountedStage = 'recovery'
+  ): Promise<Pending> {
     const { uuid, id, entries } = operation
     if (!uuid || (await readPioneerUsbUuid(root)) !== uuid) throw new Error(issue)
     const folder = this.folder(uuid, id)
-    const map = new Map<string, string | null>()
     let atStart = true,
       atEnd = true
-    for (const [index, item] of entries.entries()) {
-      const file = resolveUsbFile(root, item.relative)
-      await assertUsbFileContainment(root, file)
-      const current = await optionalUsbFileHash(file)
-      if (current !== item.before && current !== item.after) throw new Error(issue)
-      if (current !== item.before) atStart = false
-      if (current !== item.after) atEnd = false
-      if (item.changed) {
-        for (const side of ['before', 'after'] as const) {
-          if (
-            item[side] !== null &&
-            (await optionalUsbFileHash(localFile(folder, side, index))) !== item[side]
-          )
-            throw new Error(issue)
+    const verified = await mapUsbFiles(
+      entries,
+      stage,
+      async (item, index) => {
+        const file = resolveUsbFile(root, item.relative)
+        await assertUsbFileContainment(root, file)
+        const current = await optionalUsbFileHash(file)
+        if (current !== item.before && current !== item.after) throw new Error(issue)
+        if (current !== item.before) atStart = false
+        if (current !== item.after) atEnd = false
+        if (item.changed) {
+          for (const side of ['before', 'after'] as const) {
+            if (
+              item[side] !== null &&
+              (await optionalUsbFileHash(localFile(folder, side, index))) !== item[side]
+            )
+              throw new Error(issue)
+          }
         }
-      }
-      map.set(file, current)
-    }
+        return [file, current] as const
+      },
+      2
+    )
+    const map = new Map(verified)
     const revision = hash(JSON.stringify([id, operation.mode, ...map.values()]))
     return { root, operation, folder, map, atStart, atEnd, revision }
   }
@@ -222,23 +234,28 @@ export class UsbRecoveryStore {
     await fs.mkdir(folder, { recursive: true, mode: 0o700 })
     const changed = new Map<string, string | null>(replacements.map((r) => [r.target, r.staged]))
     for (const file of deletions) changed.set(file, null)
-    const entries: Proof[] = []
+    const entries: Proof[] = new Array(expected.size)
     const operation: Operation = { id, uuid, entries, undoable: !!save.undoable, mode: 'save' }
     try {
-      for (const [target, before] of expected) {
-        const relative = usbRelativePath(root, target)
-        await assertUsbFileContainment(root, target)
-        if ((await optionalUsbFileHash(target)) !== before) throw new Error('备份前设备文件已变化')
-        const staged = changed.get(target)
-        const after =
-          staged === undefined ? before : staged === null ? null : await usbFileHash(staged)
-        const index = entries.length
-        if (staged !== undefined) {
-          if (before) await checkedCopy(target, localFile(folder, 'before', index), before)
-          if (staged && after) await checkedCopy(staged, localFile(folder, 'after', index), after)
-        }
-        entries.push({ relative, before, after, changed: staged !== undefined })
-      }
+      await mapUsbFiles(
+        [...expected],
+        'backup',
+        async ([target, before], index) => {
+          const relative = usbRelativePath(root, target)
+          await assertUsbFileContainment(root, target)
+          if ((await optionalUsbFileHash(target)) !== before)
+            throw new Error('备份前设备文件已变化')
+          const staged = changed.get(target)
+          const after =
+            staged === undefined ? before : staged === null ? null : await usbFileHash(staged)
+          if (staged !== undefined) {
+            if (before) await checkedCopy(target, localFile(folder, 'before', index), before)
+            if (staged && after) await checkedCopy(staged, localFile(folder, 'after', index), after)
+          }
+          entries[index] = { relative, before, after, changed: staged !== undefined }
+        },
+        2
+      )
       if (entries.filter((e) => e.changed).length !== changed.size)
         throw new Error('写入目标缺少校验依据')
       if ((await this.guard(root)) !== uuid) throw new Error(issue)
@@ -248,8 +265,8 @@ export class UsbRecoveryStore {
       throw error
     }
     try {
-      await commitUsbFiles(root, replacements, deletions, expected, false, id)
-      await this.settle(await this.verify(root, operation), 'saved')
+      await commitUsbFiles(root, replacements, deletions, expected, false, id, save.dependencies)
+      await this.settle(await this.verify(root, operation, 'readback'), 'saved')
     } catch (error) {
       const check = await this.verify(root, operation).catch(() => undefined)
       if (check?.atEnd) {
@@ -274,7 +291,7 @@ export class UsbRecoveryStore {
     )
     if (!operation || operation.id !== receipt.id || operation.uuid !== uuid || !operation.undoable)
       return
-    const result = await this.verify(root, operation)
+    const result = await this.verify(root, operation, 'undoCheck')
     if (result.atEnd) return result
   }
   async status(root: string, includeUndo = true): Promise<UsbSyncReport | undefined> {
@@ -331,6 +348,7 @@ export class UsbRecoveryStore {
     const uuid = await readPioneerUsbUuid(root)
     if (!uuid) throw new Error(issue)
     let op = await this.pending(uuid)
+    let confirmed: Pending | undefined
     if (action === 'undo') {
       if (op) throw new Error(issue)
       const undo = await this.undoCandidate(root, uuid)
@@ -346,12 +364,14 @@ export class UsbRecoveryStore {
         (action === 'restore' && op.mode === 'save' && check.atEnd)
       )
         throw new Error(issue)
+      confirmed = check
       if (action === 'restore' && op.mode === 'save') {
+        confirmed = undefined
         op = { ...op, mode: 'restore' }
         await this.activate(op)
       }
     }
-    const check = await this.verify(root, op)
+    const check = confirmed ?? (await this.verify(root, op))
     const directory = journalFolder(root)
     await assertUsbFileContainment(root, directory)
     await assertUsbFileContainment(root, path.join(directory, 'journal.json'))
@@ -362,9 +382,14 @@ export class UsbRecoveryStore {
     await fs.mkdir(directory, { recursive: true })
     const temp = path.join(directory, 'local-' + op.id + '.tmp')
     await assertUsbFileContainment(root, temp)
-    for (const [index, entry] of op.entries.entries()) {
+    const changes = [...op.entries.entries()].filter(
+      ([, entry]) =>
+        entry.changed && check.map.get(resolveUsbFile(root, entry.relative)) !== entry[side]
+    )
+    let completed = 0
+    for (const [index, entry] of changes) {
+      reportUsbProgress({ stage: 'restoreFiles', completed: completed++, total: changes.length })
       const target = resolveUsbFile(root, entry.relative)
-      if (!entry.changed || check.map.get(target) === entry[side]) continue
       const wanted = entry[side]
       await fs.rm(temp, { force: true })
       if (wanted) await checkedCopy(localFile(check.folder, side, index), temp, wanted)
@@ -377,7 +402,8 @@ export class UsbRecoveryStore {
       if (wanted) await fs.rename(temp, target)
       else await fs.unlink(target)
     }
-    const verified = await this.verify(root, op)
+    if (completed) reportUsbProgress({ stage: 'restoreFiles', completed, total: changes.length })
+    const verified = await this.verify(root, op, 'readback')
     if (side === 'after' ? !verified.atEnd : !verified.atStart) throw new Error(issue)
     await fs.rm(directory, { recursive: true, force: true })
     await this.settle(verified, side === 'after' ? 'saved' : 'restored')

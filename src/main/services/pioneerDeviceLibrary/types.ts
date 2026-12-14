@@ -15,6 +15,7 @@ export type PioneerDeviceLibraryProbe = {
 }
 
 export type PioneerRemovableDriveInfo = {
+  syncDetail?: string
   syncState?: import('../../../shared/pioneerUsbSync').UsbSyncState
   engineLibraryUuid?: string
   id: string

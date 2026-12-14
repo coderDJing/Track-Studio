@@ -89,6 +89,7 @@ const renderWaveform = (payload: RenderPayload) => {
 
   if (data.kind === 'compactVisual') {
     drawSongListCompactVisualWaveform(ctx, width, height, data.data, {
+      listPreview: true,
       isHalf: payload.isHalf,
       progressColor: payload.progressColor,
       playedPercent,

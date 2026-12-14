@@ -77,7 +77,9 @@ export function validateCatalog(c: UsbCatalog) {
       if (table !== 'hotCueBankList' && !tracks.has(numberField(row, 'content_id')))
         throw new Error('成员曲目不存在')
       if (table === 'myTag') continue
-      const slot = id + ':' + numberField(row, 'sequenceNo')
+      const position = numberField(row, 'sequenceNo')
+      if (position < 0) throw new Error('曲库成员序号无效 ' + table)
+      const slot = id + ':' + position
       if (slots.has(slot)) throw new Error('曲库成员序号重复 ' + table)
       slots.add(slot)
     }
@@ -103,6 +105,31 @@ export function validateCatalog(c: UsbCatalog) {
     if (owners.has(file) && owners.get(file) !== audio) throw new Error('分析文件被不同音频共用')
     owners.set(file, audio)
   }
+}
+export function supportedExport(property: CatalogRow) {
+  return (
+    property.appName === 'rekordbox' &&
+    property.dbVersion === '1000' &&
+    typeof property.appVersion === 'string' &&
+    /^703\d{2}$/.test(property.appVersion)
+  )
+}
+
+// A newer patch build must have exactly the supported DDL, including constraints and indexes.
+function matchesExportSchema(db: UsbOneLibraryDatabase) {
+  const normalize = (sql: string) =>
+    sql
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .replace(/\s*([(),])\s*/g, '$1')
+      .trim()
+  const expected = usbCatalogSchema.split(';').map(normalize).filter(Boolean).sort()
+  const actual = db
+    .prepare("SELECT sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL")
+    .all()
+    .map((row) => normalize(textField(row, 'sql')))
+    .sort()
+  return JSON.stringify(actual) === JSON.stringify(expected)
 }
 export function readSqlCatalog(
   file: string,
@@ -142,13 +169,10 @@ export function readSqlCatalog(
     }
     validateCatalog(result)
     const property = result.property[0]
-    if (
-      options.snapshot &&
-      (property.appName !== 'rekordbox' ||
-        property.appVersion !== '70300' ||
-        property.dbVersion !== '1000')
-    )
-      throw new Error('未验证的同步快照版本')
+    if (options.snapshot && !supportedExport(property))
+      throw new Error('未验证的同步快照版本 ' + String(property.appVersion))
+    if (supportedExport(property) && property.appVersion !== '70300' && !matchesExportSchema(db))
+      throw new Error('未验证的导出版本或数据库结构 ' + String(property.appVersion))
     return result
   } finally {
     db.close()
@@ -212,7 +236,31 @@ export function patchSqlCatalog(file: string, previous: UsbCatalog, next: UsbCat
       for (const name of catalogTables) {
         if (catalogDigest(previous, [name]) === catalogDigest(next, [name])) continue
         const columns = schema.get(name)!.map((column) => column.name)
-        db.exec('DELETE FROM ' + quote(name))
+        const keys = schema.get(name)!.filter((field) => field.pk)
+        const key = keys.length === 1 ? keys[0].name : undefined
+        let changed = next[name]
+        if (key) {
+          const before = new Map(previous[name].map((row) => [row[key], row]))
+          const retained = new Set(next[name].map((row) => row[key]))
+          const remove = db.prepare('DELETE FROM ' + quote(name) + ' WHERE ' + quote(key) + ' = ?')
+          for (const id of before.keys()) if (!retained.has(id)) remove.run(id)
+          const update = db.prepare(
+            'UPDATE ' +
+              quote(name) +
+              ' SET ' +
+              columns.map((c) => quote(c) + ' = ?').join(',') +
+              ' WHERE ' +
+              quote(key) +
+              ' = ?'
+          )
+          changed = next[name].filter((row) => {
+            const old = before.get(row[key])
+            if (!old) return true
+            if (columns.some((c) => old[c] !== row[c]))
+              update.run(...columns.map((c) => row[c] ?? null), row[key])
+            return false
+          })
+        } else db.exec('DELETE FROM ' + quote(name))
         const insert = db.prepare(
           'INSERT INTO ' +
             quote(name) +
@@ -222,7 +270,7 @@ export function patchSqlCatalog(file: string, previous: UsbCatalog, next: UsbCat
             columns.map(() => '?').join(',') +
             ')'
         )
-        for (const row of next[name]) insert.run(...columns.map((key) => row[key] ?? null))
+        for (const row of changed) insert.run(...columns.map((key) => row[key] ?? null))
       }
     }).immediate()
     validateUsbOneLibraryIntegrity(db)

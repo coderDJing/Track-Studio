@@ -494,6 +494,7 @@ export function useWaveformPreview(params: {
       }
       if (data.kind === 'compactVisual') {
         drawSongListCompactVisualWaveform(ctx, width, height, data.data, {
+          listPreview: true,
           isHalf: useHalfWaveform(),
           progressColor,
           playedPercent,

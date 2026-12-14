@@ -171,6 +171,7 @@ const exactInvokeChannels = new Set([
 ])
 
 const exactSendChannels = new Set([
+  'pioneer-device-library:cancel-inspect-sync',
   'addSongFingerprint',
   'cancelSongCoverSession',
   'checkForUpdates',
@@ -216,6 +217,7 @@ const exactSendChannels = new Set([
 const exactSendTransportChannels = new Set(['horizontal-browse-transport:set-playback-rate-live'])
 
 const exactListenChannels = new Set([
+  'pioneer-device-library:inspect-sync-progress',
   'setList:preflight-progress',
   'icloud:copy-progress',
   'icloud:download-progress',
