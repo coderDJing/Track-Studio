@@ -346,6 +346,8 @@ export async function startOutputStream(
         const mixTitle = outputFilename.replace(/\.(wav|mp3|flac|mp4)$/i, '') || 'Mixtape'
         const aspect = destination.videoOptions?.aspect ?? '16:9'
         const visualizer = destination.videoOptions?.visualizer ?? 'waveform'
+        const theme = destination.videoOptions?.theme ?? 'cyberBlue'
+        const watermark = destination.videoOptions?.watermark ?? ''
 
         const coverInputs: string[] = []
         const coverIndexByPath = new Map<string, number>()
@@ -400,6 +402,8 @@ export async function startOutputStream(
           totalDurationSec,
           chapters: destination.chapters,
           aspect,
+          theme,
+          watermark,
           hasCovers: coverSegments.length > 0
         })
         await writeFile(assPath, assContent, 'utf8')
@@ -409,6 +413,7 @@ export async function startOutputStream(
           audioFilters: filters,
           aspect,
           visualizer,
+          theme,
           covers: coverSegments
         })
         const coverInputArgs = coverInputs.flatMap((coverPath) => ['-loop', '1', '-i', coverPath])

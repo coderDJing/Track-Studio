@@ -1,9 +1,11 @@
 import type { MixtapeMixFormat } from '@shared/mixtapeStudioExport'
 import type { MixtapeWavDepth } from '@shared/mixtapeWav'
-import type {
-  MixtapeVideoAspect,
-  MixtapeVideoExportSettings,
-  MixtapeVideoVisualizer
+import {
+  MIXTAPE_VIDEO_THEME_IDS,
+  type MixtapeVideoAspect,
+  type MixtapeVideoExportSettings,
+  type MixtapeVideoTheme,
+  type MixtapeVideoVisualizer
 } from '@shared/mixtapeVideoExport'
 
 export type ExportFormatChoice = MixtapeMixFormat | 'wav24' | 'wav32f'
@@ -48,13 +50,22 @@ export function readExportPreferences(clip: boolean, initial: MixtapeMixFormat) 
     stored.videoVisualizer === 'spectrum' || stored.videoVisualizer === 'minimal'
       ? stored.videoVisualizer
       : 'waveform'
+  const videoTheme: MixtapeVideoTheme = MIXTAPE_VIDEO_THEME_IDS.includes(
+    stored.videoTheme as MixtapeVideoTheme
+  )
+    ? (stored.videoTheme as MixtapeVideoTheme)
+    : 'cyberBlue'
+  const videoWatermark =
+    typeof stored.videoWatermark === 'string' ? stored.videoWatermark.slice(0, 60) : ''
   return {
     format,
     cueSheet: !clip && stored.cueSheet === true,
     limiter: !clip && stored.limiter === true,
     tailSec: !clip && isExportTail(stored.tailSec) ? stored.tailSec : undefined,
     videoAspect,
-    videoVisualizer
+    videoVisualizer,
+    videoTheme,
+    videoWatermark
   }
 }
 export function rememberExportPreferences(clip: boolean, settings: MixtapeExportSettings) {
@@ -72,13 +83,27 @@ export function rememberExportPreferences(clip: boolean, settings: MixtapeExport
   const tailSec = settings.range ? saved.tailSec : settings.tailSec
   const videoAspect = settings.videoOptions?.aspect ?? saved.videoAspect
   const videoVisualizer = settings.videoOptions?.visualizer ?? saved.videoVisualizer
+  const videoTheme = settings.videoOptions?.theme ?? saved.videoTheme
+  const videoWatermark =
+    settings.videoOptions?.watermark !== undefined
+      ? settings.videoOptions.watermark.slice(0, 60)
+      : saved.videoWatermark
   try {
     localStorage.setItem(
       prefKey(clip),
       JSON.stringify(
         clip
           ? { format }
-          : { format, cueSheet, limiter: settings.limiter, tailSec, videoAspect, videoVisualizer }
+          : {
+              format,
+              cueSheet,
+              limiter: settings.limiter,
+              tailSec,
+              videoAspect,
+              videoVisualizer,
+              videoTheme,
+              videoWatermark
+            }
       )
     )
   } catch {}

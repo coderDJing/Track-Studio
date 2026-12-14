@@ -7,7 +7,14 @@ import {
   masterGainRange,
   type MixtapeMixFormat
 } from '@shared/mixtapeStudioExport'
-import type { MixtapeVideoAspect, MixtapeVideoVisualizer } from '@shared/mixtapeVideoExport'
+import {
+  MIXTAPE_VIDEO_THEME_IDS,
+  MIXTAPE_VIDEO_THEMES,
+  type MixtapeVideoAspect,
+  type MixtapeVideoTheme,
+  type MixtapeVideoVisualizer
+} from '@shared/mixtapeVideoExport'
+import MixtapeVideoPreviewCard from './mixtape/MixtapeVideoPreviewCard.vue'
 import {
   readExportPreferences,
   isExportTail,
@@ -89,6 +96,8 @@ const exportBuses = ref(false)
 const exportStemBuses = ref(false)
 const videoAspect = ref<MixtapeVideoAspect>(preferences.videoAspect)
 const videoVisualizer = ref<MixtapeVideoVisualizer>(preferences.videoVisualizer)
+const videoTheme = ref<MixtapeVideoTheme>(preferences.videoTheme)
+const videoWatermark = ref(preferences.videoWatermark)
 const fixedTail = ref(preferences.tailSec === undefined ? 'auto' : 'fixed')
 const tail = ref<number | string>(preferences.tailSec ?? 2)
 const tailValid = computed(
@@ -224,7 +233,9 @@ const confirm = () => {
       draftFormat.value === 'mp4' && {
         videoOptions: {
           aspect: videoAspect.value,
-          visualizer: videoVisualizer.value
+          visualizer: videoVisualizer.value,
+          theme: videoTheme.value,
+          watermark: videoWatermark.value.trim().slice(0, 60)
         }
       }),
     ...(!props.sample &&
@@ -461,6 +472,13 @@ onUnmounted(() => {
           </bubbleBoxTrigger>
         </div>
         <template v-if="!sample && draftFormat === 'mp4'">
+          <MixtapeVideoPreviewCard
+            :aspect="videoAspect"
+            :visualizer="videoVisualizer"
+            :theme="videoTheme"
+            :watermark="videoWatermark"
+            :mix-title="draftFilename.replace(/\.(wav|mp3|flac|mp4)$/i, '')"
+          />
           <div class="form-row">
             <div class="form-label">{{ tLabel('mixtape.studio.videoAspect.label') }}</div>
             <div class="form-control">
@@ -497,6 +515,43 @@ onUnmounted(() => {
                   {{ t('mixtape.studio.videoVisualizer.' + vis) }}
                 </button>
               </div>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-label">{{ tLabel('mixtape.studio.videoTheme.label') }}</div>
+            <div class="form-control">
+              <div class="range-options" role="group">
+                <button
+                  v-for="themeId in MIXTAPE_VIDEO_THEME_IDS"
+                  :key="themeId"
+                  type="button"
+                  :data-video-theme="themeId"
+                  :aria-pressed="videoTheme === themeId"
+                  @click="videoTheme = themeId"
+                  @keydown.enter.stop
+                >
+                  <span
+                    class="theme-swatch"
+                    :style="{ background: MIXTAPE_VIDEO_THEMES[themeId].accent }"
+                    aria-hidden="true"
+                  />
+                  {{ t('mixtape.studio.videoTheme.' + themeId) }}
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-label">{{ tLabel('mixtape.studio.videoWatermark.label') }}</div>
+            <div class="form-control">
+              <input
+                v-model="videoWatermark"
+                class="text-input"
+                type="text"
+                maxlength="60"
+                data-video-watermark
+                :placeholder="t('mixtape.studio.videoWatermark.placeholder')"
+                @keydown.stop
+              />
             </div>
           </div>
           <div class="limit-option">
@@ -673,5 +728,13 @@ onUnmounted(() => {
   &:focus {
     border-color: var(--accent);
   }
+}
+.theme-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  vertical-align: middle;
 }
 </style>

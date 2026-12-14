@@ -1051,6 +1051,17 @@
     "spectrum": "动态频谱",
     "minimal": "极简封面"
   },
+  "videoTheme": {
+    "label": "配色主题",
+    "cyberBlue": "霓虹蓝",
+    "clubGold": "暗金",
+    "neonPurple": "赛博紫",
+    "emerald": "翡翠绿"
+  },
+  "videoWatermark": {
+    "label": "署名水印",
+    "placeholder": "可选 · 如 DJ Name / @账号（显示在视频右上角）"
+  },
   "exportBuses": "同时导出对齐的多轨分轨（Deck A / Deck B / 采样）",
   "exportBusesHint": "在同名 -stems 目录额外导出从 0:00 采样级对齐的 Deck A、Deck B 与采样总线音轨，可直接拖入 Logic Pro / FL Studio / Pro Tools 精修",
   "exportStemBuses": "同时导出 4-Stem 分轨总线（人声 / 鼓组 / 贝斯 / 乐器）",

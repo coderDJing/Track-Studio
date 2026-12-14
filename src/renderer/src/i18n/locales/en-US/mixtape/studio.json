@@ -1051,6 +1051,17 @@
     "spectrum": "Spectrum",
     "minimal": "Minimal Cover"
   },
+  "videoTheme": {
+    "label": "Color theme",
+    "cyberBlue": "Cyber Blue",
+    "clubGold": "Club Gold",
+    "neonPurple": "Neon Purple",
+    "emerald": "Emerald"
+  },
+  "videoWatermark": {
+    "label": "Watermark",
+    "placeholder": "Optional · e.g. DJ Name / @handle (top-right corner)"
+  },
   "exportBuses": "Also export aligned multi-track stems (Deck A / Deck B / Samples)",
   "exportBusesHint": "Exports sample-aligned Deck A, Deck B, and Samples bus files into a -stems folder ready to drop into Logic Pro, FL Studio, or Pro Tools",
   "exportStemBuses": "Also export 4-Stem buses (Vocals / Drums / Bass / Inst)",

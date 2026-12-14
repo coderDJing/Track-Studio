@@ -2,10 +2,81 @@ import type { MixtapeChapterTrackInput } from './mixtapeChapterText'
 
 export type MixtapeVideoAspect = '16:9' | '9:16'
 export type MixtapeVideoVisualizer = 'waveform' | 'spectrum' | 'minimal'
+export type MixtapeVideoTheme = 'cyberBlue' | 'clubGold' | 'neonPurple' | 'emerald'
+
+export type MixtapeVideoThemeSpec = {
+  id: MixtapeVideoTheme
+  bg: string
+  panelBg: string
+  accent: string
+  accentSecondary: string
+  waveColors: string
+  spectrumColor: string
+  assAccentBgr: string
+}
+
+export const MIXTAPE_VIDEO_THEME_IDS: readonly MixtapeVideoTheme[] = [
+  'cyberBlue',
+  'clubGold',
+  'neonPurple',
+  'emerald'
+]
+
+export const MIXTAPE_VIDEO_THEMES: Record<MixtapeVideoTheme, MixtapeVideoThemeSpec> = {
+  cyberBlue: {
+    id: 'cyberBlue',
+    bg: '#0b1020',
+    panelBg: '#0f172a',
+    accent: '#38bdf8',
+    accentSecondary: '#818cf8',
+    waveColors: '0x38bdf8|0x818cf8',
+    spectrumColor: 'fiery',
+    assAccentBgr: '&H00F8BD38'
+  },
+  clubGold: {
+    id: 'clubGold',
+    bg: '#14110b',
+    panelBg: '#1c1710',
+    accent: '#f59e0b',
+    accentSecondary: '#fde047',
+    waveColors: '0xf59e0b|0xfde047',
+    spectrumColor: 'intensity',
+    assAccentBgr: '&H000B9EF5'
+  },
+  neonPurple: {
+    id: 'neonPurple',
+    bg: '#130b1f',
+    panelBg: '#1e1131',
+    accent: '#c084fc',
+    accentSecondary: '#f472b6',
+    waveColors: '0xc084fc|0xf472b6',
+    spectrumColor: 'magenta',
+    assAccentBgr: '&H00FC84C0'
+  },
+  emerald: {
+    id: 'emerald',
+    bg: '#091714',
+    panelBg: '#0f241f',
+    accent: '#34d399',
+    accentSecondary: '#22d3ee',
+    waveColors: '0x34d399|0x22d3ee',
+    spectrumColor: 'viridis',
+    assAccentBgr: '&H0099D334'
+  }
+}
+
+export function resolveVideoThemeSpec(theme?: MixtapeVideoTheme): MixtapeVideoThemeSpec {
+  if (theme && Object.hasOwn(MIXTAPE_VIDEO_THEMES, theme)) {
+    return MIXTAPE_VIDEO_THEMES[theme]
+  }
+  return MIXTAPE_VIDEO_THEMES.cyberBlue
+}
 
 export type MixtapeVideoExportSettings = {
   aspect?: MixtapeVideoAspect
   visualizer?: MixtapeVideoVisualizer
+  theme?: MixtapeVideoTheme
+  watermark?: string
 }
 
 export type MixtapeVideoCoverSegment = {
@@ -19,6 +90,8 @@ export type MixtapeVideoOverlayOptions = {
   totalDurationSec: number
   chapters?: readonly MixtapeChapterTrackInput[]
   aspect?: MixtapeVideoAspect
+  theme?: MixtapeVideoTheme
+  watermark?: string
   hasCovers?: boolean
 }
 
@@ -28,6 +101,7 @@ export type MixtapeVideoFilterOptions = {
   audioFilters?: readonly string[]
   aspect?: MixtapeVideoAspect
   visualizer?: MixtapeVideoVisualizer
+  theme?: MixtapeVideoTheme
   covers?: readonly MixtapeVideoCoverSegment[]
   fps?: number
 }
@@ -69,11 +143,13 @@ export function escapeFfmpegFilterPath(filePath: string): string {
 
 export function buildMixtapeVideoAssSubtitles(options: MixtapeVideoOverlayOptions): string {
   const aspect: MixtapeVideoAspect = options.aspect ?? '16:9'
+  const themeSpec = resolveVideoThemeSpec(options.theme)
   const { width, height } = resolveVideoDimensions(aspect)
   const portrait = aspect === '9:16'
   const sideText = !portrait && !!options.hasCovers
   const durationSec = Math.max(0.5, Number(options.totalDurationSec) || 0.5)
   const mixTitle = escapeAssText(options.mixTitle || 'Mixtape')
+  const watermark = escapeAssText((options.watermark || '').slice(0, 60))
   const endStamp = formatAssTimestamp(durationSec)
 
   const alignMain = sideText ? 7 : 8
@@ -96,7 +172,8 @@ export function buildMixtapeVideoAssSubtitles(options: MixtapeVideoOverlayOption
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     `Style: MixHeader,Arial,${portrait ? 30 : 34},&H00CBD5E1,&H000000FF,&H000B1020,&H00000000,-1,0,0,0,100,100,1,0,1,1,0,7,${portrait ? 80 : 120},${marginR},${portrait ? 96 : 64},1`,
-    `Style: TrackMeta,Arial,${portrait ? 28 : 30},&H00F8BD38,&H000000FF,&H000B1020,&H00000000,-1,0,0,0,100,100,2,0,1,1,0,${alignMain},${marginL},${marginR},${metaY},1`,
+    `Style: Watermark,Arial,${portrait ? 26 : 28},&H40E2E8F0,&H000000FF,&H000B1020,&H00000000,0,0,0,0,100,100,1,0,1,1,0,9,${portrait ? 80 : 120},${marginR},${portrait ? 96 : 64},1`,
+    `Style: TrackMeta,Arial,${portrait ? 28 : 30},${themeSpec.assAccentBgr},&H000000FF,&H000B1020,&H00000000,-1,0,0,0,100,100,2,0,1,1,0,${alignMain},${marginL},${marginR},${metaY},1`,
     `Style: TrackTitle,Arial,${titleSize},&H00FFFFFF,&H000000FF,&H000B1020,&H80000000,-1,0,0,0,100,100,0,0,1,2,2,${alignMain},${marginL},${marginR},${titleY},1`,
     `Style: TrackArtist,Arial,${artistSize},&H00B8C4D4,&H000000FF,&H000B1020,&H00000000,0,0,0,0,100,100,0.5,0,1,1,0,${alignMain},${marginL},${marginR},${artistY},1`,
     `Style: NextTrack,Arial,${portrait ? 26 : 28},&H0094A3B8,&H000000FF,&H000B1020,&H00000000,0,0,0,0,100,100,0.5,0,1,1,0,2,${portrait ? 80 : 120},${marginR},${portrait ? 120 : 68},1`,
@@ -105,6 +182,10 @@ export function buildMixtapeVideoAssSubtitles(options: MixtapeVideoOverlayOption
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
     `Dialogue: 0,0:00:00.00,${endStamp},MixHeader,,0,0,0,,${mixTitle}`
   ]
+
+  if (watermark) {
+    header.push(`Dialogue: 0,0:00:00.00,${endStamp},Watermark,,0,0,0,,${watermark}`)
+  }
 
   const validChapters = (options.chapters ?? [])
     .filter(
@@ -158,6 +239,7 @@ export function buildMixtapeVideoAssSubtitles(options: MixtapeVideoOverlayOption
 export function buildMixtapeVideoFilterComplex(options: MixtapeVideoFilterOptions): string {
   const aspect: MixtapeVideoAspect = options.aspect ?? '16:9'
   const visualizer: MixtapeVideoVisualizer = options.visualizer ?? 'waveform'
+  const themeSpec = resolveVideoThemeSpec(options.theme)
   const { width, height } = resolveVideoDimensions(aspect)
   const portrait = aspect === '9:16'
   const fps = options.fps ?? 30
@@ -185,20 +267,20 @@ export function buildMixtapeVideoFilterComplex(options: MixtapeVideoFilterOption
 
   if (visualizer === 'waveform') {
     parts.push(
-      `[avis]showwaves=s=${waveW}x${waveH}:mode=cline:rate=${fps}:colors=0x38bdf8|0x818cf8:scale=sqrt[vis]`
+      `[avis]showwaves=s=${waveW}x${waveH}:mode=cline:rate=${fps}:colors=${themeSpec.waveColors}:scale=sqrt[vis]`
     )
   } else if (visualizer === 'spectrum') {
     parts.push(
-      `[avis]showspectrum=s=${waveW}x${waveH}:mode=combined:color=fiery:slide=scroll:scale=sqrt,fps=${fps}[vis]`
+      `[avis]showspectrum=s=${waveW}x${waveH}:mode=combined:color=${themeSpec.spectrumColor}:slide=scroll:scale=sqrt,fps=${fps}[vis]`
     )
   }
 
   const baseDecor = [
-    `drawbox=x=0:y=0:w=${width}:h=4:color=#38bdf8@0.9:t=fill`,
+    `drawbox=x=0:y=0:w=${width}:h=4:color=${themeSpec.accent}@0.9:t=fill`,
     ...(needsVis
       ? [
-          `drawbox=x=${waveX}:y=${boxY}:w=${waveW}:h=${boxH}:color=#0f172a@0.72:t=fill`,
-          `drawbox=x=${waveX}:y=${boxY}:w=${waveW}:h=${boxH}:color=#38bdf8@0.28:t=2`
+          `drawbox=x=${waveX}:y=${boxY}:w=${waveW}:h=${boxH}:color=${themeSpec.panelBg}@0.72:t=fill`,
+          `drawbox=x=${waveX}:y=${boxY}:w=${waveW}:h=${boxH}:color=${themeSpec.accent}@0.28:t=2`
         ]
       : []),
     `drawbox=x=0:y=${height - 10}:w=${width}:h=10:color=#1e293b@0.85:t=fill`
@@ -210,7 +292,7 @@ export function buildMixtapeVideoFilterComplex(options: MixtapeVideoFilterOption
       `[${firstInput}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},gblur=sigma=28,eq=brightness=-0.30:saturation=1.2,fps=${fps},${baseDecor}[bg]`
     )
   } else {
-    parts.push(`color=c=#0b1020:s=${width}x${height}:r=${fps},${baseDecor}[bg]`)
+    parts.push(`color=c=${themeSpec.bg}:s=${width}x${height}:r=${fps},${baseDecor}[bg]`)
   }
 
   let currentLabel = 'bg'
@@ -221,7 +303,7 @@ export function buildMixtapeVideoFilterComplex(options: MixtapeVideoFilterOption
     const uniqueInputs = [...new Set(covers.map((c) => c.inputIndex))]
     for (const idx of uniqueInputs) {
       parts.push(
-        `[${idx}:v]scale=${coverSize}:${coverSize}:force_original_aspect_ratio=increase,crop=${coverSize}:${coverSize},pad=${coverSize + 8}:${coverSize + 8}:4:4:color=#38bdf8@0.35[cov_${idx}]`
+        `[${idx}:v]scale=${coverSize}:${coverSize}:force_original_aspect_ratio=increase,crop=${coverSize}:${coverSize},pad=${coverSize + 8}:${coverSize + 8}:4:4:color=${themeSpec.accent}@0.35[cov_${idx}]`
       )
     }
     covers.forEach((seg, i) => {
@@ -239,7 +321,7 @@ export function buildMixtapeVideoFilterComplex(options: MixtapeVideoFilterOption
     currentLabel = 'with_vis'
   }
 
-  parts.push(`color=c=#38bdf8:s=${width}x10:r=${fps}[pbar]`)
+  parts.push(`color=c=${themeSpec.accent}:s=${width}x10:r=${fps}[pbar]`)
   parts.push(
     `[${currentLabel}][pbar]overlay=x='-${width}*(1-min(1,t/${durationSec.toFixed(3)}))':y=${height - 10}:shortest=1[with_bar]`
   )

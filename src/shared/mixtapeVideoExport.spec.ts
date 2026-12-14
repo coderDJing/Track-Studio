@@ -63,10 +63,22 @@ describe('mixtapeVideoExport', () => {
     const minimalGraph = buildMixtapeVideoFilterComplex({
       assFilePath: 'D:\\tmp\\overlay.ass',
       totalDurationSec: 30,
-      visualizer: 'minimal'
+      visualizer: 'minimal',
+      theme: 'clubGold'
     })
     expect(minimalGraph).not.toContain('showwaves')
     expect(minimalGraph).not.toContain('showspectrum')
     expect(minimalGraph).toContain('[0:a]anull[aout]')
+    expect(minimalGraph).toContain('color=c=#14110b')
+    expect(minimalGraph).toContain('color=c=#f59e0b')
+
+    const assWithWatermark = buildMixtapeVideoAssSubtitles({
+      mixTitle: 'Club Night',
+      totalDurationSec: 60,
+      theme: 'neonPurple',
+      watermark: '@djalex'
+    })
+    expect(assWithWatermark).toContain('Watermark,,0,0,0,,@djalex')
+    expect(assWithWatermark).toContain('&H00FC84C0')
   })
 })
