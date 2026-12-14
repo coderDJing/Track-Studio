@@ -34,6 +34,21 @@ const panel = useTemplateRef<HTMLElement>('panel')
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 const guideId = useId()
 
+function toggleGuide() {
+  if (panel.value) {
+    bubble.value?.hide()
+    return
+  }
+  bubble.value?.show()
+  void nextTick(() => searchInput.value?.focus({ preventScroll: true }))
+}
+
+function handleAnchorBlur(event: FocusEvent) {
+  const next = event.relatedTarget
+  if (next instanceof Node && panel.value?.contains(next)) return
+  bubble.value?.hide()
+}
+
 function handleGlobalShortcut(event: KeyboardEvent) {
   if (
     event.key !== '?' ||
@@ -49,12 +64,7 @@ function handleGlobalShortcut(event: KeyboardEvent) {
   )
     return
   event.preventDefault()
-  if (panel.value) {
-    bubble.value?.hide()
-    return
-  }
-  bubble.value?.show()
-  void nextTick(() => searchInput.value?.focus({ preventScroll: true }))
+  toggleGuide()
 }
 
 onMounted(() => window.addEventListener('keydown', handleGlobalShortcut))
@@ -104,8 +114,8 @@ watch(panel, (el, _, onCleanup) => {
     :aria-label="t('mixtape.shortcuts.title')"
     :aria-describedby="panel ? guideId : undefined"
     @focus="bubble?.show()"
-    @blur="bubble?.hide()"
-    @click.stop="bubble?.show()"
+    @blur="handleAnchorBlur"
+    @click.stop="toggleGuide"
     @keydown.space.stop
     @keydown="scrollGuide"
   >
@@ -135,7 +145,7 @@ watch(panel, (el, _, onCleanup) => {
     :hide-delay="220"
     interactive
   >
-    <div ref="panel" :id="guideId" class="shortcut-guide" role="tooltip" @wheel.stop>
+    <div :id="guideId" ref="panel" class="shortcut-guide" role="tooltip" @wheel.stop>
       <div class="shortcut-guide__head">
         <h2>{{ t('mixtape.shortcuts.title') }}</h2>
         <div class="shortcut-guide__search-wrap">
