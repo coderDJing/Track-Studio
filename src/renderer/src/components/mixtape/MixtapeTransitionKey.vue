@@ -135,6 +135,15 @@ function readSlider(e: Event) {
 function moveBy(step: number) {
   setTiming({ pivot: Math.min(1, Math.max(0, pivot.value + step / Math.max(1, beats.value))) })
 }
+function wheelPivot(e: WheelEvent) {
+  if (props.locked || props.busy || !saved.value || !e.deltaY) return
+  const step = (e.shiftKey ? 4 : 1) * (e.deltaY < 0 ? 1 : -1)
+  moveBy(step)
+}
+function wheelShift(field: 'out' | 'into', current: number, e: WheelEvent) {
+  if (props.locked || props.busy || !e.deltaY) return
+  shift(field, current + (e.deltaY < 0 ? 1 : -1))
+}
 function release(e: Event) {
   setTiming({ pivot: readSlider(e) })
   drag.value = undefined
@@ -196,7 +205,7 @@ const position = computed(() =>
         >{{ (side.field === 'out' ? side.source : side.target || side.source) || '—' }} →
         {{ (side.field === 'into' ? side.source : side.target || side.source) || '—' }}</span
       >
-      <div class="shift-buttons">
+      <div class="shift-buttons" @wheel.prevent="wheelShift(side.field, side.amount, $event)">
         <BubbleBoxTrigger
           v-for="step in [-1, 0, 1]"
           :key="step"
@@ -276,6 +285,7 @@ const position = computed(() =>
         @keydown.up.prevent="moveBy($event.shiftKey ? 4 : 1)"
         @keydown.down.prevent="moveBy($event.shiftKey ? -4 : -1)"
         @keydown.home.prevent="setTiming({ pivot: 0.5 })"
+        @wheel.prevent="wheelPivot"
         @dblclick="setTiming({ pivot: 0.5 })"
       />
     </div>
