@@ -30,6 +30,17 @@ const choices = ref<Record<string, UsbSyncChoice>>({})
 const busy = ref(false),
   error = ref(''),
   success = ref('')
+const completedAction = ref<UsbSyncAction | ''>('')
+const successTitle = computed(() => {
+  if (completedAction.value === 'restore' || completedAction.value === 'undo') {
+    return tr('restoredTitle')
+  }
+  if (completedAction.value === 'complete') return tr('completeTitle')
+  if (completedAction.value === 'sync') return tr('syncTitle')
+  if (completedAction.value === 'repair') return tr('repairTitle')
+  if (completedAction.value === 'continue') return tr('savedTitle')
+  return tr('mergeTitle')
+})
 const close = () => {
   if (!busy.value) closeWithAnimation(() => emit('close', !!success.value))
 }
@@ -50,6 +61,8 @@ async function run(task: () => Promise<void>) {
 async function load() {
   review.value = false
   report.value = undefined
+  success.value = ''
+  completedAction.value = ''
   await run(async () => {
     const data = (await ipc.invoke(
       'pioneer-device-library:inspect-sync',
@@ -96,6 +109,7 @@ async function execute(action: UsbSyncAction) {
       )) as PioneerUsbWriteResponse
       if (!result.ok) throw new Error(result.error)
     }
+    completedAction.value = action
     success.value = tr(action === 'restore' || action === 'undo' ? 'restored' : 'verified')
   })
 }
@@ -120,7 +134,10 @@ onMounted(() => {
       <div class="dialog-title dialog-header">{{ title }}</div>
       <main :class="{ summary: comparing }">
         <div class="source">{{ drive.tooltip }}</div>
-        <p v-if="success" role="status">{{ success }}</p>
+        <template v-if="success">
+          <div class="usb-sync-result-title" role="status">{{ successTitle }}</div>
+          <p class="usb-sync-result-copy">{{ success }}</p>
+        </template>
         <p v-else-if="busy" role="status">{{ tr(report ? 'saving' : 'checking') }}</p>
         <p v-else-if="error" role="alert">{{ error }}</p>
         <template v-else-if="report">
@@ -190,7 +207,12 @@ onMounted(() => {
             {{ tr('action.' + action) }}
           </button>
         </template>
-        <button class="button" :disabled="busy" @click="close">
+        <button
+          class="button"
+          :class="{ 'button--primary': !!success }"
+          :disabled="busy"
+          @click="close"
+        >
           {{ t(success || !report?.actions.length ? 'common.close' : 'pioneerUsb.later') }}
         </button>
       </div>
@@ -215,6 +237,17 @@ main {
 }
 p {
   margin: 6px 0;
+}
+.usb-sync-result-title {
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.usb-sync-result-copy {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
 }
 .source,
 .hint {
