@@ -98,6 +98,25 @@ function updateDelay(key: 'beats' | 'feedback', value: number) {
 }
 const mixDraft = ref<number>()
 const mix = computed(() => mixDraft.value ?? Math.round((settings.value.mix ?? 1) * 100))
+function wheelFeedback(event: WheelEvent) {
+  if (surface.value?.busy || props.fx.busy) return
+  const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
+  if (!dir) return
+  const cur = feedbackDraft.value ?? Math.round(delay.value.feedback * 100)
+  const next = Math.min(80, Math.max(0, cur + dir * (event.shiftKey ? 1 : 5)))
+  if (next === cur) return
+  updateDelay('feedback', next / 100)
+}
+function wheelMix(event: WheelEvent) {
+  if (surface.value?.busy || props.fx.busy) return
+  const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
+  if (!dir) return
+  const cur = mix.value
+  const next = Math.min(100, Math.max(0, cur + dir * (event.shiftKey ? 1 : 5)))
+  if (next === cur) return
+  mixDraft.value = undefined
+  adjustSettings({ mix: next / 100 })
+}
 const active = ref<number>()
 const scratch = computed(() => selected.value === 'scratch')
 const presets = ref(false)
@@ -850,6 +869,7 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
               updateDelay('feedback', ($event.target as HTMLInputElement).valueAsNumber / 100)
             "
             @dblclick="updateDelay('feedback', defaultDelaySettings(selected).feedback)"
+            @wheel.prevent.stop="wheelFeedback"
             @keydown.home.prevent="updateDelay('feedback', defaultDelaySettings(selected).feedback)"
           />
         </label>
@@ -868,6 +888,7 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
           @input="mixDraft = ($event.target as HTMLInputElement).valueAsNumber"
           @change="changeMix"
           @dblclick="adjustSettings({ mix: 1 })"
+          @wheel.prevent.stop="wheelMix"
           @keydown.home.prevent="adjustSettings({ mix: 1 })"
         />
       </label>

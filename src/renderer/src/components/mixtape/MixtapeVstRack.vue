@@ -218,6 +218,17 @@ function resetParam() {
   input(param.value.default)
   release()
 }
+function wheelParam(event: WheelEvent) {
+  if (locked.value || pending.value || !param.value) return
+  const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
+  if (!dir) return
+  const step = param.value.steps ? 1 / param.value.steps : event.shiftKey ? 0.01 : 0.05
+  const cur = held.value ?? value.value
+  const next = Math.min(1, Math.max(0, Number((cur + dir * step).toFixed(4))))
+  if (next === cur) return
+  input(next)
+  release()
+}
 function resetMix() {
   if (!canMix.value) return
   if (!xy.value) selectMix()
@@ -632,6 +643,7 @@ function resetMix() {
             @input="input(($event.target as HTMLInputElement).valueAsNumber)"
             @change="release"
             @dblclick="resetParam"
+            @wheel.prevent.stop="wheelParam"
             @keydown.home.prevent="resetParam"
             @lostpointercapture="release"
             @blur="release"
