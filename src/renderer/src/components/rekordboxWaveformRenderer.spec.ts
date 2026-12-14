@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { IPioneerPreviewWaveformColumn, IPioneerPreviewWaveformData } from 'src/types/globals'
 import { createPioneerDetailRawWaveform } from '@renderer/composables/horizontalBrowse/horizontalBrowsePioneerDetailWaveform'
+import { drawCompactVisualWaveform } from './compactVisualWaveformRenderer'
+import { resolveWaveformBandPalette } from './waveformBandPalette'
 import {
   paintListPreview,
   paintStoredDetail,
@@ -71,28 +73,114 @@ describe('FRKB 列表 RGB 预览', () => {
   it.each(['dark', 'light'] as const)('同峰值仍能区分强弱，峰顶渐隐且静音留白（%s）', (theme) => {
     const image = pixels(4, 16)
     paintListPreview(image, data, true, theme)
-    expect(pixel(image, 0, 15)[0]).toBeGreaterThan(0)
+    const { lowDominant, midDominant, highDominant } = resolveWaveformBandPalette(theme)
+    expect(pixel(image, 0, 15)).toEqual([lowDominant.r, lowDominant.g, lowDominant.b, 255])
     expect(pixel(image, 0, 7)[3]).toBe(0)
-    expect(pixel(image, 1, 15)[3]).toBe(255)
+    expect(pixel(image, 1, 15)).toEqual([midDominant.r, midDominant.g, midDominant.b, 255])
     expect(pixel(image, 1, 0)[3]).toBeGreaterThan(0)
     for (let y = 1; y < 16; y++) {
       expect(pixel(image, 1, y)[3]).toBeGreaterThan(pixel(image, 1, y - 1)[3])
     }
     expect(pixel(image, 2, 15)[3]).toBe(0)
-    expect(pixel(image, 3, 15)[2]).toBe(theme === 'dark' ? 245 : 173)
+    expect(pixel(image, 3, 15)).toEqual([highDominant.r, highDominant.g, highDominant.b, 255])
   })
 
-  it('窄列取能量最高一帧的配色，全波形上下对称，零增益不绘制', () => {
+  it.each(['dark', 'light'] as const)(
+    '预览与概览同区间取色一致，不受主体能量和显示增益影响（%s）',
+    (theme) => {
+      const samples = {
+        ...data,
+        detailPeakTop: Uint8Array.of(165, 155, 0, 165),
+        detailPeakBottom: Uint8Array.of(170, 155, 0, 170),
+        detailBody: Uint8Array.of(60, 155, 0, 40),
+        colorRateDivisor: 2,
+        colorLow: Uint8Array.of(230, 40),
+        colorMid: Uint8Array.of(100, 180),
+        colorHigh: Uint8Array.of(25, 95)
+      }
+      const ctx: Pick<CanvasRenderingContext2D, 'fillStyle' | 'fillRect'> = {
+        fillStyle: '',
+        fillRect: vi.fn()
+      }
+      drawCompactVisualWaveform(ctx as CanvasRenderingContext2D, {
+        width: 1,
+        height: 16,
+        rangeStartSec: 0,
+        rangeDurationSec: 1,
+        data: samples,
+        themeVariant: theme
+      })
+      for (const displayGain of [0.75, 2]) {
+        const image = pixels(1, 16)
+        paintListPreview(image, { ...samples, displayGain }, true, theme)
+        const [r, g, b] = pixel(image, 0, 15)
+        expect(`rgb(${r}, ${g}, ${b})`).toBe(ctx.fillStyle)
+      }
+    }
+  )
+
+  it('窄列同峰值取最后一帧的配色，全波形上下对称，零增益不绘制', () => {
     const image = pixels(2, 16)
     paintListPreview(image, data, false, 'dark')
-    expect(pixel(image, 0, 7)).toEqual([0, 245, 0, 255])
-    expect(pixel(image, 1, 8)).toEqual([0, 0, 245, 255])
+    expect(pixel(image, 0, 7)).toEqual([95, 231, 155, 255])
+    expect(pixel(image, 1, 8)).toEqual([91, 164, 251, 255])
     for (let y = 0; y < 8; y++) {
       expect(pixel(image, 0, y)).toEqual(pixel(image, 0, 15 - y))
     }
     const muted = pixels(2, 16)
     paintListPreview(muted, { ...data, displayGain: 0 }, true, 'light')
     expect(muted.data.some(Boolean)).toBe(false)
+  })
+
+  it('整曲概览的渐变和列密度不随像素比变化，放大后恢复逐像素绘制', () => {
+    const putImageData = vi.fn<(image: ImageData) => void>()
+    vi.stubGlobal(
+      'OffscreenCanvas',
+      class {
+        getContext() {
+          return { canvas: this, createImageData: pixels, putImageData }
+        }
+      }
+    )
+    try {
+      const draw = (ratio: number, rangeDurationSec: number) => {
+        const ctx = {
+          getTransform: () => ({ a: ratio }),
+          save: vi.fn(),
+          restore: vi.fn(),
+          scale: vi.fn(),
+          drawImage: vi.fn(),
+          fillRect: vi.fn(),
+          imageSmoothingEnabled: false
+        }
+        const drawn = drawCompactVisualWaveform(ctx as unknown as CanvasRenderingContext2D, {
+          data,
+          width: 32,
+          height: 24,
+          rangeStartSec: 0,
+          rangeDurationSec,
+          waveformLayout: 'top-half',
+          themeVariant: 'dark'
+        })
+        expect(drawn).toBe(true)
+        return ctx
+      }
+      for (const ratio of [1, 2]) {
+        const ctx = draw(ratio, 1)
+        expect(ctx.drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 32, 24)
+        expect(ctx.fillRect).not.toHaveBeenCalled()
+        const image = putImageData.mock.lastCall![0]
+        expect(image.width).toBe(24)
+        expect(pixel(image, 0, 23)).toEqual([215, 63, 110, 255])
+        expect(pixel(image, 0, 22)[3]).toBeLessThan(255)
+        expect(pixel(image, 14, 23)[3]).toBe(0)
+      }
+      const zoom = draw(2, 0.125)
+      expect(zoom.drawImage).not.toHaveBeenCalled()
+      expect(zoom.fillRect).toHaveBeenCalledWith(63, expect.any(Number), 1, expect.any(Number))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

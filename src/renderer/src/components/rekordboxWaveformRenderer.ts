@@ -2,6 +2,8 @@ import type { IPioneerPreviewWaveformData, IPioneerPreviewWaveformColumn } from 
 import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import { resolveSaturatedWaveformColor } from '@shared/waveformDisplayColor'
 import type { WaveformListPreviewData } from '@shared/waveformSurfaceCache'
+import { mixWaveformBandColor, resolveWaveformBandPalette } from './waveformBandPalette'
+import type { WaveformRgbColor } from './beatGridRawWaveformShape'
 
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 type Layout = 'full' | 'top-half' | 'bottom-half'
@@ -89,7 +91,53 @@ function paintBar(
 
 // 缓存主体已混入 30% 峰值。以持续能量为主，让压限后峰值相同的强弱段仍有起伏。
 const LIST_BODY_REFERENCE = 0.68 * 255
-const LIST_COLUMN_WIDTH = 1.35
+const OVERVIEW_COLUMN_WIDTH = 1.35
+
+// 列表和整曲概览按相同的 CSS 像素密度采样，缩放时平滑相邻列，避免高清屏出现密集竖纹。
+function drawOverviewLayer(
+  ctx: Context,
+  width: number,
+  height: number,
+  y: number,
+  paint: (image: ImageData) => void
+) {
+  paintLayer(ctx, width, height, y, paint, {
+    width: Math.max(1, Math.round(width / OVERVIEW_COLUMN_WIDTH)),
+    height
+  })
+}
+
+function paintOverviewBar(
+  image: ImageData,
+  x: number,
+  layout: Layout,
+  size: number,
+  color: WaveformRgbColor,
+  theme: Theme
+) {
+  const base = rgb(color.r, color.g, color.b)
+  paintBar(image, x, layout, 0, size, base, base, theme === 'dark' ? 0.22 : 0.38)
+}
+
+export function drawFrkbOverview(
+  ctx: Context,
+  width: number,
+  height: number,
+  layout: Layout,
+  theme: Theme,
+  resolveColumn: (x: number, count: number) => { size: number; color: WaveformRgbColor } | null
+) {
+  let hasDrawn = false
+  drawOverviewLayer(ctx, width, height, 0, (image) => {
+    for (let x = 0; x < image.width; x++) {
+      const column = resolveColumn(x, image.width)
+      if (!column) continue
+      paintOverviewBar(image, x, layout, column.size, column.color, theme)
+      hasDrawn = true
+    }
+  })
+  return hasDrawn
+}
 
 export function paintListPreview(
   image: ImageData,
@@ -103,32 +151,36 @@ export function paintListPreview(
   if (!frames || !extent || gain <= 0) return
   const bodyDivisor = Math.max(1, Math.floor(data.bodyRateDivisor))
   const colorDivisor = Math.max(1, Math.floor(data.colorRateDivisor))
-  const dark = theme === 'dark'
+  const palette = resolveWaveformBandPalette(theme)
   for (let x = 0; x < image.width; x++) {
     const first = Math.floor((x * frames) / image.width)
     const end = Math.max(first + 1, Math.floor(((x + 1) * frames) / image.width))
     let level = 0
-    let selected = first
+    let peak = 0
+    let peakFrame = first
     for (let i = first; i < end; i++) {
-      const peak = Math.max(data.detailPeakTop[i], data.detailPeakBottom[i])
-      if (!peak) continue
-      const body = data.detailBody[Math.floor(i / bodyDivisor)] ?? peak
-      const energy = body * 0.9 + peak * 0.1
-      if (energy > level) {
-        level = energy
-        selected = i
+      const sample = Math.max(data.detailPeakTop[i], data.detailPeakBottom[i])
+      if (!sample) continue
+      // 高度仍看持续能量。配色与概览一致，取最后一个最高峰的频段和增益前幅度。
+      if (sample >= peak) {
+        peak = sample
+        peakFrame = i
       }
+      const body = data.detailBody[Math.floor(i / bodyDivisor)] ?? sample
+      level = Math.max(level, body * 0.9 + sample * 0.1)
     }
     if (!level) continue
     const amplitude = Math.min(1, (level * gain) / LIST_BODY_REFERENCE) ** 2.4
     const size = Math.max(1, Math.round(extent * amplitude))
-    const index = Math.floor(selected / colorDivisor)
-    // 将缓存 RGB 与同一帧的低、中、高频比例混合，减少相邻频段换色时的明暗跳变。
-    const r = data.colorRed[index] * 0.6 + data.colorLow[index] * 0.4
-    const g = data.colorGreen[index] * 0.6 + data.colorMid[index] * 0.4
-    const b = data.colorBlue[index] * 0.6 + data.colorHigh[index] * 0.4
-    const base = rgb(r, g, b, dark ? 0.96 : 0.68)
-    paintBar(image, x, isHalf ? 'top-half' : 'full', 0, size, base, base, dark ? 0.22 : 0.38)
+    const index = Math.floor(peakFrame / colorDivisor)
+    const color = mixWaveformBandColor(
+      palette,
+      data.colorLow[index],
+      data.colorMid[index],
+      data.colorHigh[index],
+      peak / 255
+    )
+    paintOverviewBar(image, x, isHalf ? 'top-half' : 'full', size, color, theme)
   }
 }
 
@@ -142,17 +194,8 @@ export function drawListPreview(
 ) {
   const padding = Math.floor(height / 6)
   const innerHeight = height - 2 * padding
-  // 固定可见密度，避免高分屏把更多独立的彩色细线挤进同样宽的预览列。
-  paintLayer(
-    ctx,
-    width,
-    innerHeight,
-    padding,
-    (image) => paintListPreview(image, data, isHalf, theme),
-    {
-      width: Math.max(1, Math.round(width / LIST_COLUMN_WIDTH)),
-      height: innerHeight
-    }
+  drawOverviewLayer(ctx, width, innerHeight, padding, (image) =>
+    paintListPreview(image, data, isHalf, theme)
   )
 }
 
