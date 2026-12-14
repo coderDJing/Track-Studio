@@ -28,6 +28,8 @@ const emit = defineEmits<{
   togglePanel: []
   toggle: []
   jump: [direction: 'previous' | 'next']
+  jumpStart: []
+  centerPlayhead: []
   follow: []
   volume: [value: number]
   openTempo: []
@@ -107,6 +109,21 @@ const nextTransitionHint = computed(() => {
         class="mixtape-tool-button dock-transition"
         wrapper-tag="span"
         type="button"
+        data-transport-home
+        :title="t('mixtape.studio.jumpStart')"
+        :aria-label="t('mixtape.studio.jumpStart')"
+        shortcut="Home"
+        @click="emit('jumpStart')"
+      >
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M4.5 4.5v11M14.5 5.5 9.5 10l5 4.5M10 5.5 5 10l5 4.5" />
+        </svg>
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
+        tag="button"
+        class="mixtape-tool-button dock-transition"
+        wrapper-tag="span"
+        type="button"
         :disabled="!canPrevious"
         :title="previousTransitionHint"
         :aria-label="t('mixtape.previousTransition')"
@@ -173,6 +190,21 @@ const nextTransitionHint = computed(() => {
       >
         <svg viewBox="0 0 20 20" aria-hidden="true">
           <path d="M10 3v14M3 7l3 3-3 3m14-6-3 3 3 3" />
+        </svg>
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
+        tag="button"
+        class="mixtape-tool-button"
+        type="button"
+        data-transport-center
+        :title="t('mixtape.studio.centerPlayhead')"
+        :aria-label="t('mixtape.studio.centerPlayhead')"
+        shortcut="Esc"
+        @click="emit('centerPlayhead')"
+      >
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <circle cx="10" cy="10" r="3" />
+          <path d="M10 3v3m0 8v3M3 10h3m8 0h3" />
         </svg>
       </bubbleBoxTrigger>
       <span class="dock-volume"

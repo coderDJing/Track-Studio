@@ -101,7 +101,7 @@ function toggleRecording() {
   recorder.toggle()
 }
 const { laneSize, showGrid } = mix.display
-const { formatChord } = useMixtapeShortcutLabels()
+const { formatChord, undoShortcut, redoShortcut } = useMixtapeShortcutLabels()
 const splitDisabled = computed(
   () =>
     pageUi.trackSplits.disabled.value ||
@@ -285,6 +285,16 @@ function toggleDockPlayback() {
   else if (transportPlaying.value || transportDecoding.value) handleTransportStop()
   else handleTransportPlayFromStart()
 }
+function jumpToMixStart() {
+  if (!mix.tracks.value.length) return
+  mix.playheadSec.value = 0
+  mix.scrollTimelineToRatio(0)
+}
+function centerPlayheadInView() {
+  const duration = mix.timelineDurationSec.value
+  if (!(duration > 0)) return
+  mix.scrollTimelineToRatio(Math.max(0, Math.min(1, mix.playheadSec.value / duration)))
+}
 const remainingTimeLabel = computed(() =>
   mix.timelineDurationSec.value > 0
     ? '-' + formatPlayerTime(Math.max(0, mix.timelineDurationSec.value - mix.playheadSec.value))
@@ -357,6 +367,8 @@ const musicalTotalBarsLabel = computed(() => {
     "
     @toggle-panel="studio.toggleDock"
     @jump="studio.navigateTransition"
+    @jump-start="jumpToMixStart"
+    @center-playhead="centerPlayheadInView"
     @toggle="toggleDockPlayback"
     @follow="handleToggleFollowPlayhead"
     @volume="handleMixtapeWindowVolumeChange"
@@ -364,20 +376,28 @@ const musicalTotalBarsLabel = computed(() => {
   >
     <template #leading>
       <div class="studio-footer-actions">
-        <button
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
           type="button"
           :disabled="!canUndoMixParam || isRecording"
+          :title="t('mixtape.studio.undo')"
+          :shortcut="undoShortcut"
           @click="handleUndoMixParam"
         >
           {{ t('mixtape.studio.undo') }}
-        </button>
-        <button
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
           type="button"
           :disabled="!pageUi.canRedoMixParam.value || isRecording"
+          :title="t('mixtape.studio.redo')"
+          :shortcut="redoShortcut"
           @click="pageUi.handleRedoMixParam"
         >
           {{ t('mixtape.studio.redo') }}
-        </button>
+        </BubbleBoxTrigger>
         <BubbleBoxTrigger
           v-if="!carouselVisible"
           tag="button"
