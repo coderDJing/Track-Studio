@@ -4,7 +4,8 @@ import { useMixtapeTransportToast } from './composables/mixtape/useMixtapeTransp
 import MixtapeStatusOverlays from './components/mixtape/MixtapeStatusOverlays.vue'
 import MixtapeTransitionRuler from './components/mixtape/MixtapeTransitionRuler.vue'
 import MixtapeTransitionLevelResult from './components/mixtape/MixtapeTransitionLevelResult.vue'
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { formatPlayerTime } from '@shared/playerTime'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import MixtapeDialogsLayer from '@renderer/components/MixtapeDialogsLayer.vue'
@@ -146,6 +147,28 @@ const rulerTicks = computed(() =>
       )
     : rulerMinuteTicks.value
 )
+const rulerHover = shallowRef<{ left: number; label: string } | null>(null)
+function handleRulerHoverMove(event: PointerEvent) {
+  const el = event.currentTarget as HTMLElement | null
+  if (!el) return
+  const pxPerSec = mixtape.resolveSampleTimelineScale()
+  const duration = mixtape.timelineDurationSec.value
+  if (!(pxPerSec > 0) || !(duration > 0)) {
+    rulerHover.value = null
+    return
+  }
+  const rect = el.getBoundingClientRect()
+  const left = Math.max(0, Math.min(rect.width, event.clientX - rect.left))
+  const sec = Math.max(0, Math.min(duration, left / pxPerSec))
+  let label = formatPlayerTime(sec)
+  if (showBars.value && rulerClock.value) {
+    const beat = Math.max(0, rulerClock.value.beatAt(sec))
+    const bar = Math.floor(beat / 4) + 1
+    const beatInBar = (Math.floor(beat) % 4) + 1
+    label = `${bar}.${beatInBar}`
+  }
+  rulerHover.value = { left, label }
+}
 
 const {
   expandBpmLane,
@@ -426,6 +449,8 @@ function toggleMenuReview() {
                   class="timeline-ruler timeline-ruler--pannable"
                   v-on="loopRegion.navigation"
                   @mousedown.self.left.exact="projectMarkers.rulerDown"
+                  @pointermove="handleRulerHoverMove"
+                  @pointerleave="rulerHover = null"
                   @pointerup.capture="projectMarkers.rulerRelease"
                   @dblclick.self.exact="markerMenu?.openAt(projectMarkers.rulerTime())"
                 >
@@ -449,6 +474,7 @@ function toggleMenuReview() {
                   <MixtapeRulerMarks
                     :ruler-minute-ticks="rulerTicks"
                     :ruler-inactive-style="rulerInactiveStyle"
+                    :hover-cursor="rulerHover"
                   />
                   <MixtapeLoopHandles
                     v-if="loopPosition"

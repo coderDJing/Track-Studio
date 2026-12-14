@@ -1300,6 +1300,7 @@
   "workspace": {
     "view": "Workspace view",
     "viewShortcut": "Switch workspace view (Studio / Tracklist / Cover)",
+    "dockTabShortcut": "Switch bottom editor panel (Timeline / Tracks / Track / Transition / FX / Samples / Master)",
     "studio": "Studio",
     "studioHint": "Arrange tracks and edit transitions on the timeline",
     "details": "Edit in Studio",

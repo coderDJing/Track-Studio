@@ -7,6 +7,7 @@ defineProps<{
     align: 'start' | 'center' | 'end'
   }[]
   rulerInactiveStyle: Record<string, string> | null
+  hoverCursor?: { left: number; label: string } | null
 }>()
 </script>
 
@@ -31,6 +32,15 @@ defineProps<{
     </div>
   </div>
   <div v-if="rulerInactiveStyle" class="timeline-ruler__inactive" :style="rulerInactiveStyle"></div>
+  <div
+    v-if="hoverCursor"
+    class="timeline-ruler__hover"
+    data-ruler-hover
+    :style="{ left: `${hoverCursor.left}px` }"
+    aria-hidden="true"
+  >
+    <span class="timeline-ruler__hover-pill">{{ hoverCursor.label }}</span>
+  </div>
 </template>
 
 <style scoped lang="scss">
@@ -89,5 +99,30 @@ defineProps<{
   background: var(--mixtape-ruler-inactive-bg);
   pointer-events: none;
   z-index: 0;
+}
+
+.timeline-ruler__hover {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--accent) 75%, transparent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.timeline-ruler__hover-pill {
+  position: absolute;
+  top: 1px;
+  left: 4px;
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--bg-elev);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--text);
+  font-size: 9px;
+  line-height: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 </style>
