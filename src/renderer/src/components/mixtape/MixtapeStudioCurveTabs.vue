@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM } from '../../composables/mixtape/gainEnvelope'
 import type { MixParamId } from '../../composables/mixtape/useMixtapeMixParamUi'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
@@ -39,6 +40,34 @@ const hasFxEdit = computed(() => {
     out.track.studioKeyChanges?.[into.track.id]
   )
 })
+const tabItems = [
+  { kind: 'category' as const, id: 'stems' as const },
+  ...studioToneParams.map((option) => ({ kind: 'param' as const, id: option.id })),
+  { kind: 'category' as const, id: 'effects' as const }
+]
+const activeTabIndex = computed(() => {
+  if (props.category === 'stems') return 0
+  if (props.category === 'effects') return tabItems.length - 1
+  const toneIndex = studioToneParams.findIndex((option) => option.id === props.param)
+  return toneIndex >= 0 ? toneIndex + 1 : 1
+})
+function activateTabByIndex(index: number) {
+  const safe = (index + tabItems.length) % tabItems.length
+  const target = tabItems[safe]
+  if (target.kind === 'category') emit('category', target.id)
+  else emit('select', target.id)
+}
+function handleTabsWheel(event: WheelEvent) {
+  const dir = event.deltaY > 0 ? 1 : event.deltaY < 0 ? -1 : 0
+  if (!dir) return
+  activateTabByIndex(activeTabIndex.value + dir)
+}
+function handleTabsKeydown(event: KeyboardEvent) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  event.stopPropagation()
+  activateTabByIndex(activeTabIndex.value + (event.key === 'ArrowRight' ? 1 : -1))
+}
 </script>
 
 <template>
@@ -48,33 +77,42 @@ const hasFxEdit = computed(() => {
     :aria-label="t('mixtape.audition.curves')"
     :style="{ '--curve-tabs-center': center + 'px' }"
     @mousedown.stop
+    @wheel.prevent.stop="handleTabsWheel"
+    @keydown="handleTabsKeydown"
   >
-    <button
+    <BubbleBoxTrigger
+      tag="button"
       type="button"
       :class="{ 'has-edit': hasStemEdit }"
       :aria-pressed="category === 'stems'"
+      :title="t('mixtape.studio.curveStems')"
       @click="emit('category', 'stems')"
     >
       {{ t('mixtape.studio.curveStems') }}
-    </button>
-    <button
-      v-for="option in studioToneParams"
+    </BubbleBoxTrigger>
+    <BubbleBoxTrigger
+      v-for="(option, idx) in studioToneParams"
       :key="option.id"
+      tag="button"
       type="button"
       :class="{ 'has-edit': hasParamEdit(option.id) }"
       :aria-pressed="category === 'curves' && param === option.id"
+      :title="t(option.label)"
+      :shortcut="String(idx + 1)"
       @click="emit('select', option.id)"
     >
       {{ t(option.label) }}
-    </button>
-    <button
+    </BubbleBoxTrigger>
+    <BubbleBoxTrigger
+      tag="button"
       type="button"
       :class="{ 'has-edit': hasFxEdit }"
       :aria-pressed="category === 'effects'"
+      :title="t('mixtape.studio.curveEffects')"
       @click="emit('category', 'effects')"
     >
       {{ t('mixtape.studio.curveEffects') }}
-    </button>
+    </BubbleBoxTrigger>
   </div>
 </template>
 
