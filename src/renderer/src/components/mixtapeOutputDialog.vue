@@ -7,6 +7,7 @@ import {
   masterGainRange,
   type MixtapeMixFormat
 } from '@shared/mixtapeStudioExport'
+import type { MixtapeVideoAspect, MixtapeVideoVisualizer } from '@shared/mixtapeVideoExport'
 import {
   readExportPreferences,
   isExportTail,
@@ -85,6 +86,8 @@ const masterGainDb = ref(0)
 const cueSheet = ref(preferences.cueSheet)
 const splitTracks = ref(false)
 const exportBuses = ref(false)
+const videoAspect = ref<MixtapeVideoAspect>(preferences.videoAspect)
+const videoVisualizer = ref<MixtapeVideoVisualizer>(preferences.videoVisualizer)
 const fixedTail = ref(preferences.tailSec === undefined ? 'auto' : 'fixed')
 const tail = ref<number | string>(preferences.tailSec ?? 2)
 const tailValid = computed(
@@ -215,6 +218,13 @@ const confirm = () => {
     splitTracks:
       !props.sample && !selectedRange.value && draftFormat.value !== 'mp4' && splitTracks.value,
     exportBuses: !props.sample && draftFormat.value !== 'mp4' && exportBuses.value,
+    ...(!props.sample &&
+      draftFormat.value === 'mp4' && {
+        videoOptions: {
+          aspect: videoAspect.value,
+          visualizer: videoVisualizer.value
+        }
+      }),
     ...(!props.sample &&
       !selectedRange.value &&
       fixedTail.value === 'fixed' &&
@@ -441,11 +451,51 @@ onUnmounted(() => {
             </singleCheckbox>
           </bubbleBoxTrigger>
         </div>
-        <div v-if="!sample && draftFormat === 'mp4'" class="limit-option">
-          <small class="tail-hint" data-export-video-hint>{{
-            t('mixtape.studio.videoExportHint')
-          }}</small>
-        </div>
+        <template v-if="!sample && draftFormat === 'mp4'">
+          <div class="form-row">
+            <div class="form-label">{{ tLabel('mixtape.studio.videoAspect.label') }}</div>
+            <div class="form-control">
+              <div class="range-options" role="group">
+                <button
+                  v-for="ratio in ['16:9', '9:16'] as const"
+                  :key="ratio"
+                  type="button"
+                  :data-video-aspect="ratio"
+                  :aria-pressed="videoAspect === ratio"
+                  @click="videoAspect = ratio"
+                  @keydown.enter.stop
+                >
+                  {{
+                    t('mixtape.studio.videoAspect.' + (ratio === '16:9' ? 'landscape' : 'portrait'))
+                  }}
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-label">{{ tLabel('mixtape.studio.videoVisualizer.label') }}</div>
+            <div class="form-control">
+              <div class="range-options" role="group">
+                <button
+                  v-for="vis in ['waveform', 'spectrum', 'minimal'] as const"
+                  :key="vis"
+                  type="button"
+                  :data-video-visualizer="vis"
+                  :aria-pressed="videoVisualizer === vis"
+                  @click="videoVisualizer = vis"
+                  @keydown.enter.stop
+                >
+                  {{ t('mixtape.studio.videoVisualizer.' + vis) }}
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="limit-option">
+            <small class="tail-hint" data-export-video-hint>{{
+              t('mixtape.studio.videoExportHint')
+            }}</small>
+          </div>
+        </template>
       </div>
       <DialogActionFooter
         :action-label="t('mixtape.outputAction')"

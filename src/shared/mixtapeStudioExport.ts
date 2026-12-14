@@ -1,5 +1,6 @@
 import type { MixtapeChapterTrackInput } from './mixtapeChapterText'
 import type { MixtapeWavDepth } from './mixtapeWav'
+import type { MixtapeVideoExportSettings } from './mixtapeVideoExport'
 
 export type MixtapeMixFormat = 'wav' | 'mp3' | 'flac' | 'mp4'
 export const masterGainRange = { min: -24, max: 12, step: 0.5 } as const
@@ -10,6 +11,8 @@ export type MixtapeStreamDestination = {
   outputFormat: MixtapeMixFormat
   outputFilename: string
   chapters?: MixtapeChapterTrackInput[]
+  videoOptions?: MixtapeVideoExportSettings
+  videoCoverSources?: Array<{ startSec: number; filePath: string }>
   cueSheet?: boolean
   splitTracks?: boolean
   exportBuses?: boolean

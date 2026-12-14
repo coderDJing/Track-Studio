@@ -157,6 +157,17 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
     const wantBuses =
       !sampleId && destination.outputFormat !== 'mp4' && destination.exportBuses === true
     const wantVideoChapters = !sampleId && !destination.range && destination.outputFormat === 'mp4'
+    const videoCoverSources =
+      !sampleId && destination.outputFormat === 'mp4'
+        ? tracks.value
+            .slice()
+            .sort((a, b) => (a.startSec ?? 0) - (b.startSec ?? 0) || a.mixOrder - b.mixOrder)
+            .filter((tr) => !tr.fileMissing && !!tr.filePath)
+            .map((tr) => ({
+              startSec: Math.max(0, Number(tr.startSec ?? 0)),
+              filePath: tr.filePath
+            }))
+        : undefined
     const chapters = wantCue || wantSplit || wantVideoChapters ? ctx.chapters() : undefined
     if (wantCue && chapters) {
       try {
@@ -208,7 +219,11 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
             ...(chapters && { chapters }),
             ...(chapters && { cueSheet: wantCue }),
             ...(wantSplit && { splitTracks: true }),
-            ...(wantBuses && { exportBuses: true })
+            ...(wantBuses && { exportBuses: true }),
+            ...(!sampleId &&
+              destination.outputFormat === 'mp4' &&
+              destination.videoOptions && { videoOptions: destination.videoOptions }),
+            ...(videoCoverSources?.length && { videoCoverSources })
           },
           onProgress: applyOutputProgressPayload,
           shouldAbort: () => outputCancelRequested

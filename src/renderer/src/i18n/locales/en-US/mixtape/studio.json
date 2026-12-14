@@ -1039,7 +1039,18 @@
     "master": "Master 32f",
     "masterHint": "32-bit float WAV with CUE sheet for downstream DAW mastering"
   },
-  "videoExportHint": "Renders 1920×1080 30fps H.264 video with live audio waveform, current track overlay, and next-track preview (256 kbps AAC)",
+  "videoExportHint": "Automatically embeds album covers, blurred cover backdrop, live progress bar, and timed track overlays (H.264 + 256 kbps AAC)",
+  "videoAspect": {
+    "label": "Aspect ratio",
+    "landscape": "16:9 Landscape",
+    "portrait": "9:16 Portrait"
+  },
+  "videoVisualizer": {
+    "label": "Visualizer",
+    "waveform": "Waveform",
+    "spectrum": "Spectrum",
+    "minimal": "Minimal Cover"
+  },
   "exportBuses": "Also export aligned multi-track stems (Deck A / Deck B / Samples)",
   "exportBusesHint": "Exports sample-aligned Deck A, Deck B, and Samples bus files into a -stems folder ready to drop into Logic Pro, FL Studio, or Pro Tools",
   "tracklistAutoGain": "Auto-Gain",

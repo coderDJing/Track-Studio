@@ -2,6 +2,7 @@ import { masterGainRange } from '../../shared/mixtapeStudioExport'
 import { mixtapeWavCodecs } from '../../shared/mixtapeWav'
 import type { MixtapeStreamDestination } from '../../shared/mixtapeStudioExport'
 import { open, mkdtemp, mkdir, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { buildMixCueSheet } from '../../shared/mixtapeCueSheet'
 import { planMixtapeSplitTrackSlices } from '../../shared/mixtapeSplitTracks'
 import {
@@ -12,8 +13,10 @@ import {
 } from '../../shared/mixtapeExportBuses'
 import {
   buildMixtapeVideoAssSubtitles,
-  buildMixtapeVideoFilterComplex
+  buildMixtapeVideoFilterComplex,
+  type MixtapeVideoCoverSegment
 } from '../../shared/mixtapeVideoExport'
+import { extractCoverOffMainThread } from './coverExtractionWorker'
 import { basename, join, isAbsolute } from 'node:path'
 import { resolveOutputFilePath } from './mixtapeOutput'
 import { ensureExecutableOnMac, resolveBundledFfmpegPath } from '../ffmpeg'
@@ -334,17 +337,76 @@ export async function startOutputStream(
       if (outputFormat === 'mp4') {
         const assPath = join(dir, 'overlay.ass')
         const effectiveFrames = trim ? trim.end - trim.start : frames
+        const totalDurationSec = Math.max(0.5, effectiveFrames / rate)
         const mixTitle = outputFilename.replace(/\.(wav|mp3|flac|mp4)$/i, '') || 'Mixtape'
+        const aspect = destination.videoOptions?.aspect ?? '16:9'
+        const visualizer = destination.videoOptions?.visualizer ?? 'waveform'
+
+        const coverInputs: string[] = []
+        const coverIndexByPath = new Map<string, number>()
+        const coverSegments: MixtapeVideoCoverSegment[] = []
+        const rawSources = (destination.videoCoverSources ?? [])
+          .filter(
+            (src) =>
+              src &&
+              typeof src.filePath === 'string' &&
+              src.filePath.trim().length > 0 &&
+              Number.isFinite(src.startSec) &&
+              src.startSec < totalDurationSec
+          )
+          .sort((a, b) => a.startSec - b.startSec)
+
+        for (let i = 0; i < rawSources.length; i += 1) {
+          check()
+          const src = rawSources[i]
+          let inputIndex = coverIndexByPath.get(src.filePath)
+          if (inputIndex === undefined && existsSync(src.filePath)) {
+            if (/\.(png|jpe?g|webp)$/i.test(src.filePath)) {
+              inputIndex = coverInputs.length + 1
+              coverInputs.push(src.filePath)
+              coverIndexByPath.set(src.filePath, inputIndex)
+            } else {
+              try {
+                const extracted = await extractCoverOffMainThread(src.filePath)
+                if (extracted?.data?.length) {
+                  const ext = /png/i.test(extracted.format) ? 'png' : 'jpg'
+                  const coverPath = join(dir, `cover-${coverInputs.length}.${ext}`)
+                  await writeFile(coverPath, extracted.data)
+                  inputIndex = coverInputs.length + 1
+                  coverInputs.push(coverPath)
+                  coverIndexByPath.set(src.filePath, inputIndex)
+                }
+              } catch {
+                // Skip unreadable embedded cover without blocking export
+              }
+            }
+          }
+          if (inputIndex !== undefined) {
+            const segStart = i === 0 ? 0 : Math.max(0, src.startSec)
+            const nextStart = rawSources[i + 1]?.startSec
+            const segEnd =
+              nextStart !== undefined ? Math.max(segStart + 0.1, nextStart) : totalDurationSec
+            coverSegments.push({ inputIndex, startSec: segStart, endSec: segEnd })
+          }
+        }
+
         const assContent = buildMixtapeVideoAssSubtitles({
           mixTitle,
-          totalDurationSec: effectiveFrames / rate,
-          chapters: destination.chapters
+          totalDurationSec,
+          chapters: destination.chapters,
+          aspect,
+          hasCovers: coverSegments.length > 0
         })
         await writeFile(assPath, assContent, 'utf8')
         const filterComplex = buildMixtapeVideoFilterComplex({
           assFilePath: assPath,
-          audioFilters: filters
+          totalDurationSec,
+          audioFilters: filters,
+          aspect,
+          visualizer,
+          covers: coverSegments
         })
+        const coverInputArgs = coverInputs.flatMap((coverPath) => ['-loop', '1', '-i', coverPath])
         await runProcess(
           ffmpeg,
           [
@@ -358,6 +420,7 @@ export async function startOutputStream(
             '2',
             '-i',
             input,
+            ...coverInputArgs,
             '-filter_complex',
             filterComplex,
             '-map',

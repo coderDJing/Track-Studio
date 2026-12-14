@@ -1,5 +1,10 @@
 import type { MixtapeMixFormat } from '@shared/mixtapeStudioExport'
 import type { MixtapeWavDepth } from '@shared/mixtapeWav'
+import type {
+  MixtapeVideoAspect,
+  MixtapeVideoExportSettings,
+  MixtapeVideoVisualizer
+} from '@shared/mixtapeVideoExport'
 
 export type ExportFormatChoice = MixtapeMixFormat | 'wav24' | 'wav32f'
 export type MixtapeExportSettings = {
@@ -10,6 +15,7 @@ export type MixtapeExportSettings = {
   cueSheet?: boolean
   splitTracks?: boolean
   exportBuses?: boolean
+  videoOptions?: MixtapeVideoExportSettings
   limiter?: boolean
   tailSec?: number
 }
@@ -36,11 +42,18 @@ export function readExportPreferences(clip: boolean, initial: MixtapeMixFormat) 
         : initial === 'wav'
           ? 'wav24'
           : initial
+  const videoAspect: MixtapeVideoAspect = stored.videoAspect === '9:16' ? '9:16' : '16:9'
+  const videoVisualizer: MixtapeVideoVisualizer =
+    stored.videoVisualizer === 'spectrum' || stored.videoVisualizer === 'minimal'
+      ? stored.videoVisualizer
+      : 'waveform'
   return {
     format,
     cueSheet: !clip && stored.cueSheet === true,
     limiter: !clip && stored.limiter === true,
-    tailSec: !clip && isExportTail(stored.tailSec) ? stored.tailSec : undefined
+    tailSec: !clip && isExportTail(stored.tailSec) ? stored.tailSec : undefined,
+    videoAspect,
+    videoVisualizer
   }
 }
 export function rememberExportPreferences(clip: boolean, settings: MixtapeExportSettings) {
@@ -56,10 +69,16 @@ export function rememberExportPreferences(clip: boolean, settings: MixtapeExport
   const cueSheet =
     settings.range || settings.outputFormat !== 'wav' ? saved.cueSheet : settings.cueSheet
   const tailSec = settings.range ? saved.tailSec : settings.tailSec
+  const videoAspect = settings.videoOptions?.aspect ?? saved.videoAspect
+  const videoVisualizer = settings.videoOptions?.visualizer ?? saved.videoVisualizer
   try {
     localStorage.setItem(
       prefKey(clip),
-      JSON.stringify(clip ? { format } : { format, cueSheet, limiter: settings.limiter, tailSec })
+      JSON.stringify(
+        clip
+          ? { format }
+          : { format, cueSheet, limiter: settings.limiter, tailSec, videoAspect, videoVisualizer }
+      )
     )
   } catch {}
 }

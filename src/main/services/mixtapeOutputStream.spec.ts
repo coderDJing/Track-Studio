@@ -266,6 +266,54 @@ it.runIf(existsSync(encoder))(
 )
 
 it.runIf(existsSync(encoder))(
+  'exports a 9:16 portrait spectrum MP4 video with cover artwork and blurred backdrop',
+  async () => {
+    const rate = 48000
+    const frames = 24000
+    const coverPng = join(dir, 'cover.png')
+    execFileSync(
+      encoder,
+      [
+        '-v',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=0x2563eb:s=64x64:d=1',
+        '-frames:v',
+        '1',
+        coverPng
+      ],
+      { windowsHide: true }
+    )
+    const samples = Float32Array.from({ length: frames * 2 }, (_, i) => Math.sin(i / 22) * 0.45)
+    const stream = await startOutputStream(
+      {
+        outputPath: dir,
+        outputFilename: 'reels-set',
+        outputFormat: 'mp4',
+        videoOptions: { aspect: '9:16', visualizer: 'spectrum' },
+        videoCoverSources: [{ startSec: 0, filePath: coverPng }],
+        chapters: [{ title: 'Portrait Track', artist: 'DJ Reels', startSec: 0 }]
+      },
+      rate,
+      frames
+    )
+    try {
+      await stream.add(0, samples)
+      await stream.peak()
+      const mp4Path = await stream.finish('studio')
+      const bytes = readFileSync(mp4Path)
+      expect(bytes.length).toBeGreaterThan(2048)
+      expect(bytes.subarray(4, 8).toString('ascii')).toBe('ftyp')
+    } finally {
+      await stream.close()
+    }
+  }
+)
+
+it.runIf(existsSync(encoder))(
   'exports aligned Deck A, Deck B, and Samples multi-track bus WAV files into -stems folder',
   async () => {
     const rate = 48000
