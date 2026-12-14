@@ -5,7 +5,9 @@ import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import singleCheckbox from '../singleCheckbox.vue'
 import {
   defaultMixtapeOrderOptions,
+  energyArcs,
   orderBpmTolerance,
+  type MixtapeEnergyArc,
   type MixtapeOrderOptions
 } from '@shared/mixtapeHarmonicOrder'
 
@@ -38,6 +40,13 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
 function resetWeight(key: (typeof keys)[number]) {
   options.value = { ...options.value, [key]: defaultMixtapeOrderOptions[key] }
 }
+function setEnergyArc(arc: MixtapeEnergyArc) {
+  options.value = {
+    ...options.value,
+    energyArc: arc,
+    ...(arc !== 'auto' && options.value.energyWeight < 0.35 ? { energyWeight: 0.65 } : {})
+  }
+}
 const isModified = computed(
   () =>
     Math.abs(options.value.keyPriority - defaultMixtapeOrderOptions.keyPriority) >= 0.005 ||
@@ -45,7 +54,8 @@ const isModified = computed(
     options.value.allowPitch !== defaultMixtapeOrderOptions.allowPitch ||
     options.value.keepFirst !== defaultMixtapeOrderOptions.keepFirst ||
     options.value.keepLast !== defaultMixtapeOrderOptions.keepLast ||
-    options.value.tempoDirection !== defaultMixtapeOrderOptions.tempoDirection
+    options.value.tempoDirection !== defaultMixtapeOrderOptions.tempoDirection ||
+    (options.value.energyArc ?? 'auto') !== defaultMixtapeOrderOptions.energyArc
 )
 </script>
 
@@ -96,6 +106,21 @@ const isModified = computed(
       >
         {{ t('mixtape.harmonicOrder.preset_' + preset.id) }}
       </button>
+    </div>
+    <div class="presets" role="group" :aria-label="t('mixtape.harmonicOrder.energyArc.label')">
+      <BubbleBoxTrigger
+        v-for="arc in energyArcs"
+        :key="arc"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        :data-order-energy-arc="arc"
+        :aria-pressed="(options.energyArc ?? 'auto') === arc"
+        :title="t('mixtape.harmonicOrder.energyArc.' + arc + 'Hint')"
+        @click="setEnergyArc(arc)"
+      >
+        {{ t('mixtape.harmonicOrder.energyArc.' + arc) }}
+      </BubbleBoxTrigger>
     </div>
     <div class="weights">
       <label v-for="key in keys" :key="key">

@@ -220,6 +220,15 @@
       "preset_bpm": "BPM 优先",
       "preset_balanced": "均衡",
       "preset_harmonic": "调性优先",
+      "energyArc": {
+        "label": "能量弧线",
+        "auto": "跟随模式",
+        "autoHint": "跟随上方走高 / 走低 / 均衡模式自动分配能量走势",
+        "peak": "巅峰拱形",
+        "peakHint": "暖场起步 → 中后段推向最高能量巅峰 → 尾声舒缓收尾",
+        "wave": "双峰波浪",
+        "waveHint": "先扬小高潮 → 中段呼吸过渡 → 后段推向终极高潮（适合俱乐部整场编排）"
+      },
       "reset": "恢复默认",
       "keyPriority": "衔接优先级",
       "energyWeight": "能量权重",

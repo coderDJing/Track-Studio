@@ -132,4 +132,24 @@ describe('Mixtape auto-order options', () => {
       expect(cost(order)).toBeLessThanOrEqual(cost(original))
     }
   })
+
+  it('shapes energy into a center-late peak arch while honoring keepFirst and keepLast', () => {
+    const songs = groups(
+      [124, 124, 124, 124, 124],
+      ['8A', '8A', '8A', '8A', '8A'],
+      [2, 13, 6, 9, 3]
+    )
+    const plan = orderMixtapeGroups(songs, 'steady', {
+      ...defaultMixtapeOrderOptions,
+      keepFirst: true,
+      keepLast: true,
+      energyWeight: 1,
+      keyPriority: 0,
+      energyArc: 'peak'
+    })
+    expect(plan.order[0]).toBe(0)
+    expect(plan.order.at(-1)).toBe(4)
+    expect(plan.order.indexOf(1)).toBeGreaterThanOrEqual(2)
+    expect(plan.order.indexOf(1)).toBeLessThanOrEqual(3)
+  })
 })

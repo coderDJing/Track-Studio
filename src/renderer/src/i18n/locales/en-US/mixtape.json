@@ -220,6 +220,15 @@
       "preset_bpm": "BPM Focus",
       "preset_balanced": "Balanced",
       "preset_harmonic": "Key Focus",
+      "energyArc": {
+        "label": "Energy arc",
+        "auto": "Follow mode",
+        "autoHint": "Follow the selected Build / Cool down / Steady direction",
+        "peak": "Peak arch",
+        "peakHint": "Warm up smoothly, peak near the center-late set, then land cleanly",
+        "wave": "Club wave",
+        "waveHint": "Build to an early peak, breathe mid-set, then surge to a final climax"
+      },
       "reset": "Reset",
       "keyPriority": "Transition priority",
       "energyWeight": "Energy weight",

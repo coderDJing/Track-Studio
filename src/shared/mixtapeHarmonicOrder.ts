@@ -99,8 +99,11 @@ export function expandMixtapeGroupDrop(
 }
 
 export const tempoDirections = ['free', 'ascending', 'descending'] as const
+export const energyArcs = ['auto', 'peak', 'wave'] as const
+export type MixtapeEnergyArc = (typeof energyArcs)[number]
 export type MixtapeOrderOptions = {
   tempoDirection?: (typeof tempoDirections)[number]
+  energyArc?: MixtapeEnergyArc
   harmony?: HarmonyMode
   allowPitch: boolean
   keepFirst: boolean
@@ -111,12 +114,32 @@ export type MixtapeOrderOptions = {
 
 export const defaultMixtapeOrderOptions: Readonly<MixtapeOrderOptions> = {
   tempoDirection: 'free',
+  energyArc: 'auto',
   harmony: 'fuzzy',
   allowPitch: false,
   keepFirst: true,
   keepLast: false,
   keyPriority: 0.5,
   energyWeight: 0.5
+}
+
+export function resolveEnergyArcPositionRatio(
+  slot: number,
+  count: number,
+  arc: MixtapeEnergyArc = 'auto',
+  mode: SetAutoOrderMode = 'steady'
+): number | null {
+  if (count <= 1) return null
+  const u = Math.max(0, Math.min(1, slot / (count - 1)))
+  if (arc === 'peak') {
+    return Math.max(0, Math.min(1, 0.18 + 0.82 * Math.sin(Math.PI * u ** 1.15)))
+  }
+  if (arc === 'wave') {
+    const wave = Math.sin(2.5 * Math.PI * u)
+    return Math.max(0, Math.min(1, 0.15 + 0.45 * u + 0.4 * wave * wave))
+  }
+  if (mode === 'steady') return null
+  return mode === 'lower' ? 1 - u : u
 }
 
 // The BPM half of the slider has ten stops. Leave balanced and key-led mixes unconstrained.
@@ -168,15 +191,17 @@ export function orderMixtapeGroups<T extends OrderSong>(
     if (scale) scale.push(t.energy)
     else targets.set(t.version, [t.energy])
   }
-  for (const scale of targets.values()) scale.sort((a, b) => (mode === 'lower' ? b - a : a - b))
+  for (const scale of targets.values()) scale.sort((a, b) => a - b)
+  const arc: MixtapeEnergyArc = options.energyArc ?? 'auto'
   const position = (i: number, slot: number) => {
     const t = heads[i],
       scale = t.version !== undefined && targets.get(t.version)
-    return count > 1 && mode !== 'steady' && scale && scale.length > 1 && t.energy !== undefined
+    const ratio = resolveEnergyArcPositionRatio(slot, count, arc, mode)
+    return ratio !== null && scale && scale.length > 1 && t.energy !== undefined
       ? Math.round(
           (2000 *
             options.energyWeight *
-            Math.abs(t.energy - scale[Math.round(((scale.length - 1) * slot) / (count - 1))])) /
+            Math.abs(t.energy - scale[Math.round((scale.length - 1) * ratio)])) /
             14
         )
       : 0
