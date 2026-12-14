@@ -184,6 +184,22 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
         <span v-if="width >= 240" class="studio-transition-names">{{ names }}</span>
       </bubbleBoxTrigger>
       <bubbleBoxTrigger
+        v-if="width >= 96"
+        tag="button"
+        type="button"
+        wrapper-tag="span"
+        class="bar-play"
+        data-transition-bar-play
+        :disabled="busy"
+        :title="t('mixtape.studio.auditionTransition')"
+        :aria-label="t('mixtape.studio.auditionTransition')"
+        @click.stop="emit('audition', row)"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4.5 3.2 12.8 8l-8.3 4.8z" fill="currentColor" stroke="none" />
+        </svg>
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
         v-if="fxList.length > 0 && width >= 64"
         tag="button"
         type="button"
@@ -269,6 +285,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
   display: flex;
   inset-block: 2px 3px;
 }
+.bar-play,
 .bar-fx,
 .bar-stems,
 .bar-lock {
@@ -315,6 +332,12 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
     var(--bg-elev) var(--stem-progress)
   );
 }
+.bar-play:enabled:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+}
+.bar-play:disabled,
 .bar-fx:disabled,
 .bar-stems:disabled,
 .bar-lock:disabled {
@@ -325,12 +348,14 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
   color: var(--studio-sample);
   border-color: currentColor;
 }
+.bar-play:focus-visible,
 .bar-fx:focus-visible,
 .bar-stems:focus-visible,
 .bar-lock:focus-visible {
   outline: 1px solid var(--text);
   outline-offset: -2px;
 }
+.bar-play svg,
 .bar-stems svg,
 .bar-lock svg {
   width: 11px;

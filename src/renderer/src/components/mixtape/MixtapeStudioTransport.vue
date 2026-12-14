@@ -188,9 +188,16 @@ function studioKey(event: KeyboardEvent) {
       [...mix.arrangementSelection.value].some((id) => id.startsWith('sample:')))
   )
     return
+  const navOrTrackKey =
+    !mod &&
+    (event.code === 'Home' ||
+      event.code === 'KeyM' ||
+      event.code === 'KeyS' ||
+      event.code === 'Escape')
   if (
     !split &&
     !height &&
+    !navOrTrackKey &&
     !(mod ? event.code === 'KeyK' : event.code === 'KeyB' || event.code === 'F9')
   )
     return
@@ -208,6 +215,51 @@ function studioKey(event: KeyboardEvent) {
       ))
   )
     return
+  if (event.code === 'Escape') {
+    if (
+      props.carouselVisible ||
+      !!pageUi.trackSplits.target.value ||
+      pageUi.trackSplits.active.value ||
+      audition.session.value
+    )
+      return
+    const duration = mix.timelineDurationSec.value
+    if (!(duration > 0)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) {
+      mix.scrollTimelineToRatio(Math.max(0, Math.min(1, mix.playheadSec.value / duration)))
+    }
+    return
+  }
+  if (event.code === 'Home') {
+    if (props.carouselVisible || !mix.tracks.value.length) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) {
+      mix.playheadSec.value = 0
+      mix.scrollTimelineToRatio(0)
+    }
+    return
+  }
+  if (event.code === 'KeyM' || event.code === 'KeyS') {
+    const selectedId =
+      props.focusedId ||
+      [...mix.arrangementSelection.value].find((id) => !id.startsWith('sample:')) ||
+      ''
+    if (!selectedId || !mix.tracks.value.some((track) => track.id === selectedId)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) {
+      if (event.code === 'KeyM') {
+        mix.laneMonitor.toggleTrackMute(selectedId)
+      } else {
+        const activeSolo = mix.laneMonitor.trackSolo.value?.id === selectedId
+        mix.laneMonitor.selectTrack(activeSolo ? null : selectedId)
+      }
+    }
+    return
+  }
   event.preventDefault()
   event.stopPropagation()
   if (split) {
