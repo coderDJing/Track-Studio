@@ -121,6 +121,18 @@ function key(e: KeyboardEvent) {
         )
   )
 }
+function handleGainWheel(e: WheelEvent) {
+  if (props.busy || drag.value) return
+  const dir = e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0
+  if (!dir) return
+  const step = (e.shiftKey ? 0.1 : 1) * dir
+  setGain(
+    Math.min(
+      SAMPLE_GAIN_MAX_DB,
+      Math.max(SAMPLE_GAIN_MIN_DB, Number((level.value + step).toFixed(1)))
+    )
+  )
+}
 watch(() => [props.clip, props.length, props.lane, props.pxPerSec, props.busy], cancel)
 </script>
 <template>
@@ -149,6 +161,7 @@ watch(() => [props.clip, props.length, props.lane, props.pxPerSec, props.busy], 
       :title="drag ? '' : t('mixtape.studio.sampleAdjustGain')"
       @pointerdown.stop.prevent="begin($event, 'gain')"
       @dblclick.stop="setGain(0)"
+      @wheel.prevent.stop="handleGainWheel"
       @keydown="key"
     >
       {{ level.toFixed(1) }} dB
@@ -180,6 +193,7 @@ watch(() => [props.clip, props.length, props.lane, props.pxPerSec, props.busy], 
       :title="drag ? '' : t('mixtape.studio.sampleDragLoop')"
       @pointerdown.stop.prevent="begin($event, 'repeat')"
       @click.stop="!$event.detail && repeat(1)"
+      @dblclick.stop="repeat(1)"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 7a5 5 0 1 0-1 4M9 7h4V3" /></svg>
     </BubbleBoxTrigger>
