@@ -363,9 +363,9 @@ function handleDockTabShortcut(event: KeyboardEvent) {
     event.defaultPrevented ||
     event.isComposing ||
     !event.altKey ||
+    !event.shiftKey ||
     event.ctrlKey ||
     event.metaKey ||
-    event.shiftKey ||
     props.compact ||
     props.studio.tracklistFull.value
   )
@@ -895,7 +895,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
       :tabindex="activeTab === tab.id ? 0 : -1"
       :disabled="!!unavailableHint(tab.id)"
       :title="
-        unavailableHint(tab.id) || `${t('mixtape.studio.panels.' + tab.id)} · Alt+${tabIndex + 1}`
+        unavailableHint(tab.id) ||
+        `${t('mixtape.studio.panels.' + tab.id)} · Alt+Shift+${tabIndex + 1}`
       "
       @click="activateTab(tab.id)"
     >
