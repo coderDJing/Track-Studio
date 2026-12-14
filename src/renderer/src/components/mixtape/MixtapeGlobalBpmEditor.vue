@@ -63,6 +63,7 @@ const props = defineProps<{
   lane: StudioTempoLane
   ramp?: { start: number; end: number; at: number; move: (fraction: number) => Promise<void> }
 }>()
+const emit = defineEmits<{ expand: [] }>()
 
 type DragState = {
   pointIndex: number
@@ -301,9 +302,12 @@ const ghostPointDot = computed(() => {
     visualRange.value.minBpm,
     visualRange.value.maxBpm
   )
+  const yPx = resolvePlotYPx(y)
   return {
     xPx,
-    yPx: resolvePlotYPx(y)
+    yPx,
+    bpm: state.bpm,
+    labelPlacement: yPx <= 28 ? 'below' : 'above'
   }
 })
 
@@ -732,7 +736,15 @@ watch(
         v-if="ghostPointDot"
         class="timeline-master-bpm__ghost-point"
         :style="{ left: `${ghostPointDot.xPx}px`, top: `${ghostPointDot.yPx}px` }"
-      ></div>
+      >
+        <span
+          class="timeline-master-bpm__point-label timeline-master-bpm__ghost-label"
+          :class="`is-${ghostPointDot.labelPlacement}`"
+          :style="labelViewportStyle(ghostPointDot.xPx)"
+        >
+          {{ formatBpmLabel(ghostPointDot.bpm) }}
+        </span>
+      </div>
 
       <div
         v-if="props.playheadVisible"
@@ -794,6 +806,7 @@ watch(
       class="timeline-master-bpm__collapsed-stage"
       @mousedown.stop.prevent
       @click.stop.prevent
+      @dblclick.stop.prevent="emit('expand')"
       @contextmenu.stop.prevent="context($event)"
     >
       <svg

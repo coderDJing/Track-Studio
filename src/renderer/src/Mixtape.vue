@@ -557,6 +557,7 @@ function toggleMenuReview() {
                       :resolve-track-duration-seconds="resolveTrackDurationSeconds"
                       :lane="studio.tempoLane"
                       :ramp="studio.tempoPivot.value"
+                      @expand="masterTempoLaneExpanded = true"
                     />
                     <MixtapeArrangementLanes
                       ref="arrangementLanes"
