@@ -9,6 +9,7 @@ const props = defineProps<{
   region: ReturnType<typeof useStudioLoopRegion>
   position: { left: string; width: string }
 }>()
+const emit = defineEmits<{ seek: [sec: number] }>()
 const { t } = useI18n()
 const grip = shallowRef<{ id: number; x: number; part: LoopPart; el: HTMLElement }>()
 function begin(e: PointerEvent, part: LoopPart) {
@@ -50,13 +51,18 @@ function key(e: KeyboardEvent, part: LoopPart) {
   e.stopPropagation()
 }
 function handleGripDblClick(part: LoopPart) {
-  if (part === 'move') props.region.toggle()
+  if (part === 'move') {
+    props.region.toggle()
+    return
+  }
+  const sec = props.region[part].value
+  if (sec !== null) emit('seek', sec)
 }
 watch(props.region.range, cancel)
 onBeforeUnmount(cancel)
 </script>
 <template>
-  <div class="loop-band" :style="position">
+  <div class="loop-band" :class="{ 'is-inactive': !region.active.value }" :style="position">
     <BubbleBoxTrigger
       v-for="part in ['start', 'move', 'end'] as const"
       :key="part"
@@ -82,9 +88,10 @@ onBeforeUnmount(cancel)
   </div>
   <output
     v-if="region.draft.value"
-    :style="{ left: `clamp(78px, calc(${position.left} + ${position.width} / 2), 100% - 78px)` }"
+    :style="{ left: `clamp(96px, calc(${position.left} + ${position.width} / 2), 100% - 96px)` }"
     >{{ formatTransitionTime(region.draft.value.start) }} –
-    {{ formatTransitionTime(region.draft.value.end) }}</output
+    {{ formatTransitionTime(region.draft.value.end) }} ·
+    {{ formatTransitionTime(region.draft.value.end - region.draft.value.start) }}</output
   >
 </template>
 <style scoped>
@@ -96,6 +103,11 @@ onBeforeUnmount(cancel)
   box-sizing: border-box;
   border-inline: 1px solid var(--studio-amber);
   background: color-mix(in srgb, var(--studio-amber) 17%, transparent);
+}
+.loop-band.is-inactive {
+  border-inline-style: dashed;
+  background: color-mix(in srgb, var(--studio-amber) 7%, transparent);
+  opacity: 0.72;
 }
 button {
   position: absolute;

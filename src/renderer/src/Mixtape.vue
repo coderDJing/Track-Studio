@@ -481,6 +481,7 @@ function toggleMenuReview() {
                     v-if="loopPosition"
                     :region="loopRegion"
                     :position="loopPosition"
+                    @seek="mixtape.transitionAudio.seek"
                   />
                   <bubbleBoxTrigger
                     v-for="{ marker, left } in showMarkers ? projectMarkers.visible.value : []"
