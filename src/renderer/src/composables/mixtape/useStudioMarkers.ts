@@ -84,24 +84,89 @@ export function useStudioMarkers(
     while (items.value.some((item) => item.name === label())) index++
     return edit(null, { id: crypto.randomUUID(), sec, color, name: name.trim() || label() })
   }
+  async function applyBatch(patches: StudioMarkerEdit[], token: number, project: string) {
+    if (!patches.length || revision !== token || busy.value || !ready.value) return false
+    busy.value = true
+    try {
+      let next: StudioMarker[] | null = null
+      for (const patch of patches) {
+        next = await window.electron.ipcRenderer.invoke(channel, {
+          playlistId: project,
+          edit: JSON.parse(JSON.stringify(patch))
+        })
+        if (revision !== token) return false
+      }
+      if (next) items.value = next
+      return true
+    } catch (error) {
+      console.error('[mixtape] could not batch update project markers', error)
+      if (revision === token) {
+        notify(mix.t('mixtape.studio.markerFailed'))
+        await load(project)
+      }
+      return false
+    } finally {
+      if (token === revision) busy.value = false
+    }
+  }
   async function generateFromTracks(color: MarkerColor = 'blue') {
+    const token = revision,
+      project = mix.mixtapePlaylistId.value
+    if (!project) return 0
     const layout = mix.laneTracks.value
       .flat()
       .slice()
       .sort((a, b) => a.startSec - b.startSec || a.track.mixOrder - b.track.mixOrder)
-    let created = 0
+    const toCreate: StudioMarker[] = []
     for (const item of layout) {
       const sec = Math.max(0, Number(item.startSec.toFixed(4)))
-      if (items.value.some((existing) => Math.abs(existing.sec - sec) < 0.5)) continue
+      if (
+        items.value.some((existing) => Math.abs(existing.sec - sec) < 0.5) ||
+        toCreate.some((pending) => Math.abs(pending.sec - sec) < 0.5)
+      )
+        continue
       const title = mix.resolveTrackTitle(item.track)
       const label = [item.track.artist?.trim(), title].filter(Boolean).join(' - ') || title
-      const ok = await edit(null, { id: crypto.randomUUID(), sec, color, name: label })
-      if (ok) created += 1
+      toCreate.push({ id: crypto.randomUUID(), sec, color, name: label })
     }
-    return created
+    if (!toCreate.length) return 0
+    const forward: StudioMarkerEdit[] = toCreate.map((after) => ({ before: null, after }))
+    const backward: StudioMarkerEdit[] = toCreate
+      .slice()
+      .reverse()
+      .map((before) => ({ before, after: null }))
+    if (await applyBatch(forward, token, project)) {
+      pushUndo(
+        () => applyBatch(backward, token, project),
+        () => applyBatch(forward, token, project)
+      )
+      return toCreate.length
+    }
+    return 0
+  }
+  async function clearAll() {
+    const token = revision,
+      project = mix.mixtapePlaylistId.value
+    const snapshot = [...items.value]
+    if (!project || !snapshot.length) return false
+    const forward: StudioMarkerEdit[] = snapshot.map((before) => ({ before, after: null }))
+    const backward: StudioMarkerEdit[] = snapshot.map((after) => ({ before: null, after }))
+    if (await applyBatch(forward, token, project)) {
+      pushUndo(
+        () => applyBatch(backward, token, project),
+        () => applyBatch(forward, token, project)
+      )
+      return true
+    }
+    return false
   }
   function jump(marker: StudioMarker) {
     if (marker.sec <= mix.timelineDurationSec.value) mix.transitionAudio.seek(marker.sec)
+  }
+  function play(marker: StudioMarker) {
+    if (marker.sec > mix.timelineDurationSec.value) return
+    mix.transitionAudio.seek(marker.sec)
+    if (!mix.transportPlaying.value) void mix.handleTransportToggle()
   }
   // A single click seeks immediately and can scroll the timeline before the second click.
   let firstClickSec = 0
@@ -142,8 +207,10 @@ export function useStudioMarkers(
     busy,
     add,
     generateFromTracks,
+    clearAll,
     edit,
     jump,
+    play,
     atCursor,
     rulerDown,
     rulerRelease,

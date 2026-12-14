@@ -233,6 +233,18 @@ async function rename(marker: StudioMarker, event: Event) {
             @click="copyTimestamps"
             >{{ copied ? '✓' : t('mixtape.studio.markerCopy') }}</BubbleBoxTrigger
           >
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="marker-copy-btn"
+            data-marker-clear
+            :disabled="markers.busy.value"
+            :title="t('mixtape.studio.markerClearAllHint')"
+            :aria-label="t('mixtape.studio.markerClearAllHint')"
+            @click="markers.clearAll()"
+            >{{ t('mixtape.studio.markerClearAll') }}</BubbleBoxTrigger
+          >
         </template>
       </div>
       <span v-if="fixedTime !== undefined">{{ formatTransitionTime(fixedTime) }}</span>
@@ -302,8 +314,9 @@ async function rename(marker: StudioMarker, event: Event) {
           type="button"
           wrapper-tag="span"
           :disabled="marker.sec > duration"
-          :title="t('mixtape.studio.jumpMarker')"
+          :title="t('mixtape.studio.jumpMarkerHint')"
           @click="markers.jump(marker)"
+          @dblclick="markers.play(marker)"
           >{{ formatTransitionTime(marker.sec) }}</BubbleBoxTrigger
         >
         <BubbleBoxTrigger

@@ -497,6 +497,7 @@ function toggleMenuReview() {
                     @pointerdown.stop
                     @mousedown.stop
                     @click.stop="projectMarkers.jump(marker)"
+                    @dblclick.stop="projectMarkers.play(marker)"
                     >{{ marker.name }}</bubbleBoxTrigger
                   >
                 </div>
