@@ -110,10 +110,29 @@ const previewJourneyItems = computed(() => {
       bpm: Number(row.bpm) || 120,
       key: row.key || '',
       energy: track?.energyScore,
-      hasAlert: move === 'distant' || !!tempoJoin?.excess
+      hasAlert: move === 'distant' || !!tempoJoin?.excess,
+      selected: focusedRowId.value === row.id,
+      playing: !!harmonize && active.value === index - 1
     }
   })
 })
+const focusedRowId = ref('')
+const previewRoot = ref<HTMLElement>()
+function focusPreviewRow(id: string) {
+  focusedRowId.value = id
+  const rowEl = previewRoot.value?.querySelector<HTMLElement>(
+    `tr[data-order-row="${CSS.escape(id)}"]`
+  )
+  rowEl?.scrollIntoView({ block: 'nearest' })
+}
+function playPreviewRow(id: string) {
+  focusPreviewRow(id)
+  if (!harmonize || !result.value?.plan || saving.value) return
+  const index = plan.value?.rows.findIndex((row) => row.id === id) ?? -1
+  if (index > 0 && result.value.mix.rows[index]?.join) {
+    toggle(index - 1)
+  }
+}
 const comparison = computed(() => {
   if (!plan.value || order.rows.value.length < 2) return null
   const beforeRows = order.rows.value.map(({ item }) => ({
@@ -227,6 +246,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
 </script>
 <template>
   <section
+    ref="previewRoot"
     class="order-preview"
     :aria-label="t(harmonize ? 'mixtape.studio.harmonize' : 'playlist.setAutoOrderPreview')"
   >
@@ -401,6 +421,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
     <MixtapeSetJourneyGraph
       v-if="previewJourneyItems.length >= 2 && (!harmonize || step !== 2)"
       :items="previewJourneyItems"
+      @locate="focusPreviewRow"
+      @play="playPreviewRow"
     />
     <table v-if="plan?.rows.length && (!harmonize || step !== 2)">
       <thead>
@@ -415,7 +437,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
         </tr>
       </thead>
       <tbody>
-        <tr v-for="(row, i) in plan.rows" :key="row.id">
+        <tr
+          v-for="(row, i) in plan.rows"
+          :key="row.id"
+          :data-order-row="row.id"
+          :class="{
+            'is-focused': focusedRowId === row.id,
+            'is-auditioning': harmonize && active === i - 1
+          }"
+          @click="focusedRowId = row.id"
+          @dblclick="playPreviewRow(row.id)"
+        >
           <td v-if="harmonize" class="listen">
             <BubbleBoxTrigger
               v-if="i && result?.plan && result.mix.rows[i]?.join"
@@ -552,6 +584,12 @@ p {
 }
 .listen {
   width: 48px;
+}
+tbody tr.is-focused {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+tbody tr.is-auditioning {
+  background: color-mix(in srgb, var(--studio-transition) 14%, transparent);
 }
 .listen button {
   display: inline-flex;
