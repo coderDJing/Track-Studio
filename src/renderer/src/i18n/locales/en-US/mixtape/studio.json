@@ -1003,6 +1003,8 @@
   "suggestScore": "Match",
   "suggestNextAdd": "Add to Mix",
   "suggestNextAddHint": "Append this track to the end of the current Mixtape",
+  "suggestHarmonicOnly": "Harmonic",
+  "suggestHarmonicOnlyHint": "Show only harmonically compatible tracks",
   "stemIsolateGroup": "Track Stem Quick Isolate",
   "stemIsolateHint": "Switch the whole track between Full, Instrumental, Acapella, or No Drums (undoable)",
   "stemIsolateFull": "Full",

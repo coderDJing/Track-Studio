@@ -38,6 +38,7 @@ const loading = ref(false)
 const addingPath = ref('')
 const addedPaths = ref(new Set<string>())
 const query = ref('')
+const onlyHarmonic = ref(false)
 const suggestions = ref<NextTrackSuggestion[]>([])
 const previewVisible = ref(true)
 const previewError = ref('')
@@ -55,10 +56,11 @@ function togglePreview(item: NextTrackSuggestion) {
 
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return suggestions.value
-  return suggestions.value.filter((item) =>
-    `${item.title} ${item.artist} ${item.key} ${item.bpm}`.toLowerCase().includes(q)
-  )
+  return suggestions.value.filter((item) => {
+    if (onlyHarmonic.value && (item.move === 'distant' || item.move === 'unknown')) return false
+    if (!q) return true
+    return `${item.title} ${item.artist} ${item.key} ${item.bpm}`.toLowerCase().includes(q)
+  })
 })
 
 async function fetchSuggestions() {
@@ -134,6 +136,19 @@ function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('close')
+    return
+  }
+  if (
+    event.key === ' ' &&
+    preview.activeId.value &&
+    !(
+      event.target instanceof HTMLElement &&
+      event.target.closest('input,select,textarea,[contenteditable="true"]')
+    )
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    preview.stop()
   }
 }
 onMounted(() => {
@@ -151,7 +166,10 @@ onBeforeUnmount(() => {
   <div class="suggest-backdrop" role="dialog" aria-modal="true" @mousedown.self="emit('close')">
     <section class="suggest-dialog" data-next-track-suggest>
       <header class="suggest-header">
-        <strong>{{ t('mixtape.studio.suggestNextTitle') }}</strong>
+        <strong>
+          {{ t('mixtape.studio.suggestNextTitle') }}
+          <span v-if="addedPaths.size" class="added-badge">+{{ addedPaths.size }}</span>
+        </strong>
         <select
           v-model="refTrackId"
           class="suggest-ref-select"
@@ -164,6 +182,18 @@ onBeforeUnmount(() => {
             BPM{{ mix.formatArrangementKey(tr) ? ' · ' + mix.formatArrangementKey(tr) : '' }})
           </option>
         </select>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="suggest-filter-btn"
+          data-suggest-harmonic-only
+          :aria-pressed="onlyHarmonic"
+          :title="t('mixtape.studio.suggestHarmonicOnlyHint')"
+          @click="onlyHarmonic = !onlyHarmonic"
+        >
+          {{ t('mixtape.studio.suggestHarmonicOnly') }}
+        </BubbleBoxTrigger>
         <input
           v-model="query"
           type="search"
@@ -298,6 +328,7 @@ onBeforeUnmount(() => {
 }
 .suggest-ref-select,
 .suggest-search,
+.suggest-filter-btn,
 .suggest-close,
 .add-btn {
   height: 24px;
@@ -308,6 +339,25 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 11px;
   padding: 0 7px;
+}
+.suggest-filter-btn {
+  cursor: pointer;
+}
+.suggest-filter-btn[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--studio-transition) 65%, var(--border));
+  background: color-mix(in srgb, var(--studio-transition) 18%, var(--bg-elev));
+  color: var(--text);
+  font-weight: 600;
+}
+.added-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--studio-transition) 20%, var(--bg));
+  color: var(--studio-transition);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 .suggest-ref-select {
   flex: 1 1 200px;

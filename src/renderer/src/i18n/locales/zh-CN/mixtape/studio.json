@@ -1003,6 +1003,8 @@
   "suggestScore": "匹配度",
   "suggestNextAdd": "加入混音",
   "suggestNextAddHint": "将该曲目直接追加到当前 Mixtape 工程末尾",
+  "suggestHarmonicOnly": "仅和谐",
+  "suggestHarmonicOnlyHint": "仅显示与参考曲目调性和谐的推荐曲目",
   "stemIsolateGroup": "单曲分轨快速隔离",
   "stemIsolateHint": "一键将整首曲目切换为原曲、纯伴奏、纯人声或去鼓组（支持撤销）",
   "stemIsolateFull": "原曲",
