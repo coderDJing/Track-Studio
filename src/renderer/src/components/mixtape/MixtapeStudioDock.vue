@@ -5,7 +5,7 @@ import {
   STUDIO_SAMPLE_LANE_LIMIT,
   DEFAULT_INPUT_DUCK_DB
 } from '@shared/mixtapeSampleClips'
-import { computed, nextTick, ref, watch, provide } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, provide } from 'vue'
 import MixtapeVstRack from './MixtapeVstRack.vue'
 import MixtapeStudioFxEditor from './MixtapeStudioFxEditor.vue'
 import { fxDragKey } from '../../composables/mixtape/studioFxDrag'
@@ -358,6 +358,36 @@ function isolatePhraseStems(
   )
   if (changes.length) void props.studio.applyChanges(changes)
 }
+function handleDockTabShortcut(event: KeyboardEvent) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    !event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    props.compact ||
+    props.studio.tracklistFull.value
+  )
+    return
+  const match = /^Digit([1-7])$/.exec(event.code)
+  if (!match) return
+  if (document.querySelector('[aria-modal="true"],.dialog-visible,:popover-open')) return
+  if (
+    event.target instanceof Element &&
+    event.target.closest(
+      'input,select,textarea,[contenteditable=true],[role=dialog],[role=combobox]'
+    )
+  )
+    return
+  const tab = tabs[Number(match[1]) - 1]
+  if (!tab || unavailableHint(tab.id)) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (!event.repeat) activateTab(tab.id)
+}
+onMounted(() => window.addEventListener('keydown', handleDockTabShortcut))
+onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcut))
 </script>
 
 <template>
@@ -852,7 +882,7 @@ function isolatePhraseStems(
     @keydown="navigateTabs"
   >
     <BubbleBoxTrigger
-      v-for="tab in tabs"
+      v-for="(tab, tabIndex) in tabs"
       :id="'studio-tab-' + tab.id"
       :key="tab.id"
       wrapper-tag="span"
@@ -864,7 +894,9 @@ function isolatePhraseStems(
       :aria-controls="tab.id === 'timeline' ? 'mixtape-studio-timeline' : 'mixtape-studio-panel'"
       :tabindex="activeTab === tab.id ? 0 : -1"
       :disabled="!!unavailableHint(tab.id)"
-      :title="unavailableHint(tab.id)"
+      :title="
+        unavailableHint(tab.id) || `${t('mixtape.studio.panels.' + tab.id)} · Alt+${tabIndex + 1}`
+      "
       @click="activateTab(tab.id)"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true"><path :d="tab.path" /></svg>

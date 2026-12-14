@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { studioMinimumTimelineHeight } from '../../composables/mixtape/studioTimelineGeometry'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
@@ -8,6 +8,30 @@ const props = defineProps<{ controls: string; full?: boolean }>()
 const height = defineModel<number | null>({ required: true })
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
+const storageKey = computed(() => `frkb_mixtape_panel_height_v1_${props.controls}`)
+function readStoredHeight(): number | null {
+  try {
+    const raw = localStorage.getItem(storageKey.value)
+    if (!raw) return null
+    const parsed = Number(raw)
+    return Number.isFinite(parsed) && parsed >= 84 ? Math.round(parsed) : null
+  } catch {
+    return null
+  }
+}
+function writeStoredHeight(value: number | null) {
+  try {
+    if (value === null) localStorage.removeItem(storageKey.value)
+    else localStorage.setItem(storageKey.value, String(Math.round(value)))
+  } catch {}
+}
+function resetHeight() {
+  height.value = null
+  writeStoredHeight(null)
+}
+watch(height, (next) => {
+  if (!dragging.value) writeStoredHeight(next)
+})
 const wrapper = ref<HTMLElement>()
 const actual = ref(0)
 const maximum = ref(0)
@@ -36,6 +60,10 @@ function measure() {
       : maximumShare
 }
 onMounted(() => {
+  if (height.value === null) {
+    const stored = readStoredHeight()
+    if (stored !== null) height.value = stored
+  }
   panel = document.getElementById(props.controls)
   timeline = wrapper.value?.parentElement?.querySelector<HTMLElement>('.mixtape-main')
   if (!panel || !timeline) return
@@ -65,6 +93,7 @@ function end(event: PointerEvent) {
   if (drag?.pointer !== event.pointerId) return
   drag = null
   dragging.value = false
+  writeStoredHeight(height.value)
 }
 </script>
 <template>
@@ -88,6 +117,7 @@ function end(event: PointerEvent) {
       @pointerup="end"
       @pointercancel="end"
       @lostpointercapture="end"
+      @dblclick.stop.prevent="resetHeight"
       @dblclick.prevent="height = null"
       @keydown.up.stop.prevent="nudge(24)"
       @keydown.down.stop.prevent="nudge(-24)"
