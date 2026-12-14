@@ -35,6 +35,7 @@ import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import MixtapeStudioOrderPreview from './MixtapeStudioOrderPreview.vue'
 import MixtapeSetJourneyGraph from './MixtapeSetJourneyGraph.vue'
+import MixtapeNextTrackSuggestDialog from './MixtapeNextTrackSuggestDialog.vue'
 
 const { mix, rows, order, pitch, full } = defineProps<{
   pitch: ReturnType<typeof useMixtapeTrackPitch>
@@ -57,6 +58,7 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 const previewOrder = ref<false | 'order' | 'mix'>(false)
+const suggestNextOpen = ref(false)
 const table = useTemplateRef<HTMLTableElement>('list')
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 const search = ref('')
@@ -709,6 +711,19 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
       {{ t('mixtape.studio.muteAllUnusedAudio') }} · {{ unmutedTrimTargets.length }}
     </BubbleBoxTrigger>
     <BubbleBoxTrigger
+      v-if="entries.length > 0"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="auto-order"
+      data-tracklist-suggest-next
+      :disabled="mix.outputRunning.value"
+      :title="t('mixtape.studio.suggestNextHint')"
+      @click="suggestNextOpen = true"
+    >
+      {{ t('mixtape.studio.suggestNextBtn') }}
+    </BubbleBoxTrigger>
+    <BubbleBoxTrigger
       v-if="entries.length > 1"
       tag="button"
       wrapper-tag="span"
@@ -1071,6 +1086,13 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     :can-edit="!!matchRow.entrance"
     @close="match = undefined"
     @edit="editMatch"
+  />
+  <MixtapeNextTrackSuggestDialog
+    v-if="suggestNextOpen"
+    :mix="mix"
+    :harmony="order.harmony.value"
+    :initial-track-id="selection.size === 1 ? [...selection][0] : entries.at(-1)?.track.id"
+    @close="suggestNextOpen = false"
   />
 </template>
 
