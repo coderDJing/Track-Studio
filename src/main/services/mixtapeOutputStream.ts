@@ -3,6 +3,7 @@ import { mixtapeWavCodecs } from '../../shared/mixtapeWav'
 import type { MixtapeStreamDestination } from '../../shared/mixtapeStudioExport'
 import { open, mkdtemp, mkdir, rename, rm, type FileHandle } from 'node:fs/promises'
 import { buildMixCueSheet } from '../../shared/mixtapeCueSheet'
+import { planMixtapeSplitTrackSlices } from '../../shared/mixtapeSplitTracks'
 import { basename, join, isAbsolute } from 'node:path'
 import { resolveOutputFilePath } from './mixtapeOutput'
 import { ensureExecutableOnMac, resolveBundledFfmpegPath } from '../ffmpeg'
@@ -321,7 +322,8 @@ export async function startOutputStream(
         ],
         { signal: controller.signal }
       )
-      const chapters = outputFormat === 'wav' ? destination.chapters : undefined
+      const chapters =
+        outputFormat === 'wav' && destination.cueSheet !== false ? destination.chapters : undefined
       for (;;) {
         check()
         const target = await resolveOutputFilePath(
@@ -352,6 +354,64 @@ export async function startOutputStream(
           }
           check()
           await rename(encoded, target)
+          if (destination.splitTracks && destination.chapters?.length) {
+            const albumName = basename(target).replace(/\.[^.]+$/, '')
+            const slices = planMixtapeSplitTrackSlices({
+              chapters: destination.chapters,
+              sampleRate: rate,
+              totalFrames: trim ? trim.end : frames,
+              trimStartFrame: trim ? trim.start : 0,
+              format: outputFormat,
+              album: albumName
+            })
+            if (slices.length > 1) {
+              const splitDir = target.replace(/\.[^.]+$/, '') + '-tracks'
+              await mkdir(splitDir, { recursive: true })
+              const codecArgs =
+                outputFormat === 'mp3'
+                  ? ['-c:a', 'libmp3lame', '-b:a', '320k']
+                  : outputFormat === 'flac'
+                    ? ['-c:a', 'flac', '-sample_fmt', 's32', '-bits_per_raw_sample', '24']
+                    : ['-c:a', mixtapeWavCodecs[bitDepth ?? 16], '-rf64', 'auto']
+              for (const slice of slices) {
+                check()
+                const sliceFilters = [
+                  ...(limiter === true ? ['alimiter=limit=0.98855:level=0:latency=1'] : []),
+                  `atrim=start_sample=${slice.startSample}:end_sample=${slice.endSample}`,
+                  'asetpts=PTS-STARTPTS'
+                ]
+                const sliceOut = join(splitDir, slice.fileName)
+                await runProcess(
+                  ffmpeg,
+                  [
+                    '-v',
+                    'error',
+                    '-y',
+                    '-f',
+                    'f32le',
+                    '-ar',
+                    String(rate),
+                    '-ac',
+                    '2',
+                    '-i',
+                    input,
+                    '-af',
+                    sliceFilters.join(','),
+                    '-metadata',
+                    `title=${slice.title}`,
+                    ...(slice.artist ? ['-metadata', `artist=${slice.artist}`] : []),
+                    '-metadata',
+                    `album=${slice.album}`,
+                    '-metadata',
+                    `track=${slice.index}/${slice.total}`,
+                    ...codecArgs,
+                    sliceOut
+                  ],
+                  { signal: controller.signal }
+                )
+              }
+            }
+          }
           return target
         } catch (err) {
           if (ownsCue) await rm(cue, { force: true })

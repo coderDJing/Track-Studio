@@ -983,6 +983,8 @@
   "mirrorCurve": "镜像曲线",
   "mirrorCurveHint": "将当前参数在转场区间内的曲线水平镜像翻转（支持撤销）",
   "curveMirrored": "已水平镜像当前转场曲线（支持撤销）",
+  "splitTracks": "同时按曲目切分独立音频文件",
+  "splitTracksHint": "导出完整混音后，自动按每首曲目切入点生成无缝衔接的独立分轨音频（含标题、艺人、轨号元数据）至同名 -tracks 目录",
   "stemIsolateGroup": "单曲分轨快速隔离",
   "stemIsolateHint": "一键将整首曲目切换为原曲、纯伴奏、纯人声或去鼓组（支持撤销）",
   "stemIsolateFull": "原曲",

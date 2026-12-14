@@ -147,11 +147,11 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
       return
     }
     if (!sampleId && warnMissingSource()) return
-    const chapters =
+    const wantCue =
       !sampleId && !destination.range && destination.cueSheet && destination.outputFormat === 'wav'
-        ? ctx.chapters()
-        : undefined
-    if (chapters) {
+    const wantSplit = !sampleId && !destination.range && destination.splitTracks === true
+    const chapters = wantCue || wantSplit ? ctx.chapters() : undefined
+    if (wantCue && chapters) {
       try {
         if (!buildMixCueSheet(normalizedFilename, chapters)) throw Error('mixtape.cueNoTracks')
       } catch (error) {
@@ -198,7 +198,9 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
             ...(!sampleId &&
               destination.masterGainDb && { masterGainDb: destination.masterGainDb }),
             ...(studioProjectId && { studioProjectId }),
-            ...(chapters && { chapters })
+            ...(chapters && { chapters }),
+            ...(chapters && { cueSheet: wantCue }),
+            ...(wantSplit && { splitTracks: true })
           },
           onProgress: applyOutputProgressPayload,
           shouldAbort: () => outputCancelRequested

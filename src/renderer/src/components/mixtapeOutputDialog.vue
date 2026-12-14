@@ -83,6 +83,7 @@ const selectedRange = computed(
 const preferences = readExportPreferences(props.sample, props.outputFormat)
 const masterGainDb = ref(0)
 const cueSheet = ref(preferences.cueSheet)
+const splitTracks = ref(false)
 const fixedTail = ref(preferences.tailSec === undefined ? 'auto' : 'fixed')
 const tail = ref<number | string>(preferences.tailSec ?? 2)
 const tailValid = computed(
@@ -206,6 +207,7 @@ const confirm = () => {
       !selectedRange.value &&
       draftFormat.value.startsWith('wav') &&
       cueSheet.value,
+    splitTracks: !props.sample && !selectedRange.value && splitTracks.value,
     ...(!props.sample &&
       !selectedRange.value &&
       fixedTail.value === 'fixed' &&
@@ -417,6 +419,13 @@ onUnmounted(() => {
           <singleCheckbox v-model="cueSheet" size="compact">
             {{ t('mixtape.writeCueSheet') }}
           </singleCheckbox>
+        </div>
+        <div v-if="!sample && !selectedRange" class="limit-option">
+          <bubbleBoxTrigger tag="span" :title="t('mixtape.studio.splitTracksHint')">
+            <singleCheckbox v-model="splitTracks" size="compact" data-export-split-tracks>
+              {{ t('mixtape.studio.splitTracks') }}
+            </singleCheckbox>
+          </bubbleBoxTrigger>
         </div>
       </div>
       <DialogActionFooter
