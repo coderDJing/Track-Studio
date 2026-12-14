@@ -492,9 +492,26 @@ function updatePadHover(event: PointerEvent) {
   padHover.value = { at, amount: raw }
 }
 function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
-  if (props.fx.busy || bipolar.value || secondary.value) return
-  const curve: StudioFxPoint[] =
-    shape === 'rampUp'
+  if (props.fx.busy || secondary.value) return
+  const curve: StudioFxPoint[] = bipolar.value
+    ? shape === 'rampUp'
+      ? [
+          { at: 0, amount: 0 },
+          { at: 0.94, amount: 0.85 },
+          { at: 1, amount: 0 }
+        ]
+      : shape === 'arch'
+        ? [
+            { at: 0, amount: 0 },
+            { at: 0.5, amount: -0.8 },
+            { at: 1, amount: 0 }
+          ]
+        : [
+            { at: 0, amount: 0 },
+            { at: 0.06, amount: 0.85 },
+            { at: 1, amount: 0 }
+          ]
+    : shape === 'rampUp'
       ? [
           { at: 0, amount: 0 },
           { at: 0.96, amount: 1 },
@@ -607,7 +624,7 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
         <button v-if="transport" data-filter-pad type="button" @click="xy = true">
           {{ bipolar || isDelay || pitch || trans ? 'XY · ' : '' }}{{ t('mixtape.studio.motion') }}
         </button>
-        <template v-if="!bipolar && !secondary">
+        <template v-if="!secondary">
           <BubbleBoxTrigger
             tag="button"
             wrapper-tag="span"
@@ -654,7 +671,7 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
           :disabled="fx.busy"
           :title="t('mixtape.studio.fxFlipCurve')"
           :aria-label="t('mixtape.studio.fxFlipCurve')"
-          @click="apply({ ...range, curve: flipFxCurvePoints(points) })"
+          @click="apply({ ...range, curve: flipFxCurvePoints(sourcePoints) })"
         >
           ⇄
         </BubbleBoxTrigger>
@@ -669,7 +686,7 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
           :aria-label="
             t(bipolar ? 'mixtape.studio.fxInvertFilter' : 'mixtape.studio.fxInvertCurve')
           "
-          @click="apply({ ...range, curve: invertFxCurvePoints(points, bipolar) })"
+          @click="apply({ ...range, curve: invertFxCurvePoints(sourcePoints, bipolar) })"
         >
           ⇅
         </BubbleBoxTrigger>
