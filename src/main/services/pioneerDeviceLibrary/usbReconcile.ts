@@ -139,6 +139,22 @@ function mergeHistory(c: UsbCatalog, device: UsbCatalog, base: UsbCatalog, choic
   if (changed) storeHistories(c, o)
 }
 
+// 设备显示偏好由各库独立保存。只在同步比较中排除显示字段，保留菜单项身份、
+// 曲库来源和版本。写入与读回仍校验完整记录。
+function syncContent(c: UsbCatalog): UsbCatalog {
+  return {
+    ...c,
+    property: c.property.map((row) => ({ ...row, deviceName: undefined })),
+    category: c.category.map((row) => ({ ...row, sequenceNo: undefined, isVisible: undefined })),
+    sort: c.sort.map((row) => ({
+      ...row,
+      sequenceNo: undefined,
+      isVisible: undefined,
+      isSelectedAsSubColumn: undefined
+    }))
+  }
+}
+
 export function reconcileUsbCatalog(
   device: UsbCatalog,
   one: UsbCatalog,
@@ -149,14 +165,16 @@ export function reconcileUsbCatalog(
   const stable = catalogTables.filter(
     (t) => !['content', 'playlist', 'playlist_content', 'history', 'history_content'].includes(t)
   )
-  if (!one.content.length && !one.playlist.length && !same(one.property, base.property))
+  const current = syncContent(one)
+  const baseline = syncContent(base)
+  if (!one.content.length && !one.playlist.length && !same(current.property, baseline.property))
     throw new Error('空曲库没有共同来源')
   if (
     !compatibleRecords(device, one, 'content', trackFields) ||
     !compatibleRecords(one, base, 'content', trackFields) ||
     !sameBankRecords(device, one) ||
     !sameTags(device, one) ||
-    catalogDigest(one, stable) !== catalogDigest(base, stable)
+    catalogDigest(current, stable) !== catalogDigest(baseline, stable)
   )
     throw new Error('快照与主库的曲目、标点或关联记录不匹配')
   const catalog = structuredClone(one)
@@ -216,9 +234,10 @@ export function reconcileUsbCatalog(
   mergeHistory(catalog, device, base, choices)
   choices.finish()
   validateCatalog(catalog)
+  const baseDigest = catalogDigest(baseline)
   const changed =
     !synchronizedCatalogs(device, catalog) ||
-    catalogDigest(catalog) !== catalogDigest(base) ||
-    catalogDigest(one) !== catalogDigest(base)
+    catalogDigest(syncContent(catalog)) !== baseDigest ||
+    catalogDigest(current) !== baseDigest
   return { catalog, changed, conflicts: choices.conflicts }
 }

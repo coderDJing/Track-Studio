@@ -126,12 +126,41 @@ export function registerPioneerDeviceLibraryHandlers() {
     }
   )
   configureUsbRecovery(path.join(app.getPath('userData'), 'usb-recovery'))
-  ipcMain.handle('pioneer-device-library:inspect-sync', async (_event, root: string) => {
-    const drives = await listPioneerRemovableDrives()
-    if (!drives.some((drive) => drive.path === root && drive.isPioneerDeviceLibrary))
-      throw new Error('请重新连接原盘')
-    return withPioneerUsbExclusive(root, () => inspectUsbLibrary(root, usbRecovery()))
+  const inspections = new Map<string, Int32Array>()
+  ipcMain.on('pioneer-device-library:cancel-inspect-sync', ({ sender }, id: string) => {
+    const flag = inspections.get(sender.id + ':' + id)
+    if (flag) Atomics.store(flag, 0, 1)
   })
+  ipcMain.handle(
+    'pioneer-device-library:inspect-sync',
+    async ({ sender }, root: string, id: string) => {
+      const key = sender.id + ':' + id
+      if (inspections.has(key)) throw new Error('正在核对设备文件')
+      const cancelFlag = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+      const cancel = () => Atomics.store(cancelFlag, 0, 1)
+      const onProgress = (progress: unknown) => {
+        if (!sender.isDestroyed() && !Atomics.load(cancelFlag, 0))
+          sender.send('pioneer-device-library:inspect-sync-progress', id, progress)
+      }
+      inspections.set(key, cancelFlag)
+      sender.once('destroyed', cancel)
+      try {
+        const drives = await listPioneerRemovableDrives()
+        if (Atomics.load(cancelFlag, 0)) return null
+        if (!drives.some((drive) => drive.path === root && drive.isPioneerDeviceLibrary))
+          throw new Error('请重新连接原盘')
+        return await withPioneerUsbExclusive(root, () =>
+          inspectUsbLibrary(root, usbRecovery(), { cancelFlag, onProgress })
+        )
+      } catch (error) {
+        if (Atomics.load(cancelFlag, 0)) return null
+        throw error
+      } finally {
+        sender.removeListener('destroyed', cancel)
+        inspections.delete(key)
+      }
+    }
+  )
   ipcMain.handle(
     'pioneer-device-library:resolve-recovery',
     (_event, root: string, action: 'undo' | 'continue' | 'restore', revision: string) =>

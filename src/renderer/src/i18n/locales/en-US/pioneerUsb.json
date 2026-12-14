@@ -15,7 +15,15 @@
     "resolveTitle": "Resolve library sync conflicts",
     "recoveryTitle": "Recover interrupted save",
     "later": "Later",
-    "checking": "Checking device files",
+    "inspection": {
+      "detect": "Detecting drive",
+      "catalog": "Reading libraries",
+      "compare": "Comparing tracks and playlists",
+      "files": "Checking device files",
+      "verify": "Verifying library files",
+      "count": "{done} / {total} items",
+      "elapsed": "Elapsed {time}"
+    },
     "saving": "Saving and verifying. Keep the drive connected.",
     "verified": "Saved and verified. The drive is ready to use.",
     "restored": "Original files restored and verified.",

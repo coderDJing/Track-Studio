@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { t } from '@renderer/utils/translate'
-import type { UsbSyncReport, UsbSyncAction, UsbSyncChoice } from '@shared/pioneerUsbSync'
+import type {
+  UsbInspectionProgress,
+  UsbSyncReport,
+  UsbSyncAction,
+  UsbSyncChoice
+} from '@shared/pioneerUsbSync'
 import type { PioneerUsbWritePreview, PioneerUsbWriteResponse } from '@shared/pioneerUsbWrite'
 import { usbSyncTitleKey } from './usbSyncTitle'
+import PioneerUsbSyncProgress from './PioneerUsbSyncProgress.vue'
 import PioneerUsbConflicts from './PioneerUsbConflicts.vue'
 import type { PioneerDriveIcon } from './useRekordboxSourceIcons'
 
@@ -41,12 +47,29 @@ const successTitle = computed(() => {
   if (completedAction.value === 'continue') return tr('savedTitle')
   return tr('mergeTitle')
 })
+const ipc = window.electron.ipcRenderer
+const progress = shallowRef<UsbInspectionProgress>({ stage: 'detect' })
+let inspectionId = ''
+const cancelInspection = () => {
+  if (!inspectionId) return
+  ipc.send('pioneer-device-library:cancel-inspect-sync', inspectionId)
+  inspectionId = ''
+}
 const close = () => {
-  if (!busy.value) closeWithAnimation(() => emit('close', !!success.value))
+  if (busy.value && report.value) return
+  cancelInspection()
+  closeWithAnimation(() => emit('close', !!success.value))
 }
 const ready = computed(() => report.value?.conflicts.every((row) => !!choices.value[row.key]))
 const tr = (key: string, values?: Record<string, unknown>) => t('pioneerUsb.' + key, values)
-const ipc = window.electron.ipcRenderer
+const onProgress = (_event: unknown, id: string, update: UsbInspectionProgress) => {
+  if (id === inspectionId) progress.value = update
+}
+const stopProgress = ipc.on('pioneer-device-library:inspect-sync-progress', onProgress)
+onBeforeUnmount(() => {
+  cancelInspection()
+  stopProgress()
+})
 async function run(task: () => Promise<void>) {
   busy.value = true
   error.value = ''
@@ -64,10 +87,16 @@ async function load() {
   success.value = ''
   completedAction.value = ''
   await run(async () => {
-    const data = (await ipc.invoke(
-      'pioneer-device-library:inspect-sync',
-      props.drive.path
-    )) as UsbSyncReport
+    progress.value = { stage: 'detect' }
+    const id = crypto.randomUUID()
+    inspectionId = id
+    let data: UsbSyncReport | null
+    try {
+      data = await ipc.invoke('pioneer-device-library:inspect-sync', props.drive.path, id)
+      if (!data || id !== inspectionId) return
+    } finally {
+      inspectionId = ''
+    }
     choices.value = Object.fromEntries(
       data.conflicts.filter((c) => c.allowBoth).map((c) => [c.key, 'both'])
     )
@@ -138,7 +167,7 @@ onMounted(() => {
           <div class="usb-sync-result-title" role="status">{{ successTitle }}</div>
           <p class="usb-sync-result-copy">{{ success }}</p>
         </template>
-        <p v-else-if="busy" role="status">{{ tr(report ? 'saving' : 'checking') }}</p>
+        <PioneerUsbSyncProgress v-else-if="busy" :progress="report ? undefined : progress" />
         <p v-else-if="error" role="alert">{{ error }}</p>
         <template v-else-if="report">
           <strong v-if="!comparing || report.state === 'repair'">{{
@@ -210,10 +239,18 @@ onMounted(() => {
         <button
           class="button"
           :class="{ 'button--primary': !!success }"
-          :disabled="busy"
+          :disabled="busy && !!report"
           @click="close"
         >
-          {{ t(success || !report?.actions.length ? 'common.close' : 'pioneerUsb.later') }}
+          {{
+            t(
+              busy && !report
+                ? 'common.cancel'
+                : success || !report?.actions.length
+                  ? 'common.close'
+                  : 'pioneerUsb.later'
+            )
+          }}
         </button>
       </div>
     </section>

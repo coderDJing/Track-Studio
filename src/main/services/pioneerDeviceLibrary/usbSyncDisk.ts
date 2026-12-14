@@ -6,6 +6,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import {
   type UsbSyncReport,
+  type UsbInspectionProgress,
   type UsbSyncChoice,
   type UsbSyncAction,
   type UsbTreeEdit
@@ -186,8 +187,10 @@ export function planDisk(
 export async function inspectUsbSync(
   root: string,
   proof?: UsbSyncProof,
-  includeDetails = true
+  includeDetails = true,
+  progress?: (update: UsbInspectionProgress) => void
 ): Promise<UsbSyncReport & { verifiedBase?: string }> {
+  progress?.({ stage: 'catalog' })
   const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-usb-inspect-'))
   try {
     const remember = async (file: string) => {
@@ -196,9 +199,11 @@ export async function inspectUsbSync(
     }
     const sources = await readUsbCatalogSources(root, remember)
     const disk = await loadSyncDisk(root, stage, sources, proof)
+    progress?.({ stage: 'compare' })
     const { report } = planDisk(disk, {}, includeDetails)
     if (includeDetails && report.state === 'separate')
-      report.revision = await mergeReviewRevision(disk, remember)
+      report.revision = await mergeReviewRevision(disk, remember, undefined, progress)
+    progress?.({ stage: 'verify' })
     for (const [name, hash] of disk.hashes)
       if ((await remember(path.join(disk.directory, name))) !== hash)
         throw new Error('设备内容发生变化，请重新核对')
@@ -244,13 +249,19 @@ function catalogResources(root: string, catalogs: UsbCatalog[]) {
 
 // 核对两份来源，避免用户选择不同分析文件后改变预览依据。仅在打开合并
 // 对话框时读取资源，音频在确认后才计算全文摘要，交给提交和撤销流程复核。
-export async function mergeReviewRevision(disk: Disk, remember: Remember, output?: UsbCatalog) {
+export async function mergeReviewRevision(
+  disk: Disk,
+  remember: Remember,
+  output?: UsbCatalog,
+  progress?: (update: UsbInspectionProgress) => void
+) {
   const { root, device, one } = disk
   if (!device || !one) throw new Error('缺少待合并的曲库')
   const { files, companions, audio } = catalogResources(root, [device, one])
   const required = output && catalogResources(root, [output]).files
   const digest = createHash('sha256').update(disk.revision)
-  for (const file of new Set([...files, ...companions])) {
+  const paths = [...new Set([...files, ...companions])]
+  const inspect = async (file: string) => {
     const relative = path.relative(root, file)
     const isAudio = audio.has(file)
     if (isAudio && !output) await assertUsbFileContainment(root, file)
@@ -258,16 +269,25 @@ export async function mergeReviewRevision(disk: Disk, remember: Remember, output
       const hash = await remember(file)
       if (!hash && required?.has(file)) throw new Error('缺少曲库引用的文件 ' + relative)
       if (!isAudio) {
-        digest.update(JSON.stringify([relative, hash]))
-        continue
+        return JSON.stringify([relative, hash])
       }
     }
     // 确认时在读取音频之后比对预览信息，防止计算摘要期间文件被换掉。
     const stat = await fs.lstat(file, { bigint: true })
     if (!stat.isFile()) throw new Error('音频文件无效 ' + relative)
-    digest.update(
-      JSON.stringify([relative, String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)])
-    )
+    return JSON.stringify([relative, String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)])
+  }
+  // 预览限量并发读取，按原顺序计算摘要。写入前仍逐个核对并登记文件。
+  const batchSize = output ? 1 : 4
+  const total = paths.length
+  progress?.({ stage: 'files', completed: 0, total })
+  for (let i = 0; i < total; i += batchSize) {
+    const batch = await Promise.allSettled(paths.slice(i, i + batchSize).map(inspect))
+    for (const entry of batch) {
+      if (entry.status === 'rejected') throw entry.reason
+      digest.update(entry.value)
+    }
+    progress?.({ stage: 'files', completed: i + batch.length, total })
   }
   return digest.digest('hex')
 }

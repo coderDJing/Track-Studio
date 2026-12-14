@@ -15,7 +15,7 @@ import { configureUsbRecovery, usbRecovery } from './usbLocalRecovery'
 import { usbFileHash, resolveUsbFile } from './usbWriteFiles'
 import { decodeUsbGrid, bindGridRevision } from './usbGridWrite'
 import type { PioneerUsbWriteOperation } from '../../../shared/pioneerUsbWrite'
-import type { UsbSyncAction } from '../../../shared/pioneerUsbSync'
+import type { UsbInspectionProgress, UsbSyncAction } from '../../../shared/pioneerUsbSync'
 
 async function run() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-sync-e2e-'))
@@ -26,6 +26,14 @@ async function run() {
   const catalog = testUsbCatalog(),
     grid = testUsbGridFiles()
   catalog.property[0].deviceName = 'Coder'
+  catalog.category.push({ category_id: 23, menuItem_id: 18, sequenceNo: 11, isVisible: 1 })
+  catalog.sort.push({
+    sort_id: 2,
+    menuItem_id: 2,
+    sequenceNo: 3,
+    isVisible: 1,
+    isSelectedAsSubColumn: 0
+  })
   const generated = generateDevice(catalog)
   configureUsbRecovery(path.join(dir, 'local'))
   const store = usbRecovery()!
@@ -225,8 +233,30 @@ async function run() {
     await checkReusedWal()
     await checkOneLibraryWal()
     createSqlCatalog(file(oneName), catalog)
-    const first = await inspect()
+    const updates: UsbInspectionProgress[] = []
+    const first = await inspectUsbSync(root, undefined, true, (update) => updates.push(update))
     assert.equal(first.state, 'separate')
+    assert.deepEqual(
+      [...new Set(updates.map((update) => update.stage))],
+      ['catalog', 'compare', 'files', 'verify']
+    )
+    const counts = updates.filter((update) => update.stage === 'files')
+    assert.equal(counts[0].completed, 0)
+    assert.ok(counts[0].total > 0)
+    assert.equal(counts.at(-1)?.completed, counts[0].total)
+    assert.ok(
+      counts.every(
+        (item, i) =>
+          item.total === counts[0].total && (!i || item.completed > counts[i - 1].completed)
+      )
+    )
+    await assert.rejects(
+      inspectUsbSync(root, undefined, true, (update) => {
+        if (update.stage === 'files' && update.completed) throw new Error('cancelled')
+      }),
+      /cancelled/
+    )
+    assert.equal((await inspect()).revision, first.revision)
     const audio = resolveUsbFile(root, String(catalog.content[0].path))
     const merge = { kind: 'manage-library', action: 'merge', choices: {} } as const
     await fs.writeFile(audio, 'replaced')
@@ -345,12 +375,32 @@ async function run() {
     await manage('repair')
     await fs.writeFile(file(oneName), 'bad')
     await manage('repair')
+    const settings = openUsbOneLibraryDatabase(file(oneName), false)
+    try {
+      settings.exec(
+        "UPDATE property SET deviceName = '改名盘'; UPDATE category SET isVisible = 0, sequenceNo = 0; UPDATE sort SET sequenceNo = 5, isSelectedAsSubColumn = 1"
+      )
+    } finally {
+      settings.close()
+    }
+    assert.equal((await inspect()).state, 'unified')
     const saved = await prepare(request)
     await store.commit(saved)
     assert.equal((await inspect()).state, 'unified')
     const copy = path.join(dir, 'readback.db')
     await fs.copyFile(file(baseName), copy)
-    assert.equal(readSqlCatalog(copy).content[0].bpmx100, 12800)
+    for (const name of [file(oneName), copy]) {
+      const updated = readSqlCatalog(name)
+      assert.equal(updated.content[0].bpmx100, 12800)
+      assert.equal(updated.property[0].deviceName, '改名盘')
+      assert.equal(updated.category[0].isVisible, 0)
+      assert.equal(updated.sort[0].sequenceNo, 5)
+      assert.equal(updated.sort[0].isSelectedAsSubColumn, 1)
+    }
+    assert.equal(
+      readDeviceCatalog(await fs.readFile(file(pdbName))).property[0].deviceName,
+      'Coder'
+    )
     assert.equal(readDeviceCatalog(await fs.readFile(file(pdbName))).content[0].bpmx100, 12800)
     for (const name of [oneName + '-wal', oneName + '-journal', baseName + '-wal']) {
       await fs.writeFile(file(name), 'uncommitted')

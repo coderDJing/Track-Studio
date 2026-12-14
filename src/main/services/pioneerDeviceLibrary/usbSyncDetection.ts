@@ -10,12 +10,19 @@ const stamp = async (root: string) => {
   const dir = path.join(root, 'PIONEER', 'rekordbox')
   return JSON.stringify(await catalogFileRevisions(dir))
 }
-async function inspectVerified(root: string, recovery?: UsbRecoveryStore, includeDetails = false) {
+export type UsbInspection = { cancelFlag: Int32Array; onProgress: (progress: unknown) => void }
+async function inspectVerified(
+  root: string,
+  recovery?: UsbRecoveryStore,
+  includeDetails = false,
+  inspection?: UsbInspection
+) {
   const uuid = await readPioneerUsbUuid(root)
   const { verifiedBase, ...report } = await getPioneerDeviceWorkerPool().inspectUsbSync(
     root,
     await recovery?.checkpoint(root),
-    includeDetails
+    includeDetails,
+    inspection
   )
   if (uuid && verifiedBase && !(await recovery?.hasPending(root)))
     await recovery?.rememberSync(root, verifiedBase, uuid)
@@ -23,12 +30,13 @@ async function inspectVerified(root: string, recovery?: UsbRecoveryStore, includ
 }
 export async function inspectUsbLibrary(
   root: string,
-  recovery?: UsbRecoveryStore
+  recovery?: UsbRecoveryStore,
+  inspection?: UsbInspection
 ): Promise<UsbSyncReport> {
   if (recovery?.isWriting(root)) throw new Error('此 U 盘正在保存')
   const local = await recovery?.status(root)
   if (local?.state === 'interrupted') return local
-  const report = await inspectVerified(root, recovery, true)
+  const report = await inspectVerified(root, recovery, true, inspection)
   if (local?.actions.includes('undo') && report.state === 'unified')
     return { ...report, revision: local.revision, actions: ['undo'] }
   return report

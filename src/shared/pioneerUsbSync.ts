@@ -1,3 +1,7 @@
+export type UsbInspectionProgress =
+  | { stage: 'detect' | 'catalog' | 'compare' | 'verify' }
+  | { stage: 'files'; completed: number; total: number }
+
 export type UsbSyncState =
   | 'single'
   | 'separate'

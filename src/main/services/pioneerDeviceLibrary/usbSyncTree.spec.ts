@@ -7,6 +7,23 @@ import { generateDevice } from './usbDeviceGeneration'
 import { readDeviceCatalog } from './usbDeviceCatalog'
 import { patchDeviceCatalog } from './usbCatalogPatch'
 
+it('keeps menu identities and source metadata protected when display preferences change', () => {
+  const base = testUsbCatalog()
+  base.category.push({ category_id: 23, menuItem_id: 18, sequenceNo: 11, isVisible: 1 })
+  const one = structuredClone(base)
+  one.property[0].deviceName = 'New'
+  one.category[0].sequenceNo = 0
+  one.category[0].isVisible = 0
+  expect(reconcileUsbCatalog(base, one, base).changed).toBe(false)
+  one.playlist[0].name = 'Updated'
+  expect(reconcileUsbCatalog(base, one, base).changed).toBe(true)
+  one.category[0].menuItem_id = 99
+  expect(() => reconcileUsbCatalog(base, one, base)).toThrow()
+  one.category[0].menuItem_id = 18
+  one.property[0].createdDate = '2026-10-25'
+  expect(() => reconcileUsbCatalog(base, one, base)).toThrow()
+})
+
 it('B6 uses the committed member order to distinguish a revert from a reorder', () => {
   const device = testUsbCatalog([1, 2]),
     one = testUsbCatalog([2, 1])

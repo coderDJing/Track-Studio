@@ -15,7 +15,15 @@
     "resolveTitle": "解决曲库同步冲突",
     "recoveryTitle": "处理已中断的保存",
     "later": "稍后处理",
-    "checking": "正在核对设备文件",
+    "inspection": {
+      "detect": "正在识别设备",
+      "catalog": "正在读取曲库",
+      "compare": "正在比对曲目和歌单",
+      "files": "正在核对设备文件",
+      "verify": "正在复核曲库文件",
+      "count": "{done} / {total} 项",
+      "elapsed": "已用时 {time}"
+    },
     "saving": "正在保存并读回校验，请保持连接。",
     "verified": "保存和读回校验完成，可以正常使用此盘。",
     "restored": "已恢复原文件并通过校验。",
