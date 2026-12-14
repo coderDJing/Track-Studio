@@ -2,6 +2,7 @@ import type { MixxxWaveformData } from '@renderer/pages/modules/songPlayer/webAu
 import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import { createRawPlaceholderMixxxData } from '@renderer/components/beatGridWaveformPlaceholder'
 import { drawRgbWaveform } from '@renderer/components/rgbWaveformRenderer'
+import { shadeDeckCurve, shouldShadeDeckCurve } from './horizontalBrowseDetailShading'
 import { clampNumber } from '@renderer/composables/horizontalBrowse/horizontalBrowseMath'
 import { canCommitHorizontalBrowseBlankRawSegment } from '@renderer/composables/horizontalBrowse/horizontalBrowseRawWaveformCoverage'
 import type { CanvasMetrics, FrameState } from './horizontalBrowseDetailLiveCanvasRenderState'
@@ -36,6 +37,7 @@ export const ensureHorizontalBrowseDetailLiveCanvasScratch = (
 export const createHorizontalBrowseDetailLiveCanvasWaveformPainter = () => {
   let segmentCanvas: OffscreenCanvas | null = null
   let segmentCtx: OffscreenCanvasRenderingContext2D | null = null
+  let curveCtx: OffscreenCanvasRenderingContext2D | null = null
 
   const ensureSegmentScratch = (scaledWidth: number, scaledHeight: number) => {
     const scratch = ensureHorizontalBrowseDetailLiveCanvasScratch(
@@ -60,13 +62,32 @@ export const createHorizontalBrowseDetailLiveCanvasWaveformPainter = () => {
     rangeStartSec: number,
     rangeDurationSec: number,
     state: FrameState
-  ) =>
-    drawRgbWaveform(targetCtx, {
-      width,
+  ) => {
+    const shade = shouldShadeDeckCurve(state)
+    // 两侧多画相邻曲线，再裁出目标区域，分块边界与整帧使用相同的峰顶。
+    const padding = shade ? COLUMN_SMOOTH_OVERSCAN_SCALED_PX : 0
+    const drawWidth = width + padding * 2
+    const extraSec = (padding * rangeDurationSec) / width
+    let ctx = targetCtx
+    if (shade) {
+      // 只读独立的透明曲线层，不回读正在滚动的画布或叠加的节拍网格。
+      if (!curveCtx) {
+        curveCtx = new OffscreenCanvas(drawWidth, height).getContext('2d', {
+          willReadFrequently: true
+        })
+        if (!curveCtx) return false
+      }
+      ctx = curveCtx
+      if (ctx.canvas.width < drawWidth) ctx.canvas.width = drawWidth
+      if (ctx.canvas.height !== height) ctx.canvas.height = height
+      ctx.clearRect(0, 0, drawWidth, height)
+    }
+    const drawn = drawRgbWaveform(ctx, {
+      width: drawWidth,
       height,
       timeBasisOffsetMs: state.timeBasisOffsetMs,
-      rangeStartSec,
-      rangeDurationSec,
+      rangeStartSec: rangeStartSec - extraSec,
+      rangeDurationSec: rangeDurationSec + 2 * extraSec,
       mixxxData: createMixxxData(state.rawData),
       rawData: state.rawData,
       showBackground: state.showBackground,
@@ -76,17 +97,27 @@ export const createHorizontalBrowseDetailLiveCanvasWaveformPainter = () => {
       waveformLayout: state.waveformLayout,
       waveformRenderStyle: state.waveformRenderStyle,
       preferRawPeaksOnly: state.preferRawPeaksOnly,
-      smoothColumns: state.waveformRenderStyle === 'columns' && state.waveformLayout !== 'full',
+      smoothColumns:
+        shade || (state.waveformRenderStyle === 'columns' && state.waveformLayout !== 'full'),
       themeVariant: state.themeVariant,
       waveformGain: state.waveformGain
-    }) ||
+    })
+    if (drawn && shade) {
+      const image = ctx.getImageData(padding, 0, width, height)
+      shadeDeckCurve(image, state.waveformLayout, state.themeVariant)
+      targetCtx.putImageData(image, 0, 0)
+    }
     // 曲头、曲尾的合法空白也能作为已就绪帧提交，播放可沿这张帧继续滚动。
-    canCommitHorizontalBrowseBlankRawSegment(
-      state.rawData,
-      rangeStartSec,
-      rangeDurationSec,
-      Math.max(0, Number(state.timeBasisOffsetMs) || 0) / 1000
+    return (
+      drawn ||
+      canCommitHorizontalBrowseBlankRawSegment(
+        state.rawData,
+        rangeStartSec,
+        rangeDurationSec,
+        Math.max(0, Number(state.timeBasisOffsetMs) || 0) / 1000
+      )
     )
+  }
 
   const renderSegmentToScratch = (
     metrics: CanvasMetrics,
