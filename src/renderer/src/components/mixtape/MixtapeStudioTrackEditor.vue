@@ -19,22 +19,25 @@ import MixtapeStudioPhraseRail from './MixtapeStudioPhraseRail.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { hasStudioStemAssets } from '../../composables/mixtape/mixtapeStudioStem'
+import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
 import {
   detectTrackStemIsolateMode,
   type TrackStemIsolateMode
 } from '../../composables/mixtape/studioTrackStemIsolate'
 
-const { mix, id, param, phraseEdit, sourceGrids, gridBusy } = defineProps<{
+const { mix, id, param, phraseEdit, sourceGrids, gridBusy, transitionRows } = defineProps<{
   mix: ReturnType<typeof useMixtape>
   id: string
   phraseEdit: ReturnType<typeof useStudioPhraseEditing>
   param: MixParamId
   sourceGrids?: ReturnType<typeof useStudioSourceGrids>
   gridBusy?: boolean
+  transitionRows?: TransitionDirectoryRow[]
 }>()
 const emit = defineEmits<{
   effects: [id: string]
   locate: [id: string]
+  transition: [row: TransitionDirectoryRow]
   select: [param: MixParamId]
   pitch: [id: string, event: MouseEvent]
   isolateStem: [id: string, mode: TrackStemIsolateMode]
@@ -76,6 +79,31 @@ function zoomCurrentTrack() {
   mix.suspendFollowPlayhead()
   void zoomToTimelineRange(mix, row.startSec, endSec, 0.9)
 }
+const currentMuted = computed(() =>
+  current.value ? mix.laneMonitor.mutedTracks.value.has(current.value.track.id) : false
+)
+const currentSoloed = computed(() =>
+  current.value ? mix.laneMonitor.trackSolo.value?.id === current.value.track.id : false
+)
+function toggleCurrentMute() {
+  if (!current.value) return
+  mix.laneMonitor.toggleTrackMute(current.value.track.id)
+}
+function toggleCurrentSolo() {
+  if (!current.value) return
+  const targetId = current.value.track.id
+  mix.laneMonitor.selectTrack(currentSoloed.value ? null : targetId)
+}
+const incomingTransition = computed(() => {
+  const trackId = current.value?.track.id
+  if (!trackId || !transitionRows?.length) return undefined
+  return transitionRows.find((row) => row.items.length === 2 && row.items[1].track.id === trackId)
+})
+const outgoingTransition = computed(() => {
+  const trackId = current.value?.track.id
+  if (!trackId || !transitionRows?.length) return undefined
+  return transitionRows.find((row) => row.items.length === 2 && row.items[0].track.id === trackId)
+})
 function zoomSelectedPhrase() {
   const row = current.value
   const phrase = phraseEdit.selected.value
@@ -286,6 +314,56 @@ const currentStemIsolateMode = computed(() =>
         @click="zoomCurrentTrack"
       >
         ⌖
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="track-step-btn"
+        data-track-mute
+        :aria-pressed="currentMuted"
+        :disabled="mix.outputRunning.value || current.track.fileMissing"
+        :title="t(currentMuted ? 'mixtape.studio.unmuteSong' : 'mixtape.studio.muteSong')"
+        @click="toggleCurrentMute"
+      >
+        M
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="track-step-btn"
+        data-track-solo
+        :aria-pressed="currentSoloed"
+        :disabled="mix.outputRunning.value || current.track.fileMissing"
+        :title="t(currentSoloed ? 'mixtape.studio.returnMix' : 'mixtape.studio.soloTrack')"
+        @click="toggleCurrentSolo"
+      >
+        S
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        v-if="incomingTransition"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="track-step-btn track-jump-tr"
+        data-track-in-transition
+        :title="t('mixtape.studio.jumpIncomingTransitionHint')"
+        @click="emit('transition', incomingTransition)"
+      >
+        ← {{ t('mixtape.studio.panels.transition') }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        v-if="outgoingTransition"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="track-step-btn track-jump-tr"
+        data-track-out-transition
+        :title="t('mixtape.studio.jumpOutgoingTransitionHint')"
+        @click="emit('transition', outgoingTransition)"
+      >
+        {{ t('mixtape.studio.panels.transition') }} →
       </BubbleBoxTrigger>
       <BubbleBoxTrigger
         v-if="current.track.artist"
@@ -787,5 +865,20 @@ p {
   padding: 2px 5px;
   text-align: center;
   line-height: 1.1;
+}
+.track-step-btn[data-track-mute][aria-pressed='true'] {
+  color: var(--text);
+  border-color: var(--studio-amber);
+  background: color-mix(in srgb, var(--studio-amber) 30%, var(--bg));
+}
+.track-step-btn[data-track-solo][aria-pressed='true'] {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 30%, var(--bg));
+}
+.track-jump-tr {
+  padding: 2px 6px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 </style>

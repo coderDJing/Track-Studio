@@ -1247,6 +1247,8 @@
   "inspectorKeyClashHint": "Key clash (consider key shift, stems, or filter transition)",
   "playFromTrackHint": "Play from the start of this track",
   "zoomToTrackHint": "Zoom timeline to fit this track",
+  "jumpIncomingTransitionHint": "Jump to this track's incoming transition editor",
+  "jumpOutgoingTransitionHint": "Jump to this track's outgoing transition editor",
   "channelPlayHint": "Click to locate track, double-click to play from track start",
   "fxFlipCurve": "Mirror FX curve horizontally",
   "fxInvertCurve": "Invert FX curve vertically",

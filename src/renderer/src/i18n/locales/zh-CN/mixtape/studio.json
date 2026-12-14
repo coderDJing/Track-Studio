@@ -1247,6 +1247,8 @@
   "inspectorKeyClashHint": "调性冲突（建议移调或使用 Stem / 滤波器过渡）",
   "playFromTrackHint": "从当前曲目起点开始播放",
   "zoomToTrackHint": "将时间线缩放到当前曲目全貌",
+  "jumpIncomingTransitionHint": "跳转到当前曲目的入场转场编辑",
+  "jumpOutgoingTransitionHint": "跳转到当前曲目的退场转场编辑",
   "channelPlayHint": "单击定位到轨道，双击从当前曲目起点播放",
   "fxFlipCurve": "水平镜像效果器曲线（淡入与淡出互转）",
   "fxInvertCurve": "垂直反相效果器曲线",
