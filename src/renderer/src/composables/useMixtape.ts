@@ -4,20 +4,10 @@ import { arrangementKey } from '@shared/mixtapeTrackPitch'
 import { createLaneMonitor } from './mixtape/mixtapeLaneMonitor'
 import { useMixtapeSampleClips } from './mixtape/useMixtapeSampleClips'
 import { collectVirtualDjFadeRows, virtualDjFadeRows } from './mixtape/virtualDjFadePoints'
-import {
-  computed,
-  provide,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  shallowRef,
-  watch
-} from 'vue'
+import { computed, provide, nextTick, ref, shallowRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { PRODUCT_DISPLAY_NAME } from '@shared/productBrand'
 import { useRuntimeStore } from '@renderer/stores/runtime'
-import emitter from '@renderer/utils/mitt'
 import confirmDialog from '@renderer/components/confirmDialog'
 import { useMixtapeTimeline } from '@renderer/composables/mixtape/useMixtapeTimeline'
 import { createMixtapeAutoGainController } from '@renderer/composables/mixtape/autoGainController'
@@ -62,7 +52,7 @@ import {
 import { persistMixtapeProjectLaneCount } from '@renderer/composables/mixtape/mixtapeLaneCount'
 import { buildMixtapeChapterText } from '@shared/mixtapeChapterText'
 import { mixtapeStudioChapterInputs } from '@renderer/composables/mixtape/mixtapeChapterEntry'
-import { createClickThroughGuard } from '@renderer/utils/clickThroughGuard'
+import { useMixtapeLifecycleListeners } from '@renderer/composables/mixtape/useMixtapeLifecycleListeners'
 import type {
   MixtapeMixMode,
   MixtapeOpenPayload,
@@ -88,8 +78,6 @@ type UseMixtapeOptions = {
 }
 
 export const useMixtape = (options: UseMixtapeOptions) => {
-  const contextMenuClickThroughGuard = createClickThroughGuard()
-  const CONTEXT_MENU_SELECTOR = '[data-frkb-context-menu="true"]'
   const payload = ref<MixtapeOpenPayload>(resolveInitialMixtapePayload())
   const mixtapeMixMode = ref<MixtapeMixMode>('stem')
   const mixtapeStemMode = ref<MixtapeStemMode>(FIXED_MIXTAPE_STEM_MODE)
@@ -784,29 +772,6 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     window.electron.ipcRenderer.send('mixtapeWindow-open-dialog', key)
   }
 
-  const hasOpenContextMenu = () => {
-    return !!document.querySelector(CONTEXT_MENU_SELECTOR)
-  }
-
-  const isInsideContextMenu = (target: EventTarget | null) => {
-    const element = target as Element | null
-    if (!element) return false
-    return !!element.closest(CONTEXT_MENU_SELECTOR)
-  }
-
-  const handleContextMenuPointerDownCapture = (event: PointerEvent) => {
-    if (event.button !== 0) return
-    if (!hasOpenContextMenu()) return
-    if (isInsideContextMenu(event.target)) return
-    contextMenuClickThroughGuard.markFromPointer(event)
-    event.preventDefault()
-    event.stopPropagation()
-  }
-
-  const handleContextMenuClickCapture = (event: MouseEvent) => {
-    contextMenuClickThroughGuard.suppressClickIfNeeded(event)
-  }
-
   // immediate: true 会在 setup 阶段触发，早于 onMounted 中的 IPC 监听器注册。
   // 这是安全的：loadMixtapeItems() 是主动加载，不依赖 IPC 事件；
   // IPC 监听器用于后续状态更新（BPM、stem 等），注册稍晚不影响初始加载。
@@ -818,110 +783,36 @@ export const useMixtape = (options: UseMixtapeOptions) => {
     },
     { immediate: true }
   )
-  onMounted(() => {
-    applyPayload(resolveInitialMixtapePayload())
-    window.electron.ipcRenderer.on('song-key-updated', handleSongKeyUpdated)
-    window.electron.ipcRenderer.on('song-hot-cues-updated', handleSongHotCuesUpdated)
-    window.electron.ipcRenderer.on('song-memory-cues-updated', handleSongMemoryCuesUpdated)
-    window.electron.ipcRenderer.on('song-grid-batch-updated', handleSongGridBatchUpdated)
-    window.electron.ipcRenderer.on('song-structure-updated', handleSongStructureUpdated)
-    window.electron.ipcRenderer.on('song-grid-updated', handleSongGridUpdated)
-    window.electron.ipcRenderer.on('mixtape-open', handleOpen)
-    window.electron.ipcRenderer.on('mixtape-stem-status-updated', handleMixtapeStemStatusUpdated)
-    window.electron.ipcRenderer.on('mixtape-stem-cpu-slow-hint', handleMixtapeStemCpuSlowHint)
-    window.electron.ipcRenderer.on(
-      'mixtape-stem-runtime-progress',
-      handleMixtapeStemRuntimeProgress
-    )
-    window.electron.ipcRenderer.on('mixtape-output:progress', handleMixtapeOutputProgress)
-    window.electron.ipcRenderer.on('mixtape:roster-changed', handleMixtapeRosterChanged)
-    window.electron.ipcRenderer.on('mixtape-items-removed', handleMixtapeItemsRemoved)
-    window.electron.ipcRenderer.on('mixtapeWindow-max', (_e, next: boolean) => {
-      runtime.isWindowMaximized = !!next
-    })
-    emitter.on('playlistContentChanged', handlePlaylistContentChanged)
-    window.addEventListener('pointerdown', handleContextMenuPointerDownCapture, true)
-    window.addEventListener('click', handleContextMenuClickCapture, true)
-    window.addEventListener('pointerdown', handleGlobalPointerDown, true)
-    window.addEventListener('keydown', handleWindowKeydown)
-  })
-  onBeforeUnmount(() => {
-    window.electron.ipcRenderer.removeListener('song-hot-cues-updated', handleSongHotCuesUpdated)
-    window.electron.ipcRenderer.removeListener(
-      'song-memory-cues-updated',
-      handleSongMemoryCuesUpdated
-    )
-    try {
-      window.electron.ipcRenderer.removeListener('song-key-updated', handleSongKeyUpdated)
-    } catch {}
-    try {
-      window.electron.ipcRenderer.removeListener(
-        'song-structure-updated',
-        handleSongStructureUpdated
-      )
-      window.electron.ipcRenderer.removeListener('song-grid-updated', handleSongGridUpdated)
-    } catch {}
-    try {
-      window.electron.ipcRenderer.removeListener(
-        'song-grid-batch-updated',
-        handleSongGridBatchUpdated
-      )
-    } catch {}
-    try {
-      window.electron.ipcRenderer.removeListener('mixtape-open', handleOpen)
-    } catch {}
-    try {
-      window.electron.ipcRenderer.removeListener(
-        'mixtape-stem-status-updated',
-        handleMixtapeStemStatusUpdated
-      )
-    } catch {}
-    try {
-      window.electron.ipcRenderer.removeListener(
-        'mixtape-stem-cpu-slow-hint',
-        handleMixtapeStemCpuSlowHint
-      )
-    } catch {}
-    try {
-      window.electron.ipcRenderer.removeListener(
-        'mixtape-stem-runtime-progress',
-        handleMixtapeStemRuntimeProgress
-      )
-    } catch {}
-    try {
-      window.electron.ipcRenderer.removeListener(
-        'mixtape-output:progress',
-        handleMixtapeOutputProgress
-      )
-    } catch {}
-    window.electron.ipcRenderer.removeListener('mixtape:roster-changed', handleMixtapeRosterChanged)
-    try {
-      window.electron.ipcRenderer.removeListener('mixtape-items-removed', handleMixtapeItemsRemoved)
-    } catch {}
-    try {
-      window.electron.ipcRenderer.removeAllListeners('mixtapeWindow-max')
-    } catch {}
-    try {
-      emitter.off('playlistContentChanged', handlePlaylistContentChanged)
-    } catch {}
-    try {
-      window.removeEventListener('pointerdown', handleContextMenuPointerDownCapture, true)
-    } catch {}
-    try {
-      window.removeEventListener('click', handleContextMenuClickCapture, true)
-    } catch {}
-    try {
-      window.removeEventListener('pointerdown', handleGlobalPointerDown, true)
-    } catch {}
-    try {
-      window.removeEventListener('keydown', handleWindowKeydown)
-    } catch {}
-    if (playlistUpdateTimer) {
-      clearTimeout(playlistUpdateTimer)
-      playlistUpdateTimer = null
+  useMixtapeLifecycleListeners({
+    applyInitialPayload: () => applyPayload(resolveInitialMixtapePayload()),
+    onWindowMaximizedChange: (next) => {
+      runtime.isWindowMaximized = next
+    },
+    ipcListeners: [
+      ['song-key-updated', handleSongKeyUpdated],
+      ['song-hot-cues-updated', handleSongHotCuesUpdated],
+      ['song-memory-cues-updated', handleSongMemoryCuesUpdated],
+      ['song-grid-batch-updated', handleSongGridBatchUpdated],
+      ['song-structure-updated', handleSongStructureUpdated],
+      ['song-grid-updated', handleSongGridUpdated],
+      ['mixtape-open', handleOpen],
+      ['mixtape-stem-status-updated', handleMixtapeStemStatusUpdated],
+      ['mixtape-stem-cpu-slow-hint', handleMixtapeStemCpuSlowHint],
+      ['mixtape-stem-runtime-progress', handleMixtapeStemRuntimeProgress],
+      ['mixtape-output:progress', handleMixtapeOutputProgress],
+      ['mixtape:roster-changed', handleMixtapeRosterChanged],
+      ['mixtape-items-removed', handleMixtapeItemsRemoved]
+    ],
+    onPlaylistContentChanged: handlePlaylistContentChanged,
+    onGlobalPointerDown: handleGlobalPointerDown,
+    onWindowKeydown: handleWindowKeydown,
+    onCleanup: () => {
+      if (playlistUpdateTimer) {
+        clearTimeout(playlistUpdateTimer)
+        playlistUpdateTimer = null
+      }
+      playlistReloadPending = false
     }
-    playlistReloadPending = false
-    contextMenuClickThroughGuard.clear()
   })
   return {
     display: options.display,

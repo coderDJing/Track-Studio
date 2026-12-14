@@ -30,12 +30,12 @@ import { summarizeTrackGainBadge } from '../../composables/mixtape/trackGainSumm
 import { hasStudioStemAssets } from '../../composables/mixtape/mixtapeStudioStem'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { harmonyMove } from '@shared/mixtapeHarmony'
-import MixtapeHarmonyMode from './MixtapeHarmonyMode.vue'
 import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import MixtapeStudioOrderPreview from './MixtapeStudioOrderPreview.vue'
 import MixtapeSetJourneyGraph from './MixtapeSetJourneyGraph.vue'
 import MixtapeNextTrackSuggestDialog from './MixtapeNextTrackSuggestDialog.vue'
+import MixtapeTracklistToolbar from './MixtapeTracklistToolbar.vue'
 
 const { mix, rows, order, pitch, full } = defineProps<{
   pitch: ReturnType<typeof useMixtapeTrackPitch>
@@ -60,7 +60,7 @@ const { t } = useI18n()
 const previewOrder = ref<false | 'order' | 'mix'>(false)
 const suggestNextOpen = ref(false)
 const table = useTemplateRef<HTMLTableElement>('list')
-const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
+const toolbarRef = useTemplateRef<InstanceType<typeof MixtapeTracklistToolbar>>('toolbar')
 const search = ref('')
 const onlyClashes = ref(false)
 const { copied: copiedTracklist, copy: copyTracklistTimestamps } = useCopyTracklistTimestamps(
@@ -364,8 +364,7 @@ function onTableKeydown(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
     event.preventDefault()
     event.stopPropagation()
-    searchInput.value?.focus({ preventScroll: true })
-    searchInput.value?.select()
+    toolbarRef.value?.focusSearch()
     return
   }
   if (event.ctrlKey || event.metaKey) return
@@ -592,237 +591,51 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     :harmonize="previewOrder === 'mix'"
     @close="previewOrder = false"
   />
-  <div v-else-if="entries.length" class="tracklist-actions" @contextmenu.prevent.stop="menu">
-    <BubbleBoxTrigger
-      tag="button"
-      type="button"
-      class="auto-order select-rows"
-      data-track-all
-      :aria-pressed="allSelected"
-      :disabled="!filtered.length && !selection.size"
-      :title="t(allSelected ? 'mixtape.studio.trackClear' : 'mixtape.studio.trackAll')"
-      @click="selectAll(!allSelected)"
-    >
-      <svg viewBox="0 0 16 16" aria-hidden="true">
-        <rect x="2" y="2" width="12" height="12" rx="2" />
-        <path v-if="allSelected" d="m4 8 3 3 5-6" />
-        <path v-else-if="selection.size" d="M4 8h8" /></svg
-      >{{ visibleSelection.size || filtered.length }} / {{ entries.length }}
-    </BubbleBoxTrigger>
-    <template v-if="visibleSelection.size > 1">
-      <button
-        v-for="lock in [true, false]"
-        :key="String(lock)"
-        class="auto-order"
-        type="button"
-        :data-bulk-lock="String(lock)"
-        :disabled="!order.available.value || !pairs.some((p) => p.locked !== lock)"
-        @click="
-          order.locks(
-            pairs.map((p) => p.ids),
-            lock
-          )
-        "
-      >
-        {{ t(lock ? 'mixtape.studio.lockSelected' : 'mixtape.studio.unlockSelected') }}
-      </button>
-    </template>
-    <button
-      type="button"
-      class="auto-order"
-      :disabled="!order.available.value"
-      @click="previewOrder = 'order'"
-    >
-      {{ t('playlist.setAutoOrder') }}
-    </button>
-    <button
-      type="button"
-      class="auto-order"
-      data-harmonize
-      :disabled="!order.available.value"
-      @click="previewOrder = 'mix'"
-    >
-      {{ t('mixtape.studio.harmonize') }}
-    </button>
-    <select
-      class="auto-order"
-      data-quick-sort
-      :disabled="!order.available.value || groups.length < 2"
-      :aria-label="t('mixtape.studio.quickSort.label')"
-      @change="applyQuickSort"
-    >
-      <option value="">{{ t('mixtape.studio.quickSort.label') }}</option>
-      <option value="bpmAsc">{{ t('mixtape.studio.quickSort.bpmAsc') }}</option>
-      <option value="bpmDesc">{{ t('mixtape.studio.quickSort.bpmDesc') }}</option>
-      <option value="keyAsc">{{ t('mixtape.studio.quickSort.keyAsc') }}</option>
-      <option value="reverse">{{ t('mixtape.studio.quickSort.reverse') }}</option>
-    </select>
-    <MixtapeHarmonyMode :model-value="order.harmony.value" @update:model-value="order.setHarmony" />
-    <BubbleBoxTrigger
-      v-if="alertCount > 0"
-      tag="button"
-      wrapper-tag="span"
-      type="button"
-      class="auto-order clash-filter"
-      data-tracklist-alerts
-      :aria-pressed="onlyClashes"
-      :title="t('mixtape.studio.clashFilterHint')"
-      @click="onlyClashes = !onlyClashes"
-    >
-      {{ t('mixtape.studio.clashFilter') }} · {{ alertCount }}
-    </BubbleBoxTrigger>
-    <BubbleBoxTrigger
-      v-if="unresolvedClashCount > 0"
-      tag="button"
-      wrapper-tag="span"
-      type="button"
-      class="auto-order clash-filter"
-      data-tracklist-resolve-clashes
-      :disabled="mix.outputRunning.value"
-      :title="t('mixtape.studio.resolveAllClashesHint', { count: unresolvedClashCount })"
-      @click="emit('resolveAllClashes')"
-    >
-      {{ t('mixtape.studio.resolveAllClashes') }} · {{ unresolvedClashCount }}
-    </BubbleBoxTrigger>
-    <BubbleBoxTrigger
-      v-if="gapCount > 0"
-      tag="button"
-      wrapper-tag="span"
-      type="button"
-      class="auto-order clash-filter"
-      data-tracklist-close-gaps
-      :disabled="mix.outputRunning.value"
-      :title="t('mixtape.studio.closeGapsHint', { count: gapCount })"
-      @click="emit('closeGaps')"
-    >
-      {{ t('mixtape.studio.closeGaps') }} · {{ gapCount }}
-    </BubbleBoxTrigger>
-    <BubbleBoxTrigger
-      v-if="unmutedTrimTargets.length > 0"
-      tag="button"
-      wrapper-tag="span"
-      type="button"
-      class="auto-order"
-      data-tracklist-mute-unused
-      :disabled="mix.outputRunning.value"
-      :title="t('mixtape.studio.muteAllUnusedAudioHint', { count: unmutedTrimTargets.length })"
-      @click="emit('muteAllUnusedAudio', unmutedTrimTargets)"
-    >
-      {{ t('mixtape.studio.muteAllUnusedAudio') }} · {{ unmutedTrimTargets.length }}
-    </BubbleBoxTrigger>
-    <BubbleBoxTrigger
-      v-if="entries.length > 0"
-      tag="button"
-      wrapper-tag="span"
-      type="button"
-      class="auto-order"
-      data-tracklist-suggest-next
-      :disabled="mix.outputRunning.value"
-      :title="t('mixtape.studio.suggestNextHint')"
-      @click="suggestNextOpen = true"
-    >
-      {{ t('mixtape.studio.suggestNextBtn') }}
-    </BubbleBoxTrigger>
-    <BubbleBoxTrigger
-      v-if="entries.length > 1"
-      tag="button"
-      wrapper-tag="span"
-      type="button"
-      class="auto-order"
-      data-tracklist-auto-gain
-      :disabled="mix.outputRunning.value"
-      :title="t('mixtape.studio.tracklistAutoGainHint')"
-      @click="emit('openAutoGain')"
-    >
-      {{ t('mixtape.studio.tracklistAutoGain') }}
-    </BubbleBoxTrigger>
-    <BubbleBoxTrigger
-      v-if="stemProgressSummary && stemProgressSummary.missingCount > 0"
-      tag="button"
-      wrapper-tag="span"
-      type="button"
-      class="auto-order"
-      data-tracklist-prepare-stems
-      :disabled="
-        mix.outputRunning.value || preparingAllStems || !stemProgressSummary.idlePaths.length
-      "
-      :title="
-        t('mixtape.studio.prepareAllStemsHint', {
-          missing: stemProgressSummary.missingCount,
-          total: stemProgressSummary.total
-        })
-      "
-      @click="prepareAllMissingStems"
-    >
-      {{
-        stemProgressSummary.pendingCount > 0 || preparingAllStems
-          ? t('mixtape.studio.preparingAllStems', { percent: stemProgressSummary.percent })
-          : `${t('mixtape.studio.prepareAllStems')} · ${stemProgressSummary.missingCount}`
-      }}
-    </BubbleBoxTrigger>
-    <span class="multi-hint">{{ t('mixtape.studio.multiHint') }}</span>
-    <BubbleBoxTrigger
-      tag="span"
-      class="tracklist-summary"
-      data-tracklist-summary
-      :title="
-        [
-          mixHealthSummary.bpmRangeText
-            ? t('mixtape.studio.tracklistBpmStats', {
-                range: mixHealthSummary.bpmRangeText,
-                avg: mixHealthSummary.avgBpmText
-              })
-            : '',
-          mixHealthSummary.harmonicTotal > 0
-            ? t('mixtape.studio.tracklistHarmonicStats', {
-                matched: mixHealthSummary.harmonicMatches,
-                total: mixHealthSummary.harmonicTotal,
-                pct: mixHealthSummary.harmonicPct
-              })
-            : ''
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      "
-    >
-      {{
-        search.trim() || onlyClashes
-          ? `${filtered.length}/${entries.length}`
-          : [
-              entries.length,
-              formatPlayerTime(mix.timelineDurationSec.value),
-              mixHealthSummary.bpmRangeText,
-              mixHealthSummary.harmonicPct !== null ? `${mixHealthSummary.harmonicPct}%` : ''
-            ]
-              .filter(Boolean)
-              .join(' · ')
-      }}
-    </BubbleBoxTrigger>
-    <BubbleBoxTrigger
-      tag="button"
-      wrapper-tag="span"
-      type="button"
-      class="auto-order"
-      data-copy-tracklist
-      :title="t('mixtape.studio.copyTracklistHint')"
-      @click="copyTracklistTimestamps"
-    >
-      {{
-        t(copiedTracklist ? 'mixtape.studio.copyTracklistCopied' : 'mixtape.studio.copyTracklist')
-      }}
-    </BubbleBoxTrigger>
-    <input
-      ref="searchInput"
-      v-model="search"
-      type="search"
-      class="track-search"
-      data-track-search
-      :aria-label="t('mixtape.studio.trackSearch')"
-      :placeholder="t('mixtape.studio.trackSearch')"
-      @keydown.stop
-      @keydown.esc.prevent="search = ''"
-    />
-  </div>
+  <MixtapeTracklistToolbar
+    v-else-if="entries.length"
+    ref="toolbar"
+    v-model:search="search"
+    v-model:only-clashes="onlyClashes"
+    :entry-count="entries.length"
+    :filtered-count="filtered.length"
+    :selection-size="selection.size"
+    :visible-selection-size="visibleSelection.size"
+    :all-selected="allSelected"
+    :order-available="order.available.value"
+    :group-count="groups.length"
+    :can-bulk-lock="pairs.some((p) => !p.locked)"
+    :can-bulk-unlock="pairs.some((p) => p.locked)"
+    :harmony="order.harmony.value"
+    :alert-count="alertCount"
+    :unresolved-clash-count="unresolvedClashCount"
+    :gap-count="gapCount"
+    :unmuted-trim-count="unmutedTrimTargets.length"
+    :output-running="mix.outputRunning.value"
+    :stem-progress-summary="stemProgressSummary"
+    :preparing-all-stems="preparingAllStems"
+    :mix-health-summary="mixHealthSummary"
+    :timeline-duration-sec="mix.timelineDurationSec.value"
+    :copied-tracklist="copiedTracklist"
+    @menu="menu"
+    @select-all="selectAll"
+    @bulk-lock="
+      (lock) =>
+        order.locks(
+          pairs.map((p) => p.ids),
+          lock
+        )
+    "
+    @preview-order="previewOrder = $event"
+    @quick-sort="applyQuickSort"
+    @set-harmony="order.setHarmony"
+    @resolve-all-clashes="emit('resolveAllClashes')"
+    @close-gaps="emit('closeGaps')"
+    @mute-all-unused-audio="emit('muteAllUnusedAudio', unmutedTrimTargets)"
+    @open-suggest-next="suggestNextOpen = true"
+    @open-auto-gain="emit('openAutoGain')"
+    @prepare-all-missing-stems="prepareAllMissingStems"
+    @copy-tracklist-timestamps="copyTracklistTimestamps"
+  />
   <MixtapeSetJourneyGraph
     v-if="entries.length >= 2 && !previewOrder"
     :items="journeyItems"
