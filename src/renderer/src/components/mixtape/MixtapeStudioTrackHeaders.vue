@@ -126,9 +126,14 @@ const activeTrack = computed(() => {
           }}</bubbleBoxTrigger
         >
         <bubbleBoxTrigger
-          tag="span"
-          class="studio-lane-count"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="studio-lane-count studio-lane-count--btn"
+          data-locate-active-track
+          :disabled="!activeTrack"
           :title="t('mixtape.studio.trackPosition')"
+          @click="activeTrack && mix.locateTrackOnTimeline(activeTrack.id)"
         >
           <strong>{{ activeTrack?.mixOrder ?? 0 }} / {{ mix.tracks.value.length }}</strong>
         </bubbleBoxTrigger>
@@ -540,6 +545,22 @@ const activeTrack = computed(() => {
   align-items: baseline;
   gap: 4px;
   white-space: nowrap;
+}
+.studio-lane-count--btn {
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.studio-lane-count--btn:enabled:hover {
+  background: var(--hover);
+}
+.studio-lane-count--btn:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 .studio-ruler-unit {
   padding: 1px 6px;

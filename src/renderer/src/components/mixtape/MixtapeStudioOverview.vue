@@ -192,6 +192,17 @@ function nudgeOverview(event: KeyboardEvent) {
   event.stopPropagation()
   mix.scrollTimelineToRatio(next)
 }
+function stepOverviewZoom(direction: -1 | 1) {
+  if (!hasArrangement.value) return
+  const factor = direction > 0 ? 1.5 : 1 / 1.5
+  mix.setZoomValue(mix.renderZoomLevel.value * factor)
+}
+function handleOverviewWheel(event: WheelEvent) {
+  if (!hasArrangement.value) return
+  if (event.deltaY === 0) return
+  const factor = event.deltaY < 0 ? 1.25 : 1 / 1.25
+  mix.setZoomValue(mix.renderZoomLevel.value * factor)
+}
 </script>
 
 <template>
@@ -206,6 +217,38 @@ function nudgeOverview(event: KeyboardEvent) {
       <span v-if="totalDurationLabel" class="studio-overview-duration">{{
         totalDurationLabel
       }}</span>
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="studio-overview-fit"
+        data-overview-zoom-out
+        :disabled="!hasArrangement"
+        :title="t('mixtape.shortcuts.zoom')"
+        :aria-label="t('mixtape.shortcuts.zoom')"
+        shortcut="−"
+        @click="stepOverviewZoom(-1)"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M3.5 8h9" />
+        </svg>
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="studio-overview-fit"
+        data-overview-zoom-in
+        :disabled="!hasArrangement"
+        :title="t('mixtape.shortcuts.zoom')"
+        :aria-label="t('mixtape.shortcuts.zoom')"
+        shortcut="＋"
+        @click="stepOverviewZoom(1)"
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M3.5 8h9M8 3.5v9" />
+        </svg>
+      </bubbleBoxTrigger>
       <bubbleBoxTrigger
         tag="button"
         wrapper-tag="span"
@@ -240,6 +283,7 @@ function nudgeOverview(event: KeyboardEvent) {
       @pointermove="updateOverviewHover"
       @pointerleave="clearOverviewHover"
       @dblclick="hasArrangement && fitTimelineProject(mix)"
+      @wheel.prevent="handleOverviewWheel"
       @keydown="nudgeOverview"
     >
       <div class="studio-overview-lanes" aria-hidden="true">
