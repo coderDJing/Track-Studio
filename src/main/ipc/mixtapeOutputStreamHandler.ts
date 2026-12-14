@@ -17,6 +17,7 @@ type Request = {
   frame: number
   samples: Float32Array
   bus?: MixtapeExportBusId
+  busOnly?: boolean
   limiter: boolean | 'studio'
   studioMaster?: unknown
   offset?: number
@@ -108,7 +109,7 @@ export function registerOutputStreamHandler() {
           return stems
         }
         case 'add':
-          return job.stream.add(req.frame, req.samples, req.bus)
+          return job.stream.add(req.frame, req.samples, req.bus, req.busOnly === true)
         case 'peak':
           return job.stream.peak(
             req.studioMaster ? normalizeStudioMaster(req.studioMaster) : undefined,

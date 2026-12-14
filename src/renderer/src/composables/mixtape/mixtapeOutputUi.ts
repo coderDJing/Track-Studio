@@ -156,6 +156,8 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
       destination.splitTracks === true
     const wantBuses =
       !sampleId && destination.outputFormat !== 'mp4' && destination.exportBuses === true
+    const wantStemBuses =
+      !sampleId && destination.outputFormat !== 'mp4' && destination.exportStemBuses === true
     const wantVideoChapters = !sampleId && !destination.range && destination.outputFormat === 'mp4'
     const videoCoverSources =
       !sampleId && destination.outputFormat === 'mp4'
@@ -220,6 +222,7 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
             ...(chapters && { cueSheet: wantCue }),
             ...(wantSplit && { splitTracks: true }),
             ...(wantBuses && { exportBuses: true }),
+            ...(wantStemBuses && { exportStemBuses: true }),
             ...(!sampleId &&
               destination.outputFormat === 'mp4' &&
               destination.videoOptions && { videoOptions: destination.videoOptions }),

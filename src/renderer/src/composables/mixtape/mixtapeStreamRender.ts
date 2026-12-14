@@ -3,7 +3,11 @@ import { masterVstTempo } from './mixtapeGlobalTempoState'
 import { entryHasExactEnd } from './timelineTransportPositionMapping'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import type { MixtapeStreamDestination } from '@shared/mixtapeStudioExport'
-import { assignEntryExportBus } from '@shared/mixtapeExportBuses'
+import {
+  MIXTAPE_EXPORT_STEM_BUSES,
+  assignEntryExportBus,
+  type MixtapeExportBusId
+} from '@shared/mixtapeExportBuses'
 import { isExportTail } from './mixtapeExportPreferences'
 import { materializeExit } from './timelineExitRender'
 import { applyTimelineTransportSync } from './timelineTransportSync'
@@ -31,6 +35,7 @@ export type RenderPart = {
   end: number
   sampleRate: number
   targets: MixtapeTempoTarget[]
+  onlyStemId?: import('./timelineTransportAudioData').TransportStemId
 }
 export type StreamMix = (options: StreamOptions) => Promise<{ peak: number; sec: number }>
 export const streamCommand = (id: string, action: string, params: Record<string, unknown> = {}) =>
@@ -143,7 +148,7 @@ export async function streamMixEntries(
       const writeUntil = Math.min(lastFrame, stopFrame)
       if (writeUntil <= writeFrom) continue
       // A render begins on the same 128-frame quantum as the complete master.
-      const rendered = await render({
+      const basePart: RenderPart = {
         entry,
         start: origin + startFrame / rate,
         end: origin + lastFrame / rate,
@@ -151,22 +156,45 @@ export async function streamMixEntries(
         targets: probes[i]
           .readTargets()
           .map((target) => ({ ...target, time: target.time + origin }))
-      })
-      const l = rendered.getChannelData(0),
-        r = rendered.getChannelData(1)
-      for (let from = writeFrom - startFrame; from < writeUntil - startFrame; from += 65536) {
-        check()
-        const count = Math.min(65536, writeUntil - startFrame - from),
-          block = new Float32Array(count * 2)
-        for (let k = 0; k < count; k++) {
-          block[2 * k] = l[from + k]
-          block[2 * k + 1] = r[from + k]
+      }
+      const rendered = await render(basePart)
+      async function writeRenderedToStream(
+        buf: Pick<AudioBuffer, 'getChannelData'>,
+        bus?: MixtapeExportBusId,
+        busOnly = false
+      ) {
+        const l = buf.getChannelData(0),
+          r = buf.getChannelData(1)
+        for (let from = writeFrom - startFrame; from < writeUntil - startFrame; from += 65536) {
+          check()
+          const count = Math.min(65536, writeUntil - startFrame - from),
+            block = new Float32Array(count * 2)
+          for (let k = 0; k < count; k++) {
+            block[2 * k] = l[from + k]
+            block[2 * k + 1] = r[from + k]
+          }
+          await streamCommand(id, 'add', {
+            frame: startFrame + from - firstFrame,
+            samples: block,
+            ...(bus ? { bus } : {}),
+            ...(busOnly ? { busOnly: true } : {})
+          })
         }
-        await streamCommand(id, 'add', {
-          frame: startFrame + from - firstFrame,
-          samples: block,
-          ...(exportBus ? { bus: exportBus } : {})
-        })
+      }
+      await writeRenderedToStream(rendered, exportBus, false)
+      if (options.destination.exportStemBuses) {
+        if (entry.sampleClip) {
+          if (!exportBus) await writeRenderedToStream(rendered, 'samples', true)
+        } else if (entry.stemAudioById) {
+          for (const stemId of MIXTAPE_EXPORT_STEM_BUSES) {
+            if (!entry.stemAudioById[stemId]) continue
+            check()
+            const stemRendered = await render({ ...basePart, onlyStemId: stemId })
+            await writeRenderedToStream(stemRendered, stemId, true)
+          }
+        } else {
+          await writeRenderedToStream(rendered, 'inst', true)
+        }
       }
       release(entry)
       onProgress({

@@ -350,3 +350,43 @@ it.runIf(existsSync(encoder))(
     }
   }
 )
+
+it.runIf(existsSync(encoder))(
+  'exports aligned 4-Stem buses (Vocals / Drums / Bass / Inst) without double-summing master',
+  async () => {
+    const rate = 48000
+    const frames = 2400
+    const tone = Float32Array.from({ length: frames * 2 }, (_, i) => Math.sin(i / 18) * 0.2)
+    const stream = await startOutputStream(
+      {
+        outputPath: dir,
+        outputFilename: 'four-stem-set',
+        outputFormat: 'wav',
+        bitDepth: 24,
+        exportStemBuses: true
+      },
+      rate,
+      frames
+    )
+    try {
+      await stream.add(0, tone)
+      await stream.add(0, tone, 'vocal', true)
+      await stream.add(0, tone, 'drums', true)
+      await stream.add(0, tone, 'bass', true)
+      await stream.add(0, tone, 'inst', true)
+      const { peak } = await stream.peak()
+      // busOnly writes must not double-sum into master
+      expect(peak).toBeCloseTo(0.2, 2)
+      const wavPath = await stream.finish(false)
+      const busDir = wavPath.replace(/\.wav$/i, '-stems')
+      expect((await readdir(busDir)).sort()).toEqual([
+        '04-Vocals.wav',
+        '05-Drums.wav',
+        '06-Bass.wav',
+        '07-Inst.wav'
+      ])
+    } finally {
+      await stream.close()
+    }
+  }
+)

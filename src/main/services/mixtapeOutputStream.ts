@@ -238,7 +238,7 @@ export async function startOutputStream(
   let processed: string | undefined
   return {
     abort: () => controller.abort(),
-    async add(frame: number, samples: Float32Array, bus?: MixtapeExportBusId) {
+    async add(frame: number, samples: Float32Array, bus?: MixtapeExportBusId, busOnly = false) {
       check()
       if (
         scanned ||
@@ -252,8 +252,13 @@ export async function startOutputStream(
         frame + samples.length / 2 > frames
       )
         throw Error('MIXTAPE_INVALID_OUTPUT_BLOCK')
-      await accumulateBlock(file, frame, samples)
-      if (destination.exportBuses && isValidMixtapeExportBus(bus)) {
+      if (!busOnly) {
+        await accumulateBlock(file, frame, samples)
+      }
+      if (
+        (destination.exportBuses || destination.exportStemBuses) &&
+        isValidMixtapeExportBus(bus)
+      ) {
         const busFile = await ensureBusFile(bus)
         await accumulateBlock(busFile.handle, frame, samples)
       }
@@ -563,7 +568,11 @@ export async function startOutputStream(
               }
             }
           }
-          if (outputFormat !== 'mp4' && destination.exportBuses && busFiles.size > 0) {
+          if (
+            outputFormat !== 'mp4' &&
+            (destination.exportBuses || destination.exportStemBuses) &&
+            busFiles.size > 0
+          ) {
             const busDir = target.replace(/\.[^.]+$/, '') + '-stems'
             await mkdir(busDir, { recursive: true })
             const busCodecArgs =

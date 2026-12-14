@@ -784,13 +784,26 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
       plan.entries,
       rate,
       options,
-      async (part) =>
-        (
+      async (part) => {
+        const prepared =
+          isStemMixMode() || part.entry.stemAudioById
+            ? await prepareExportVoice(part, options, profile, resolveEntryEnvelopeValue)
+            : part
+        const finalPart =
+          part.onlyStemId && prepared.entry.stemAudioById?.[part.onlyStemId]
+            ? {
+                ...prepared,
+                entry: {
+                  ...prepared.entry,
+                  stemAudioById: {
+                    [part.onlyStemId]: prepared.entry.stemAudioById[part.onlyStemId]
+                  }
+                }
+              }
+            : prepared
+        return (
           await renderMixedAudio({
-            part:
-              isStemMixMode() || part.entry.stemAudioById
-                ? await prepareExportVoice(part, options, profile, resolveEntryEnvelopeValue)
-                : part,
+            part: finalPart,
             shouldAbort: options.shouldAbort,
             onProgress: (p) =>
               options.onProgress({
@@ -801,7 +814,8 @@ export const createTimelineTransportRenderWavModule = (ctx: TimelineTransportRen
                 )
               })
           })
-        ).renderedBuffer,
+        ).renderedBuffer
+      },
       ctx.releaseStreamEntry,
       muted
     )

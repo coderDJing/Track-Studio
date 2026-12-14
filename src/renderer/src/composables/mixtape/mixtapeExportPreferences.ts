@@ -15,6 +15,7 @@ export type MixtapeExportSettings = {
   cueSheet?: boolean
   splitTracks?: boolean
   exportBuses?: boolean
+  exportStemBuses?: boolean
   videoOptions?: MixtapeVideoExportSettings
   limiter?: boolean
   tailSec?: number

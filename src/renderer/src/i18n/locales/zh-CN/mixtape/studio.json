@@ -1053,6 +1053,8 @@
   },
   "exportBuses": "同时导出对齐的多轨分轨（Deck A / Deck B / 采样）",
   "exportBusesHint": "在同名 -stems 目录额外导出从 0:00 采样级对齐的 Deck A、Deck B 与采样总线音轨，可直接拖入 Logic Pro / FL Studio / Pro Tools 精修",
+  "exportStemBuses": "同时导出 4-Stem 分轨总线（人声 / 鼓组 / 贝斯 / 乐器）",
+  "exportStemBusesHint": "在同名 -stems 目录额外导出对齐的 Vocals、Drums、Bass、Inst 4 条总分轨（未分离 Stem 的曲目自动归入 Inst 总线）",
   "tracklistAutoGain": "自动响度",
   "tracklistAutoGainHint": "打开自动响度平衡，以参考曲目统一整场混音的响度基准",
   "trackGainBadgeHint": "当前曲目综合增益补偿：{gain}（含增益包络与通道条增益）",
