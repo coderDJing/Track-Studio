@@ -194,7 +194,24 @@ function step(forward: boolean, edge?: HandoffEdge, count = 1) {
   const next = candidates[Math.min(candidates.length, Math.max(1, count)) - 1]
   if (next !== undefined) props.editor.commitStemHandoff(props.pair, next, edge)
 }
+function resetCenter() {
+  if (drag) return
+  const { anchor, min, max, targets } = movement.value
+  const mid = (min + max) / 2
+  const nearest = targets.reduce((best, sec) =>
+    Math.abs(sec - mid) < Math.abs(best - mid) ? sec : best
+  )
+  if (Math.abs(nearest - anchor) > 0.0002) {
+    props.editor.commitStemHandoff(props.pair, nearest)
+  }
+}
 function handleStepKeydown(event: KeyboardEvent, edge?: HandoffEdge) {
+  if (!edge && event.key === 'Home') {
+    event.preventDefault()
+    event.stopPropagation()
+    resetCenter()
+    return
+  }
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
   event.preventDefault()
   event.stopPropagation()
@@ -259,6 +276,7 @@ onBeforeUnmount(cancel)
         @pointerup="end"
         @pointercancel="cancel"
         @lostpointercapture="cancel"
+        @dblclick.stop="resetCenter"
         @keydown="handleStepKeydown($event)"
       >
         <span class="stem-handoff__arrows" aria-hidden="true">↔</span>
