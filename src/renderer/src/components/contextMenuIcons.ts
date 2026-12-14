@@ -194,6 +194,7 @@ const actions = {
   'mixtape.adjustGridMenu': 'grid',
   'mixtape.studio.pointMenu': 'edit',
   'mixtape.studio.editTransition': 'edit',
+  'mixtape.studio.zoomToTransition': 'search',
   'mixtape.studio.curveTone': 'tempo',
   'mixtape.studio.curveStems': 'layers',
   'mixtape.studio.curveEffects': 'edit',

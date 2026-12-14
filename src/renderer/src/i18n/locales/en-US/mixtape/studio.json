@@ -1270,6 +1270,7 @@
   "samplePlayHint": "Play from this sample clip start",
   "sampleZoomHint": "Zoom timeline to fit this sample clip",
   "sampleSearchPlaceholder": "Filter samples",
+  "zoomToTransition": "Zoom to transition",
   "zoomToTransitionHint": "Zoom timeline to fit this transition",
   "masterBypass": "A/B Bypass",
   "masterBypassed": "Bypassed (Dry)",

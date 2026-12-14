@@ -12,6 +12,7 @@ type TransitionContextMenuOptions = {
   isValid: () => boolean
   onEdit: (row: TransitionDirectoryRow) => void
   onAudition: (row: TransitionDirectoryRow) => void
+  onZoom?: (row: TransitionDirectoryRow) => void
   onCurves: (row: TransitionDirectoryRow) => void
   onStems: (row: TransitionDirectoryRow) => void
   onEffects: (row: TransitionDirectoryRow) => void
@@ -27,6 +28,7 @@ export async function openStudioTransitionContextMenu({
   isValid,
   onEdit,
   onAudition,
+  onZoom,
   onCurves,
   onStems,
   onEffects,
@@ -35,7 +37,11 @@ export async function openStudioTransitionContextMenu({
 }: TransitionContextMenuOptions) {
   const isPair = row.items.length === 2
   const menuArr: IMenu[][] = [
-    [{ menuName: 'mixtape.studio.editTransition' }, { menuName: 'mixtape.audition.menu' }]
+    [
+      { menuName: 'mixtape.studio.editTransition' },
+      { menuName: 'mixtape.audition.menu' },
+      ...(onZoom ? [{ menuName: 'mixtape.studio.zoomToTransition' as const }] : [])
+    ]
   ]
   if (isPair) {
     menuArr.push([
@@ -69,6 +75,8 @@ export async function openStudioTransitionContextMenu({
     onEdit(row)
   } else if (action === 'mixtape.audition.menu') {
     onAudition(row)
+  } else if (action === 'mixtape.studio.zoomToTransition') {
+    onZoom?.(row)
   } else if (action === 'mixtape.studio.curveTone') {
     onCurves(row)
   } else if (action === 'mixtape.studio.curveStems') {

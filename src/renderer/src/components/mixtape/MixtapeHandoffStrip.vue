@@ -21,10 +21,13 @@ const props = defineProps<{
   disabled: boolean
   playing: boolean
   names: string
+  canPrevious?: boolean
+  canNext?: boolean
 }>()
 const emit = defineEmits<{
   apply: [style: QuickStyle, strength: Strength]
   switchVolume: [timing?: SwapTiming]
+  navigate: [direction: -1 | 1]
   listen: []
   details: []
 }>()
@@ -74,6 +77,32 @@ function chooseAmount(event: Event) {
     :class="{ 'is-custom': custom }"
     :aria-label="t('mixtape.studio.handoff.method')"
   >
+    <div v-if="canPrevious || canNext" class="handoff-nav" role="group">
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        data-handoff-prev
+        :disabled="!canPrevious"
+        :title="t(canPrevious ? 'mixtape.previousTransition' : 'mixtape.noPreviousTransition')"
+        :aria-label="t('mixtape.previousTransition')"
+        @click="emit('navigate', -1)"
+      >
+        ‹
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        data-handoff-next
+        :disabled="!canNext"
+        :title="t(canNext ? 'mixtape.nextTransition' : 'mixtape.noNextTransition')"
+        :aria-label="t('mixtape.nextTransition')"
+        @click="emit('navigate', 1)"
+      >
+        ›
+      </BubbleBoxTrigger>
+    </div>
     <BubbleBoxTrigger tag="strong" :title="names" :only-when-overflow="true">{{
       names
     }}</BubbleBoxTrigger>
@@ -254,6 +283,13 @@ button:disabled {
   strong {
     display: none;
   }
+}
+.handoff-nav {
+  flex: none;
+}
+.handoff-nav button {
+  min-width: 22px;
+  padding: 0 5px;
 }
 .listen {
   border: 1px solid var(--border);

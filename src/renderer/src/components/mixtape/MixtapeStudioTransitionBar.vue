@@ -37,6 +37,7 @@ const emit = defineEmits<{
   toggleLock: [row: TransitionDirectoryRow]
   select: [row: TransitionDirectoryRow]
   audition: [row: TransitionDirectoryRow]
+  zoom: [row: TransitionDirectoryRow]
 }>()
 const { t } = useI18n()
 const {
@@ -110,6 +111,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
     isValid: () => props.rows.includes(row),
     onEdit: (target) => emit('select', target),
     onAudition: (target) => emit('audition', target),
+    onZoom: (target) => emit('zoom', target),
     onCurves: (target) => {
       props.studio.selectStudioTransition(target)
       props.studio.selectStudioCategory('curves')

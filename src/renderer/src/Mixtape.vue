@@ -52,6 +52,7 @@ import {
   studioTempoLaneHeight,
   studioTimelineStyle
 } from './composables/mixtape/studioTimelineGeometry'
+import { zoomToTimelineRange } from '@renderer/composables/mixtape/timelineRangeZoom'
 import { useMixtape } from '@renderer/composables/useMixtape'
 import { useMixtapePageUi } from '@renderer/composables/mixtape/useMixtapePageUi'
 import { useMixtapeDialogsLayerBindings } from '@renderer/composables/mixtape/useMixtapeDialogsLayerBindings'
@@ -516,6 +517,14 @@ function toggleMenuReview() {
                 @select="selectStudioTransition"
                 @stems="studio.toggleTransitionStems"
                 @audition="auditionStudioTransition"
+                @zoom="
+                  (row) => {
+                    if (row.end > row.start) {
+                      mixtape.suspendFollowPlayhead()
+                      void zoomToTimelineRange(mixtape, row.start, row.end, 0.72)
+                    }
+                  }
+                "
               />
               <div
                 ref="timelineScrollWrapRef"
