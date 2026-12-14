@@ -97,13 +97,33 @@ const rangeOf = (effect: StudioTransitionEffect) =>
     ? draft.value.range
     : (props.controls.ranges[effect] ?? { start: 0, end: 1 })
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n))
-function blockName(effect: StudioTransitionEffect) {
-  if (effect !== 'scratch') return t('mixtape.studio.transitionEffects.' + effect)
-  const { pattern, incoming } = readScratch(rangeOf(effect).scratch)
-  const match = scratchPatterns.find((p) => p.pattern === pattern)
-  return (
-    (incoming ? '◀ ' : '▶ ') + (match ? t('mixtape.studio.scratchNames.' + match.key) : pattern)
+function blockSpanLabel(effect: StudioTransitionEffect) {
+  const range = rangeOf(effect)
+  const { clock, start } = props.grid
+  const len = length()
+  if (!(len > 0)) return ''
+  const beats = Math.max(
+    0,
+    clock.beatAt(start + range.end * len) - clock.beatAt(start + range.start * len)
   )
+  const rounded = Math.round(beats * 10) / 10
+  return rounded > 0 ? t('mixtape.studio.precision.beats', { n: rounded }) : ''
+}
+function blockName(effect: StudioTransitionEffect) {
+  const base =
+    effect !== 'scratch'
+      ? t('mixtape.studio.transitionEffects.' + effect)
+      : (() => {
+          const { pattern, incoming } = readScratch(rangeOf(effect).scratch)
+          const match = scratchPatterns.find((p) => p.pattern === pattern)
+          return (
+            (incoming ? '◀ ' : '▶ ') +
+            (match ? t('mixtape.studio.scratchNames.' + match.key) : pattern)
+          )
+        })()
+  if (draft.value?.effect !== effect) return base
+  const span = blockSpanLabel(effect)
+  return span ? `${base} · ${span}` : base
 }
 function adjust(range: StudioFxRange, part: Part, delta: number): StudioFxRange {
   const min = Math.min(0.05 / length(), range.end - range.start)
@@ -340,9 +360,14 @@ function key(event: KeyboardEvent, effect: StudioTransitionEffect, part: Part) {
             })
           "
           :title="
-            t('mixtape.studio.fxBlock.' + part, {
-              effect: t('mixtape.studio.transitionEffects.' + effect)
-            })
+            [
+              t('mixtape.studio.fxBlock.' + part, {
+                effect: t('mixtape.studio.transitionEffects.' + effect)
+              }),
+              blockSpanLabel(effect)
+            ]
+              .filter(Boolean)
+              .join(' · ')
           "
           :aria-disabled="disabled || controls.busy"
           :data-effect="effect"
@@ -352,6 +377,9 @@ function key(event: KeyboardEvent, effect: StudioTransitionEffect, part: Part) {
           @pointerup="finish"
           @pointercancel="finish"
           @lostpointercapture="finish"
+          @dblclick.stop="
+            part === 'move' && effect !== 'scratch' && canFill(effect) && fill(effect)
+          "
           @contextmenu.stop.prevent="menu($event, effect)"
           @keydown="key($event, effect, part)"
         >
