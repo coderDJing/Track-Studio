@@ -478,6 +478,41 @@ function key(e: KeyboardEvent, i: number) {
   else list[i] = { ...p, amount: clamp(p.amount + dy) }
   applyCurve(list)
 }
+const padHover = ref<{ at: number; amount: number } | null>(null)
+function updatePadHover(event: PointerEvent) {
+  const el = pad.value
+  if (!el || active.value !== undefined) {
+    padHover.value = null
+    return
+  }
+  const rect = el.getBoundingClientRect()
+  if (!(rect.width > 0) || !(rect.height > 0)) return
+  const at = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+  const raw = Math.max(0, Math.min(1, 1 - (event.clientY - rect.top) / rect.height))
+  padHover.value = { at, amount: raw }
+}
+function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
+  if (props.fx.busy || bipolar.value || secondary.value) return
+  const curve: StudioFxPoint[] =
+    shape === 'rampUp'
+      ? [
+          { at: 0, amount: 0 },
+          { at: 0.96, amount: 1 },
+          { at: 1, amount: 0 }
+        ]
+      : shape === 'arch'
+        ? [
+            { at: 0, amount: 0 },
+            { at: 0.5, amount: 1 },
+            { at: 1, amount: 0 }
+          ]
+        : [
+            { at: 0, amount: 0 },
+            { at: 0.04, amount: 1 },
+            { at: 1, amount: 0 }
+          ]
+  apply({ ...range.value, curve })
+}
 </script>
 <template>
   <div class="fx-editor" :class="{ 'track-shape': !audition }">
@@ -564,10 +599,52 @@ function key(e: KeyboardEvent, i: number) {
           >{{ (points[active].at * timing.length).toFixed(2) }} / {{ timing.length.toFixed(1) }} ·
           {{ percent(points[active].amount) }}</span
         >
+        <span v-else-if="padHover" class="fx-hover-readout"
+          >{{ (padHover.at * timing.length).toFixed(2) }} / {{ timing.length.toFixed(1) }} ·
+          {{ percent(padHover.amount) }}</span
+        >
         <small v-else-if="!transport">{{ t('mixtape.studio.fxShapeHint') }}</small>
         <button v-if="transport" data-filter-pad type="button" @click="xy = true">
           {{ bipolar || isDelay || pitch || trans ? 'XY · ' : '' }}{{ t('mixtape.studio.motion') }}
         </button>
+        <template v-if="!bipolar && !secondary">
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-fx-shape="rampUp"
+            :disabled="fx.busy"
+            :title="t('mixtape.studio.fxShapeRampUp')"
+            :aria-label="t('mixtape.studio.fxShapeRampUp')"
+            @click="applyQuickFxShape('rampUp')"
+          >
+            ↗
+          </BubbleBoxTrigger>
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-fx-shape="arch"
+            :disabled="fx.busy"
+            :title="t('mixtape.studio.fxShapeArch')"
+            :aria-label="t('mixtape.studio.fxShapeArch')"
+            @click="applyQuickFxShape('arch')"
+          >
+            ⌒
+          </BubbleBoxTrigger>
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-fx-shape="rampDown"
+            :disabled="fx.busy"
+            :title="t('mixtape.studio.fxShapeRampDown')"
+            :aria-label="t('mixtape.studio.fxShapeRampDown')"
+            @click="applyQuickFxShape('rampDown')"
+          >
+            ↘
+          </BubbleBoxTrigger>
+        </template>
         <BubbleBoxTrigger
           v-if="points.length >= 2"
           tag="button"
@@ -618,7 +695,13 @@ function key(e: KeyboardEvent, i: number) {
         @keydown.self.stop="!fx.busy && group.key($event)"
         @blur="group.reset"
         @pointerdown.stop.prevent="begin"
-        @pointermove.stop="move"
+        @pointermove.stop="
+          (event) => {
+            move(event)
+            updatePadHover(event)
+          }
+        "
+        @pointerleave="padHover = null"
         @pointerup.stop="end"
         @lostpointercapture="abortGesture"
         @pointercancel="abortGesture"
