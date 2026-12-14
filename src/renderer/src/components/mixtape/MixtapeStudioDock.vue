@@ -125,6 +125,23 @@ const bandFades = computed(() => {
   return undefined
 })
 const height = ref<number | null>(null)
+const sampleSearch = ref('')
+const filteredSamples = computed(() => {
+  const q = sampleSearch.value.trim().toLowerCase()
+  if (!q) return samples.value
+  return samples.value.filter((s) =>
+    `${s.name} ${t('mixtape.sampleSources.' + s.kind)}`.toLowerCase().includes(q)
+  )
+})
+function zoomToSample(sample: { start: number; end: number; lane?: number }) {
+  if (sample.lane !== undefined) revealRow(sample.lane)
+  props.mix.suspendFollowPlayhead()
+  if (sample.end > sample.start) {
+    void zoomToTimelineRange(props.mix, sample.start, sample.end, 0.72)
+  } else {
+    revealSample(sample.start, sample.end, sample.lane)
+  }
+}
 const tabs = [
   { id: 'timeline', path: 'M2 7V3h4m4 0h4v4M2 9v4h4m4 0h4V9' },
   { id: 'tracks', path: 'M5 4h9M5 8h9M5 12h9M2 4h.1M2 8h.1M2 12h.1' },
@@ -622,9 +639,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
           >
             {{ t('mixtape.studio.selectSample') }}
           </BubbleBoxTrigger>
+          <input
+            v-if="samples.length >= 4"
+            v-model="sampleSearch"
+            type="search"
+            class="sample-search-input"
+            data-sample-search
+            :aria-label="t('mixtape.studio.sampleSearchPlaceholder')"
+            :placeholder="t('mixtape.studio.sampleSearchPlaceholder')"
+            @keydown.stop
+            @keydown.esc.prevent="sampleSearch = ''"
+          />
         </div>
-        <div v-if="samples.length" class="sample-list">
-          <div v-for="sample in samples" :key="sample.id" class="studio-sample-row">
+        <div v-if="filteredSamples.length" class="sample-list">
+          <div v-for="sample in filteredSamples" :key="sample.id" class="studio-sample-row">
             <BubbleBoxTrigger
               tag="button"
               type="button"
@@ -664,6 +692,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
                 }
               "
               >▶</BubbleBoxTrigger
+            >
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="open-sample-fx"
+              :data-sample-zoom="sample.id"
+              :title="t('mixtape.studio.sampleZoomHint')"
+              :aria-label="t('mixtape.studio.sampleZoomHint')"
+              @click="zoomToSample(sample)"
+              >⌖</BubbleBoxTrigger
             >
             <BubbleBoxTrigger
               tag="button"

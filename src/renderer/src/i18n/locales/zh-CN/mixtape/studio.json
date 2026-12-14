@@ -1264,6 +1264,8 @@
   "pitchAutoMatch": "自动匹配邻曲调性",
   "pitchAutoMatchHint": "一键移调至与相邻曲目最和谐且幅度最小的半音偏移",
   "samplePlayHint": "从该采样片段起点开始试听",
+  "sampleZoomHint": "将时间线缩放到该采样片段区间",
+  "sampleSearchPlaceholder": "筛选采样片段",
   "zoomToTransitionHint": "将时间线缩放到当前交接区间",
   "masterBypass": "A/B 旁通",
   "masterBypassed": "已旁通（干声）",

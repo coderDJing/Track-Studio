@@ -242,3 +242,20 @@
   font-size: 13px;
   line-height: 1;
 }
+.sample-search-input {
+  margin-inline-start: auto;
+  width: 140px;
+  min-width: 90px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  outline: none;
+}
+.sample-search-input:focus {
+  border-color: var(--accent);
+}

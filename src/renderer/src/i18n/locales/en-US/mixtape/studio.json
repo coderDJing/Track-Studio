@@ -1264,6 +1264,8 @@
   "pitchAutoMatch": "Auto-Match Neighbors",
   "pitchAutoMatchHint": "Shift to the smallest semitone offset that harmonizes with neighboring tracks",
   "samplePlayHint": "Play from this sample clip start",
+  "sampleZoomHint": "Zoom timeline to fit this sample clip",
+  "sampleSearchPlaceholder": "Filter samples",
   "zoomToTransitionHint": "Zoom timeline to fit this transition",
   "masterBypass": "A/B Bypass",
   "masterBypassed": "Bypassed (Dry)",
