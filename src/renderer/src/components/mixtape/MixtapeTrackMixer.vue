@@ -10,7 +10,11 @@ import {
 } from '../../composables/mixtape/mixtapeStudioMasterAudio'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
-const props = defineProps<{ mix: ReturnType<typeof useMixtape>; disabled: boolean }>()
+const props = defineProps<{
+  mix: ReturnType<typeof useMixtape>
+  selectedTrackId?: string
+  disabled: boolean
+}>()
 const emit = defineEmits<{
   locate: [id: string]
   save: [id: string, channel: TrackChannel]
@@ -42,15 +46,17 @@ const playing = computed(() =>
     .map((row) => row.id)
 )
 function revealActive() {
-  const active = list.value?.querySelector<HTMLElement>('.active')
-  if (!active || !list.value || list.value.matches(':focus-within, :hover')) return
-  const first = active.offsetLeft,
-    end = first + active.offsetWidth * playing.value.length
+  const target =
+    list.value?.querySelector<HTMLElement>('.active') ??
+    list.value?.querySelector<HTMLElement>('.is-selected')
+  if (!target || !list.value || list.value.matches(':focus-within, :hover')) return
+  const first = target.offsetLeft,
+    end = first + target.offsetWidth * Math.max(1, playing.value.length)
   if (first < list.value.scrollLeft || end > list.value.scrollLeft + list.value.clientWidth)
     list.value.scrollLeft = first
 }
 onMounted(revealActive)
-watch(() => playing.value.join('/'), revealActive, { flush: 'post' })
+watch(() => [playing.value.join('/'), props.selectedTrackId], revealActive, { flush: 'post' })
 function scroll(event: WheelEvent) {
   const el = list.value
   if (!el || event.ctrlKey || event.metaKey || event.deltaX || el.scrollWidth <= el.clientWidth)
@@ -149,6 +155,7 @@ function playFromChannel(song: { id: string; startSec: number }) {
       :aria-label="song.title"
       :class="{
         active: playing.includes(song.id),
+        'is-selected': selectedTrackId === song.id,
         second: song.laneIndex === 1,
         'is-dimmed': !isAudible(song)
       }"
@@ -282,6 +289,9 @@ section.second {
 section.active {
   border-top-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+section.is-selected {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .strip-head {
   display: flex;

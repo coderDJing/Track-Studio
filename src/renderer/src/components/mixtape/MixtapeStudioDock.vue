@@ -911,6 +911,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
         v-show="panel === 'master'"
         :ui="ui"
         :mix="mix"
+        :selected-track-id="selectedTrackId"
         :monitor="!compact && activeTab === 'master'"
         :running="mix.transportPlaying.value || ui.audition.playing.value"
         :busy="mix.outputRunning.value || studio.inputRecorder.active.value"

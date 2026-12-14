@@ -106,6 +106,10 @@ const activeTrack = computed(() => {
   }
   return undefined
 })
+function locateDeckTrack(trackId: string, openEditor = false) {
+  props.mix.locateTrackOnTimeline(trackId)
+  if (openEditor) props.studio.selectStudioPanel('track')
+}
 </script>
 
 <template>
@@ -245,10 +249,13 @@ const activeTrack = computed(() => {
       </div>
       <bubbleBoxTrigger
         v-if="recorder.slots.value[lane] && mix.mixtapeMixMode.value !== 'stem'"
-        tag="span"
+        tag="button"
+        type="button"
         class="deck-target"
-        :title="mix.resolveTrackTitle(recorder.slots.value[lane]!.track)"
-        only-when-overflow
+        :data-deck-target="lane"
+        :title="`${mix.resolveTrackTitle(recorder.slots.value[lane]!.track)} · ${t('mixtape.studio.deckTargetHint')}`"
+        @click="locateDeckTrack(recorder.slots.value[lane]!.track.id)"
+        @dblclick="locateDeckTrack(recorder.slots.value[lane]!.track.id, true)"
       >
         {{ recorder.slots.value[lane]!.track.mixOrder }} ·
         {{ mix.resolveTrackTitle(recorder.slots.value[lane]!.track) }}
@@ -657,13 +664,29 @@ const activeTrack = computed(() => {
 }
 .deck-target {
   display: block;
+  width: 100%;
+  padding: 0 2px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: left;
   line-height: 16px;
   margin-top: 3px;
   color: var(--text-secondary);
+  font: inherit;
   font-size: 11px;
+  cursor: pointer;
+}
+.deck-target:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.deck-target:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 @container (max-height: 84px) {
   .deck-target {

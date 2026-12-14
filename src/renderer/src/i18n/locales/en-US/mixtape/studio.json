@@ -1252,6 +1252,7 @@
   "editOutgoingTrackHint": "Edit outgoing track (A): {title}",
   "editIncomingTrackHint": "Edit incoming track (B): {title}",
   "channelPlayHint": "Click to locate track, double-click to play from track start",
+  "deckTargetHint": "Click to locate track, double-click to open Track Editor",
   "fxFlipCurve": "Mirror FX curve horizontally",
   "fxInvertCurve": "Invert FX curve vertically",
   "fxInvertFilter": "Flip LPF / HPF filter direction",

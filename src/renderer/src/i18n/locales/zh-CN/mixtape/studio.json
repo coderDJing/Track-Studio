@@ -1252,6 +1252,7 @@
   "editOutgoingTrackHint": "编辑前曲（A）：{title}",
   "editIncomingTrackHint": "编辑后曲（B）：{title}",
   "channelPlayHint": "单击定位到轨道，双击从当前曲目起点播放",
+  "deckTargetHint": "单击定位到轨道，双击打开单曲编辑",
   "fxFlipCurve": "水平镜像效果器曲线（淡入与淡出互转）",
   "fxInvertCurve": "垂直反相效果器曲线",
   "fxInvertFilter": "翻转低通 / 高通滤波方向",

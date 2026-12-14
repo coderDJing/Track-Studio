@@ -35,6 +35,7 @@ const props = defineProps<{
   busy: boolean
   ui: ReturnType<typeof useMixtapePageUi>
   mix: ReturnType<typeof useMixtape>
+  selectedTrackId?: string
   monitor: boolean
   running: boolean
 }>()
@@ -318,6 +319,7 @@ function text(param: Param) {
     <MixtapeTrackMixer
       v-if="mixer && monitor"
       :mix="mix"
+      :selected-track-id="selectedTrackId"
       :disabled="disabled"
       @locate="emit('locate', $event)"
       @save="saveChannel"
