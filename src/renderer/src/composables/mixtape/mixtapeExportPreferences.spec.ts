@@ -57,7 +57,7 @@ it('ignores damaged or unsupported stored settings', () => {
     'null',
     '[]',
     '{',
-    JSON.stringify({ tailSec: 15, format: 'mp4', limiter: 'false' })
+    JSON.stringify({ tailSec: 15, format: 'ogg', limiter: 'false' })
   ]) {
     values.set('frkb_mixtape_studio_export_v1_mix', payload)
     expect(readExportPreferences(false, 'mp3')).toEqual({

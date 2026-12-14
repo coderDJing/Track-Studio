@@ -220,10 +220,23 @@ class Insert extends Automation {
     super(name, windows)
     this.left = new Channel(name)
     this.right = new Channel(name)
-    if (name === 'reverser') {
+    if (name === 'reverser' || name === 'slipRoll' || name === 'spinback') {
       this.historyL = new DelayLine(3)
       this.historyR = new DelayLine(3)
       this.written = 0
+    }
+    if (name === 'slipRoll') {
+      const cap = Math.ceil(sampleRate * 2.5)
+      this.rollBufL = new Float32Array(cap)
+      this.rollBufR = new Float32Array(cap)
+      this.rollActive = false
+      this.rollLen = 0
+      this.rollPos = 0
+    }
+    if (name === 'spinback') {
+      this.spinActive = false
+      this.spinLag = 1
+      this.spinElapsed = 0
     }
     if (['multiband', 'voiceOver', 'dualFilter', 'toneBulk'].includes(name)) {
       this.bandsL = new SplitBands()
@@ -252,6 +265,8 @@ class Insert extends Automation {
     this.amount += mixSlew * (goal - this.amount)
     const k = this.amount
     if (k < 0.000001 && goal === 0) {
+      this.rollActive = false
+      this.spinActive = false
       this.l = l
       this.r = r
       return
@@ -301,6 +316,80 @@ class Insert extends Automation {
         )
         a = l + fade * (this.historyL.read(delay) - l)
         b = r + fade * (this.historyR.read(delay) - r)
+        break
+      }
+      case 'slipRoll': {
+        const beatSpan = this.periodBeats ?? 0.5
+        const targetLen = Math.max(
+          128,
+          Math.min(this.rollBufL.length, Math.round(this.beatSeconds * beatSpan * sampleRate))
+        )
+        if (!this.rollActive && goal > 0.01) {
+          this.rollActive = true
+          this.rollLen = targetLen
+          this.rollPos = 0
+          const avail = Math.min(this.written, this.rollLen)
+          for (let i = 0; i < this.rollLen; i++) {
+            const delaySec = (this.rollLen - i) / sampleRate
+            if (i < this.rollLen - avail) {
+              this.rollBufL[i] = 0
+              this.rollBufR[i] = 0
+            } else {
+              this.rollBufL[i] = this.historyL.read(delaySec)
+              this.rollBufR[i] = this.historyR.read(delaySec)
+            }
+          }
+        } else if (this.rollActive && targetLen !== this.rollLen) {
+          this.rollLen = Math.min(targetLen, this.rollBufL.length)
+          if (this.rollPos >= this.rollLen) this.rollPos %= this.rollLen
+        }
+        if (this.rollActive && this.rollLen > 0) {
+          const pos = this.rollPos
+          const xfade = Math.min(Math.floor(sampleRate * 0.004), Math.floor(this.rollLen * 0.25))
+          let sL = this.rollBufL[pos]
+          let sR = this.rollBufR[pos]
+          if (xfade > 0 && pos < xfade) {
+            const blend = pos / xfade
+            const tailIdx = this.rollLen - xfade + pos
+            sL = this.rollBufL[tailIdx] * (1 - blend) + sL * blend
+            sR = this.rollBufR[tailIdx] * (1 - blend) + sR * blend
+          }
+          a = sL
+          b = sR
+          this.rollPos = (pos + 1) % this.rollLen
+        } else {
+          a = l
+          b = r
+        }
+        break
+      }
+      case 'spinback': {
+        if (!this.spinActive && goal > 0.01) {
+          this.spinActive = true
+          this.spinLag = 1
+          this.spinElapsed = 0
+        }
+        if (this.spinActive) {
+          const t = this.spinElapsed / sampleRate
+          const ramp = Math.min(1, t / 0.14)
+          const damp = Math.max(0, 1 - t / 0.72)
+          const speed = (1.15 + 3.65 * ramp) * (0.25 + 0.75 * damp)
+          this.spinLag += 1 + speed
+          this.spinElapsed++
+          const maxLag = Math.min(this.written - 2, sampleRate * 2.9)
+          if (maxLag > 2 && this.spinLag < maxLag && damp > 0.001) {
+            const delaySec = this.spinLag / sampleRate
+            const env = Math.min(1, t / 0.008) * damp * damp
+            a = this.historyL.read(delaySec) * env
+            b = this.historyR.read(delaySec) * env
+          } else {
+            a = 0
+            b = 0
+          }
+        } else {
+          a = l
+          b = r
+        }
         break
       }
       case 'multiband':

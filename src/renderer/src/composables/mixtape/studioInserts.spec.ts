@@ -385,3 +385,73 @@ it.each([0.25, 0.5, 1, 2])('gates once per %f beats at the actual project tempo'
     expect(out[Math.round(rate * 0.5 * (beat + period * 0.75))]).toBeLessThan(0.05)
   }
 })
+
+it('captures and repeats a beat-synced slice during slipRoll while keeping timeline continuity', () => {
+  const node = new processor({
+    processorOptions: {
+      windows: [
+        {
+          start: 0.25,
+          end: 1,
+          beats: [0, 0.5, 1],
+          periods: { slipRoll: 0.5 },
+          lanes: {
+            slipRoll: [
+              { sec: 0.25, amount: 1 },
+              { sec: 1, amount: 1 }
+            ]
+          }
+        }
+      ],
+      effects: ['slipRoll']
+    }
+  })
+  const input = new Float32Array(rate)
+  // Put a distinct tone in the first 0.25s, then silence afterwards
+  for (let i = 0; i < rate / 4; i++) {
+    input[i] = Math.sin((2 * Math.PI * 440 * i) / rate) * 0.6
+  }
+  const l = new Float32Array(rate)
+  const r = new Float32Array(rate)
+  node.process([[input]], [[l, r]], {
+    active: Float32Array.of(1),
+    timelineOrigin: Float32Array.of(0)
+  })
+  // Even though dry input is 0 after 0.25s, slipRoll repeats the captured 0.25s slice at 0.35s and 0.60s
+  expect(peak(l, 0.3, 0.45)).toBeGreaterThan(0.4)
+  expect(peak(l, 0.55, 0.7)).toBeGreaterThan(0.4)
+})
+
+it('plays captured history in accelerated reverse and damps to silence during spinback', () => {
+  const node = new processor({
+    processorOptions: {
+      windows: [
+        {
+          start: 0.5,
+          end: 1.5,
+          beats: [0, 0.5, 1, 1.5],
+          lanes: {
+            spinback: [
+              { sec: 0.5, amount: 1 },
+              { sec: 1.5, amount: 1 }
+            ]
+          }
+        }
+      ],
+      effects: ['spinback']
+    }
+  })
+  const input = new Float32Array(Math.round(rate * 1.5))
+  for (let i = 0; i < Math.round(rate * 0.5); i++) {
+    input[i] = Math.sin((2 * Math.PI * 300 * i) / rate) * 0.7
+  }
+  const l = new Float32Array(input.length)
+  const r = new Float32Array(input.length)
+  node.process([[input]], [[l, r]], {
+    active: Float32Array.of(1),
+    timelineOrigin: Float32Array.of(0)
+  })
+  // Produces energetic reversed tail right after 0.5s even though dry input is silent, then damps out
+  expect(peak(l, 0.52, 0.62)).toBeGreaterThan(0.2)
+  expect(peak(l, 1.3, 1.45)).toBeLessThan(0.01)
+})

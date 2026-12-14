@@ -128,6 +128,18 @@ export const starterFxPresets: Starter[] = [
     [0.626, 0],
     [1, 0]
   ]),
+  preset('starterSlipRoll', 'slipRoll', 4, { period: 0.5 }, [
+    [0, 0],
+    [0.02, 1],
+    [0.98, 1],
+    [1, 0]
+  ]),
+  preset('starterSpinback', 'spinback', 2, {}, [
+    [0, 0],
+    [0.02, 1],
+    [0.98, 1],
+    [1, 0]
+  ]),
   preset('starterWide', 'widener', 16, { mix: 0.64 }, [
     [0, 0],
     [0.45, 0.84],

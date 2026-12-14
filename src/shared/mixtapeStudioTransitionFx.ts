@@ -29,7 +29,7 @@ export const studioFxGroups = {
   ],
   rise: ['riser', 'builder', 'liftOff', 'groove', 'alarmGate', 'inharmonic'],
   tone: ['crusher', 'overdrive', 'distortion', 'exciter', 'bassBoost', 'compressor'],
-  special: ['reverser', 'multiband', 'voiceOver', 'dualFilter', 'toneBulk'],
+  special: ['reverser', 'slipRoll', 'spinback', 'multiband', 'voiceOver', 'dualFilter', 'toneBulk'],
   voice: [...studioAmbience, ...studioVocals],
   space: ['haas', 'widener', 'imager']
 } as const
@@ -44,6 +44,8 @@ export const studioInsertEffects = [
 export const studioBeatEffects = [
   'scratch',
   'reverser',
+  'slipRoll',
+  'spinback',
   ...studioFxGroups.motion,
   ...studioFxGroups.time,
   ...studioFxGroups.rise
@@ -138,6 +140,7 @@ function readDelay(
 // Bit 0 low, bit 1 mid, bit 2 high. An omitted mask keeps the full-band path untouched.
 export function supportsFxBands(effect: StudioTransitionEffect) {
   return (
+    effect === 'slipRoll' ||
     (studioFxGroups.mix.some((k) => k === effect) && effect !== 'noise') ||
     studioAmbience.some((k) => k === effect) ||
     studioFxGroups.time.some((k) => k === effect) ||
@@ -157,6 +160,7 @@ export const fxPeriods = [0.125, 0.25, 1 / 3, 0.5, 2 / 3, 0.75, 1, 2, 4, 5, 8, 1
 const defaultPeriods: Partial<Record<StudioTransitionEffect, number>> = {
   gate: 0.5,
   trans: 0.5,
+  slipRoll: 0.5,
   autopan: 4,
   filterLfo: 4,
   flanger: 8,

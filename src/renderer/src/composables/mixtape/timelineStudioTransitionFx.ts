@@ -258,7 +258,10 @@ export function studioFxPrerollStart(entry: TransportEntry, start: number) {
     )
       continue
     const { echo, reverb, brake, noise, filter, pump } = window.lanes
-    if (window.lanes.reverser && window.end > start)
+    if (
+      (window.lanes.reverser || window.lanes.slipRoll || window.lanes.spinback) &&
+      window.end > start
+    )
       from = Math.min(from, Math.max(entry.startSec, window.start - 1.5))
     if (
       echo ||
