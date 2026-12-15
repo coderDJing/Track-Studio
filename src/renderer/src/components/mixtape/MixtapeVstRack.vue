@@ -65,6 +65,19 @@ function selectCurve(event: Event) {
   paramId.value = Number((event.target as HTMLSelectElement).value)
   xy.value = false
 }
+function wheelParameterSelect(event: WheelEvent) {
+  if (locked.value || pending.value || editor.capturing.value || !event.deltaY || !param.value) {
+    return
+  }
+  const available = armed.value ? parameters.value.filter((p) => p.automate) : parameters.value
+  if (available.length < 2) return
+  const index = available.findIndex((p) => p.id === param.value!.id)
+  if (index < 0) return
+  const next = available[index + (event.deltaY > 0 ? 1 : -1)]
+  if (!next) return
+  paramId.value = next.id
+  xy.value = false
+}
 function togglePad() {
   xy.value = !xy.value
   if (xy.value && !param.value?.automate) paramId.value = axes.value[0]?.id
@@ -444,6 +457,7 @@ function resetMix() {
           :disabled="locked || pending || editor.capturing.value"
           :aria-label="t('mixtape.studio.vstParam')"
           @change="selectCurve"
+          @wheel.prevent="wheelParameterSelect"
         >
           <option
             v-for="p in parameters"
