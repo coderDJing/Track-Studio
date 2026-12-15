@@ -386,16 +386,26 @@ async function rename(marker: StudioMarker, event: Event) {
 .marker-head-actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 3px;
   margin-left: auto;
   margin-right: 4px;
 }
 .marker-nav-btn,
 .marker-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 20px;
   padding: 0 5px;
+  font: inherit;
   font-size: 11px;
   line-height: 1;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
 }
 .marker-menu svg {
   width: 14px;
@@ -430,6 +440,8 @@ header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   font-variant-numeric: tabular-nums;
 }
 header span,
@@ -515,6 +527,7 @@ button:disabled {
 .marker-search {
   width: 100%;
   box-sizing: border-box;
+  margin-top: 8px;
   margin-bottom: 6px;
 }
 .marker-row.is-active {
