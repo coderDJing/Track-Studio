@@ -6,6 +6,10 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { openStudioTransitionContextMenu } from '../../composables/mixtape/useStudioTransitionContextMenu'
 import { transitionMusicalClock } from '../../composables/mixtape/timelineBeatNavigation'
 import { TIMELINE_SIDE_PADDING_PX } from '../../composables/mixtape/constants'
+import {
+  detectTransitionBassClash,
+  detectTransitionClash
+} from '../../composables/mixtape/studioTransitionClash'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
 
@@ -92,11 +96,22 @@ const visible = computed(() =>
       (row.items.length === 2 && width >= 108 ? 21 : 0) +
       (row.items.length === 2 && width >= 80 ? 21 : 0)
     const labelWidth = Math.max(0, width - trailingWidth)
+    const durationOf = (track: MixtapeTrack) => {
+      const matched = row.items.find((entry) => entry.track.id === track.id)
+      if (matched && props.scale > 0 && matched.width > 0) return matched.width / props.scale
+      return props.sourceDurationOf(track)
+    }
+    const vocalClash =
+      row.items.length === 2 ? detectTransitionClash(row, props.sourceDurationOf, durationOf) : null
+    const bassClash = row.items.length === 2 ? detectTransitionBassClash(row, durationOf) : null
+    const hasClash =
+      (vocalClash !== null && !vocalClash.resolved) || (bassClash !== null && !bassClash.resolved)
     return [
       {
         row,
         index,
         bars,
+        hasClash,
         keyChange:
           row.items.length === 2
             ? row.items[0].track.studioKeyChanges?.[row.items[1].track.id]
@@ -146,6 +161,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
         row,
         index,
         bars,
+        hasClash,
         left,
         width,
         labelWidth,
@@ -169,6 +185,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
           'is-compact': labelWidth < 34
         }"
         :title="
+          (hasClash ? t('mixtape.studio.transitionBarClashHint') + ' · ' : '') +
           (bars > 0 ? t('mixtape.transitionSize.bars', { n: bars }) + ' · ' : '') +
           (studio.tempo.independent(row) ? t('mixtape.studio.syncOff') + ' · ' : '') +
           (row.items.length === 2 && !locked(row)
@@ -192,6 +209,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
           <path v-else-if="studio.tempo.independent(row)" d="M2 5h7L7 3M14 11H7l2 2M3 14 13 2" />
           <path v-else d="m3 11-.7 2.7L5 13l7.5-7.5-2-2L3 11zm6-6 2 2" />
         </svg>
+        <span v-if="hasClash" class="studio-transition-clash-dot" aria-hidden="true" />
         <span v-if="labelWidth >= 34" class="studio-transition-number">
           {{
             labelWidth >= 66
@@ -446,6 +464,14 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.studio-transition-clash-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--studio-amber);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg) 70%, transparent);
 }
 .studio-transition-number {
   flex: none;

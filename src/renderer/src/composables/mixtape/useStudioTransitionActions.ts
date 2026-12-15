@@ -13,7 +13,9 @@ import type { TransitionPair } from './transitionPresets'
 import type { OverlapFade } from './transitionLengthFade'
 import {
   buildBatchTransitionClashResolutionChanges,
+  buildTransitionBassSwapChanges,
   buildTransitionClashResolutionChanges,
+  detectTransitionBassClash,
   detectTransitionClash,
   type ClashResolveMode
 } from './studioTransitionClash'
@@ -60,6 +62,18 @@ export function useStudioTransitionActions({
     const row = studioTransition.value
     const key = activePresetKey.value
     if (!row || !key || presetBusy.value) return
+    if (mode === 'bassSwap') {
+      const bassClash = detectTransitionBassClash(row, mix.resolveTrackDurationSeconds)
+      if (!bassClash || bassClash.resolved) return
+      const changes = buildTransitionBassSwapChanges({
+        row,
+        durationOf: mix.resolveTrackDurationSeconds
+      })
+      if (!changes.length) return
+      selectStudioCurve(bassClash.hasStems ? 'bass' : 'low')
+      void applyChanges(changes, key)
+      return
+    }
     const clash = detectTransitionClash(
       row,
       mix.resolveTrackSourceDurationSeconds,

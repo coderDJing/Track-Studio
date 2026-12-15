@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildBatchTransitionClashResolutionChanges,
+  buildTransitionBassSwapChanges,
   buildTransitionClashResolutionChanges,
+  detectTransitionBassClash,
   detectTransitionClash
 } from './studioTransitionClash'
 import type { TransitionDirectoryRow } from './transitionDirectory'
@@ -167,5 +169,41 @@ describe('studioTransitionClash', () => {
     })
     expect(batch).toHaveLength(2)
     expect(batch.map((c) => `${c.id}:${c.field}`)).toEqual(['t1:vocalEnvelope', 't2:midEnvelope'])
+  })
+
+  it('detects double bass clash and resolves via midpoint low EQ swap', () => {
+    const outTrack = makeTrack('a', [], false)
+    const inTrack = makeTrack('b', [], false)
+    const row = makeRow(outTrack, 0, inTrack, 48, 48, 60)
+
+    const before = detectTransitionBassClash(row, () => 60)
+    expect(before?.resolved).toBe(false)
+    expect(before?.hasStems).toBe(false)
+
+    const changes = buildTransitionBassSwapChanges({ row, durationOf: () => 60 })
+    expect(changes).toHaveLength(2)
+    expect(changes.map((c) => c.field)).toEqual(['lowEnvelope', 'lowEnvelope'])
+
+    outTrack.lowEnvelope = changes[0].after as MixtapeGainPoint[]
+    inTrack.lowEnvelope = changes[1].after as MixtapeGainPoint[]
+    const after = detectTransitionBassClash(row, () => 60)
+    expect(after?.resolved).toBe(true)
+    expect(after?.resolvedBy).toBe('eq')
+  })
+
+  it('resolves double bass clash via bass stem envelope when both tracks have stems', () => {
+    const outTrack = makeTrack('a', [], true)
+    const inTrack = makeTrack('b', [], true)
+    const row = makeRow(outTrack, 0, inTrack, 48, 48, 60)
+
+    const changes = buildTransitionBassSwapChanges({ row, durationOf: () => 60 })
+    expect(changes).toHaveLength(2)
+    expect(changes.map((c) => c.field)).toEqual(['bassEnvelope', 'bassEnvelope'])
+
+    outTrack.bassEnvelope = changes[0].after as MixtapeGainPoint[]
+    inTrack.bassEnvelope = changes[1].after as MixtapeGainPoint[]
+    const after = detectTransitionBassClash(row, () => 60)
+    expect(after?.resolved).toBe(true)
+    expect(after?.resolvedBy).toBe('stem')
   })
 })

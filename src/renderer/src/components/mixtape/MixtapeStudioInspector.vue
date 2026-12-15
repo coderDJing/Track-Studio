@@ -41,6 +41,7 @@ import {
   type TransitionLoopSide
 } from '../../composables/mixtape/studioTransitionLoop'
 import {
+  detectTransitionBassClash,
   detectTransitionClash,
   type ClashResolveMode
 } from '../../composables/mixtape/studioTransitionClash'
@@ -266,6 +267,9 @@ const curveOptions = computed(() => {
 const transitionClash = computed(() =>
   detectTransitionClash(props.row, props.sourceDurationOf, props.mix.resolveTrackDurationSeconds)
 )
+const bassClash = computed(() =>
+  detectTransitionBassClash(props.row, props.mix.resolveTrackDurationSeconds)
+)
 const loopOutActive = computed(
   () => !!findTransitionSideLoop(props.row, 'outgoing', props.sourceDurationOf)
 )
@@ -466,6 +470,37 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
                 : 'mixtape.studio.transitionClashResolveEq'
             )
           }}
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          v-if="bassClash && !bassClash.resolved"
+          tag="span"
+          class="studio-clash-badge"
+          data-bass-clash-badge
+          :title="
+            t('mixtape.studio.transitionBassClashHint', { sec: bassClash.spanSec.toFixed(1) })
+          "
+          >{{
+            t('mixtape.studio.transitionBassClashBadge', { sec: bassClash.spanSec.toFixed(1) })
+          }}</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          v-if="bassClash && !bassClash.resolved"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="studio-resolve-clash"
+          data-resolve-bass-clash
+          :disabled="presetBusy || lockBusy || locked"
+          :title="
+            t(
+              bassClash.hasStems
+                ? 'mixtape.studio.transitionBassClashResolveStemHint'
+                : 'mixtape.studio.transitionBassClashResolveEqHint'
+            )
+          "
+          @click="emit('resolveClash', 'bassSwap')"
+        >
+          {{ t('mixtape.studio.transitionBassClashResolve') }}
         </BubbleBoxTrigger>
       </div>
       <BubbleBoxTrigger
