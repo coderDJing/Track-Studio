@@ -85,6 +85,14 @@ const currentMuted = computed(() =>
 const currentSoloed = computed(() =>
   current.value ? mix.laneMonitor.trackSolo.value?.id === current.value.track.id : false
 )
+const activeTrackFxCount = computed(() => {
+  const track = current.value?.track
+  if (!track) return 0
+  return (
+    (track.studioTrackBlocks?.length ?? 0) +
+    (track.studioVst?.filter((slot) => !slot.bypass).length ?? 0)
+  )
+})
 function toggleCurrentMute() {
   if (!current.value) return
   mix.laneMonitor.toggleTrackMute(current.value.track.id)
@@ -507,9 +515,7 @@ const currentStemIsolateMode = computed(() =>
       </button>
       <button type="button" data-track-effects @click="emit('effects', current.track.id)">
         {{ t('mixtape.studio.trackEffects')
-        }}<span v-if="current.track.studioTrackBlocks?.length">
-          · {{ current.track.studioTrackBlocks.length }}</span
-        >
+        }}<span v-if="activeTrackFxCount"> · {{ activeTrackFxCount }}</span>
       </button>
       <div
         v-if="currentHasStems"

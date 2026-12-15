@@ -78,6 +78,16 @@ function open() {
 watch([count, bars], () => {
   error.value = ''
 })
+function wheelCount(event: WheelEvent) {
+  if (busy.value || !event.deltaY) return
+  const base = Number(count.value)
+  const safe = Number.isFinite(base) && base > 0 ? base : bars.value ? 4 : 1
+  const step = bars.value ? (event.shiftKey ? 4 : 1) : event.shiftKey ? 0.1 : 1
+  const next = Number(
+    Math.max(bars.value ? 1 : 0.1, safe + (event.deltaY < 0 ? step : -step)).toFixed(2)
+  )
+  count.value = next
+}
 watch(mix.mixtapePlaylistId, () => panel.value?.hidePopover())
 function keydown(e: KeyboardEvent) {
   if (
@@ -214,6 +224,7 @@ async function apply() {
         step="any"
         :disabled="busy"
         :aria-label="t('mixtape.studio.gapDuration')"
+        @wheel.prevent="wheelCount"
       />
       <button
         v-for="unit in [true, false]"
