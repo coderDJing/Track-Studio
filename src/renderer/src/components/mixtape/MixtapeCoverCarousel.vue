@@ -163,7 +163,13 @@ const cards = computed(() => {
         link.items[0],
         props.mix.resolveTrackSourceDurationSeconds
       )
-      bars = Number(((clock.beatAt(link.end) - clock.beatAt(link.start)) / 4).toFixed(2))
+      const rawBars = (clock.beatAt(link.end) - clock.beatAt(link.start)) / 4
+      bars =
+        rawBars >= 100
+          ? Math.round(rawBars)
+          : rawBars >= 10
+            ? Number(rawBars.toFixed(1))
+            : Number(rawBars.toFixed(2))
     }
     const firstBpm = Number(song.item.track.originalBpm ?? song.item.track.bpm)
     const nextBpm = next ? Number(next.item.track.originalBpm ?? next.item.track.bpm) : NaN

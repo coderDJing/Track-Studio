@@ -40,6 +40,13 @@ function changeWeight(key: (typeof keys)[number], event: Event) {
 function resetWeight(key: (typeof keys)[number]) {
   options.value = { ...options.value, [key]: defaultMixtapeOrderOptions[key] }
 }
+function wheelWeight(key: (typeof keys)[number], event: WheelEvent) {
+  if (!event.deltaY) return
+  const step = event.shiftKey ? 1 : 5
+  const current = Math.round(options.value[key] * 100)
+  const next = Math.max(0, Math.min(100, current + (event.deltaY < 0 ? step : -step)))
+  if (next !== current) options.value = { ...options.value, [key]: next / 100 }
+}
 function setEnergyArc(arc: MixtapeEnergyArc) {
   options.value = {
     ...options.value,
@@ -138,6 +145,7 @@ const isModified = computed(
           step="5"
           :value="options[key] * 100"
           @input="changeWeight(key, $event)"
+          @wheel.prevent="wheelWeight(key, $event)"
           @dblclick="resetWeight(key)"
         />
         <span class="ends">

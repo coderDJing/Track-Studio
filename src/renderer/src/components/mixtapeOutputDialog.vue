@@ -201,6 +201,28 @@ const applyExportPreset = (preset: (typeof exportPresets)[number]) => {
   }
 }
 
+const wheelMasterGain = (event: WheelEvent) => {
+  if (!event.deltaY) return
+  const step = event.shiftKey ? 0.1 : 0.5
+  const next = Number(
+    Math.max(
+      masterGainRange.min,
+      Math.min(masterGainRange.max, masterGainDb.value + (event.deltaY < 0 ? step : -step))
+    ).toFixed(1)
+  )
+  masterGainDb.value = next
+}
+
+const wheelTail = (event: WheelEvent) => {
+  if (!event.deltaY) return
+  const parsed = Number(tail.value)
+  const base = Number.isFinite(parsed) ? parsed : 0
+  const step = event.shiftKey ? 0.1 : 0.5
+  tail.value = Number(
+    Math.max(0, Math.min(10, base + (event.deltaY < 0 ? step : -step))).toFixed(1)
+  )
+}
+
 const handlePickOutputPath = async () => {
   const result = (await window.electron.ipcRenderer.invoke('select-folder', false)) as
     string[] | null
@@ -401,6 +423,7 @@ onUnmounted(() => {
                 type="range"
                 v-bind="masterGainRange"
                 :aria-valuetext="masterGainDb.toFixed(1) + ' dB'"
+                @wheel.prevent="wheelMasterGain"
                 @dblclick="masterGainDb = 0"
                 @keydown.home.prevent="masterGainDb = 0"
               />
@@ -436,6 +459,7 @@ onUnmounted(() => {
                   step="any"
                   :aria-invalid="!tailValid"
                   :aria-label="t('mixtape.exportTailSeconds')"
+                  @wheel.prevent="wheelTail"
                 />
                 {{ t('mixtape.exportSecondsUnit') }}
               </label>
