@@ -10,6 +10,7 @@ import { studioExportDurationKey } from '../composables/mixtape/useMixtapePageUi
 import { formatTransitionTime } from '@shared/playerTime'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type { MixtapeExportSettings } from '@renderer/composables/mixtape/mixtapeExportPreferences'
+import type { MixtapeExportPreflight } from '@renderer/composables/mixtape/useMixtapeDialogsLayerBindings'
 import MixtapeOutputDialog from '@renderer/components/mixtapeOutputDialog.vue'
 import MixtapeChapterDialog from '@renderer/components/mixtapeChapterDialog.vue'
 import MixtapeOutputProgressDialog from '@renderer/components/mixtape/MixtapeOutputProgressDialog.vue'
@@ -99,6 +100,10 @@ const props = defineProps<{
   outputDialogVisible: boolean
   exportLoop?: { start: number; end: number } | null
   exportTransition?: { start: number; end: number } | null
+  exportPreflight?: MixtapeExportPreflight | null
+  exportPreflightBusy?: boolean
+  handleExportResolveClashes?: () => void
+  handleExportCloseGaps?: () => void
   chapterDialogVisible: boolean
   chapterText: string
   handleChapterDialogClose: () => void
@@ -377,10 +382,14 @@ const menuStyle = computed(() =>
     :selection="selectionOutput"
     :loop="exportLoop"
     :transition="exportTransition"
+    :preflight="exportPreflight"
+    :preflight-busy="exportPreflightBusy"
     :duration-sec="exportDurationSec"
     :sample-source-kind="sampleSourceKind"
     :output-format="sampleOutputName ? 'wav' : outputFormat"
     :output-filename="sampleOutputName || outputFilename"
+    @resolve-clashes="handleExportResolveClashes?.()"
+    @close-gaps="handleExportCloseGaps?.()"
     @confirm="handleOutputDialogConfirm"
     @cancel="handleOutputDialogCancel"
   />
