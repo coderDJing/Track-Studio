@@ -87,6 +87,17 @@ function resetEasing() {
   easing.value = 0
   write({ easing: 0 })
 }
+function handleEasingWheel(event: WheelEvent) {
+  if (props.fx.busy) return
+  const step = event.shiftKey ? 0.01 : 0.05
+  const next = Math.max(
+    0,
+    Math.min(1, Math.round((easing.value + (event.deltaY < 0 ? step : -step)) * 100) / 100)
+  )
+  if (next === easing.value) return
+  easing.value = next
+  write({ easing: next })
+}
 </script>
 <template>
   <div class="scratch" data-scratch-editor>
@@ -232,6 +243,7 @@ function resetEasing() {
           step="0.01"
           :disabled="fx.busy"
           @change="write()"
+          @wheel.prevent="handleEasingWheel"
           @dblclick.stop="resetEasing"
         /><output class="easing-output" @dblclick.stop="resetEasing"
           >{{ Math.round(easing * 100) }}%</output

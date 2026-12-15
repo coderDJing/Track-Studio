@@ -53,6 +53,18 @@ const usePreset = computed(() => !!(mix.value.useFxLength && presetBars.value))
 function setBars(n: number) {
   mix.value = { ...mix.value, bars: n, useFxLength: false }
 }
+function nudgePointBars(
+  field: 'fromEnd' | 'fromStart' | 'skipTail' | 'skipHead',
+  min: number,
+  event: WheelEvent
+) {
+  if (props.busy) return
+  const step = event.shiftKey ? 1 : 4
+  const current = Number(mix.value[field]) || min
+  const next = Math.max(min, Math.min(128, current + (event.deltaY < 0 ? step : -step)))
+  if (next === current) return
+  mix.value = { ...mix.value, [field]: next }
+}
 const lines = computed(() => [
   studioMixGraph(mix.value.style, 'outgoing', mix.value.personal),
   studioMixGraph(mix.value.style, 'incoming', mix.value.personal)
@@ -135,21 +147,45 @@ function onPreviewKeyDown(e: KeyboardEvent) {
         <template v-else-if="mix.mode === 'position'">
           <label
             >{{ tr('fromEnd')
-            }}<input v-model.number="mix.fromEnd" data-from-end type="number" min="1" max="128"
+            }}<input
+              v-model.number="mix.fromEnd"
+              data-from-end
+              type="number"
+              min="1"
+              max="128"
+              @wheel.prevent="nudgePointBars('fromEnd', 1, $event)"
           /></label>
           <label
             >{{ tr('fromStart')
-            }}<input v-model.number="mix.fromStart" data-from-start type="number" min="1" max="128"
+            }}<input
+              v-model.number="mix.fromStart"
+              data-from-start
+              type="number"
+              min="1"
+              max="128"
+              @wheel.prevent="nudgePointBars('fromStart', 1, $event)"
           /></label>
         </template>
         <template v-else>
           <label
             >{{ tr('tail')
-            }}<input v-model.number="mix.skipTail" data-skip-tail type="number" min="0" max="128"
+            }}<input
+              v-model.number="mix.skipTail"
+              data-skip-tail
+              type="number"
+              min="0"
+              max="128"
+              @wheel.prevent="nudgePointBars('skipTail', 0, $event)"
           /></label>
           <label
             >{{ tr('head')
-            }}<input v-model.number="mix.skipHead" data-skip-head type="number" min="0" max="128"
+            }}<input
+              v-model.number="mix.skipHead"
+              data-skip-head
+              type="number"
+              min="0"
+              max="128"
+              @wheel.prevent="nudgePointBars('skipHead', 0, $event)"
           /></label>
         </template>
       </div>
