@@ -1,5 +1,5 @@
 import { computed, nextTick, ref } from 'vue'
-import { normalizeCamelotKey } from '@shared/keyDisplay'
+import { MAX_PITCH_SEMITONES, normalizeCamelotKey } from '@shared/keyDisplay'
 import { keyRelation, type HarmonyMode } from '@shared/mixtapeHarmony'
 import {
   arrangementKey,
@@ -133,6 +133,72 @@ export function useMixtapeTrackPitch(
         )
     })
   }
+  function shiftTracksBatch(
+    trackIds: readonly string[],
+    mode: { kind: 'delta'; delta: number } | { kind: 'reset' }
+  ) {
+    const project = mix.mixtapePlaylistId.value
+    if (!project || busy.value || mix.outputRunning.value) return
+    const entries: Array<{ id: string; before: PitchSettings; after: PitchSettings }> = []
+    for (const id of trackIds) {
+      const target = mix.tracks.value.find((t) => t.id === id)
+      if (!target || target.fileMissing || pitchMode(target) === 'vinyl') continue
+      const before = pitchSettings(target)
+      const current = before.pitchSemitones ?? 0
+      const rawNext = mode.kind === 'reset' ? 0 : current + mode.delta
+      const clamped = Math.max(-MAX_PITCH_SEMITONES, Math.min(MAX_PITCH_SEMITONES, rawNext))
+      if (!isTrackPitch(clamped)) continue
+      const after: PitchSettings = { ...before, pitchSemitones: clamped }
+      if (!samePitch(before, after)) entries.push({ id, before, after })
+    }
+    if (!entries.length) return
+    async function applyBatch(direction: 'forward' | 'backward') {
+      if (busy.value || mix.outputRunning.value || project !== mix.mixtapePlaylistId.value)
+        return false
+      busy.value = true
+      const applied = new Map<string, PitchSettings>()
+      try {
+        for (const entry of entries) {
+          const from = direction === 'forward' ? entry.before : entry.after
+          const to = direction === 'forward' ? entry.after : entry.before
+          const ok = await window.electron.ipcRenderer.invoke('mixtape:project:set-track-pitch', {
+            playlistId: project,
+            itemId: entry.id,
+            before: from,
+            after: to
+          })
+          if (project !== mix.mixtapePlaylistId.value) return false
+          if (ok) applied.set(entry.id, to)
+        }
+        if (!applied.size) return false
+        const resume = mix.transportPlaying.value || mix.transportDecoding.value
+        const position = mix.playheadSec.value
+        mix.tracks.value = mix.tracks.value.map((t) => {
+          const updated = applied.get(t.id)
+          return updated ? { ...t, ...updated } : t
+        })
+        mix.clearTimelineLayoutCache()
+        if (resume) {
+          await nextTick()
+          if (project === mix.mixtapePlaylistId.value) void mix.startTransportFrom(position)
+        }
+        return true
+      } catch (error) {
+        console.error('[mixtape] could not batch update track pitch', error)
+        notify(mix.t('mixtape.trackPitch.failed'))
+        return false
+      } finally {
+        busy.value = false
+      }
+    }
+    void applyBatch('forward').then((ok) => {
+      if (ok)
+        editor.pushExternalUndoStep(
+          () => applyBatch('backward'),
+          () => applyBatch('forward')
+        )
+    })
+  }
   return {
     track,
     neighbors,
@@ -140,6 +206,7 @@ export function useMixtapeTrackPitch(
     choices,
     change,
     shiftTrack,
+    shiftTracksBatch,
     mode,
     settings,
     setMode,

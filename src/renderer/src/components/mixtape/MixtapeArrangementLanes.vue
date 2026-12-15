@@ -13,6 +13,7 @@ import { rectStyle, useArrangementGestures } from '../../composables/mixtape/arr
 import { TIMELINE_SIDE_PADDING_PX } from '../../composables/mixtape/constants'
 import { snapToMixtapeMasterBeat } from '../../composables/mixtape/timelineBeatNavigation'
 import { FIRST_STUDIO_SAMPLE_MONITOR_LANE } from '../../composables/mixtape/mixtapeStudioWindow'
+import MixtapeArrangementSelectionBar from './MixtapeArrangementSelectionBar.vue'
 import {
   roundSampleSec,
   SAMPLE_MIN_LENGTH,
@@ -30,6 +31,9 @@ const props = defineProps<{
   >
   record: (undo: () => Promise<boolean>, redo: () => Promise<boolean>) => void
   auditionActive: boolean
+  trackPitch?: ReturnType<
+    typeof import('../../composables/mixtape/useMixtapeTrackPitch').useMixtapeTrackPitch
+  >
 }>()
 const emit = defineEmits<{ message: [text: string]; closeAudition: [] }>()
 const mix = props.mix
@@ -382,6 +386,15 @@ async function importSamples(
     </div>
     <i v-if="box" class="arrangement-marquee" :style="rectStyle(box)" />
     <i v-for="g in ghosts" :key="g.id" class="arrangement-ghost" :style="rectStyle(g)" />
+    <MixtapeArrangementSelectionBar
+      v-if="selection.size >= 2 && !box"
+      :mix="mix"
+      :selection="selection"
+      :track-pitch="trackPitch"
+      :busy="blocked()"
+      :commit="commit"
+      @clear="selection = new Set()"
+    />
     <i
       v-if="hint"
       class="arrangement-drop"

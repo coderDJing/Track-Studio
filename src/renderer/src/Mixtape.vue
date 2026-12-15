@@ -579,6 +579,7 @@ function toggleMenuReview() {
                       :sample-lanes="sampleClipProps.displayLanes"
                       :record="pushExternalUndoStep"
                       :audition-active="!!audition.session.value"
+                      :track-pitch="trackPitch"
                       @message="toast.showTransportToast"
                       @close-audition="audition.close"
                     >

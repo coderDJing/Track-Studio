@@ -206,6 +206,59 @@ export function bendEnvelopeSegment(
   }
 }
 
+export type EnvelopeSegmentShape = 'linear' | 'easeIn' | 'easeOut' | 'sCurve' | 'sharp'
+
+export function applyEnvelopeSegmentShape(
+  base: MixtapeGainPoint[],
+  index: number,
+  shape: EnvelopeSegmentShape
+): MixtapeGainPoint[] {
+  const from = base[index]
+  const to = base[index + 1]
+  if (!from || !to || to.sec - from.sec < ENVELOPE_TIME_EPSILON || from.gain === to.gain) {
+    return cloneEnvelope(base)
+  }
+  const next = cloneEnvelope(base)
+  const rising = to.gain > from.gain
+  const signedBend = (magnitude: number, easeIn: boolean) => {
+    // In mixtapeEnvelopeBend, k > 0 produces slow-start / fast-end (ease-in).
+    // When rising, k = -bend * 5 -> ease-in uses negative bend; when falling, k = +bend * 5.
+    const sign = rising ? (easeIn ? -1 : 1) : easeIn ? 1 : -1
+    return normalizeMixtapeEnvelopeBend(sign * magnitude)
+  }
+  const { bend: _oldBend, ...cleanFrom } = next[index]
+  if (shape === 'linear') {
+    next[index] = cleanFrom
+    return next
+  }
+  if (shape === 'easeIn') {
+    next[index] = { ...cleanFrom, ...signedBend(0.52, true) }
+    return next
+  }
+  if (shape === 'easeOut') {
+    next[index] = { ...cleanFrom, ...signedBend(0.52, false) }
+    return next
+  }
+  if (shape === 'sharp') {
+    next[index] = { ...cleanFrom, ...signedBend(0.92, true) }
+    return next
+  }
+  // sCurve: split segment at midpoint with easeIn first half + easeOut second half
+  if (to.sec - from.sec < ENVELOPE_TIME_EPSILON * 2) {
+    next[index] = cleanFrom
+    return next
+  }
+  const midSec = Number(((from.sec + to.sec) / 2).toFixed(4))
+  const midGain = Number(((from.gain + to.gain) / 2).toFixed(6))
+  next.splice(
+    index,
+    1,
+    { ...cleanFrom, ...signedBend(0.56, true) },
+    { sec: midSec, gain: midGain, ...signedBend(0.56, false) }
+  )
+  return next
+}
+
 // The line tool draws in dB coordinates. Approximate its line in the gain domain.
 // Adaptive subdivision limits audible/visual error to 0.08 dB without per-pixel nodes.
 export const buildEnvelopeRamp = (
