@@ -234,12 +234,50 @@ async function apply() {
     saving.value = false
   }
 }
+function stepSelectOption<T>(
+  list: readonly T[],
+  current: T,
+  delta: -1 | 1,
+  applyValue: (next: T) => void
+) {
+  const index = list.indexOf(current)
+  if (index < 0) return
+  const next = list[index + delta]
+  if (next !== undefined) applyValue(next)
+}
 function onOrderKeyDown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || e.defaultPrevented || saving.value) return
+  if (e.defaultPrevented || saving.value) return
   const target = e.target as HTMLElement | null
   if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
-  e.preventDefault()
-  emit('close')
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    emit('close')
+    return
+  }
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && proposals.value.length > 1) {
+    e.preventDefault()
+    const delta = e.key === 'ArrowLeft' ? -1 : 1
+    choice.value = (choice.value + delta + proposals.value.length) % proposals.value.length
+    return
+  }
+  if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && plan.value?.rows.length) {
+    e.preventDefault()
+    const rows = plan.value.rows
+    const currentIndex = rows.findIndex((row) => row.id === focusedRowId.value)
+    const delta = e.key === 'ArrowUp' ? -1 : 1
+    const nextIndex =
+      currentIndex < 0
+        ? delta > 0
+          ? 0
+          : rows.length - 1
+        : Math.max(0, Math.min(rows.length - 1, currentIndex + delta))
+    focusPreviewRow(rows[nextIndex].id)
+    return
+  }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canSave.value) {
+    e.preventDefault()
+    void apply()
+  }
 }
 onMounted(() => window.addEventListener('keydown', onOrderKeyDown))
 onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
@@ -279,7 +317,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
         <div class="direction">
           <label
             >{{ t('playlist.setAutoOrderEnergy') }}
-            <select v-model="mode">
+            <select
+              v-model="mode"
+              @wheel.prevent="
+                stepSelectOption(SET_AUTO_ORDER_MODES, mode, $event.deltaY > 0 ? 1 : -1, (v) => {
+                  mode = v
+                })
+              "
+            >
               <option v-for="value in SET_AUTO_ORDER_MODES" :key="value" :value="value">
                 {{ t('playlist.setAutoOrderModes.' + value) }}
               </option>
@@ -291,6 +336,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
               v-model="options.tempoDirection"
               data-tempo-direction
               :aria-label="t('mixtape.studio.bpmDirection')"
+              @wheel.prevent="
+                stepSelectOption(
+                  tempoDirections,
+                  options.tempoDirection,
+                  $event.deltaY > 0 ? 1 : -1,
+                  (v) => {
+                    options.tempoDirection = v
+                  }
+                )
+              "
             >
               <option v-for="dir in tempoDirections" :key="dir" :value="dir">
                 {{ t('mixtape.studio.tempo_' + dir) }}
@@ -315,7 +370,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
       <strong>{{ t('playlist.setAutoOrderPreview') }}</strong>
       <label
         >{{ t('playlist.setAutoOrderEnergy') }}
-        <select v-model="mode">
+        <select
+          v-model="mode"
+          @wheel.prevent="
+            stepSelectOption(SET_AUTO_ORDER_MODES, mode, $event.deltaY > 0 ? 1 : -1, (v) => {
+              mode = v
+            })
+          "
+        >
           <option v-for="value in SET_AUTO_ORDER_MODES" :key="value" :value="value">
             {{ t('playlist.setAutoOrderModes.' + value) }}
           </option>
@@ -327,6 +389,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
           v-model="options.tempoDirection"
           data-tempo-direction
           :aria-label="t('mixtape.studio.bpmDirection')"
+          @wheel.prevent="
+            stepSelectOption(
+              tempoDirections,
+              options.tempoDirection,
+              $event.deltaY > 0 ? 1 : -1,
+              (v) => {
+                options.tempoDirection = v
+              }
+            )
+          "
         >
           <option v-for="dir in tempoDirections" :key="dir" :value="dir">
             {{ t('mixtape.studio.tempo_' + dir) }}
