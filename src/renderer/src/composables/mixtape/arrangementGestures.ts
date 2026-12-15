@@ -249,6 +249,7 @@ export function useArrangementGestures(
       return
     if (
       enabled() &&
+      selection.value.size !== 1 &&
       e.target === mix.timelineRootRef.value &&
       !e.defaultPrevented &&
       !e.isComposing &&

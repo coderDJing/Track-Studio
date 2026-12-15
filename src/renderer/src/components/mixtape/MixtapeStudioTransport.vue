@@ -191,6 +191,7 @@ function studioKey(event: KeyboardEvent) {
   const navOrTrackKey =
     !mod &&
     (event.code === 'Home' ||
+      event.code === 'End' ||
       event.code === 'KeyM' ||
       event.code === 'KeyS' ||
       event.code === 'Escape')
@@ -232,13 +233,21 @@ function studioKey(event: KeyboardEvent) {
     }
     return
   }
-  if (event.code === 'Home') {
+  if (event.code === 'Home' || event.code === 'End') {
     if (props.carouselVisible || !mix.tracks.value.length) return
     event.preventDefault()
     event.stopPropagation()
     if (!event.repeat) {
-      mix.playheadSec.value = 0
-      mix.scrollTimelineToRatio(0)
+      if (event.code === 'Home') {
+        mix.playheadSec.value = 0
+        mix.scrollTimelineToRatio(0)
+      } else {
+        const duration = mix.timelineDurationSec.value
+        if (duration > 0) {
+          mix.playheadSec.value = duration
+          mix.scrollTimelineToRatio(1)
+        }
+      }
     }
     return
   }
