@@ -23,7 +23,10 @@ import {
 import { transitionMusicalClock } from '../../composables/mixtape/timelineBeatNavigation'
 import { useCoverThumbnails } from '../../pages/modules/songsArea/SongListRows/useCoverThumbnails'
 import { openStudioTransitionContextMenu } from '../../composables/mixtape/useStudioTransitionContextMenu'
-import { detectTransitionClash } from '../../composables/mixtape/studioTransitionClash'
+import {
+  detectTransitionBassClash,
+  detectTransitionClash
+} from '../../composables/mixtape/studioTransitionClash'
 import { useRuntimeStore } from '../../stores/runtime'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
@@ -185,6 +188,9 @@ const cards = computed(() => {
           props.mix.resolveTrackDurationSeconds
         )
       : null
+    const bassClash = link
+      ? detectTransitionBassClash(link, props.mix.resolveTrackDurationSeconds)
+      : null
     return {
       song,
       i,
@@ -197,6 +203,7 @@ const cards = computed(() => {
       bpmDiff,
       bpmWarn,
       clash,
+      bassClash,
       title,
       path: songs.value[i].filePath,
       key: props.mix.formatArrangementKey(song.item.track),
@@ -236,9 +243,13 @@ function playFromCard(id: string, startSec: number) {
   props.mix.transitionAudio.seek(startSec)
   if (!props.mix.transportPlaying.value) void props.mix.handleTransportToggle()
 }
-function resolveCarouselClash(row: TransitionDirectoryRow, nextId: string) {
+function resolveCarouselClash(
+  row: TransitionDirectoryRow,
+  nextId: string,
+  mode?: 'vocal' | 'bassSwap'
+) {
   props.studio.selectStudioTransition(row, nextId)
-  props.studio.resolveStudioTransitionClash()
+  props.studio.resolveStudioTransitionClash(mode === 'bassSwap' ? 'bassSwap' : undefined)
 }
 function syncScroll() {
   left.value = viewport.value?.scrollLeft ?? 0
@@ -542,12 +553,12 @@ async function navigate(event: KeyboardEvent) {
                 draggable="false"
                 @error="covers.onImgError(card.path)"
               />
+              <span v-else class="record" aria-hidden="true"><i /></span>
               <span
                 v-if="playingTrackIds.has(card.song.id)"
                 class="cover-playing-dot"
                 aria-hidden="true"
               />
-              <span v-else class="record" aria-hidden="true"><i /></span>
               <span class="ordinal" aria-hidden="true">{{
                 String(card.i + 1).padStart(2, '0')
               }}</span>
@@ -687,7 +698,10 @@ async function navigate(event: KeyboardEvent) {
                 ></span
               >
               <BubbleBoxTrigger
-                v-if="card.clash && !card.clash.resolved"
+                v-if="
+                  (card.clash && !card.clash.resolved) ||
+                  (card.bassClash && !card.bassClash.resolved)
+                "
                 tag="button"
                 wrapper-tag="span"
                 type="button"
@@ -695,15 +709,30 @@ async function navigate(event: KeyboardEvent) {
                 :data-cover-clash="card.next.id"
                 :disabled="studio.presetBusy.value || mix.outputRunning.value"
                 :title="
-                  t('mixtape.studio.coverClashResolveHint', {
-                    out: card.clash.outgoingLabel,
-                    in: card.clash.incomingLabel,
-                    sec: card.clash.totalSec.toFixed(1)
-                  })
+                  card.clash && !card.clash.resolved
+                    ? t('mixtape.studio.coverClashResolveHint', {
+                        out: card.clash.outgoingLabel,
+                        in: card.clash.incomingLabel,
+                        sec: card.clash.totalSec.toFixed(1)
+                      })
+                    : t('mixtape.studio.coverBassClashResolveHint', {
+                        sec: card.bassClash!.spanSec.toFixed(1)
+                      })
                 "
-                @click.stop="resolveCarouselClash(card.link, card.next.id)"
+                @click.stop="
+                  resolveCarouselClash(
+                    card.link,
+                    card.next.id,
+                    card.clash && !card.clash.resolved ? 'vocal' : 'bassSwap'
+                  )
+                "
               >
-                ! {{ card.clash.totalSec.toFixed(0) }}s
+                !
+                {{
+                  card.clash && !card.clash.resolved
+                    ? card.clash.totalSec.toFixed(0)
+                    : card.bassClash!.spanSec.toFixed(0)
+                }}s
               </BubbleBoxTrigger>
             </template>
             <BubbleBoxTrigger
