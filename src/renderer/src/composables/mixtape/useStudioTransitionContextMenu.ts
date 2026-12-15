@@ -17,6 +17,9 @@ type TransitionContextMenuOptions = {
   onStems: (row: TransitionDirectoryRow) => void
   onEffects: (row: TransitionDirectoryRow) => void
   onPreset: (row: TransitionDirectoryRow, preset: StudioTransitionPreset) => void
+  onCopy?: (row: TransitionDirectoryRow) => void
+  onPaste?: (row: TransitionDirectoryRow) => void
+  canPaste?: boolean
   onToggleLock: (row: TransitionDirectoryRow) => void
 }
 
@@ -33,6 +36,9 @@ export async function openStudioTransitionContextMenu({
   onStems,
   onEffects,
   onPreset,
+  onCopy,
+  onPaste,
+  canPaste,
   onToggleLock
 }: TransitionContextMenuOptions) {
   const isPair = row.items.length === 2
@@ -60,6 +66,14 @@ export async function openStudioTransitionContextMenu({
         ...stemItems
       ])
     }
+    if (!busy && (onCopy || (onPaste && canPaste && !locked))) {
+      menuArr.push([
+        ...(onCopy ? [{ menuName: 'mixtape.studio.copyTransition' as const }] : []),
+        ...(onPaste && canPaste && !locked
+          ? [{ menuName: 'mixtape.studio.pasteTransition' as const }]
+          : [])
+      ])
+    }
     if (!busy) {
       menuArr.push([{ menuName: locked ? 'mixtape.pairLocked' : 'mixtape.lockPairShort' }])
     }
@@ -83,6 +97,10 @@ export async function openStudioTransitionContextMenu({
     onStems(row)
   } else if (action === 'mixtape.studio.curveEffects') {
     onEffects(row)
+  } else if (action === 'mixtape.studio.copyTransition') {
+    onCopy?.(row)
+  } else if (action === 'mixtape.studio.pasteTransition') {
+    onPaste?.(row)
   } else if (action === 'mixtape.pairLocked' || action === 'mixtape.lockPairShort') {
     onToggleLock(row)
   } else if (action.startsWith('mixtape.audition.')) {

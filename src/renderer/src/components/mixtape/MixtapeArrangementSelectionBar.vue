@@ -4,20 +4,22 @@ import { useI18n } from 'vue-i18n'
 import type { ArrangementChanges } from '@shared/mixtapeSampleClips'
 import type { useMixtape } from '@renderer/composables/useMixtape'
 import type { useMixtapeTrackPitch } from '@renderer/composables/mixtape/useMixtapeTrackPitch'
-import { planArrangementMove } from '@renderer/composables/mixtape/arrangementMove'
-import { deleteStudioSamples } from '@renderer/composables/mixtape/arrangementGestures'
-import { stepMixtapeMasterBeats } from '@renderer/composables/mixtape/timelineBeatNavigation'
+import {
+  deleteStudioSamples,
+  nudgeArrangementSelection
+} from '@renderer/composables/mixtape/arrangementGestures'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
 const props = defineProps<{
   mix: ReturnType<typeof useMixtape>
   selection: ReadonlySet<string>
   trackPitch?: ReturnType<typeof useMixtapeTrackPitch>
+  batchMasterTempo?: (ids: string[], enabled: boolean) => Promise<void>
   busy?: boolean
   commit: (change: ArrangementChanges) => Promise<boolean>
 }>()
 
-const emit = defineEmits<{ clear: [] }>()
+const emit = defineEmits<{ clear: []; selectAll: [] }>()
 
 const { t } = useI18n()
 
@@ -46,36 +48,36 @@ const hasPitchableTrack = computed(() =>
   })
 )
 
+const selectedPlayableTracks = computed(() =>
+  selectedTrackIds.value
+    .map((id) => props.mix.tracks.value.find((item) => item.id === id))
+    .filter((track): track is NonNullable<typeof track> => !!track && !track.fileMissing)
+)
+
+const allKeyLocked = computed(
+  () =>
+    selectedPlayableTracks.value.length > 0 &&
+    selectedPlayableTracks.value.every((track) => track.masterTempo !== false)
+)
+
+const canSelectAllTracks = computed(
+  () =>
+    props.mix.tracks.value.length > 1 &&
+    selectedTrackIds.value.length < props.mix.tracks.value.length
+)
+
 function nudgeSelection(direction: -1 | 1, event: MouseEvent) {
   if (props.busy) return
   const beats = event.shiftKey ? 4 * direction : direction
-  const tracks = props.mix.laneTracks.value.flat().map(({ track, startSec, laneIndex }) => ({
-    id: track.id,
-    lane: laneIndex,
-    start: startSec,
-    duration: props.mix.resolveTrackDurationSeconds(track),
-    positionLockIds: track.positionLockIds
-  }))
-  const clips = props.mix.sampleClips.clips.value
-  const firstId = [...props.selection][0]
-  if (!firstId) return
-  const anchor =
-    tracks.find((item) => item.id === firstId)?.start ??
-    clips.find((clip) => `sample:${clip.id}` === firstId)?.startSec ??
-    0
-  const move = planArrangementMove(
-    tracks,
-    clips,
-    props.mix.sampleClips.rawClips.value,
-    props.selection,
-    anchor,
-    false
+  nudgeArrangementSelection(props.mix, props.selection, beats, props.commit)
+}
+
+function toggleBatchKeyLock() {
+  if (props.busy || !props.batchMasterTempo || !selectedPlayableTracks.value.length) return
+  void props.batchMasterTempo(
+    selectedPlayableTracks.value.map((track) => track.id),
+    !allKeyLocked.value
   )
-  if (!move) return
-  const target = stepMixtapeMasterBeats(anchor, beats)
-  const delta = move.clamp(target - anchor)
-  if (Math.abs(delta) < 0.0001) return
-  void props.commit(move.change(delta))
 }
 
 function batchPitch(mode: { kind: 'delta'; delta: number } | { kind: 'reset' }) {
@@ -156,6 +158,22 @@ function clearSelection() {
         +1 st
       </BubbleBoxTrigger>
     </template>
+    <template v-if="batchMasterTempo && selectedPlayableTracks.length > 0">
+      <span class="selection-bar__sep" aria-hidden="true" />
+      <BubbleBoxTrigger
+        tag="button"
+        type="button"
+        class="selection-bar__btn"
+        :aria-pressed="allKeyLocked"
+        :disabled="busy"
+        :title="
+          t(allKeyLocked ? 'mixtape.selectionBarVinylModeHint' : 'mixtape.selectionBarKeyLockHint')
+        "
+        @click="toggleBatchKeyLock"
+      >
+        {{ t(allKeyLocked ? 'mixtape.selectionBarKeyLocked' : 'mixtape.selectionBarVinylMode') }}
+      </BubbleBoxTrigger>
+    </template>
     <template v-if="selectedSampleIds.length > 0 && selectedTrackIds.length === 0">
       <span class="selection-bar__sep" aria-hidden="true" />
       <BubbleBoxTrigger
@@ -170,6 +188,16 @@ function clearSelection() {
       </BubbleBoxTrigger>
     </template>
     <span class="selection-bar__sep" aria-hidden="true" />
+    <BubbleBoxTrigger
+      v-if="canSelectAllTracks"
+      tag="button"
+      type="button"
+      class="selection-bar__btn"
+      :title="t('mixtape.selectionBarSelectAllHint')"
+      @click="emit('selectAll')"
+    >
+      {{ t('mixtape.selectionBarSelectAll') }}
+    </BubbleBoxTrigger>
     <BubbleBoxTrigger
       tag="button"
       type="button"

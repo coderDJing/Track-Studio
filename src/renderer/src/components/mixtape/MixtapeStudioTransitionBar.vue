@@ -10,6 +10,12 @@ import {
   detectTransitionBassClash,
   detectTransitionClash
 } from '../../composables/mixtape/studioTransitionClash'
+import {
+  canCopyStudioTransition,
+  canPasteStudioTransition,
+  copyStudioTransition,
+  planPasteStudioTransition
+} from '../../composables/mixtape/studioTransitionClipboard'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
 
@@ -26,6 +32,7 @@ const props = defineProps<{
     | 'selectStudioTransition'
     | 'selectStudioCategory'
     | 'applyStudioPreset'
+    | 'applySavedCurves'
   >
   busy: boolean
   rows: TransitionDirectoryRow[]
@@ -148,6 +155,19 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
     onPreset: (target, preset) => {
       props.studio.selectStudioTransition(target)
       props.studio.applyStudioPreset(preset)
+    },
+    onCopy: canCopyStudioTransition(row, props.sourceDurationOf)
+      ? (target) => {
+          const names = target.items.map(({ track }) => props.titleOf(track)).join(' → ')
+          copyStudioTransition(target, props.sourceDurationOf, names)
+        }
+      : undefined,
+    canPaste: canPasteStudioTransition(row, props.sourceDurationOf),
+    onPaste: (target) => {
+      const plan = planPasteStudioTransition(target, props.sourceDurationOf)
+      if (!plan || (!plan.changes.length && !plan.fx)) return
+      props.studio.selectStudioTransition(target)
+      props.studio.applySavedCurves(plan.changes, plan.fx)
     },
     onToggleLock: (target) => emit('toggleLock', target)
   })

@@ -2,12 +2,46 @@ import { onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
 import type { ArrangementChanges } from '@shared/mixtapeSampleClips'
 import type { useMixtape } from '../useMixtape'
 import { planArrangementMove } from './arrangementMove'
-import { snapToMixtapeMasterBeat } from './timelineBeatNavigation'
+import { snapToMixtapeMasterBeat, stepMixtapeMasterBeats } from './timelineBeatNavigation'
 
 export function toggleArrangementSelection(selected: ReadonlySet<string>, id: string) {
   const next = new Set(selected)
   if (!next.delete(id)) next.add(id)
   return next
+}
+export function nudgeArrangementSelection(
+  mix: ReturnType<typeof useMixtape>,
+  selected: ReadonlySet<string>,
+  beats: number,
+  commit: (change: ArrangementChanges) => Promise<boolean>
+) {
+  const firstId = [...selected][0]
+  if (!firstId || !beats) return
+  const tracks = mix.laneTracks.value.flat().map(({ track, startSec, laneIndex }) => ({
+    id: track.id,
+    lane: laneIndex,
+    start: startSec,
+    duration: mix.resolveTrackDurationSeconds(track),
+    positionLockIds: track.positionLockIds
+  }))
+  const clips = mix.sampleClips.clips.value
+  const anchor =
+    tracks.find((item) => item.id === firstId)?.start ??
+    clips.find((clip) => `sample:${clip.id}` === firstId)?.startSec ??
+    0
+  const move = planArrangementMove(
+    tracks,
+    clips,
+    mix.sampleClips.rawClips.value,
+    selected,
+    anchor,
+    false
+  )
+  if (!move) return
+  const target = stepMixtapeMasterBeats(anchor, beats)
+  const delta = move.clamp(target - anchor)
+  if (Math.abs(delta) < 0.0001) return
+  void commit(move.change(delta))
 }
 export async function deleteStudioSamples(
   mix: ReturnType<typeof useMixtape>,
@@ -213,6 +247,46 @@ export function useArrangementGestures(
       )
     )
       return
+    if (
+      enabled() &&
+      e.target === mix.timelineRootRef.value &&
+      !e.defaultPrevented &&
+      !e.isComposing &&
+      (e.ctrlKey || e.metaKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      e.key.toLowerCase() === 'a' &&
+      !endGesture &&
+      !document.querySelector('[aria-modal=true],:popover-open')
+    ) {
+      const trackIds = mix.tracks.value.map((track) => track.id)
+      if (trackIds.length) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        selection.value = new Set(trackIds)
+      }
+      return
+    }
+    if (
+      (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+      selection.value.size >= 2 &&
+      e.target === mix.timelineRootRef.value &&
+      !e.defaultPrevented &&
+      !e.isComposing &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !endGesture &&
+      !mix.outputRunning.value &&
+      !mix.sampleClips.busy.value &&
+      !document.querySelector('[aria-modal=true],:popover-open')
+    ) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      const dir = e.key === 'ArrowLeft' ? -1 : 1
+      nudgeArrangementSelection(mix, selection.value, e.shiftKey ? 4 * dir : dir, commit)
+      return
+    }
     if (
       (e.key === 'Delete' || e.key === 'Backspace') &&
       e.target === mix.timelineRootRef.value &&

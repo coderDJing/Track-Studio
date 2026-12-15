@@ -116,15 +116,63 @@ function text(id: string, key: Param) {
   if (key === 'compression') return n + '%'
   return n === 0 ? 'C' : (n > 0 ? 'R ' : 'L ') + Math.abs(n)
 }
-function meter(id: string) {
+const clippedIds = ref<Set<string>>(new Set())
+const peakHoldById = ref<Map<string, number>>(new Map())
+
+function observePeak(id: string) {
   const peak = channelPeaks.get(id) ?? 0
+  if (peak > 1 && !clippedIds.value.has(id)) {
+    const next = new Set(clippedIds.value)
+    next.add(id)
+    clippedIds.value = next
+  }
+  const prevHold = peakHoldById.value.get(id) ?? 0
+  if (peak > prevHold) {
+    const nextHold = new Map(peakHoldById.value)
+    nextHold.set(id, peak)
+    peakHoldById.value = nextHold
+  }
+  return peak
+}
+function isClipped(id: string) {
+  return (channelPeaks.get(id) ?? 0) > 1 || clippedIds.value.has(id)
+}
+function resetPeakHold(id?: string) {
+  if (!id) {
+    clippedIds.value = new Set()
+    peakHoldById.value = new Map()
+    return
+  }
+  if (clippedIds.value.has(id)) {
+    const next = new Set(clippedIds.value)
+    next.delete(id)
+    clippedIds.value = next
+  }
+  if (peakHoldById.value.has(id)) {
+    const nextHold = new Map(peakHoldById.value)
+    nextHold.delete(id)
+    peakHoldById.value = nextHold
+  }
+}
+watch(
+  () => props.mix.mixtapePlaylistId.value,
+  () => resetPeakHold()
+)
+function meter(id: string) {
+  const peak = observePeak(id)
   return Math.min(100, Math.max(0, 100 + 40 * Math.log10(peak))) + '%'
+}
+function peakHoldPercent(id: string) {
+  const hold = peakHoldById.value.get(id) ?? 0
+  if (hold <= 0.0001) return null
+  return Math.min(100, Math.max(0, 100 + 40 * Math.log10(hold))) + '%'
 }
 function peakText(id: string) {
   const peak = channelPeaks.get(id) ?? 0
-  if (peak <= 0.0001) return '−∞'
-  if (peak > 1) return 'CLIP'
-  const db = 20 * Math.log10(peak)
+  if (isClipped(id)) return 'CLIP'
+  const shown = Math.max(peak, peakHoldById.value.get(id) ?? 0)
+  if (shown <= 0.0001) return '−∞'
+  const db = 20 * Math.log10(shown)
   return `${db.toFixed(1)} dB`
 }
 function isModified(id: string) {
@@ -242,14 +290,26 @@ function playFromChannel(song: { id: string; startSec: number }) {
       </div>
       <div class="level-row">
         <div class="level">
-          <i
-            :class="{ hot: (channelPeaks.get(song.id) ?? 0) > 1 }"
-            :style="{ width: meter(song.id) }"
-          ></i>
+          <i :class="{ hot: isClipped(song.id) }" :style="{ width: meter(song.id) }"></i>
+          <b
+            v-if="peakHoldPercent(song.id)"
+            class="level-hold"
+            :class="{ hot: isClipped(song.id) }"
+            :style="{ left: peakHoldPercent(song.id)! }"
+            aria-hidden="true"
+          />
         </div>
-        <span class="level-db" :class="{ hot: (channelPeaks.get(song.id) ?? 0) > 1 }">{{
-          peakText(song.id)
-        }}</span>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="level-db"
+          :class="{ hot: isClipped(song.id) }"
+          :title="t('mixtape.studio.channelPeakResetHint')"
+          @click="resetPeakHold(song.id)"
+          @dblclick.stop="resetPeakHold()"
+          >{{ peakText(song.id) }}</BubbleBoxTrigger
+        >
       </div>
       <label v-for="key in keys" :key="key">
         {{ t('mixtape.studio.channel_' + key) }}
@@ -394,16 +454,39 @@ b {
   margin: 2px 0 6px;
 }
 .level {
+  position: relative;
   flex: 1;
   height: 4px;
   background: var(--border);
+  overflow: hidden;
+}
+.level-hold {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-1px);
+  background: var(--text-secondary);
+  pointer-events: none;
+}
+.level-hold.hot {
+  background: var(--mixtape-error-soft);
 }
 .level-db {
   flex: none;
   min-width: 44px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
   text-align: right;
   font: 10px var(--font-mono, monospace);
   color: var(--text-weak);
+  cursor: pointer;
+}
+.level-db:hover {
+  background: var(--hover);
+  color: var(--text);
 }
 .level-db.hot {
   color: var(--mixtape-error-soft);

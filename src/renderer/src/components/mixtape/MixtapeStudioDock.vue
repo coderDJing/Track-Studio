@@ -813,6 +813,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
         @solo="curveActions.solo"
         @reset-curve="resetStudioCurve"
         @mirror-curve="studio.mirrorStudioTransitionCurve"
+        @paste-transition="studio.applySavedCurves"
         @audition="auditionStudioTransition()"
         @close="closeStudioTransition"
         @edit-track="

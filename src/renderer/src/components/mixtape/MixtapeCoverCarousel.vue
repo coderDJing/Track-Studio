@@ -27,6 +27,12 @@ import {
   detectTransitionBassClash,
   detectTransitionClash
 } from '../../composables/mixtape/studioTransitionClash'
+import {
+  canCopyStudioTransition,
+  canPasteStudioTransition,
+  copyStudioTransition,
+  planPasteStudioTransition
+} from '../../composables/mixtape/studioTransitionClipboard'
 import { useRuntimeStore } from '../../stores/runtime'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
@@ -360,6 +366,21 @@ function openTransitionMenu(row: TransitionDirectoryRow, incoming: string, event
     onPreset: (target, preset) => {
       props.studio.selectStudioTransition(target, incoming)
       void props.studio.applyStudioPreset(preset)
+    },
+    onCopy: canCopyStudioTransition(row, props.mix.resolveTrackSourceDurationSeconds)
+      ? (target) => {
+          const names = target.items
+            .map(({ track }) => props.mix.resolveTrackTitle(track))
+            .join(' → ')
+          copyStudioTransition(target, props.mix.resolveTrackSourceDurationSeconds, names)
+        }
+      : undefined,
+    canPaste: canPasteStudioTransition(row, props.mix.resolveTrackSourceDurationSeconds),
+    onPaste: (target) => {
+      const plan = planPasteStudioTransition(target, props.mix.resolveTrackSourceDurationSeconds)
+      if (!plan || (!plan.changes.length && !plan.fx)) return
+      props.studio.selectStudioTransition(target, incoming)
+      props.studio.applySavedCurves(plan.changes, plan.fx)
     },
     onToggleLock: (target) => void props.studio.toggleStudioPairLock(target)
   })

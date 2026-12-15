@@ -21,6 +21,15 @@ import {
 } from '../../composables/mixtape/clubCraftTransitionPresets'
 import { studioTransitionEffects } from '@shared/mixtapeStudioTransitionFx'
 import type { StudioTransitionFxControls } from '../../composables/mixtape/useStudioTransitionFx'
+import type { AutomationChange } from '@shared/mixtapeTransitionMove'
+import type { StudioFxSetChange } from '@shared/mixtapeStudioFxSet'
+import {
+  canCopyStudioTransition,
+  canPasteStudioTransition,
+  copiedTransitionClipboard,
+  copyStudioTransition,
+  planPasteStudioTransition
+} from '../../composables/mixtape/studioTransitionClipboard'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
 import type { MixtapeTrack, MixtapeEnvelopeParamId } from '../../composables/mixtape/types'
 import { buildTrackRuntimeTempoSnapshot } from '../../composables/mixtape/trackRuntimeTempoSnapshot'
@@ -101,9 +110,40 @@ const emit = defineEmits<{
   toggleLoop: [side: TransitionLoopSide]
   toggleMuteTail: [tail: TransitionTailState]
   toggleMuteIntro: [intro: TransitionTailState]
+  pasteTransition: [changes: AutomationChange[], fx?: StudioFxSetChange]
 }>()
 const { t } = useI18n()
 const heading = ref<HTMLElement>()
+const copiedFeedback = ref(false)
+let copiedFeedbackTimer: number | undefined
+const canCopyCurrent = computed(
+  () => props.row.items.length === 2 && canCopyStudioTransition(props.row, props.sourceDurationOf)
+)
+const canPasteCurrent = computed(
+  () =>
+    props.row.items.length === 2 &&
+    !props.locked &&
+    !props.presetBusy &&
+    !props.lockBusy &&
+    canPasteStudioTransition(props.row, props.sourceDurationOf)
+)
+function handleCopyTransition() {
+  if (!canCopyCurrent.value) return
+  const names = props.row.items.map(({ track }) => props.mix.resolveTrackTitle(track)).join(' → ')
+  if (!copyStudioTransition(props.row, props.sourceDurationOf, names)) return
+  copiedFeedback.value = true
+  window.clearTimeout(copiedFeedbackTimer)
+  copiedFeedbackTimer = window.setTimeout(() => {
+    copiedFeedback.value = false
+  }, 1500)
+}
+function handlePasteTransition() {
+  if (!canPasteCurrent.value) return
+  const plan = planPasteStudioTransition(props.row, props.sourceDurationOf)
+  if (!plan || (!plan.changes.length && !plan.fx)) return
+  emit('pasteTransition', plan.changes, plan.fx)
+}
+
 const lastAppliedPreset = ref<StudioTransitionPreset | null>(null)
 function choosePreset(preset: StudioTransitionPreset) {
   lastAppliedPreset.value = preset
@@ -346,6 +386,37 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
         >
           ⌖
         </BubbleBoxTrigger>
+        <template v-if="row.items.length === 2">
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-transition-copy
+            :disabled="!canCopyCurrent"
+            :title="t('mixtape.studio.copyTransitionHint')"
+            :aria-label="t('mixtape.studio.copyTransition')"
+            @click="handleCopyTransition"
+          >
+            {{ copiedFeedback ? '✓' : '⧉' }}
+          </BubbleBoxTrigger>
+          <BubbleBoxTrigger
+            v-if="copiedTransitionClipboard"
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-transition-paste
+            :disabled="!canPasteCurrent"
+            :title="
+              t('mixtape.studio.pasteTransitionHint', {
+                source: copiedTransitionClipboard.label
+              })
+            "
+            :aria-label="t('mixtape.studio.pasteTransition')"
+            @click="handlePasteTransition"
+          >
+            ⎘
+          </BubbleBoxTrigger>
+        </template>
         <template v-if="row.items.length === 2">
           <BubbleBoxTrigger
             tag="button"

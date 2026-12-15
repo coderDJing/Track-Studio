@@ -613,6 +613,7 @@ function toggleMenuReview() {
                       :record="pushExternalUndoStep"
                       :audition-active="!!audition.session.value"
                       :track-pitch="trackPitch"
+                      :batch-master-tempo="studio.batchSetMasterTempo"
                       @message="toast.showTransportToast"
                       @close-audition="audition.close"
                     >

@@ -34,6 +34,7 @@ const props = defineProps<{
   trackPitch?: ReturnType<
     typeof import('../../composables/mixtape/useMixtapeTrackPitch').useMixtapeTrackPitch
   >
+  batchMasterTempo?: (ids: string[], enabled: boolean) => Promise<void>
 }>()
 const emit = defineEmits<{ message: [text: string]; closeAudition: [] }>()
 const mix = props.mix
@@ -391,8 +392,10 @@ async function importSamples(
       :mix="mix"
       :selection="selection"
       :track-pitch="trackPitch"
+      :batch-master-tempo="batchMasterTempo"
       :busy="blocked()"
       :commit="commit"
+      @select-all="selection = new Set(mix.tracks.value.map((track) => track.id))"
       @clear="selection = new Set()"
     />
     <i
