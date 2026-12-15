@@ -5,10 +5,12 @@ import {
   sameRendererFilePath
 } from '@renderer/utils/filePathComparison'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import { libraryTreeTrackCountMap } from '@renderer/utils/libraryTreeSort'
 import { loadMixtapePlaylistSongs } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
 import type { SavedFilterLibrary } from '@renderer/stores/savedSongFilters'
 
 export type SavedFilterSource = { uuid: string; path: string; projectLabel?: string }
+export type LoadSavedFilterTracksOptions = { allowViewSnapshot?: boolean }
 type SourceResult = { scanData?: ISongInfo[]; songListUUID?: string }
 
 function requireScanData(result: SourceResult | null, uuid: string): ISongInfo[] {
@@ -32,8 +34,27 @@ const isReusableTrack = (song: ISongInfo) =>
 
 async function loadLocalSavedFilterSource(
   { uuid, path }: SavedFilterSource,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  allowViewSnapshot: boolean
 ) {
+  if (allowViewSnapshot) {
+    try {
+      const knownTrackCount = libraryTreeTrackCountMap[uuid]
+      const snapshot = (await window.electron.ipcRenderer.invoke('playlist:fast-open', {
+        songListUUID: uuid,
+        songListPath: path,
+        expectedTrackCount: knownTrackCount
+      })) as { hit?: boolean; items?: ISongInfo[] } | null
+      if (!isCurrent()) return []
+      const snapshotCountMatches =
+        typeof knownTrackCount !== 'number' ||
+        (Array.isArray(snapshot?.items) && knownTrackCount === snapshot.items.length)
+      if (snapshot?.hit && Array.isArray(snapshot.items) && snapshotCountMatches) {
+        return snapshot.items
+      }
+    } catch {}
+    if (!isCurrent()) return []
+  }
   const fast = (await window.electron.ipcRenderer.invoke('song-search:playlist-fast-load', {
     songListUUID: uuid
   })) as { hit?: boolean; items?: ISongInfo[] }
@@ -45,10 +66,12 @@ async function loadLocalSavedFilterSource(
 export async function loadSavedFilterTracks(
   sources: SavedFilterSource[],
   isCurrent: () => boolean,
-  sourceLibrary: SavedFilterLibrary
+  sourceLibrary: SavedFilterLibrary,
+  options?: LoadSavedFilterTracksOptions
 ): Promise<ISongInfo[]> {
   const isSet = sourceLibrary === 'SetLibrary'
   const isMixtape = sourceLibrary === 'MixtapeLibrary'
+  const allowViewSnapshot = options?.allowViewSnapshot === true
   const results: ISongInfo[][] = new Array(sources.length)
   let index = 0
   const worker = async () => {
@@ -60,7 +83,7 @@ export async function loadSavedFilterTracks(
         ? await loadSavedSetSource(uuid)
         : isMixtape
           ? await loadMixtapePlaylistSongs(uuid, true)
-          : await loadLocalSavedFilterSource(source, isCurrent)
+          : await loadLocalSavedFilterSource(source, isCurrent, allowViewSnapshot)
       if (!isCurrent()) return
       const originalPlaylistPath =
         source.projectLabel ??

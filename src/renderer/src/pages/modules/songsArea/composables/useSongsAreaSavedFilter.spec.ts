@@ -10,6 +10,7 @@ import {
   useSavedSongFiltersStore
 } from '@renderer/stores/savedSongFilters'
 import { usePlaylistViewSettingsStore } from '@renderer/stores/playlistViewSettings'
+import { libraryTreeTrackCountMap } from '@renderer/utils/libraryTreeSort'
 import {
   loadSavedFilterTracks,
   verifySavedFilterTracksForSet,
@@ -576,6 +577,80 @@ it('drops an old source response even when the smart playlist scope changes away
     await expect(loading).resolves.toBeNull()
   } finally {
     scope.stop()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('uses playlist:fast-open snapshots only for display loads and rejects count mismatches', async () => {
+  const invoke = vi.fn(async (channel: string, payload?: { songListUUID?: string }) => {
+    if (channel === 'playlist:fast-open') {
+      return {
+        hit: true,
+        items: [{ filePath: `G:/filter/${payload?.songListUUID}.mp3`, title: 'House' } as ISongInfo]
+      }
+    }
+    if (channel === 'song-search:playlist-fast-load') {
+      return {
+        hit: true,
+        items: [
+          {
+            filePath: `G:/filter/${payload?.songListUUID}-verified.mp3`,
+            title: 'House'
+          } as ISongInfo
+        ]
+      }
+    }
+    return { scanData: [] }
+  })
+  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+  try {
+    delete libraryTreeTrackCountMap['staging']
+    const displayTracks = await loadSavedFilterTracks(
+      [{ uuid: 'staging', path: 'library/FilterLibrary/Incoming/Staging' }],
+      () => true,
+      'FilterLibrary',
+      { allowViewSnapshot: true }
+    )
+    expect(displayTracks.map((song) => song.filePath)).toEqual(['G:/filter/staging.mp3'])
+    expect(invoke.mock.calls).toEqual([
+      [
+        'playlist:fast-open',
+        {
+          songListUUID: 'staging',
+          songListPath: 'library/FilterLibrary/Incoming/Staging',
+          expectedTrackCount: undefined
+        }
+      ]
+    ])
+
+    invoke.mockClear()
+    libraryTreeTrackCountMap['staging'] = 2
+    const verifiedOnMismatch = await loadSavedFilterTracks(
+      [{ uuid: 'staging', path: 'library/FilterLibrary/Incoming/Staging' }],
+      () => true,
+      'FilterLibrary',
+      { allowViewSnapshot: true }
+    )
+    expect(verifiedOnMismatch.map((song) => song.filePath)).toEqual([
+      'G:/filter/staging-verified.mp3'
+    ])
+    expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
+      'playlist:fast-open',
+      'song-search:playlist-fast-load'
+    ])
+
+    invoke.mockClear()
+    const exportTracks = await loadSavedFilterTracks(
+      [{ uuid: 'staging', path: 'library/FilterLibrary/Incoming/Staging' }],
+      () => true,
+      'FilterLibrary'
+    )
+    expect(exportTracks.map((song) => song.filePath)).toEqual(['G:/filter/staging-verified.mp3'])
+    expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
+      'song-search:playlist-fast-load'
+    ])
+  } finally {
+    delete libraryTreeTrackCountMap['staging']
     vi.unstubAllGlobals()
   }
 })

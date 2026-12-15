@@ -106,7 +106,9 @@ export function useSavedFilterPane(
     const revisionAtStart = sourceRevision.value
     const valid = () => isCurrent() && sourceRevision.value === revisionAtStart
     try {
-      const tracks = await loadSavedFilterTracks(sources.value, valid, sourceLibrary)
+      const tracks = await loadSavedFilterTracks(sources.value, valid, sourceLibrary, {
+        allowViewSnapshot: true
+      })
       if (!valid()) return null
       loadError.value = false
       sourceChanging.value = false
