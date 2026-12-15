@@ -202,6 +202,21 @@ const handleBpmInputEnter = (event: KeyboardEvent) => {
   target?.blur()
 }
 
+const handleBpmWheel = (event: WheelEvent) => {
+  if (bpmInputDisabled.value || bpmDragPointerId !== null) return
+  const target = event.currentTarget as HTMLInputElement | null
+  const current = resolveBpmDragStartValue(target)
+  const fineStep = resolveBpmStep()
+  const deltaStep = event.shiftKey ? fineStep : Math.max(1, fineStep)
+  const direction = event.deltaY < 0 ? 1 : -1
+  const nextValue = clampDraggedBpmValue(snapDraggedBpmValue(current + direction * deltaStep))
+  if (nextValue === current) return
+  const formatted = formatDraggedBpmValue(nextValue)
+  emit('update-bpm-input', formatted)
+  emit('live-bpm-input', formatted)
+  emit('blur-bpm-input')
+}
+
 const resolveBpmStep = () => {
   const numeric = Number(props.bpmStep)
   return Number.isFinite(numeric) && numeric > 0 ? numeric : 1
@@ -582,6 +597,7 @@ onBeforeUnmount(() => {
         :title="bpmInputTitle || t('mixtape.bpm')"
         :aria-label="bpmInputTitle || t('mixtape.bpm')"
         @pointerdown="handleBpmPointerDown"
+        @wheel.prevent="handleBpmWheel"
         @input="handleBpmInput"
         @blur="emit('blur-bpm-input')"
         @keydown.enter.prevent="handleBpmInputEnter"

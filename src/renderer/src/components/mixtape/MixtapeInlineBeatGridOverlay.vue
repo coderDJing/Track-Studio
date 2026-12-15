@@ -222,6 +222,18 @@ function syncBpmInput() {
   bpmInput.value = typeof bpm === 'number' && Number.isFinite(bpm) ? bpm.toFixed(2) : ''
 }
 
+function handleBpmWheel(event: WheelEvent) {
+  if (props.busy) return
+  const parsed = Number(bpmInput.value)
+  const base = Number.isFinite(parsed) && parsed > 0 ? parsed : (popoverBeatInfo.value?.bpm ?? 120)
+  const step = event.shiftKey ? 0.1 : 1
+  const next = Math.max(
+    20,
+    Math.min(300, Math.round((base + (event.deltaY < 0 ? step : -step)) * 100) / 100)
+  )
+  bpmInput.value = next.toFixed(2)
+}
+
 watch(popoverBeatInfo, () => {
   if (popover.value) syncBpmInput()
 })
@@ -645,6 +657,7 @@ onBeforeUnmount(() => {
               class="inline-beatgrid-popover__input"
               data-inline-grid-bpm-input
               :disabled="busy"
+              @wheel.prevent="handleBpmWheel"
               @keydown.stop="handleBpmInputKeydown"
             />
             <button

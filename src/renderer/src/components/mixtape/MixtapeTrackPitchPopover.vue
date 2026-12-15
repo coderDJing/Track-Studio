@@ -79,6 +79,13 @@ function closeFromKeyboard() {
   open.value = false
   props.anchor.focus({ preventScroll: true })
 }
+function nudgePitchWheel(event: WheelEvent) {
+  if (mode.value === 'vinyl' || tool.busy.value) return
+  const step = event.deltaY < 0 ? 1 : -1
+  const next = Math.max(-MAX_PITCH_SEMITONES, Math.min(MAX_PITCH_SEMITONES, shift.value + step))
+  if (next === shift.value) return
+  void tool.change(next)
+}
 </script>
 
 <template>
@@ -143,7 +150,7 @@ function closeFromKeyboard() {
           {{ t('mixtape.studio.pitchFormants') }}
         </BubbleBoxTrigger>
       </div>
-      <div class="pitch-controls" :inert="mode === 'vinyl'">
+      <div class="pitch-controls" :inert="mode === 'vinyl'" @wheel.prevent="nudgePitchWheel">
         <span class="pitch-title">
           <strong>{{ t('mixtape.trackPitch.title') }}</strong>
           <small>{{ t('mixtape.trackPitch.semitones') }}</small>
