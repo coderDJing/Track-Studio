@@ -612,15 +612,10 @@ function removePointAtIndex(index: number) {
     return
   void props.lane.edit(points.filter((_, i) => i !== index))
 }
-function stepPointBpm(event: KeyboardEvent, index: number, step: number) {
-  if (
-    event.repeat ||
-    dragState.value ||
-    props.lane.disabled.value ||
-    props.lane.mode.value === 'fixed'
-  )
-    return
+function adjustPointBpm(index: number, step: number) {
+  if (dragState.value || props.lane.disabled.value || props.lane.mode.value === 'fixed') return
   const points = effectivePoints.value
+  if (!points[index]) return
   const bpm = clampNumber(
     Number((points[index].bpm + step).toFixed(2)),
     2,
@@ -628,6 +623,14 @@ function stepPointBpm(event: KeyboardEvent, index: number, step: number) {
   )
   const next = moveTempoPoint(points, index, bpm, resolveLockedPointSec(points, index, bpm))
   if (next !== points) void props.lane.edit(next)
+}
+function stepPointBpm(event: KeyboardEvent, index: number, step: number) {
+  if (event.repeat) return
+  adjustPointBpm(index, step)
+}
+function handlePointBpmWheel(event: WheelEvent, index: number) {
+  const step = (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 0.1 : 1)
+  adjustPointBpm(index, step)
 }
 function resetPointBpm(event: KeyboardEvent, index: number) {
   if (
@@ -779,6 +782,7 @@ watch(
             :max-width="240"
             type="button"
             @mousedown.stop.prevent="begin($event, point.index)"
+            @wheel.prevent.stop="handlePointBpmWheel($event, point.index)"
             @keydown.up.exact.stop.prevent="stepPointBpm($event, point.index, 1)"
             @keydown.down.exact.stop.prevent="stepPointBpm($event, point.index, -1)"
             @keydown.shift.up.stop.prevent="stepPointBpm($event, point.index, 0.1)"
