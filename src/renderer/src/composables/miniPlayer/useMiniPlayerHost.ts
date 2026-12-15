@@ -191,9 +191,25 @@ export function useMiniPlayerHost(params: {
     window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.hostState, buildHostState())
   }
 
-  const publishPlayhead = () => {
+  const PLAYHEAD_PLAYING_THROTTLE_MS = 100
+  const PLAYHEAD_JUMP_THRESHOLD_SEC = 0.35
+  let lastPublishedPlayheadSec = -1
+
+  const publishPlayhead = (force = true) => {
     if (!isMiniPlayerOpen.value) return
-    lastHostPublishAtMs = Date.now()
+    const nowMs = Date.now()
+    const currentSec = params.playerCurrentSeconds.value
+    if (
+      !force &&
+      params.runtime.playingData.playing &&
+      lastHostPublishAtMs > 0 &&
+      nowMs - lastHostPublishAtMs < PLAYHEAD_PLAYING_THROTTLE_MS &&
+      Math.abs(currentSec - lastPublishedPlayheadSec) <= PLAYHEAD_JUMP_THRESHOLD_SEC
+    ) {
+      return
+    }
+    lastHostPublishAtMs = nowMs
+    lastPublishedPlayheadSec = currentSec
     window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.playhead, buildPlayhead())
   }
 
@@ -424,7 +440,7 @@ export function useMiniPlayerHost(params: {
 
   watch(
     () => params.playerCurrentSeconds.value,
-    () => publishPlayhead()
+    () => publishPlayhead(false)
   )
 
   const stopHostPlayheadWatch = () => {

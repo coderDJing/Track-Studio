@@ -94,6 +94,8 @@ export function useCoverThumbnails({
   let disposed = false
   const MAX_CONCURRENCY = 6
   const MAX_PREFETCH_CONCURRENCY = 2
+  const MAX_COVER_URL_CACHE_ENTRIES = 400
+  const MAX_DISPLAY_CONVERSION_CACHE_ENTRIES = 200
 
   const resolveCoverCacheKey = (value: string | undefined | null) => {
     return resolveCoverPathIdentity(value, platform?.value)
@@ -118,12 +120,29 @@ export function useCoverThumbnails({
   }
   const isCurrentGeneration = (taskGeneration: number) => !disposed && taskGeneration === generation
 
+  const evictOverflowCoverUrls = () => {
+    if (coverUrlCache.size <= MAX_COVER_URL_CACHE_ENTRIES) return
+    for (const [key, url] of coverUrlCache.entries()) {
+      if (coverUrlCache.size <= MAX_COVER_URL_CACHE_ENTRIES) break
+      if (windowSongs.has(key)) continue
+      coverUrlCache.delete(key)
+      revokeCoverUrl(url)
+    }
+  }
+
   const cacheCoverUrl = (filePath: string, url: string | null, taskGeneration: number) => {
     if (!isCurrentGeneration(taskGeneration)) {
       revokeCoverUrl(url)
       return false
     }
-    coverUrlCache.set(resolveCoverCacheKey(filePath), url)
+    const key = resolveCoverCacheKey(filePath)
+    const previous = coverUrlCache.get(key)
+    if (previous && previous !== url) {
+      revokeCoverUrl(previous)
+    }
+    coverUrlCache.delete(key)
+    coverUrlCache.set(key, url)
+    evictOverflowCoverUrls()
     return true
   }
 
@@ -178,7 +197,13 @@ export function useCoverThumbnails({
       conversionTask = displayWorker
         .resize(raw, response.format || 'image/jpeg', 256)
         .then((result) => {
+          displayConversionCache.delete(conversionKey)
           displayConversionCache.set(conversionKey, result)
+          while (displayConversionCache.size > MAX_DISPLAY_CONVERSION_CACHE_ENTRIES) {
+            const oldestKey = displayConversionCache.keys().next().value
+            if (oldestKey === undefined) break
+            displayConversionCache.delete(oldestKey)
+          }
           persistDisplayCache(filePath, response, result, taskGeneration, priority)
           return result
         })
@@ -522,17 +547,6 @@ export function useCoverThumbnails({
     { immediate: true }
   )
 
-  const stopVisibleWatch = watch(
-    () =>
-      visibleSongsWithIndex.value
-        .map((item: { song: CoverSong; idx: number }) => item.song?.filePath || '')
-        .join('|'),
-    () => {
-      primePrefetchWindow()
-    },
-    { immediate: true }
-  )
-
   const stopRangeWatch = watch(
     () =>
       [
@@ -540,10 +554,11 @@ export function useCoverThumbnails({
         endIndex.value,
         actualStartIndex.value,
         actualEndIndex.value,
-        resolveSongs().length
+        resolveSongs().length,
+        visibleSongsWithIndex.value
       ] as const,
     () => primePrefetchWindow(),
-    { deep: false }
+    { immediate: true, deep: false }
   )
 
   onMounted(() => {
@@ -555,7 +570,6 @@ export function useCoverThumbnails({
     cancelMainSession(generation)
     disposed = true
     emitter.off('songMetadataUpdated', handleSongMetadataUpdated)
-    stopVisibleWatch()
     stopRangeWatch()
     stopSessionWatch()
     for (const url of coverUrlCache.values()) revokeCoverUrl(url)

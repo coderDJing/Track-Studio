@@ -259,6 +259,17 @@ export const reconcileMixtapeMissingFiles = async (
       missingIds.add(itemId)
       continue
     }
+    let fileExistsChecked: boolean | null = null
+    const checkFileExists = async () => {
+      if (fileExistsChecked !== null) return fileExistsChecked
+      try {
+        await fs.promises.access(filePath)
+        fileExistsChecked = true
+      } catch {
+        fileExistsChecked = false
+      }
+      return fileExistsChecked
+    }
     const originPlaylistUuid =
       typeof item?.originPlaylistUuid === 'string' ? item.originPlaylistUuid.trim() : ''
     if (originPlaylistUuid && originPlaylistResolver?.canValidate) {
@@ -266,7 +277,7 @@ export const reconcileMixtapeMissingFiles = async (
       let existsInOrigin = false
       if (originSnapshot?.nodeType === 'songList') {
         existsInOrigin =
-          isPathUnderRoot(originSnapshot.rootPath, filePath) && fs.existsSync(filePath)
+          isPathUnderRoot(originSnapshot.rootPath, filePath) && (await checkFileExists())
       } else if (
         originSnapshot?.nodeType === 'mixtapeList' ||
         originSnapshot?.nodeType === 'setList'
@@ -293,7 +304,7 @@ export const reconcileMixtapeMissingFiles = async (
         stemDrumsPath: null
       })
     }
-    if (studio || fs.existsSync(filePath)) continue
+    if (studio || (await checkFileExists())) continue
     const resolved = await resolveMissingMixtapeFilePath(filePath)
     if (resolved?.resolvedPath) {
       updates.push({ id: itemId, filePath: resolved.resolvedPath })

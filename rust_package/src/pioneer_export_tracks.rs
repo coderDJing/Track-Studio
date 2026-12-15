@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
+use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -70,8 +70,9 @@ fn read_pdb_identity(path: &Path, normalized_path: &str) -> Result<PdbIdentity, 
 }
 
 fn parse_pdb_library(pdb_path: &Path, identity: PdbIdentity) -> Result<CachedPdbLibrary, String> {
-  let mut reader =
-    File::open(pdb_path).map_err(|error| format!("open export.pdb failed: {error}"))?;
+  let bytes =
+    std::fs::read(pdb_path).map_err(|error| format!("read export.pdb failed: {error}"))?;
+  let mut reader = Cursor::new(bytes);
   let header = RekordcrateHeader::read(&mut reader)
     .map_err(|error| format!("parse export.pdb header failed: {error}"))?;
 

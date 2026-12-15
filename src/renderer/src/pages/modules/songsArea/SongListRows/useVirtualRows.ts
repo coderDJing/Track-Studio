@@ -117,8 +117,27 @@ export function useVirtualRows({
     }
   }
 
-  function applyCarrierSnapshot() {
+  let cachedScrollCarrier: HTMLElement | null = null
+  let scrollSyncRaf = 0
+
+  function applyCarrierSnapshot(forceRedetect = false) {
+    if (!forceRedetect && cachedScrollCarrier && cachedScrollCarrier.isConnected) {
+      if (!usesExternalVerticalMetrics()) {
+        scrollTop.value = cachedScrollCarrier.scrollTop || 0
+        viewportHeight.value =
+          cachedScrollCarrier.clientHeight ||
+          (typeof window !== 'undefined' ? window.innerHeight : 0)
+      }
+      scrollLeft.value = cachedScrollCarrier.scrollLeft || 0
+      return {
+        el: cachedScrollCarrier,
+        height: viewportHeight.value,
+        top: scrollTop.value,
+        left: scrollLeft.value
+      }
+    }
     const carrier = detectScrollCarrier()
+    cachedScrollCarrier = carrier.el
     if (!usesExternalVerticalMetrics()) {
       scrollTop.value = carrier.top
       viewportHeight.value = carrier.height
@@ -137,11 +156,19 @@ export function useVirtualRows({
     detachListeners()
     viewportElement.value = resolveViewportEl()
     if (!viewportElement.value) return false
-    applyCarrierSnapshot()
+    applyCarrierSnapshot(true)
     measureRowHeight()
 
     onScrollBound = () => {
-      applyCarrierSnapshot()
+      if (typeof requestAnimationFrame === 'undefined') {
+        applyCarrierSnapshot(false)
+        return
+      }
+      if (scrollSyncRaf) return
+      scrollSyncRaf = requestAnimationFrame(() => {
+        scrollSyncRaf = 0
+        applyCarrierSnapshot(false)
+      })
     }
 
     const host = hostElement.value
@@ -157,7 +184,7 @@ export function useVirtualRows({
 
     if (typeof window !== 'undefined' && 'ResizeObserver' in window) {
       resizeObserver = new ResizeObserver(() => {
-        applyCarrierSnapshot()
+        applyCarrierSnapshot(true)
         measureRowHeight()
       })
       for (const element of attachedScrollElements) {
@@ -173,6 +200,11 @@ export function useVirtualRows({
 
   function detachListeners() {
     clearAttachRetryTimer()
+    if (scrollSyncRaf) {
+      cancelAnimationFrame(scrollSyncRaf)
+      scrollSyncRaf = 0
+    }
+    cachedScrollCarrier = null
     if (onScrollBound) {
       for (const element of attachedScrollElements) {
         element.removeEventListener('scroll', onScrollBound)

@@ -439,8 +439,14 @@ fn decode_transport_audio_file(
 ) -> DecodeRequestAudioResult {
   let path = std::path::Path::new(&request.file_path);
   let (decoded, backend_trace) = if request.is_full_decode {
+    let cancel_poll_counter = std::cell::Cell::new(0u32);
     (
       crate::ffmpeg_decode_transport_native_cancellable(path, start_sec, max_duration_sec, || {
+        let count = cancel_poll_counter.get().wrapping_add(1);
+        cancel_poll_counter.set(count);
+        if (count & 63) != 0 {
+          return false;
+        }
         !is_decode_request_current(request)
       }),
       DecodeBackendTrace {

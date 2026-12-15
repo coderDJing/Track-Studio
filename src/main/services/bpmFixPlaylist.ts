@@ -13,6 +13,10 @@ import {
   resolveFilePathInput,
   resolveListRootInput
 } from '../libraryCacheDb/pathResolvers'
+import {
+  SONG_CACHE_INFO_PATH_SQL,
+  normalizedSongCachePathSql
+} from '../libraryCacheDb/songCachePathSql'
 import { createSongBeatGridMapV2FromFixedGrid } from '../../shared/songBeatGridMapV2'
 import {
   invalidatePlaylistViewSnapshotsByPaths,
@@ -241,7 +245,7 @@ export const commitBpmFixPlaylist = (
   db.transaction(() => {
     const cached = db
       .prepare(
-        "SELECT list_root, file_path, info_json FROM song_cache WHERE frkb_file_path_key(json_extract(info_json, '$.filePath')) = frkb_file_path_key(?)"
+        `SELECT list_root, file_path, info_json FROM song_cache WHERE ${SONG_CACHE_INFO_PATH_SQL} = ${normalizedSongCachePathSql('?')}`
       )
       .all(sourceKey)
       .filter(

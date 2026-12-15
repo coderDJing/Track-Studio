@@ -10,6 +10,9 @@ import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import MixtapeDialogsLayer from '@renderer/components/MixtapeDialogsLayer.vue'
 import MixtapeGlobalBpmEditor from '@renderer/components/mixtape/MixtapeGlobalBpmEditor.vue'
+import MixtapePrimaryPlayhead, {
+  type MixtapePrimaryPlayheadBridge
+} from './components/mixtape/MixtapePrimaryPlayhead.vue'
 import MixtapeReviewFlag from './components/mixtape/MixtapeReviewFlag.vue'
 import MixtapePositionLocks from '@renderer/components/mixtape/MixtapePositionLocks.vue'
 import MixtapeHandoffOverlay from './components/mixtape/MixtapeHandoffOverlay.vue'
@@ -273,6 +276,12 @@ const {
   presetBusy,
   hasStudioCurve
 } = studio
+const playheadSecBridge = { ref: playheadSec }
+const primaryPlayheadBridge: MixtapePrimaryPlayheadBridge = {
+  playheadVisible,
+  timelinePlayheadStyle,
+  playheadSize: studio.playheadSize
+}
 const clipsUi = computed(() => ({ ...sampleClipProps.value, input: studio.inputRecorder }))
 const markerMenu = useTemplateRef<InstanceType<typeof MixtapeStudioMarkers>>('markerMenu')
 const projectMarkers = useStudioMarkers(mixtape, pushExternalUndoStep, toast.showTransportToast)
@@ -560,7 +569,7 @@ function toggleMenuReview() {
                       :render-zoom-level="renderZoomLevel"
                       :timeline-scroll-left="timelineScrollLeft"
                       :timeline-viewport-width="timelineViewportWidth"
-                      :playhead-sec="playheadSec"
+                      :playhead-sec-bridge="playheadSecBridge"
                       :playhead-visible="playheadVisible"
                       :timeline-content-width="timelineContentWidth"
                       :resolve-track-duration-seconds="resolveTrackDurationSeconds"
@@ -594,7 +603,7 @@ function toggleMenuReview() {
                         >
                           <bubbleBoxTrigger
                             v-for="item in laneTracks[laneIndex]"
-                            :key="`${item.track.id}-${item.startX}`"
+                            :key="item.track.id"
                             tag="div"
                             class="lane-track"
                             :data-mixtape-item-id="item.track.id"
@@ -940,11 +949,7 @@ function toggleMenuReview() {
                   </div>
                 </div>
               </div>
-              <div
-                v-if="playheadVisible && timelinePlayheadStyle"
-                class="timeline-primary-playhead"
-                :style="[timelinePlayheadStyle, studio.playheadSize.value]"
-              ></div>
+              <MixtapePrimaryPlayhead :bridge="primaryPlayheadBridge" />
             </div>
           </section>
         </div>

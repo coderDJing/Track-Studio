@@ -91,6 +91,9 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
   } = ctx
 
   let timelineScrollRaf = 0
+  let timelineScrollBindRaf = 0
+  let timelineScrollViewport: HTMLElement | null = null
+  let timelineScrollResizeObserver: ResizeObserver | null = null
   let wheelZoomRaf = 0
   let wheelZoomDelta = 0
   let wheelZoomAnchorClientX = 0
@@ -211,14 +214,65 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
     }
   }
 
-  const startTimelineScrollSampler = () => {
-    if (typeof requestAnimationFrame === 'undefined') return
-    if (timelineScrollRaf !== 0) return
-    const tick = () => {
+  const scheduleTimelineScrollSync = () => {
+    if (typeof requestAnimationFrame === 'undefined') {
       syncTimelineScrollState()
-      timelineScrollRaf = requestAnimationFrame(tick)
+      return
     }
-    timelineScrollRaf = requestAnimationFrame(tick)
+    if (timelineScrollRaf !== 0) return
+    timelineScrollRaf = requestAnimationFrame(() => {
+      timelineScrollRaf = 0
+      syncTimelineScrollState()
+    })
+  }
+
+  const detachTimelineScrollObservers = () => {
+    if (timelineScrollBindRaf) {
+      cancelAnimationFrame(timelineScrollBindRaf)
+      timelineScrollBindRaf = 0
+    }
+    if (timelineScrollViewport) {
+      try {
+        timelineScrollViewport.removeEventListener('scroll', scheduleTimelineScrollSync)
+      } catch {}
+      timelineScrollViewport = null
+    }
+    if (timelineScrollResizeObserver) {
+      try {
+        timelineScrollResizeObserver.disconnect()
+      } catch {}
+      timelineScrollResizeObserver = null
+    }
+  }
+
+  const startTimelineScrollSampler = () => {
+    detachTimelineScrollObservers()
+    const attach = () => {
+      const elements = timelineScrollRef.value?.osInstance()?.elements()
+      const viewport = (elements?.viewport as HTMLElement | undefined) || null
+      if (!viewport) {
+        if (typeof requestAnimationFrame !== 'undefined') {
+          timelineScrollBindRaf = requestAnimationFrame(attach)
+        }
+        return
+      }
+      timelineScrollBindRaf = 0
+      timelineScrollViewport = viewport
+      if (typeof viewport.addEventListener === 'function') {
+        viewport.addEventListener('scroll', scheduleTimelineScrollSync, { passive: true })
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(() => scheduleTimelineScrollSync())
+        observer.observe(viewport)
+        const content = viewport.firstElementChild
+        if (content && content instanceof HTMLElement) {
+          observer.observe(content)
+        }
+        timelineScrollResizeObserver = observer
+      }
+      syncTimelineScrollState()
+    }
+    attach()
   }
 
   const resolveTimelineViewportEl = () =>
@@ -585,6 +639,7 @@ export const createTimelineInteractionsModule = (ctx: TimelineInteractionsContex
   }
 
   const cleanupInteractions = () => {
+    detachTimelineScrollObservers()
     if (timelineScrollRaf) {
       cancelAnimationFrame(timelineScrollRaf)
       timelineScrollRaf = 0

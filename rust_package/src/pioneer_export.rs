@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::fs::File;
+use std::io::Cursor;
 use std::path::Path;
 
 use binrw::BinRead;
@@ -296,10 +296,11 @@ pub fn dump_pioneer_export_debug(
     return build_empty(normalized_path, "export.pdb not found");
   }
 
-  let mut reader = match File::open(pdb_path) {
-    Ok(file) => file,
-    Err(error) => return build_empty(normalized_path, format!("open export.pdb failed: {error}")),
+  let bytes = match std::fs::read(pdb_path) {
+    Ok(bytes) => bytes,
+    Err(error) => return build_empty(normalized_path, format!("read export.pdb failed: {error}")),
   };
+  let mut reader = Cursor::new(bytes);
 
   let header = match RekordcrateHeader::read(&mut reader) {
     Ok(header) => header,
@@ -429,10 +430,11 @@ pub fn read_pioneer_playlist_tree(export_pdb_path: String) -> PioneerPlaylistTre
     return build_empty(normalized_path, "export.pdb not found");
   }
 
-  let mut reader = match File::open(pdb_path) {
-    Ok(file) => file,
-    Err(error) => return build_empty(normalized_path, format!("open export.pdb failed: {error}")),
+  let bytes = match std::fs::read(pdb_path) {
+    Ok(bytes) => bytes,
+    Err(error) => return build_empty(normalized_path, format!("read export.pdb failed: {error}")),
   };
+  let mut reader = Cursor::new(bytes);
 
   let header = match RekordcrateHeader::read(&mut reader) {
     Ok(header) => header,

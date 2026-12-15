@@ -55,21 +55,64 @@ type FetchPlaylistTracksParams = {
 
 const normalizePath = (value: unknown) => rendererFilePathKey(String(value || ''))
 
+const areJsonValuesEqual = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+      if (!areJsonValuesEqual(a[i], b[i])) return false
+    }
+    return true
+  }
+  if (Array.isArray(b)) return false
+  const keysA = Object.keys(a as Record<string, unknown>)
+  const keysB = Object.keys(b as Record<string, unknown>)
+  if (keysA.length !== keysB.length) return false
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i]
+    if (!Object.prototype.hasOwnProperty.call(b, key)) return false
+    if (
+      !areJsonValuesEqual((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 const mergeRuntimeTrack = (
   current: IPioneerPlaylistTrack,
   next: IPioneerPlaylistTrack
 ): IPioneerPlaylistTrack => {
-  const merged = {
-    ...current,
-    bpm: next.bpm ?? current.bpm,
-    rekordboxGridEntries: next.rekordboxGridEntries ?? current.rekordboxGridEntries,
-    beatGridMap: next.beatGridMap ?? current.beatGridMap,
-    timeBasisOffsetMs: next.timeBasisOffsetMs ?? current.timeBasisOffsetMs,
-    hotCues: next.hotCues ?? current.hotCues,
-    memoryCues: next.memoryCues ?? current.memoryCues,
-    fileMissing: next.fileMissing ?? current.fileMissing
+  const nextBpm = next.bpm ?? current.bpm
+  const nextRekordboxGridEntries = next.rekordboxGridEntries ?? current.rekordboxGridEntries
+  const nextBeatGridMap = next.beatGridMap ?? current.beatGridMap
+  const nextTimeBasisOffsetMs = next.timeBasisOffsetMs ?? current.timeBasisOffsetMs
+  const nextHotCues = next.hotCues ?? current.hotCues
+  const nextMemoryCues = next.memoryCues ?? current.memoryCues
+  const nextFileMissing = next.fileMissing ?? current.fileMissing
+  if (
+    nextBpm === current.bpm &&
+    nextTimeBasisOffsetMs === current.timeBasisOffsetMs &&
+    nextFileMissing === current.fileMissing &&
+    areJsonValuesEqual(nextRekordboxGridEntries, current.rekordboxGridEntries) &&
+    areJsonValuesEqual(nextBeatGridMap, current.beatGridMap) &&
+    areJsonValuesEqual(nextHotCues, current.hotCues) &&
+    areJsonValuesEqual(nextMemoryCues, current.memoryCues)
+  ) {
+    return current
   }
-  return JSON.stringify(current) === JSON.stringify(merged) ? current : merged
+  return {
+    ...current,
+    bpm: nextBpm,
+    rekordboxGridEntries: nextRekordboxGridEntries,
+    beatGridMap: nextBeatGridMap,
+    timeBasisOffsetMs: nextTimeBasisOffsetMs,
+    hotCues: nextHotCues,
+    memoryCues: nextMemoryCues,
+    fileMissing: nextFileMissing
+  }
 }
 
 const mergeRuntimeTracks = (

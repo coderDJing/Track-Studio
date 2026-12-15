@@ -2,29 +2,50 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
+import { horizontalBrowseMasterMeter } from '@renderer/composables/horizontalBrowse/horizontalBrowseMasterMeterBridge'
 
 const props = defineProps<{
-  preLimiterPeakLeftDb: number
-  preLimiterPeakRightDb: number
-  limiterGainReductionDb: number
-  limiterOverload: boolean
+  preLimiterPeakLeftDb?: number
+  preLimiterPeakRightDb?: number
+  limiterGainReductionDb?: number
+  limiterOverload?: boolean
 }>()
 
 const METER_FLOOR_DB = -42
 const displayedLevels = ref<[number, number]>([0, 0])
 let frameId = 0
 
+const isVisible = computed(() =>
+  props.preLimiterPeakLeftDb !== undefined ? true : horizontalBrowseMasterMeter.active
+)
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 const peakDb = computed<[number, number]>(() => [
-  Math.max(METER_FLOOR_DB, Number(props.preLimiterPeakLeftDb) || METER_FLOOR_DB),
-  Math.max(METER_FLOOR_DB, Number(props.preLimiterPeakRightDb) || METER_FLOOR_DB)
+  Math.max(
+    METER_FLOOR_DB,
+    Number(props.preLimiterPeakLeftDb ?? horizontalBrowseMasterMeter.preLimiterPeakLeftDb) ||
+      METER_FLOOR_DB
+  ),
+  Math.max(
+    METER_FLOOR_DB,
+    Number(props.preLimiterPeakRightDb ?? horizontalBrowseMasterMeter.preLimiterPeakRightDb) ||
+      METER_FLOOR_DB
+  )
 ])
 const targetLevels = computed<[number, number]>(() => [
   clamp01((peakDb.value[0] - METER_FLOOR_DB) / -METER_FLOOR_DB),
   clamp01((peakDb.value[1] - METER_FLOOR_DB) / -METER_FLOOR_DB)
 ])
-const gainReductionDb = computed(() => Math.max(0, Number(props.limiterGainReductionDb) || 0))
-const limiterActive = computed(() => props.limiterOverload || gainReductionDb.value >= 0.05)
+const gainReductionDb = computed(() =>
+  Math.max(
+    0,
+    Number(props.limiterGainReductionDb ?? horizontalBrowseMasterMeter.limiterGainReductionDb) || 0
+  )
+)
+const limiterActive = computed(
+  () =>
+    (props.limiterOverload ?? horizontalBrowseMasterMeter.limiterOverload) ||
+    gainReductionDb.value >= 0.05
+)
 const meterStyle = computed(() => ({
   '--master-meter-left-level': `${displayedLevels.value[0] * 100}%`,
   '--master-meter-right-level': `${displayedLevels.value[1] * 100}%`
@@ -45,18 +66,31 @@ const meterHint = computed(() => {
 })
 
 const animate = () => {
-  displayedLevels.value = displayedLevels.value.map((current, index) => {
-    const target = targetLevels.value[index]
+  const [curL, curR] = displayedLevels.value
+  const [tarL, tarR] = targetLevels.value
+  const step = (current: number, target: number) => {
+    if (current === target) return target
     const factor = target >= current ? 0.74 : 0.13
     const next = current + (target - current) * factor
     return Math.abs(target - next) < 0.002 ? target : next
-  }) as [number, number]
-  frameId = requestAnimationFrame(animate)
+  }
+  const nextL = step(curL, tarL)
+  const nextR = step(curR, tarR)
+  if (nextL !== curL || nextR !== curR) {
+    displayedLevels.value = [nextL, nextR]
+  }
+  if (nextL !== tarL || nextR !== tarR) {
+    frameId = requestAnimationFrame(animate)
+  } else {
+    frameId = 0
+  }
 }
 
 watch(
   targetLevels,
-  () => {
+  ([tarL, tarR]) => {
+    const [curL, curR] = displayedLevels.value
+    if (curL === tarL && curR === tarR) return
     if (!frameId) frameId = requestAnimationFrame(animate)
   },
   { immediate: true }
@@ -68,7 +102,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <bubbleBoxTrigger tag="span" class="master-meter-anchor" :title="meterHint" :max-width="300">
+  <bubbleBoxTrigger
+    v-if="isVisible"
+    tag="span"
+    class="master-meter-anchor"
+    :title="meterHint"
+    :max-width="300"
+  >
     <span class="master-meter" :style="meterStyle">
       <span class="master-meter__label">LIMIT</span>
       <span class="master-meter__tracks" :aria-label="t('horizontalBrowse.masterMeterTracks')">
@@ -127,7 +167,8 @@ onBeforeUnmount(() => {
 
 .master-meter__fill {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0;
+  width: 100%;
   background: linear-gradient(
     90deg,
     var(--accent) 0%,
@@ -139,14 +180,15 @@ onBeforeUnmount(() => {
   background-size: 54px 100%;
   background-position: left center;
   box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 18%, transparent);
+  will-change: clip-path;
 }
 
 .master-meter__track--left .master-meter__fill {
-  width: var(--master-meter-left-level);
+  clip-path: inset(0 calc(100% - var(--master-meter-left-level)) 0 0);
 }
 
 .master-meter__track--right .master-meter__fill {
-  width: var(--master-meter-right-level);
+  clip-path: inset(0 calc(100% - var(--master-meter-right-level)) 0 0);
 }
 
 .master-meter__tracks {

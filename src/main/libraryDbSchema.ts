@@ -81,6 +81,7 @@ function applyTrackVersionSchema(instance: SqliteDatabase): void {
  */
 export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: number): void {
   instance.pragma('journal_mode = WAL')
+  instance.pragma('synchronous = NORMAL')
   instance.pragma('busy_timeout = 5000')
   instance.pragma('foreign_keys = ON')
   if (userVersion < 1) {

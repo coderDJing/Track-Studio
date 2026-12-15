@@ -56,7 +56,8 @@ const props = defineProps<{
   renderZoomLevel: number
   timelineScrollLeft: number
   timelineViewportWidth: number
-  playheadSec: number
+  playheadSec?: number
+  playheadSecBridge?: { ref: { value: number } }
   playheadVisible: boolean
   timelineContentWidth: number
   resolveTrackDurationSeconds: (track: MixtapeTrack) => number
@@ -360,7 +361,11 @@ const resolveSnappedTimelineSec = (sec: number) => {
 }
 
 const currentPlayheadSec = computed(() =>
-  clampNumber(Number(props.playheadSec) || 0, 0, Math.max(0, timelineDurationSec.value))
+  clampNumber(
+    Number(props.playheadSecBridge ? props.playheadSecBridge.ref.value : props.playheadSec) || 0,
+    0,
+    Math.max(0, timelineDurationSec.value)
+  )
 )
 
 const currentBpmValue = computed(() =>

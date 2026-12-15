@@ -13,7 +13,11 @@ import { ensureMixtapeStemWaveformBundle } from '../services/mixtapeStemWaveform
 import { registerMixtapeRawWaveformHandlers } from './mixtapeRawWaveformHandlers'
 import mainWindow from '../window/mainWindow'
 import { scheduleStartupLibraryTreeReconcile } from '../libraryTreeWatcher'
-import { enqueueKeyAnalysisList, enqueueManualKeyAnalysisBatch } from '../services/keyAnalysisQueue'
+import {
+  cancelKeyAnalysisForPaths,
+  enqueueKeyAnalysisList,
+  enqueueManualKeyAnalysisBatch
+} from '../services/keyAnalysisQueue'
 import { isInRecordingLibraryAbsPath } from '../recordingLibraryService'
 import { normalizeAnalysisBpmRangeId } from '../../shared/analysisBpmRange'
 import store from '../store'
@@ -402,6 +406,13 @@ export function registerCacheHandlers() {
       }
       sendProgress(0)
 
+      const cancellableFiles = files.filter(
+        (filePath) => !isAnalysisLocked(filePath) && !isInRecordingLibraryAbsPath(filePath)
+      )
+      if (cancellableFiles.length > 0) {
+        await cancelKeyAnalysisForPaths(cancellableFiles)
+      }
+
       const clearedFiles: string[] = []
       for (let i = 0; i < files.length; i++) {
         const filePath = files[i]
@@ -415,7 +426,7 @@ export function registerCacheHandlers() {
             skippedItems.push({ filePath, reason: sourceState })
           } else {
             const result = hasAnyTrackReanalysisUserSelection(clearPlan)
-              ? await clearTrackCoreAnalysisForReanalysis(filePath, clearPlan)
+              ? await clearTrackCoreAnalysisForReanalysis(filePath, clearPlan, { skipCancel: true })
               : null
             // 清理只是附带动作：Dynamic 网格本身不先清空，清理失败也不能阻止强制重算，
             // 但位置不支持时不能谎称已清理。
@@ -432,7 +443,9 @@ export function registerCacheHandlers() {
             }
           }
         } else {
-          const result = await clearTrackCoreAnalysisForReanalysis(filePath, plan)
+          const result = await clearTrackCoreAnalysisForReanalysis(filePath, plan, {
+            skipCancel: true
+          })
           if (result.status === 'cleared') {
             clearedFiles.push(result.filePath)
           } else {

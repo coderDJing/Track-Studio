@@ -127,6 +127,7 @@ export async function runWithConcurrency<T>(
     }) => Promise<InterruptedDecision>
     stopOnENOSPC?: boolean
     yieldEvery?: number
+    progressThrottleMs?: number
   } = {}
 ): Promise<{
   results: Array<T | Error>
@@ -137,11 +138,14 @@ export async function runWithConcurrency<T>(
 }> {
   const concurrency = Math.max(1, Math.min(16, options.concurrency ?? 16))
   const yieldEvery = Math.max(0, Math.floor(options.yieldEvery ?? 0))
+  const progressThrottleMs = Math.max(0, Math.floor(options.progressThrottleMs ?? 60))
   const total = tasks.length
   const results: Array<T | Error> = new Array(total)
   let nextIndex = 0
   let inFlight = 0
   let completed = 0
+  let lastProgressEmitAt = 0
+  let lastReportedCompleted = -1
   let hasENOSPC = false
   let interrupted = false
   let cancelled = false
@@ -162,6 +166,24 @@ export async function runWithConcurrency<T>(
         gateResolve = resolve
       })
     }
+  }
+
+  const reportProgress = (force = false) => {
+    if (typeof options.onProgress !== 'function') return
+    if (completed === lastReportedCompleted) return
+    const now = Date.now()
+    if (
+      !force &&
+      progressThrottleMs > 0 &&
+      completed < total &&
+      lastProgressEmitAt > 0 &&
+      now - lastProgressEmitAt < progressThrottleMs
+    ) {
+      return
+    }
+    lastProgressEmitAt = now
+    lastReportedCompleted = completed
+    options.onProgress(completed, total)
   }
 
   const maybeYieldToEventLoop = async () => {
@@ -228,7 +250,7 @@ export async function runWithConcurrency<T>(
         const value = await tasks[idx]()
         results[idx] = value === undefined ? (true as unknown as T) : value
         completed += 1
-        options.onProgress?.(completed, total)
+        reportProgress()
         await maybeYieldToEventLoop()
       } catch (error: unknown) {
         if (isENOSPCError(error)) {
@@ -236,13 +258,13 @@ export async function runWithConcurrency<T>(
           if (cancelled) {
             results[idx] = error instanceof Error ? error : new Error(String(error))
             completed += 1
-            options.onProgress?.(completed, total)
+            reportProgress()
             await maybeYieldToEventLoop()
           }
         } else {
           results[idx] = error instanceof Error ? error : new Error(String(error))
           completed += 1
-          options.onProgress?.(completed, total)
+          reportProgress()
           await maybeYieldToEventLoop()
         }
       } finally {
@@ -253,6 +275,7 @@ export async function runWithConcurrency<T>(
 
   const workers = Array.from({ length: Math.min(concurrency, total) }, () => worker())
   await Promise.all(workers)
+  reportProgress(true)
 
   const failed = results.filter((result) => result instanceof Error).length
   const success = results.filter(

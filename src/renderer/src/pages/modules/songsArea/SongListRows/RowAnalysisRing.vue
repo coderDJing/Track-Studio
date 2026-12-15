@@ -6,23 +6,36 @@ import {
 } from '@shared/dynamicGridProgress'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
+import type { ISongInfo } from '../../../../../../types/globals'
+import {
+  getSongAnalysisDynamicGrid,
+  getSongAnalysisProgress
+} from '../composables/useKeyAnalysisProgress'
 
 const props = defineProps<{
-  progress: number | null
+  song?: ISongInfo
+  progress?: number | null
   dynamicGrid?: DynamicGridPublicProgress | null
 }>()
 
+const resolvedProgress = computed(() =>
+  props.song ? getSongAnalysisProgress(props.song) : (props.progress ?? null)
+)
+const resolvedDynamicGrid = computed(() =>
+  props.song ? getSongAnalysisDynamicGrid(props.song) : (props.dynamicGrid ?? null)
+)
+
 const safeProgress = computed(() => {
-  if (props.progress == null) return null
-  return Math.min(100, Math.max(0, Math.round(props.progress)))
+  if (resolvedProgress.value == null) return null
+  return Math.min(100, Math.max(0, Math.round(resolvedProgress.value)))
 })
 
 const phaseLabel = computed(() =>
-  props.dynamicGrid ? t(DYNAMIC_GRID_PHASE_LABEL_KEYS[props.dynamicGrid.phase]) : ''
+  resolvedDynamicGrid.value ? t(DYNAMIC_GRID_PHASE_LABEL_KEYS[resolvedDynamicGrid.value.phase]) : ''
 )
 
 const windowText = computed(() => {
-  const grid = props.dynamicGrid
+  const grid = resolvedDynamicGrid.value
   if (
     !grid ||
     typeof grid.completedWindows !== 'number' ||

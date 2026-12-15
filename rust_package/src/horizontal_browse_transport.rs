@@ -163,6 +163,9 @@ struct DeckBandFilterState {
   low_split: OnePoleLowPassState,
   high_split: OnePoleLowPassState,
   initialized: bool,
+  cached_sample_rate: f64,
+  low_alpha: f32,
+  high_alpha: f32,
 }
 
 struct DecodeApplyBaseline {
@@ -251,6 +254,9 @@ impl Default for DeckBandFilterState {
       low_split: OnePoleLowPassState::default(),
       high_split: OnePoleLowPassState::default(),
       initialized: false,
+      cached_sample_rate: 0.0,
+      low_alpha: 1.0,
+      high_alpha: 1.0,
     }
   }
 }

@@ -418,13 +418,23 @@ const handleNeteaseDownloadedChanged = () => {
   void refreshNeteaseSummary()
 }
 emitter.on('netease/downloadedChanged', handleNeteaseDownloadedChanged)
-const resolveSetPendingText = (pane: 'single' | 'left' | 'right') => {
-  const paneState = runtime.songsAreaPanels.panes[pane]
-  const node = libraryUtils.getLibraryTreeByUUID(paneState.songListUUID)
-  if (node?.type !== 'setList') return ''
-  const count = (paneState.songInfoArr || []).filter((song) => song.neteasePendingDownload).length
-  return count > 0 ? t('netease.setPendingCount', { count }) : ''
-}
+const setPendingTextByPane = computed<Record<'single' | 'left' | 'right', string>>(() => {
+  const result = { single: '', left: '', right: '' }
+  for (const pane of ['single', 'left', 'right'] as const) {
+    const paneState = runtime.songsAreaPanels.panes[pane]
+    const node = libraryUtils.getLibraryTreeByUUID(paneState.songListUUID)
+    if (node?.type !== 'setList') continue
+    let count = 0
+    const songs = paneState.songInfoArr || []
+    for (let i = 0; i < songs.length; i++) {
+      if (songs[i]?.neteasePendingDownload) count += 1
+    }
+    if (count > 0) result[pane] = t('netease.setPendingCount', { count })
+  }
+  return result
+})
+const resolveSetPendingText = (pane: 'single' | 'left' | 'right') =>
+  setPendingTextByPane.value[pane]
 const handleNeteaseSetPendingUpdated = (
   _event: unknown,
   payload?: { playlistUuids?: string[] }

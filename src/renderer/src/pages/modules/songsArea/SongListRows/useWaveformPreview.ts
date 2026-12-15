@@ -4,7 +4,7 @@ import {
   rendererFilePathKey
 } from '@renderer/utils/filePathComparison'
 
-import { computed, markRaw, nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { computed, markRaw, nextTick, onBeforeUnmount, shallowReactive, watch, type Ref } from 'vue'
 import type { ISongInfo, ISongsAreaColumn } from '../../../../../../types/globals'
 import type { SongsAreaPaneKey } from '@renderer/stores/runtime'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -89,8 +89,8 @@ export function useWaveformPreview(params: {
   const normalizePath = (value: string | undefined | null) =>
     rendererFilePathKey(String(value || ''))
   const dataMap = markRaw(new RendererFilePathMap<WaveformCacheEntry>())
-  const placeholderStateMap = markRaw(new RendererFilePathMap<WaveformPlaceholderState>())
-  const placeholderReasonMap = markRaw(new RendererFilePathMap<string>())
+  const placeholderStateMap = shallowReactive(new Map<string, WaveformPlaceholderState>())
+  const placeholderReasonMap = shallowReactive(new Map<string, string>())
   const rgbMetricsCache = markRaw(new RendererFilePathMap<SongListWaveformRgbMetricsCacheEntry>())
   const waveformDataVersionMap = markRaw(new RendererFilePathMap<number>())
   const manualPreviewPaths = markRaw(new RendererFilePathSet())
@@ -105,12 +105,20 @@ export function useWaveformPreview(params: {
   let lastPixelRatio = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
   const { previewPercent, beginPreview, isWaveformPreviewActive, getWaveformPreviewPlayheadStyle } =
     useWaveformPreviewPlayhead(visibleSongsWithIndex, (filePath) => drawWaveform(filePath))
-  const placeholderVersion = ref(0)
+  let cachedThemeColors: { progressColor: string; backgroundColor: string } | null = null
+  const resolveThemeColors = (canvas: HTMLCanvasElement) => {
+    if (cachedThemeColors) return cachedThemeColors
+    const computedStyle = typeof window !== 'undefined' ? getComputedStyle(canvas) : null
+    const accent = computedStyle?.getPropertyValue('--accent') || ''
+    const progressColor = accent.trim() || '#0078d4'
+    const backgroundColor = computedStyle?.getPropertyValue('--waveform-bg').trim() || '#d9dee6'
+    cachedThemeColors = { progressColor, backgroundColor }
+    return cachedThemeColors
+  }
   let activePioneerStreamRequestId = ''
   const pioneerStreamFilePathMap = markRaw(new Map<string, string[]>())
   const useHalfWaveform = () => (runtime.setting?.waveformMode ?? 'half') !== 'full'
   const resolveExternalRootPath = () => String(externalWaveformRootPath.value || '').trim()
-  const touchPlaceholderState = () => (placeholderVersion.value += 1)
   let waveformPreviewRetry: ReturnType<typeof createWaveformPreviewRetry> | null = null
   const ensureWaveformWorker = () => {
     if (!canUseAsyncWaveformWorker) return null
@@ -165,10 +173,7 @@ export function useWaveformPreview(params: {
     const canvasEntries = waveformCanvasRegistry.getCanvasEntriesForFilePath(filePath)
     if (!worker || canvasEntries.length === 0) return
     for (const [canvasId, canvas] of canvasEntries) {
-      const computedStyle = typeof window !== 'undefined' ? getComputedStyle(canvas) : null
-      const accent = computedStyle?.getPropertyValue('--accent') || ''
-      const progressColor = accent.trim() || '#0078d4'
-      const backgroundColor = computedStyle?.getPropertyValue('--waveform-bg').trim() || '#d9dee6'
+      const { progressColor, backgroundColor } = resolveThemeColors(canvas)
       const playedPercent = isWaveformPreviewActive(filePath) ? clamp01(previewPercent.value) : 0
       const message: SongListWaveformWorkerIncoming = {
         type: 'render',
@@ -207,7 +212,7 @@ export function useWaveformPreview(params: {
       if (canUseAsyncWaveformWorker) {
         syncWaveformDataToWorker(filePath, dataMap.get(filePath) ?? null)
       }
-      if (placeholderStateMap.get(filePath) === 'loading') {
+      if (placeholderStateMap.get(normalizePath(filePath)) === 'loading') {
         waveformPreviewRetry?.trackLoading(filePath)
       }
       scheduleDrawForFilePath(filePath)
@@ -249,7 +254,7 @@ export function useWaveformPreview(params: {
     return (songListRootDir.value || '').trim()
   }
   waveformPreviewRetry = createWaveformPreviewRetry({
-    resolvePlaceholderState: (filePath) => placeholderStateMap.get(filePath),
+    resolvePlaceholderState: (filePath) => placeholderStateMap.get(normalizePath(filePath)),
     retryLoading: (filePath) => {
       const song = resolveVisibleSongByFilePath(filePath)
       if (!song || song.externalLibraryKind) return
@@ -335,33 +340,36 @@ export function useWaveformPreview(params: {
     emitter.emit('waveform-preview:stop', { reason: 'explicit' })
   }
   const setWaveformPlaceholderLoading = (filePath: string) => {
-    if (!filePath) return
-    placeholderStateMap.set(filePath, 'loading')
-    placeholderReasonMap.delete(filePath)
+    const key = normalizePath(filePath)
+    if (!key) return
+    placeholderStateMap.set(key, 'loading')
+    placeholderReasonMap.delete(key)
     waveformPreviewRetry?.trackLoading(filePath)
-    touchPlaceholderState()
   }
   const setWaveformPlaceholderUnavailable = (filePath: string, reason?: string) => {
-    if (!filePath) return
-    placeholderStateMap.set(filePath, 'unavailable')
+    const key = normalizePath(filePath)
+    if (!key) return
+    placeholderStateMap.set(key, 'unavailable')
     if (reason) {
-      placeholderReasonMap.set(filePath, reason)
+      placeholderReasonMap.set(key, reason)
     } else {
-      placeholderReasonMap.delete(filePath)
+      placeholderReasonMap.delete(key)
     }
     waveformPreviewRetry?.clear(filePath)
-    touchPlaceholderState()
   }
   const setWaveformPlaceholderReady = (filePath: string) => {
-    if (!filePath) return
-    placeholderStateMap.set(filePath, 'ready')
-    placeholderReasonMap.delete(filePath)
+    const key = normalizePath(filePath)
+    if (!key) return
+    placeholderStateMap.set(key, 'ready')
+    placeholderReasonMap.delete(key)
     waveformPreviewRetry?.clear(filePath)
-    touchPlaceholderState()
   }
-  const getWaveformPlaceholderText = (filePath: string) => {
-    placeholderVersion.value
-    const song = resolveVisibleSongByFilePath(filePath)
+  const getWaveformPlaceholderText = (filePath: string, songOverride?: ISongInfo) => {
+    const key = normalizePath(filePath)
+    if (!key) return ''
+    const state = placeholderStateMap.get(key)
+    if (state !== 'loading' && state !== 'unavailable') return ''
+    const song = songOverride ?? resolveVisibleSongByFilePath(filePath)
     if (song?.fileMissing) return ''
 
     if (
@@ -380,20 +388,16 @@ export function useWaveformPreview(params: {
       }
     }
 
-    const state = placeholderStateMap.get(filePath)
     if (state === 'loading') return t('tracks.waveformPreviewLoading')
-    if (state === 'unavailable') {
-      if (song?.externalSourceKind === 'desktop') {
-        return t('rekordboxDesktop.analysisRequired')
-      }
-      return t('tracks.waveformPreviewUnavailable')
+    if (song?.externalSourceKind === 'desktop') {
+      return t('rekordboxDesktop.analysisRequired')
     }
-    return ''
+    return t('tracks.waveformPreviewUnavailable')
   }
   const getWaveformPlaceholderTitle = (filePath: string) => {
-    placeholderVersion.value
-    if (placeholderStateMap.get(filePath) !== 'unavailable') return ''
-    return placeholderReasonMap.get(filePath) || ''
+    const key = normalizePath(filePath)
+    if (!key || placeholderStateMap.get(key) !== 'unavailable') return ''
+    return placeholderReasonMap.get(key) || ''
   }
   const clearWaveformDataForFilePath = (filePath: string) => {
     if (!filePath) return
@@ -423,8 +427,8 @@ export function useWaveformPreview(params: {
       if (oldest) {
         dataMap.delete(oldest)
         rgbMetricsCache.delete(oldest)
-        placeholderStateMap.delete(oldest)
-        placeholderReasonMap.delete(oldest)
+        placeholderStateMap.delete(normalizePath(oldest))
+        placeholderReasonMap.delete(normalizePath(oldest))
         waveformPreviewRetry?.clear(oldest)
         syncWaveformDataToWorker(oldest, null)
       }
@@ -464,13 +468,10 @@ export function useWaveformPreview(params: {
       const width = canvas.clientWidth || 1
       const height = canvas.clientHeight || 1
       resizeCanvas(canvas, ctx, width, height)
-      const computedStyle = typeof window !== 'undefined' ? getComputedStyle(canvas) : null
-      const backgroundColor = computedStyle?.getPropertyValue('--waveform-bg').trim() || '#d9dee6'
+      const { progressColor, backgroundColor } = resolveThemeColors(canvas)
       ctx.fillStyle = backgroundColor
       ctx.fillRect(0, 0, width, height)
       const data = dataMap.get(filePath) ?? null
-      const accent = computedStyle?.getPropertyValue('--accent') || ''
-      const progressColor = accent.trim() || '#0078d4'
       const playedPercent = isWaveformPreviewActive(filePath) ? clamp01(previewPercent.value) : 0
       if (!data) {
         drawSongListTimelineTicks(ctx, width, height, {
@@ -585,6 +586,7 @@ export function useWaveformPreview(params: {
     )
   }
   const scheduleThemeDraw = () => {
+    cachedThemeColors = null
     if (!waveformVisible.value) return
     nextTick(() => scheduleDraw())
   }

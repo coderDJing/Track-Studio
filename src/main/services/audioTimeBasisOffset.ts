@@ -8,9 +8,24 @@ import { probeAudioTimeBasisOffsetMs } from './audioTimeBasisOffsetProbe'
 export const CURRENT_AUDIO_TIME_BASIS_OFFSET_ALGORITHM_VERSION = 1
 export const AUDIO_TIME_BASIS_PROBE_CONCURRENCY = 4
 
+const MAX_TIME_BASIS_CACHE_ENTRIES = 2048
 const timeBasisOffsetCache = new Map<string, Promise<number>>()
 const cachedFileIdentities = new Map<string, string>()
 const toFixedMs = (value: number) => Number(value.toFixed(3))
+
+const pruneTimeBasisCache = () => {
+  while (timeBasisOffsetCache.size > MAX_TIME_BASIS_CACHE_ENTRIES) {
+    const oldestKey = timeBasisOffsetCache.keys().next().value
+    if (oldestKey === undefined) break
+    timeBasisOffsetCache.delete(oldestKey)
+    cachedFileIdentities.delete(oldestKey)
+  }
+  while (cachedFileIdentities.size > MAX_TIME_BASIS_CACHE_ENTRIES) {
+    const oldestKey = cachedFileIdentities.keys().next().value
+    if (oldestKey === undefined) break
+    cachedFileIdentities.delete(oldestKey)
+  }
+}
 
 const normalizeLookupKey = (value: unknown) =>
   mainFilePathKey(typeof value === 'string' ? value : '')
@@ -87,12 +102,19 @@ export const resolveAudioTimeBasisOffsetMsForFile = async (
   if (stat) {
     const identity = `${stat.size}:${stat.mtimeMs}`
     if (cachedFileIdentities.get(cacheKey) !== identity) timeBasisOffsetCache.delete(cacheKey)
+    cachedFileIdentities.delete(cacheKey)
     cachedFileIdentities.set(cacheKey, identity)
   }
   let promise = timeBasisOffsetCache.get(cacheKey)
   if (!promise) {
-    promise = probeNativeTimeBasisOffsetMs(resolved)
+    promise = probeNativeTimeBasisOffsetMs(resolved).catch((error) => {
+      if (timeBasisOffsetCache.get(cacheKey) === promise) {
+        timeBasisOffsetCache.delete(cacheKey)
+      }
+      throw error
+    })
     timeBasisOffsetCache.set(cacheKey, promise)
+    pruneTimeBasisCache()
   }
   return await promise
 }

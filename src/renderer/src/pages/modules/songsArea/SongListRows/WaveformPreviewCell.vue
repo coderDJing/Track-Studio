@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import HotCueMarkersLayer from '@renderer/components/HotCueMarkersLayer.vue'
 import MemoryCueMarkersLayer from '@renderer/components/MemoryCueMarkersLayer.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -16,10 +17,14 @@ const props = defineProps<{
   handleWaveformStopClick: (event: MouseEvent) => void
   handleHotCueClick: (song: ISongInfo, sec: number) => void
   setWaveformCanvasRef: (canvasId: string, filePath: string, el: HTMLCanvasElement | null) => void
-  getWaveformPlaceholderText: (filePath: string) => string
+  getWaveformPlaceholderText: (filePath: string, song?: ISongInfo) => string
   getWaveformPlaceholderTitle: (filePath: string) => string
   getWaveformPreviewPlayheadStyle: (filePath: string) => Record<string, string | undefined>
 }>()
+
+const placeholderText = computed(() =>
+  props.getWaveformPlaceholderText(props.song.filePath, props.song)
+)
 </script>
 
 <template>
@@ -56,12 +61,12 @@ const props = defineProps<{
       @marker-click="props.handleHotCueClick(props.song, $event.sec)"
     />
     <bubbleBoxTrigger
-      v-if="props.getWaveformPlaceholderText(props.song.filePath)"
+      v-if="placeholderText"
       tag="div"
       class="waveform-preview-placeholder"
       :title="props.getWaveformPlaceholderTitle(props.song.filePath)"
     >
-      {{ props.getWaveformPlaceholderText(props.song.filePath) }}
+      {{ placeholderText }}
     </bubbleBoxTrigger>
   </WaveformPreviewSurface>
 </template>

@@ -14,7 +14,11 @@ export const useSongRowRefs = () => {
 
   const setCellRef = (key: string, el: Element | ComponentPublicInstance | null) => {
     const dom = resolveHTMLElement(el) as HTMLElement | null
-    cellRefMap[key] = dom
+    if (dom) {
+      cellRefMap[key] = dom
+    } else {
+      delete cellRefMap[key]
+    }
   }
 
   const setCoverCellRef = (filePath: string, el: Element | ComponentPublicInstance | null) => {

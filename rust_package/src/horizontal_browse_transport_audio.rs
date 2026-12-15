@@ -333,8 +333,13 @@ pub(super) fn apply_band_filter(
     target.band_filter_state.initialized = true;
   }
 
-  let low_alpha = one_pole_alpha(BAND_LOW_SPLIT_HZ, output_sample_rate);
-  let high_alpha = one_pole_alpha(BAND_HIGH_SPLIT_HZ, output_sample_rate);
+  if target.band_filter_state.cached_sample_rate != output_sample_rate {
+    target.band_filter_state.low_alpha = one_pole_alpha(BAND_LOW_SPLIT_HZ, output_sample_rate);
+    target.band_filter_state.high_alpha = one_pole_alpha(BAND_HIGH_SPLIT_HZ, output_sample_rate);
+    target.band_filter_state.cached_sample_rate = output_sample_rate;
+  }
+  let low_alpha = target.band_filter_state.low_alpha;
+  let high_alpha = target.band_filter_state.high_alpha;
   let low_left = low_pass_sample(
     &mut target.band_filter_state.low_split.left,
     left,

@@ -9,7 +9,9 @@ import { t } from '@renderer/utils/translate'
 import { useSongTagColumn } from './SongListRows/useSongTagColumn'
 import { showTagPanel } from '@renderer/composables/playerTags'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import bubbleBox from '@renderer/components/bubbleBox.vue'
+import SongCellHoverBubble, {
+  type SongCellHoverBubbleBridge
+} from './SongListRows/SongCellHoverBubble.vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useVirtualRows } from './SongListRows/useVirtualRows'
 import { useSongRowEvents } from './SongListRows/useSongRowEvents'
@@ -190,6 +192,7 @@ const playingSongRowKeySet = computed(
         .filter(Boolean)
     )
 )
+const selectedSongRowKeySet = computed(() => new Set(props.selectedSongFilePaths))
 const isMixtapeList = computed(() => props.reorderMode === 'mixtape')
 const isInternalReorderEnabled = computed(
   () => props.reorderMode === 'mixtape' || props.reorderMode === 'playlist'
@@ -321,6 +324,17 @@ const {
   externalScrollTop: externalScrollTopRef,
   externalViewportHeight: externalViewportHeightRef
 })
+
+const hoverBubbleBridge: SongCellHoverBubbleBridge = {
+  hoveredCellKey,
+  visibleSongsWithIndex,
+  visibleColumns: visibleColumnsRef,
+  cellRefMap,
+  getCellKey,
+  getCellTitle,
+  hasCuratedArtistBadge,
+  hasBeatGridQualityBadge
+}
 
 const tagLabels = useSongTagColumn(
   computed(() =>
@@ -844,10 +858,10 @@ const importBadgeColumn = computed(() =>
             class="song-row-content"
             :class="{
               lightBackground:
-                item.idx % 2 === 1 && !selectedSongFilePaths.includes(getRowKey(item.song)),
+                item.idx % 2 === 1 && !selectedSongRowKeySet.has(getRowKey(item.song)),
               darkBackground:
-                item.idx % 2 === 0 && !selectedSongFilePaths.includes(getRowKey(item.song)),
-              selectedSong: selectedSongFilePaths.includes(getRowKey(item.song)),
+                item.idx % 2 === 0 && !selectedSongRowKeySet.has(getRowKey(item.song)),
+              selectedSong: selectedSongRowKeySet.has(getRowKey(item.song)),
               playingSong: playingSongRowKeySet.has(getRowKey(item.song)),
               globalSearchFlashA:
                 flashRowKey === getRowKey(item.song) &&
@@ -902,8 +916,7 @@ const importBadgeColumn = computed(() =>
                 >
                   <RowAnalysisRing
                     v-if="col.key === analysisColumnKey && !item.song.fileMissing"
-                    :progress="getAnalysisProgress(item.song.filePath)"
-                    :dynamic-grid="getAnalysisDynamicGrid(item.song.filePath)"
+                    :song="item.song"
                     @mouseover.stop="hoveredCellKey = null"
                   />
                   <PlaylistSearchText
@@ -1019,16 +1032,6 @@ const importBadgeColumn = computed(() =>
                         :song="item.song"
                         @confirmed="gridReviewNotice?.show($event)"
                       />
-                      <bubbleBox
-                        v-if="
-                          hoveredCellKey === getCellKey(item.song, col.key) &&
-                          !hasCuratedArtistBadge(item.song, col.key) &&
-                          !hasBeatGridQualityBadge(item.song, col.key)
-                        "
-                        :dom="cellRefMap[getCellKey(item.song, col.key)] || undefined"
-                        :title="getCellTitle(item.song, col.key)"
-                        :only-when-overflow="onlyWhenOverflowComputed"
-                      />
                     </slot>
                   </template>
                 </div>
@@ -1039,6 +1042,7 @@ const importBadgeColumn = computed(() =>
       </div>
     </div>
   </div>
+  <SongCellHoverBubble :bridge="hoverBubbleBridge" />
   <GridReviewNotice ref="gridReviewNotice" />
   <teleport to="body">
     <div

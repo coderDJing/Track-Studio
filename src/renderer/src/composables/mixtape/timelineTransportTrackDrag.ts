@@ -622,7 +622,18 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
     return nearestSec
   }
 
-  const handleTrackDragMove = (event: MouseEvent) => {
+  let trackDragMoveRaf = 0
+  let pendingTrackDragMoveEvent: MouseEvent | null = null
+
+  const cancelPendingTrackDragMove = () => {
+    if (trackDragMoveRaf) {
+      cancelAnimationFrame(trackDragMoveRaf)
+      trackDragMoveRaf = 0
+    }
+    pendingTrackDragMoveEvent = null
+  }
+
+  const processTrackDragMove = (event: MouseEvent) => {
     if (!trackDragState) return
     const targetIndex = tracks.value.findIndex(
       (item: MixtapeTrack) => item.id === trackDragState?.trackId
@@ -804,11 +815,34 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
     })
     if (!anyTrackChanged) return
     tracks.value = nextTracks
+  }
+
+  const handleTrackDragMove = (event: MouseEvent) => {
+    if (!trackDragState) return
     event.preventDefault()
+    pendingTrackDragMoveEvent = event
+    if (typeof requestAnimationFrame === 'undefined') {
+      const latest = pendingTrackDragMoveEvent
+      pendingTrackDragMoveEvent = null
+      if (latest) processTrackDragMove(latest)
+      return
+    }
+    if (trackDragMoveRaf) return
+    trackDragMoveRaf = requestAnimationFrame(() => {
+      trackDragMoveRaf = 0
+      const latest = pendingTrackDragMoveEvent
+      pendingTrackDragMoveEvent = null
+      if (latest) processTrackDragMove(latest)
+    })
   }
 
   const handleTrackDragEnd = () => {
     if (!trackDragState) return
+    const pendingEvent = pendingTrackDragMoveEvent
+    cancelPendingTrackDragMove()
+    if (pendingEvent) {
+      processTrackDragMove(pendingEvent)
+    }
     const targetTrackId = trackDragState.trackId
     const currentTrack = findTrack(targetTrackId)
     const snapshotTracks = trackDragState.snapshotTracks
@@ -885,6 +919,7 @@ export const createTimelineTransportTrackDragModule = (ctx: TimelineTransportTra
   }
 
   const cleanupTrackDrag = () => {
+    cancelPendingTrackDragMove()
     phraseGuide.value = undefined
     phraseSnap = undefined
     isTrackDragging.value = false

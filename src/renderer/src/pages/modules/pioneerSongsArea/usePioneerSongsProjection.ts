@@ -94,16 +94,19 @@ const resolveFileNameAndFormat = (filePath: string) => {
   }
 }
 
+const zhCnNumericCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+
 const sortArrayByProperty = <T extends object>(
   array: T[],
   property: keyof T,
   order: 'asc' | 'desc'
 ) => {
-  const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
   return [...array].sort((a, b) => {
     const valueA = String(a[property] || '')
     const valueB = String(b[property] || '')
-    return order === 'asc' ? collator.compare(valueA, valueB) : collator.compare(valueB, valueA)
+    return order === 'asc'
+      ? zhCnNumericCollator.compare(valueA, valueB)
+      : zhCnNumericCollator.compare(valueB, valueA)
   })
 }
 

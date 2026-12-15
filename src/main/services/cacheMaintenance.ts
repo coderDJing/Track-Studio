@@ -123,15 +123,17 @@ export type TrackCoreAnalysisClearResult =
  */
 export async function clearTrackCoreAnalysisForReanalysis(
   filePath: string,
-  plan?: TrackReanalysisPlan
+  plan?: TrackReanalysisPlan,
+  options?: { skipCancel?: boolean }
 ): Promise<TrackCoreAnalysisClearResult> {
   if (isAnalysisLocked(filePath)) return { status: 'skipped', filePath, reason: 'analysis-locked' }
-  return trackAnalysisWrite(filePath, clearUnlockedTrackAnalysis(filePath, plan))
+  return trackAnalysisWrite(filePath, clearUnlockedTrackAnalysis(filePath, plan, options))
 }
 
 async function clearUnlockedTrackAnalysis(
   filePath: string,
-  plan?: TrackReanalysisPlan
+  plan?: TrackReanalysisPlan,
+  options?: { skipCancel?: boolean }
 ): Promise<TrackCoreAnalysisClearResult> {
   const normalizedFilePath = typeof filePath === 'string' ? filePath.trim() : ''
   if (!normalizedFilePath) {
@@ -159,7 +161,9 @@ async function clearUnlockedTrackAnalysis(
         if (!clearKey && !clearBeatGrid && !clearEnergy && !clearWaveform && !clearStructure) {
           return { status: 'skipped', filePath: normalizedFilePath, reason: 'nothing-to-clear' }
         }
-        await cancelKeyAnalysisForPaths(normalizedFilePath)
+        if (!options?.skipCancel) {
+          await cancelKeyAnalysisForPaths(normalizedFilePath)
+        }
         if (isAnalysisLocked(filePath))
           return { status: 'skipped', filePath, reason: 'analysis-locked' }
         const cleared = await LibraryCacheDb.clearExternalAnalysisCacheForReanalysis(
@@ -215,7 +219,9 @@ async function clearUnlockedTrackAnalysis(
     }
   }
 
-  await cancelKeyAnalysisForPaths(normalizedFilePath)
+  if (!options?.skipCancel) {
+    await cancelKeyAnalysisForPaths(normalizedFilePath)
+  }
 
   if (isAnalysisLocked(filePath)) return { status: 'skipped', filePath, reason: 'analysis-locked' }
   if (hasSongClear) {

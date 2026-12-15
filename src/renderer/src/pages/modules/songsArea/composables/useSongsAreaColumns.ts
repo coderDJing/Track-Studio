@@ -25,6 +25,8 @@ import { filterSongsByPlaylistSearch } from '@renderer/utils/playlistSongSearch'
 import { getSavedFilterTrackKey, type SavedSongFilter } from '@renderer/stores/savedSongFilters'
 import { usePlaylistColumnSettings } from './usePlaylistColumnSettings'
 import { getNeteaseDownloadStatusRank } from '@renderer/utils/neteaseDownloadStatus'
+
+const zhCnNumericCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 export {
   buildSongsAreaDefaultColumns,
   getSongsAreaMinWidthByKey,
@@ -208,8 +210,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
                 ? b.playlistTrackNumber
                 : Number.MAX_SAFE_INTEGER
             if (valueA === valueB) {
-              const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
-              return collator.compare(String(a.filePath || ''), String(b.filePath || ''))
+              return zhCnNumericCollator.compare(String(a.filePath || ''), String(b.filePath || ''))
             }
             return sortedCol.order === 'asc' ? valueA - valueB : valueB - valueA
           })
@@ -218,7 +219,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
         }
       } else if (sortedCol.key === 'key') {
         const style = runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
-        const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+        const collator = zhCnNumericCollator
         filtered = [...filtered].sort((a, b) => {
           const valueA = getKeySortText(String(a.key || ''), style)
           const valueB = getKeySortText(String(b.key || ''), style)

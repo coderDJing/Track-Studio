@@ -6,6 +6,7 @@
 //! K-weighting (high shelf + RLB high pass, coefficients derived for any sample rate),
 //! 400 ms blocks with 75 % overlap, absolute gate at −70 LUFS and relative gate at −10 LU.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use napi::bindgen_prelude::{AsyncTask, Task};
@@ -153,13 +154,13 @@ fn peak_db_from_pcm(pcm: &[f32]) -> Option<f32> {
   Some((20.0 * peak.max(1e-20).log10()) as f32)
 }
 
-fn to_stereo_interleaved(pcm: &[f32], channels: u16) -> Option<Vec<f32>> {
+fn to_stereo_interleaved<'a>(pcm: &'a [f32], channels: u16) -> Option<Cow<'a, [f32]>> {
   let channel_count = channels as usize;
   if channel_count == 0 || pcm.is_empty() {
     return None;
   }
   if channel_count == 2 {
-    return Some(pcm.to_vec());
+    return Some(Cow::Borrowed(pcm));
   }
   let frames = pcm.len() / channel_count;
   if frames == 0 {
@@ -172,14 +173,14 @@ fn to_stereo_interleaved(pcm: &[f32], channels: u16) -> Option<Vec<f32>> {
       stereo.push(sample);
       stereo.push(sample);
     }
-    return Some(stereo);
+    return Some(Cow::Owned(stereo));
   }
   for frame in 0..frames {
     let base = frame * channel_count;
     stereo.push(pcm[base]);
     stereo.push(pcm[base + 1]);
   }
-  Some(stereo)
+  Some(Cow::Owned(stereo))
 }
 
 /// Shared EBU R128 integrated loudness + sample peak for any channel count.

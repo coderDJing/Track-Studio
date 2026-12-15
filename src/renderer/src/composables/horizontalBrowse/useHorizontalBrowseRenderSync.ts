@@ -1,4 +1,4 @@
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch, type WatchStopHandle } from 'vue'
 import type {
   HorizontalBrowseDeckKey,
   HorizontalBrowseTransportDeckSnapshot
@@ -41,7 +41,7 @@ type UseHorizontalBrowseRenderSyncParams = {
   linkedGridVisualPending?: () => boolean
 }
 
-const TRANSPORT_SNAPSHOT_FALLBACK_INTERVAL_IDLE_MS = 1000
+const TRANSPORT_SNAPSHOT_FALLBACK_INTERVAL_IDLE_MS = 5000
 const TRANSPORT_SNAPSHOT_FALLBACK_INTERVAL_PLAYING_MS = 4000
 const RENDER_SYNC_REANCHOR_DRIFT_SEC = 0.35
 const RENDER_SYNC_FULL_SYNC_PHASE_REANCHOR_SEC = 0.002
@@ -594,6 +594,7 @@ export const useHorizontalBrowseRenderSync = (params: UseHorizontalBrowseRenderS
       const startingLoop = forcedDecks.has(second) && (top.loopActive || bottom.loopActive)
       syncDeck(second, leader !== null && forcedDecks.size < 2 && !startingLoop)
     }
+    ensureRenderSyncTickScheduled()
   }
 
   const setAuditionPresentationSuspended = (suspended: boolean) => {
@@ -665,6 +666,7 @@ export const useHorizontalBrowseRenderSync = (params: UseHorizontalBrowseRenderS
       bottomDeckRenderCurrentSeconds,
       nowMs
     )
+    ensureRenderSyncTickScheduled()
   }
 
   const holdDeckRenderCurrentSeconds = (deck: DeckKey, seconds: number) => {
@@ -687,6 +689,7 @@ export const useHorizontalBrowseRenderSync = (params: UseHorizontalBrowseRenderS
       bottomDeckRenderCurrentSeconds,
       nowMs
     )
+    ensureRenderSyncTickScheduled()
   }
 
   const startDeckRenderPlaybackClock = (deck: DeckKey, seconds: number) => {
@@ -707,6 +710,7 @@ export const useHorizontalBrowseRenderSync = (params: UseHorizontalBrowseRenderS
       bottomDeckRenderCurrentSeconds,
       nowMs
     )
+    ensureRenderSyncTickScheduled()
   }
 
   const syncNativeTransportNow = async () => {
@@ -722,44 +726,100 @@ export const useHorizontalBrowseRenderSync = (params: UseHorizontalBrowseRenderS
     lastTransportSnapshotAt = nowMs
   }
 
-  const stopRenderSyncLoop = () => {
-    if (!renderSyncRaf) return
-    cancelAnimationFrame(renderSyncRaf)
+  let renderSyncActive = false
+  let activeLoopPlaybackTickHandler: ((deck: DeckKey) => void) | null = null
+  let idleSnapshotTimer: ReturnType<typeof setInterval> | null = null
+  let stopRenderSyncPlayingWatch: WatchStopHandle | null = null
+
+  const needsActiveRenderSyncFrame = () =>
+    params.resolveDeckPlaying('top') ||
+    params.resolveDeckPlaying('bottom') ||
+    Boolean(pendingRenderSeekIntent.top) ||
+    Boolean(pendingRenderSeekIntent.bottom) ||
+    Boolean(pendingRenderPositionHold.top) ||
+    Boolean(pendingRenderPositionHold.bottom) ||
+    Boolean(params.linkedGridVisualPending?.())
+
+  const pollFallbackSnapshotIfDue = (nowMs: number, playing: boolean) => {
+    const pollIntervalMs = playing
+      ? TRANSPORT_SNAPSHOT_FALLBACK_INTERVAL_PLAYING_MS
+      : TRANSPORT_SNAPSHOT_FALLBACK_INTERVAL_IDLE_MS
+    if (!transportSnapshotInFlight && nowMs - lastTransportSnapshotAt >= pollIntervalMs) {
+      transportSnapshotInFlight = true
+      markTransportStateFresh(nowMs)
+      void syncNativeTransportNow()
+        .catch(() => {})
+        .finally(() => {
+          transportSnapshotInFlight = false
+        })
+    }
+  }
+
+  const runRenderSyncTick = () => {
     renderSyncRaf = 0
+    if (!renderSyncActive) return
+    const nowMs = performance.now()
+    if (!resolveAuditionSuspended() && activeLoopPlaybackTickHandler) {
+      activeLoopPlaybackTickHandler('top')
+      activeLoopPlaybackTickHandler('bottom')
+    }
+    const topSeconds = estimateDeckRenderCurrentSeconds('top', nowMs)
+    const bottomSeconds = estimateDeckRenderCurrentSeconds('bottom', nowMs)
+    topDeckRenderCurrentSeconds.value = topSeconds
+    bottomDeckRenderCurrentSeconds.value = bottomSeconds
+    publishHorizontalBrowseLinkedGridRenderClockPair(topSeconds, bottomSeconds, nowMs)
+    const playing = params.resolveDeckPlaying('top') || params.resolveDeckPlaying('bottom')
+    pollFallbackSnapshotIfDue(nowMs, playing)
+    if (needsActiveRenderSyncFrame()) {
+      renderSyncRaf = requestAnimationFrame(runRenderSyncTick)
+    }
+  }
+
+  const ensureRenderSyncTickScheduled = () => {
+    if (!renderSyncActive || renderSyncRaf) return
+    if (!needsActiveRenderSyncFrame()) return
+    renderSyncRaf = requestAnimationFrame(runRenderSyncTick)
+  }
+
+  const stopRenderSyncLoop = () => {
+    renderSyncActive = false
+    activeLoopPlaybackTickHandler = null
+    if (idleSnapshotTimer !== null) {
+      clearInterval(idleSnapshotTimer)
+      idleSnapshotTimer = null
+    }
+    if (stopRenderSyncPlayingWatch) {
+      stopRenderSyncPlayingWatch()
+      stopRenderSyncPlayingWatch = null
+    }
+    if (renderSyncRaf) {
+      cancelAnimationFrame(renderSyncRaf)
+      renderSyncRaf = 0
+    }
     transportSnapshotInFlight = false
   }
 
   const startRenderSyncLoop = (handleDeckLoopPlaybackTick: (deck: DeckKey) => void) => {
     stopRenderSyncLoop()
-    const tick = () => {
+    renderSyncActive = true
+    activeLoopPlaybackTickHandler = handleDeckLoopPlaybackTick
+    stopRenderSyncPlayingWatch = watch(
+      () => params.resolveDeckPlaying('top') || params.resolveDeckPlaying('bottom'),
+      (playing) => {
+        if (playing) ensureRenderSyncTickScheduled()
+      }
+    )
+    idleSnapshotTimer = setInterval(() => {
+      if (!renderSyncActive || renderSyncRaf) return
       const nowMs = performance.now()
-      if (!resolveAuditionSuspended()) {
-        handleDeckLoopPlaybackTick('top')
-        handleDeckLoopPlaybackTick('bottom')
+      const playing = params.resolveDeckPlaying('top') || params.resolveDeckPlaying('bottom')
+      if (playing) {
+        ensureRenderSyncTickScheduled()
+        return
       }
-      const topSeconds = estimateDeckRenderCurrentSeconds('top', nowMs)
-      const bottomSeconds = estimateDeckRenderCurrentSeconds('bottom', nowMs)
-      topDeckRenderCurrentSeconds.value = topSeconds
-      bottomDeckRenderCurrentSeconds.value = bottomSeconds
-      publishHorizontalBrowseLinkedGridRenderClockPair(topSeconds, bottomSeconds, nowMs)
-      const topPlaying = params.resolveDeckPlaying('top')
-      const bottomPlaying = params.resolveDeckPlaying('bottom')
-      const pollIntervalMs =
-        topPlaying || bottomPlaying
-          ? TRANSPORT_SNAPSHOT_FALLBACK_INTERVAL_PLAYING_MS
-          : TRANSPORT_SNAPSHOT_FALLBACK_INTERVAL_IDLE_MS
-      if (!transportSnapshotInFlight && nowMs - lastTransportSnapshotAt >= pollIntervalMs) {
-        transportSnapshotInFlight = true
-        markTransportStateFresh(nowMs)
-        void syncNativeTransportNow()
-          .catch(() => {})
-          .finally(() => {
-            transportSnapshotInFlight = false
-          })
-      }
-      renderSyncRaf = requestAnimationFrame(tick)
-    }
-    tick()
+      pollFallbackSnapshotIfDue(nowMs, false)
+    }, TRANSPORT_SNAPSHOT_FALLBACK_INTERVAL_IDLE_MS)
+    runRenderSyncTick()
   }
 
   return {

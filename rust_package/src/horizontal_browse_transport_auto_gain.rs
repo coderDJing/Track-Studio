@@ -276,15 +276,15 @@ impl HorizontalBrowseTransportEngine {
   }
 
   pub(super) fn advance_auto_gain(&mut self, deck: DeckId, output_sample_rate: f64) {
-    let sample_rate = output_sample_rate.max(1.0);
-    let smoothing_frames = (AUTO_GAIN_SMOOTHING_SEC * sample_rate).max(1.0);
-    let coefficient = 1.0 - (-1.0 / smoothing_frames).exp();
     let target = self.deck_mut(deck);
     let diff = target.auto_gain.target_linear - target.auto_gain.current_linear;
     if diff.abs() <= 0.00001 {
       target.auto_gain.current_linear = target.auto_gain.target_linear;
       return;
     }
+    let sample_rate = output_sample_rate.max(1.0);
+    let smoothing_frames = (AUTO_GAIN_SMOOTHING_SEC * sample_rate).max(1.0);
+    let coefficient = 1.0 - (-1.0 / smoothing_frames).exp();
     target.auto_gain.current_linear += diff * coefficient as f32;
   }
 }

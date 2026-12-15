@@ -51,7 +51,6 @@ import type { SettingId, SettingsPageId } from '@renderer/components/settingDial
 import settingIconAsset from '@renderer/assets/setting.svg?asset'
 import WindowVolumeDial from '@renderer/components/WindowVolumeDial.vue'
 import HorizontalBrowseMasterMeter from '@renderer/components/HorizontalBrowseMasterMeter.vue'
-import { horizontalBrowseMasterMeter } from '@renderer/composables/horizontalBrowse/horizontalBrowseMasterMeterBridge'
 import TopToolbarRecordingButton from '@renderer/components/TopToolbarRecordingButton.vue'
 import TopToolbarDeckToggle from '@renderer/components/TopToolbarDeckToggle.vue'
 import {
@@ -972,13 +971,7 @@ onBeforeUnmount(() => {
         <TopToolbarRecordingButton />
       </div>
       <div class="topToolbarActions">
-        <HorizontalBrowseMasterMeter
-          v-if="showHorizontalModeShell && horizontalBrowseMasterMeter.active"
-          :pre-limiter-peak-left-db="horizontalBrowseMasterMeter.preLimiterPeakLeftDb"
-          :pre-limiter-peak-right-db="horizontalBrowseMasterMeter.preLimiterPeakRightDb"
-          :limiter-gain-reduction-db="horizontalBrowseMasterMeter.limiterGainReductionDb"
-          :limiter-overload="horizontalBrowseMasterMeter.limiterOverload"
-        />
+        <HorizontalBrowseMasterMeter v-if="showHorizontalModeShell" />
         <WindowVolumeDial
           :shortcut="runtime.mainWindowBrowseMode === 'browser' ? '+ / −' : ''"
           :model-value="mainWindowVolume"

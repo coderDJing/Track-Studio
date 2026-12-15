@@ -55,6 +55,8 @@ enum RecordingState {
   Recording(RecordingSession),
 }
 
+pub(super) struct StoppedRecording(RecordingState);
+
 pub(super) struct RecordingController {
   state: RecordingState,
 }
@@ -143,7 +145,11 @@ impl RecordingSession {
       self.pending_samples.clear();
       return false;
     };
-    let samples = std::mem::take(&mut self.pending_samples);
+    let next_capacity = RECORDING_FLUSH_FRAMES * self.channels as usize;
+    let samples = std::mem::replace(
+      &mut self.pending_samples,
+      Vec::with_capacity(next_capacity),
+    );
     match sender.try_send(RecordingWriterMessage::Samples(samples)) {
       Ok(_) => true,
       Err(TrySendError::Full(samples_msg)) => {
@@ -210,9 +216,14 @@ impl RecordingController {
     Ok(self.snapshot())
   }
 
-  pub(super) fn stop(&mut self) -> HorizontalBrowseTransportRecordingStatus {
-    let state = std::mem::replace(&mut self.state, RecordingState::Idle);
-    match state {
+  pub(super) fn take_stop_state(&mut self) -> StoppedRecording {
+    StoppedRecording(std::mem::replace(&mut self.state, RecordingState::Idle))
+  }
+
+  pub(super) fn finish_stopped_state(
+    stopped: StoppedRecording,
+  ) -> HorizontalBrowseTransportRecordingStatus {
+    match stopped.0 {
       RecordingState::Idle => HorizontalBrowseTransportRecordingStatus {
         state: "idle".to_string(),
         file_path: None,

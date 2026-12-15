@@ -542,8 +542,11 @@ pub fn horizontal_browse_transport_start_recording(
 
 #[napi]
 pub fn horizontal_browse_transport_stop_recording() -> HorizontalBrowseTransportRecordingStatus {
-  let mut engine_guard = engine().lock();
-  engine_guard.recording.stop()
+  let state = {
+    let mut engine_guard = engine().lock();
+    engine_guard.recording.take_stop_state()
+  };
+  horizontal_browse_transport_recording::RecordingController::finish_stopped_state(state)
 }
 
 #[napi]

@@ -1,7 +1,7 @@
 import { sameRendererFilePath, rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import { collectNeteaseSongPathAliases, neteaseSongMatchesPath } from '@shared/netease'
 
-import { computed, ref, type Ref } from 'vue'
+import { computed, shallowReactive, type Ref } from 'vue'
 import type { ISongInfo } from '../../../../../../types/globals'
 import {
   hasRequiredSongEnergyAnalysis,
@@ -144,25 +144,20 @@ const STAGE_TO_PHASE: Record<string, keyof typeof PHASE_DURATION_MS | null> = {
   'job-error': null
 }
 
-// 模块级响应式状态，所有组件共享
-// percent 是目标值，displayPercent 是带动画的显示值
-const progressMap = ref(
-  new Map<
-    string,
-    {
-      stage: AnalysisStage
-      percent: number
-      displayPercent: number
-      needsKey?: boolean
-      needsBpm?: boolean
-      needsWaveform?: boolean
-      needsStructure?: boolean
-      isDynamic?: boolean
-      dynamicGrid?: DynamicGridPublicProgress
-    }
-  >()
-)
-const progressVersion = ref(0)
+type ProgressEntry = {
+  stage: AnalysisStage
+  percent: number
+  displayPercent: number
+  needsKey?: boolean
+  needsBpm?: boolean
+  needsWaveform?: boolean
+  needsStructure?: boolean
+  isDynamic?: boolean
+  dynamicGrid?: DynamicGridPublicProgress
+}
+
+// 模块级细粒度响应式状态，按归一化路径单独订阅，避免单首更新触发整张列表重渲染
+const progressMap = shallowReactive(new Map<string, ProgressEntry>())
 
 // 每首歌的平滑动画 timer
 const animTimers = new Map<string, ReturnType<typeof setInterval>>()
@@ -175,11 +170,7 @@ const stopAnimTimer = (filePath: string) => {
   }
 }
 
-const startAnimTimer = (
-  filePath: string,
-  entry: { displayPercent: number; percent: number },
-  phaseDurationMs: number
-) => {
+const startAnimTimer = (filePath: string, entry: ProgressEntry, phaseDurationMs: number) => {
   stopAnimTimer(filePath)
   if (entry.displayPercent >= entry.percent) return
 
@@ -191,19 +182,23 @@ const startAnimTimer = (
   let elapsedSteps = 0
 
   const timer = setInterval(() => {
+    const current = progressMap.get(filePath)
+    if (!current) {
+      stopAnimTimer(filePath)
+      return
+    }
     elapsedSteps++
-    entry.displayPercent =
+    const nextDisplayPercent =
       elapsedSteps >= totalSteps
         ? entry.percent
         : startPercent + remaining * (elapsedSteps / totalSteps)
-    touchProgress()
+    progressMap.set(filePath, {
+      ...current,
+      displayPercent: nextDisplayPercent
+    })
     if (elapsedSteps >= totalSteps) stopAnimTimer(filePath)
   }, intervalMs)
   animTimers.set(filePath, timer)
-}
-
-const touchProgress = () => {
-  progressVersion.value += 1
 }
 
 export const applyAnalysisStageUpdate = (payload: StageUpdatePayload) => {
@@ -213,12 +208,11 @@ export const applyAnalysisStageUpdate = (payload: StageUpdatePayload) => {
   // 终态：从 map 中移除
   if (payload.stage === 'job-done' || payload.stage === 'job-error') {
     stopAnimTimer(filePath)
-    progressMap.value.delete(filePath)
-    touchProgress()
+    progressMap.delete(filePath)
     return
   }
 
-  const existing = progressMap.value.get(filePath)
+  const existing = progressMap.get(filePath)
   const dynamicGrid = normalizeDynamicGridPublicProgress(payload.dynamicGrid)
   // 一旦确认是 Dynamic 任务，后续没有 dynamicGrid 的阶段也不能回到固定假动画。
   if (dynamicGrid || existing?.isDynamic === true) {
@@ -229,7 +223,7 @@ export const applyAnalysisStageUpdate = (payload: StageUpdatePayload) => {
     // 精扫窗口总量增长时比例可能回退，显示值只前进不后退。
     const displayPercent = Math.max(existing?.displayPercent ?? 0, bounded)
     stopAnimTimer(filePath)
-    progressMap.value.set(filePath, {
+    progressMap.set(filePath, {
       stage: payload.stage,
       percent: displayPercent,
       displayPercent,
@@ -240,7 +234,6 @@ export const applyAnalysisStageUpdate = (payload: StageUpdatePayload) => {
       isDynamic: true,
       dynamicGrid: dynamicGrid ?? existing?.dynamicGrid
     })
-    touchProgress()
     return
   }
 
@@ -256,7 +249,7 @@ export const applyAnalysisStageUpdate = (payload: StageUpdatePayload) => {
   // 阶段开始事件：从当前显示值开始，向目标值平滑过渡
   if (phase && payload.stage.endsWith('-start')) {
     const startPercent = existing?.displayPercent ?? percent
-    const entry = {
+    const entry: ProgressEntry = {
       stage: payload.stage,
       percent,
       displayPercent: startPercent,
@@ -265,12 +258,12 @@ export const applyAnalysisStageUpdate = (payload: StageUpdatePayload) => {
       needsWaveform: payload.needsWaveform,
       needsStructure: payload.needsStructure
     }
-    progressMap.value.set(filePath, entry)
+    progressMap.set(filePath, entry)
     startAnimTimer(filePath, entry, PHASE_DURATION_MS[phase])
   } else {
     // 阶段完成事件：跳到目标值，停止动画
     stopAnimTimer(filePath)
-    const entry = {
+    const entry: ProgressEntry = {
       stage: payload.stage,
       percent,
       displayPercent: percent,
@@ -279,9 +272,8 @@ export const applyAnalysisStageUpdate = (payload: StageUpdatePayload) => {
       needsWaveform: payload.needsWaveform,
       needsStructure: payload.needsStructure
     }
-    progressMap.value.set(filePath, entry)
+    progressMap.set(filePath, entry)
   }
-  touchProgress()
 }
 
 // 模块加载时自动绑定 IPC listener，生命周期跟随 renderer 进程
@@ -310,14 +302,26 @@ const resolveProgressEntryForSong = (song: ISongInfo | null | undefined) => {
   for (const alias of collectNeteaseSongPathAliases(song)) {
     const normalized = normalizePath(alias)
     if (!normalized) continue
-    const entry = progressMap.value.get(normalized)
+    const entry = progressMap.get(normalized)
     if (isDisplayableProgressEntry(entry)) return entry
   }
   return undefined
 }
 
+export const getSongAnalysisProgress = (song: ISongInfo | null | undefined): number | null => {
+  const entry = resolveProgressEntryForSong(song)
+  return isDisplayableProgressEntry(entry) ? Math.round(entry.displayPercent) : null
+}
+
+export const getSongAnalysisDynamicGrid = (
+  song: ISongInfo | null | undefined
+): DynamicGridPublicProgress | null => {
+  const entry = resolveProgressEntryForSong(song)
+  return isDisplayableProgressEntry(entry) ? (entry.dynamicGrid ?? null) : null
+}
+
 export const hasDisplayableAnalysisProgressForSongs = (songs: ISongInfo[]): boolean => {
-  progressVersion.value
+  if (progressMap.size === 0) return false
   for (const song of songs) {
     if (resolveProgressEntryForSong(song)) return true
   }
@@ -341,11 +345,10 @@ export function useKeyAnalysisProgress(params: {
   }
 
   const getAnalysisProgress = (filePath: string): number | null => {
-    // 触发响应式依赖
-    progressVersion.value
     const normalized = normalizePath(filePath)
-    const direct = progressMap.value.get(normalized)
+    const direct = progressMap.get(normalized)
     if (isDisplayableProgressEntry(direct)) return Math.round(direct.displayPercent)
+    if (progressMap.size === 0) return null
     for (const item of visibleSongsWithIndex.value || []) {
       if (
         normalizePath(item?.song?.filePath || '') === normalized ||
@@ -360,10 +363,10 @@ export function useKeyAnalysisProgress(params: {
   }
 
   const getAnalysisDynamicGrid = (filePath: string): DynamicGridPublicProgress | null => {
-    progressVersion.value
     const normalized = normalizePath(filePath)
-    const direct = progressMap.value.get(normalized)
+    const direct = progressMap.get(normalized)
     if (isDisplayableProgressEntry(direct)) return direct.dynamicGrid ?? null
+    if (progressMap.size === 0) return null
     for (const item of visibleSongsWithIndex.value || []) {
       if (
         normalizePath(item?.song?.filePath || '') === normalized ||
@@ -379,7 +382,7 @@ export function useKeyAnalysisProgress(params: {
 
   const isSongNeedsAnalysis = (filePath: string): boolean => {
     const normalized = normalizePath(filePath)
-    const direct = progressMap.value.get(normalized)
+    const direct = progressMap.get(normalized)
     // 有真实进度就说明正在分析，不再算"待分析"
     if (isDisplayableProgressEntry(direct)) return false
     // 检查可见歌曲列表中是否有这首歌且需要分析
@@ -398,9 +401,7 @@ export function useKeyAnalysisProgress(params: {
   }
 
   const hasAnyAnalysisProgress = computed(() => {
-    // 触发响应式依赖
-    progressVersion.value
-    for (const entry of progressMap.value.values()) {
+    for (const entry of progressMap.values()) {
       if (isDisplayableProgressEntry(entry)) return true
     }
     return false
