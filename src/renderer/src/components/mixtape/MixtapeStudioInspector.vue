@@ -142,7 +142,11 @@ const tonePresets = [
   'lpfSweep',
   'echoOut',
   'reverbWash',
-  'brakeStop'
+  'brakeStop',
+  'rollDrop',
+  'backspinEcho',
+  'gateSwap',
+  'spiralWash'
 ] as const
 const hasFxPreset = (preset: StudioTransitionPreset) =>
   preset !== 'crossfade' &&
