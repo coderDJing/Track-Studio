@@ -375,26 +375,62 @@ export function buildBatchTransitionClashResolutionChanges(input: {
   durationOf: (track: MixtapeTrack) => number
 }): AutomationChange[] {
   const { rows, sourceDurationOf, durationOf } = input
-  const changes: AutomationChange[] = []
-  const seen = new Set<string>()
-  for (const row of rows) {
-    if (row.items.length !== 2) continue
-    const clash = detectTransitionClash(row, sourceDurationOf, durationOf)
-    if (!clash || clash.resolved) continue
-    const mode: ClashResolveMode = clash.hasStems ? 'vocalStem' : 'midCarve'
-    const rowChanges = buildTransitionClashResolutionChanges({
-      row,
-      clash,
-      mode,
-      side: 'outgoing',
-      durationOf
+  const workingTracks = new Map<string, MixtapeTrack>()
+  const merged = new Map<string, AutomationChange>()
+
+  const resolveRowWithWorkingTracks = (row: TransitionDirectoryRow): TransitionDirectoryRow => ({
+    ...row,
+    items: row.items.map((item) => {
+      const updated = workingTracks.get(item.track.id)
+      return updated ? { ...item, track: updated } : item
     })
+  })
+
+  const recordChanges = (row: TransitionDirectoryRow, rowChanges: AutomationChange[]) => {
     for (const change of rowChanges) {
       const key = `${change.id}:${change.field}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      changes.push(change)
+      const existing = merged.get(key)
+      if (existing) {
+        merged.set(key, { ...existing, after: change.after })
+      } else {
+        merged.set(key, change)
+      }
+      const sourceTrack =
+        workingTracks.get(change.id) ?? row.items.find((item) => item.track.id === change.id)?.track
+      if (sourceTrack) {
+        workingTracks.set(change.id, { ...sourceTrack, [change.field]: change.after })
+      }
     }
   }
-  return changes
+
+  for (const rawRow of rows) {
+    if (rawRow.items.length !== 2) continue
+    const rowAfterVocal = resolveRowWithWorkingTracks(rawRow)
+    const clash = detectTransitionClash(rowAfterVocal, sourceDurationOf, durationOf)
+    if (clash && !clash.resolved) {
+      const mode: ClashResolveMode = clash.hasStems ? 'vocalStem' : 'midCarve'
+      const vocalChanges = buildTransitionClashResolutionChanges({
+        row: rowAfterVocal,
+        clash,
+        mode,
+        side: 'outgoing',
+        durationOf
+      })
+      recordChanges(rowAfterVocal, vocalChanges)
+    }
+
+    const rowForBass = resolveRowWithWorkingTracks(rawRow)
+    const bassClash = detectTransitionBassClash(rowForBass, durationOf)
+    if (bassClash && !bassClash.resolved) {
+      const bassChanges = buildTransitionBassSwapChanges({
+        row: rowForBass,
+        durationOf
+      })
+      recordChanges(rowForBass, bassChanges)
+    }
+  }
+
+  return [...merged.values()].filter(
+    (change) => JSON.stringify(change.before) !== JSON.stringify(change.after)
+  )
 }
