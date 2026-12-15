@@ -253,8 +253,12 @@ header,
   min-width: 0;
 }
 header {
+  flex-wrap: wrap;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
+}
+header button {
+  white-space: nowrap;
 }
 header button,
 .song small {
@@ -279,6 +283,17 @@ header button,
 .duet section + section {
   padding-left: 9px;
   border-left: 1px solid var(--border);
+}
+@media (max-width: 440px) {
+  .duet {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .duet section + section {
+    padding-left: 0;
+    padding-top: 8px;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
 }
 strong {
   white-space: nowrap;

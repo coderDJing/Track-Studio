@@ -130,22 +130,27 @@ function finish(event: PointerEvent) {
   drag.value = undefined
   if (at !== edge.right.start) commit(edge, grid.source(at))
 }
+function nudgeEdge(edge: Edge, sign: -1 | 1, shiftKey: boolean, altKey: boolean) {
+  if (busy.value || outputRunning.value || drag.value) return
+  const grid = clock(edge)
+  const start = edge.right.start
+  const count = shiftKey ? 4 : 1
+  const candidates = (sign > 0 ? grid.beats : [...grid.beats].reverse()).filter(
+    (s) => (s - start) * sign > 0.0001
+  )
+  const at = altKey
+    ? start + sign * (shiftKey ? 0.05 : 0.01)
+    : candidates[Math.min(candidates.length, count) - 1]
+  if (at !== undefined && at > grid.min && at < grid.max) commit(edge, grid.source(at))
+}
 function onKey(event: KeyboardEvent, edge: Edge) {
   if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || event.ctrlKey || event.metaKey) return
   event.preventDefault()
   event.stopPropagation()
-  if (busy.value || outputRunning.value || drag.value) return
-  const grid = clock(edge)
-  const sign = event.key === 'ArrowRight' ? 1 : -1
-  const start = edge.right.start
-  const count = event.shiftKey ? 4 : 1
-  const candidates = (sign > 0 ? grid.beats : [...grid.beats].reverse()).filter(
-    (s) => (s - start) * sign > 0.0001
-  )
-  const at = event.altKey
-    ? start + sign * (event.shiftKey ? 0.05 : 0.01)
-    : candidates[Math.min(candidates.length, count) - 1]
-  if (at !== undefined && at > grid.min && at < grid.max) commit(edge, grid.source(at))
+  nudgeEdge(edge, event.key === 'ArrowRight' ? 1 : -1, event.shiftKey, event.altKey)
+}
+function onWheel(event: WheelEvent, edge: Edge) {
+  nudgeEdge(edge, event.deltaY < 0 ? 1 : -1, event.shiftKey, event.altKey)
 }
 const position = computed(() => {
   const d = drag.value
@@ -175,6 +180,7 @@ const position = computed(() => {
         width: 'min(7px,' + Math.min(edge.left.width, edge.right.width) * 42 + '%)'
       }"
       @pointerdown.stop="begin($event, edge)"
+      @wheel.prevent.stop="onWheel($event, edge)"
       @mousedown.prevent.stop
       @click.stop
       @dblclick.stop

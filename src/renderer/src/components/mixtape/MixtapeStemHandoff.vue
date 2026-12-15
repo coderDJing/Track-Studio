@@ -217,6 +217,10 @@ function handleStepKeydown(event: KeyboardEvent, edge?: HandoffEdge) {
   event.stopPropagation()
   step(event.key === 'ArrowRight', edge, event.shiftKey ? 4 : 1)
 }
+function handleStepWheel(event: WheelEvent, edge?: HandoffEdge) {
+  if (drag) return
+  step(event.deltaY < 0, edge, event.shiftKey ? 4 : 1)
+}
 function audition() {
   const anchor = isCurveHandoff(props.pair) ? props.pair.outgoing.start : time.value
   const previous = props.editor
@@ -272,6 +276,7 @@ onBeforeUnmount(cancel)
         :title="draft === null ? hint : ''"
         :aria-label="hint"
         @pointerdown.stop.prevent="begin"
+        @wheel.prevent.stop="handleStepWheel($event)"
         @pointermove="move"
         @pointerup="end"
         @pointercancel="cancel"
@@ -311,6 +316,7 @@ onBeforeUnmount(cancel)
         :title="draft === null ? t(`mixtape.lowHandoffResize.${edge}`) : ''"
         :aria-label="t(`mixtape.lowHandoffResize.${edge}`)"
         @pointerdown.stop.prevent="begin($event, edge)"
+        @wheel.prevent.stop="handleStepWheel($event, edge)"
         @pointermove="move"
         @pointerup="end"
         @pointercancel="cancel"
