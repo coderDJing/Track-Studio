@@ -9,6 +9,9 @@ describe('mixtapeRekordboxSetExport', () => {
     expect(formatRekordboxLocationUri('/Users/dj/Music/Set 1.flac')).toBe(
       'file://localhost/Users/dj/Music/Set%201.flac'
     )
+    expect(formatRekordboxLocationUri("D:\\Sets\\Don't Stop! (Original Mix).mp3")).toBe(
+      'file://localhost/D:/Sets/Don%27t%20Stop%21%20%28Original%20Mix%29.mp3'
+    )
   })
 
   it('builds valid Rekordbox DJ_PLAYLISTS XML with MIX-IN, MIX-OUT, and OUT-END cues', () => {

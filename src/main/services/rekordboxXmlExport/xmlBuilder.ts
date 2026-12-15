@@ -9,33 +9,16 @@ import {
 import { normalizeSongMemoryCues } from '../../../shared/memoryCues'
 import type { ISongHotCue, ISongMemoryCue } from '../../../types/globals'
 import type { RekordboxXmlExportStagedTrack } from './types'
+import {
+  escapeRekordboxXmlAttribute,
+  formatRekordboxLocationUri
+} from '../../../shared/rekordboxXmlShared'
 import { PRODUCT_DISPLAY_NAME } from '../../../shared/productBrand'
 
-const escapeXmlAttribute = (value: string) =>
-  String(value || '')
-    .replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '')
-    .replace(/&/g, '&amp;')
-    .replace(/'/g, '&apos;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
+const escapeXmlAttribute = escapeRekordboxXmlAttribute
 
-const quoteRekordboxPath = (value: string) =>
-  encodeURIComponent(value)
-    .replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
-    .replace(/%3A/gi, ':')
-    .replace(/%2F/gi, '/')
-    .replace(/%5C/gi, '\\')
-
-const toRekordboxLocation = (absolutePath: string) => {
-  const resolved = path.resolve(absolutePath)
-  const encodedPath = quoteRekordboxPath(resolved).replace(/\\/g, '/')
-  const prefix =
-    process.platform === 'win32'
-      ? `file://localhost/${encodedPath}`
-      : `file://localhost${encodedPath.startsWith('/') ? '' : '/'}${encodedPath}`
-  return prefix
-}
+const toRekordboxLocation = (absolutePath: string) =>
+  formatRekordboxLocationUri(path.resolve(absolutePath))
 
 const resolveTrackKind = (filePath: string) => {
   const ext = path.extname(filePath).toLowerCase()

@@ -1,6 +1,11 @@
 // Run: pnpm exec vitest run src/shared/setAutoOrder.spec.ts
 import { describe, expect, it } from 'vitest'
-import { buildSetAutoOrder, buildSetAutoOrderPlans, SET_AUTO_ORDER_MODES } from './setAutoOrder'
+import {
+  buildSetAutoOrder,
+  buildSetAutoOrderPlans,
+  orderKeyDistance,
+  SET_AUTO_ORDER_MODES
+} from './setAutoOrder'
 
 import { searchSetOrder } from './setAutoOrderSearch'
 
@@ -366,5 +371,22 @@ describe('order blocks', () => {
         block('overlap', ['opening', 'peak'])
       ])
     ).toEqual(buildSetAutoOrder(songs, 'raise', [block('first', ['peak', 'warm'])]))
+  })
+
+  it('shares fuzzy and mood harmonic compatibility rules with Mixtape', () => {
+    // 8A -> 10A is energy boost (+2 on Camelot wheel): distant in fuzzy, energy (cost 1) in mood
+    expect(orderKeyDistance('8A', '10A', 'fuzzy')).toBe(3)
+    expect(orderKeyDistance('8A', '10A', 'mood')).toBe(1)
+
+    const songs = [
+      track('opening', { bpm: 125, key: '8A', energyScore: 60 }),
+      track('distant', { bpm: 125, key: '2B', energyScore: 60 }),
+      track('energy-boost', { bpm: 125, key: '10A', energyScore: 60 })
+    ]
+    expect(buildSetAutoOrder(songs, 'steady', [], 'mood')).toEqual([
+      'opening',
+      'energy-boost',
+      'distant'
+    ])
   })
 })

@@ -1,12 +1,14 @@
 import { getLibraryDb } from '../libraryDb'
 import { log } from '../log'
+import { toNumber } from './pathResolvers'
 import {
-  toNumber,
-  resolveListRootInput,
-  resolveFilePathInput,
-  resolveAbsoluteListRoot,
-  normalizeRoot
-} from './pathResolvers'
+  deleteWaveformCacheRowsByKeys,
+  isWaveformCacheStatFresh,
+  migrateLegacyWaveformHitInPlace,
+  normalizeWaveformCacheBlob as normalizeBlob,
+  queryWaveformCacheRowWithLegacy,
+  resolveWaveformCachePathKeys
+} from './waveformCacheShared'
 
 type RawWaveformCacheMeta = {
   size: number
@@ -62,76 +64,33 @@ function normalizeRawWaveformMeta(
   return { size, mtimeMs, version, sampleRate, rate, duration, frames }
 }
 
-const normalizeBlob = (value: unknown): Buffer | null => {
-  if (!value) return null
-  if (Buffer.isBuffer(value)) return value
-  if (value instanceof Uint8Array) return Buffer.from(value)
-  return null
-}
-
 export async function loadMixtapeRawWaveformCacheData(
   listRoot: string,
   filePath: string,
   stat: { size: number; mtimeMs: number }
 ): Promise<MixtapeRawWaveformData | null | undefined> {
   const db = getLibraryDb()
-  if (!db || !listRoot || !filePath) return undefined
-  const resolvedRoot = resolveListRootInput(listRoot)
-  if (!resolvedRoot) return undefined
-  const listRootKey = resolvedRoot.key
-  const listRootAbs = resolvedRoot.abs || resolveAbsoluteListRoot(listRootKey)
-  const resolvedFile = resolveFilePathInput(listRootAbs, filePath)
-  if (!resolvedFile) return undefined
-  const fileKey = resolvedFile.key
-  const fileKeyRaw = resolvedFile.keyRaw
-  const legacyListRoot =
-    resolvedRoot.legacyAbs && resolvedRoot.legacyAbs !== listRootKey
-      ? resolvedRoot.legacyAbs
-      : undefined
-  const legacyFilePath = resolvedFile.legacyAbs
+  if (!db) return undefined
+  const keys = resolveWaveformCachePathKeys(listRoot, filePath)
+  if (!keys) return undefined
 
   try {
-    let row = db
-      .prepare(
-        `SELECT size, mtime_ms, version, sample_rate, rate, duration, frames, min_left, max_left, min_right, max_right, mean_left, mean_right, rms_left, rms_right FROM ${MIXTAPE_RAW_WAVEFORM_TABLE} WHERE list_root = ? AND file_path = ?`
-      )
-      .get(listRootKey, fileKey)
-    let hitListRoot = listRootKey
-    let hitFilePath = fileKey
-    let legacyHit = false
-    if (!row && fileKeyRaw) {
-      row = db
-        .prepare(
-          `SELECT size, mtime_ms, version, sample_rate, rate, duration, frames, min_left, max_left, min_right, max_right, mean_left, mean_right, rms_left, rms_right FROM ${MIXTAPE_RAW_WAVEFORM_TABLE} WHERE list_root = ? AND file_path = ?`
-        )
-        .get(listRootKey, fileKeyRaw)
-      if (row) {
-        hitListRoot = listRootKey
-        hitFilePath = fileKeyRaw
-        legacyHit = true
-      }
-    }
-    if (!row && legacyListRoot && legacyFilePath) {
-      row = db
-        .prepare(
-          `SELECT size, mtime_ms, version, sample_rate, rate, duration, frames, min_left, max_left, min_right, max_right, mean_left, mean_right, rms_left, rms_right FROM ${MIXTAPE_RAW_WAVEFORM_TABLE} WHERE list_root = ? AND file_path = ?`
-        )
-        .get(legacyListRoot, legacyFilePath)
-      if (row) {
-        hitListRoot = legacyListRoot
-        hitFilePath = legacyFilePath
-        legacyHit = true
-      }
-    }
-    if (!row) {
+    const found = queryWaveformCacheRowWithLegacy<Record<string, unknown>>(
+      db,
+      MIXTAPE_RAW_WAVEFORM_TABLE,
+      'size, mtime_ms, version, sample_rate, rate, duration, frames, min_left, max_left, min_right, max_right, mean_left, mean_right, rms_left, rms_right',
+      keys
+    )
+    if (!found) {
       return null
     }
+    const { row, hitListRoot, hitFilePath, legacyHit } = found
     const meta = normalizeRawWaveformMeta(row)
     if (!meta || meta.version !== MIXTAPE_RAW_WAVEFORM_CACHE_VERSION) {
       await removeMixtapeRawWaveformCacheEntry(listRoot, filePath)
       return null
     }
-    if (meta.size !== stat.size || Math.abs(meta.mtimeMs - stat.mtimeMs) > 1) {
+    if (!isWaveformCacheStatFresh(meta, stat)) {
       await removeMixtapeRawWaveformCacheEntry(listRoot, filePath)
       return null
     }
@@ -158,19 +117,17 @@ export async function loadMixtapeRawWaveformCacheData(
       return null
     }
 
-    if (legacyHit && resolvedRoot.isRelativeKey) {
+    if (legacyHit && keys.isRelativeKey) {
       try {
-        const sameRoot = normalizeRoot(hitListRoot) === normalizeRoot(listRootKey)
-        if (sameRoot) {
-          const del = db.prepare(
-            `DELETE FROM ${MIXTAPE_RAW_WAVEFORM_TABLE} WHERE list_root = ? AND file_path = ?`
+        if (
+          !migrateLegacyWaveformHitInPlace(
+            db,
+            MIXTAPE_RAW_WAVEFORM_TABLE,
+            keys,
+            hitListRoot,
+            hitFilePath
           )
-          const update = db.prepare(
-            `UPDATE ${MIXTAPE_RAW_WAVEFORM_TABLE} SET list_root = ?, file_path = ? WHERE list_root = ? AND file_path = ?`
-          )
-          del.run(listRootKey, fileKey)
-          update.run(listRootKey, fileKey, hitListRoot, hitFilePath)
-        } else {
+        ) {
           await upsertMixtapeRawWaveformCacheEntry(listRoot, filePath, stat, {
             duration: meta.duration,
             sampleRate: meta.sampleRate,
@@ -216,17 +173,9 @@ export async function upsertMixtapeRawWaveformCacheEntry(
   data: MixtapeRawWaveformData
 ): Promise<boolean> {
   const db = getLibraryDb()
-  if (!db || !listRoot || !filePath) return false
-  const resolvedRoot = resolveListRootInput(listRoot)
-  if (!resolvedRoot) return false
-  const listRootKey = resolvedRoot.key
-  const listRootAbs = resolvedRoot.abs || resolveAbsoluteListRoot(listRootKey)
-  const resolvedFile = resolveFilePathInput(listRootAbs, filePath)
-  if (!resolvedFile) return false
-  const legacyListRoot =
-    resolvedRoot.legacyAbs && resolvedRoot.legacyAbs !== listRootKey
-      ? resolvedRoot.legacyAbs
-      : undefined
+  if (!db) return false
+  const keys = resolveWaveformCachePathKeys(listRoot, filePath)
+  if (!keys) return false
   if (!Number.isFinite(stat?.size) || !Number.isFinite(stat?.mtimeMs)) return false
   if (!Number.isFinite(data?.sampleRate) || data.sampleRate <= 0) return false
   if (!Number.isFinite(data?.rate) || data.rate <= 0) return false
@@ -258,8 +207,8 @@ export async function upsertMixtapeRawWaveformCacheEntry(
     db.prepare(
       `INSERT INTO ${MIXTAPE_RAW_WAVEFORM_TABLE} (list_root, file_path, size, mtime_ms, version, sample_rate, rate, duration, frames, min_left, max_left, min_right, max_right, mean_left, mean_right, rms_left, rms_right) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(list_root, file_path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, version = excluded.version, sample_rate = excluded.sample_rate, rate = excluded.rate, duration = excluded.duration, frames = excluded.frames, min_left = excluded.min_left, max_left = excluded.max_left, min_right = excluded.min_right, max_right = excluded.max_right, mean_left = excluded.mean_left, mean_right = excluded.mean_right, rms_left = excluded.rms_left, rms_right = excluded.rms_right`
     ).run(
-      listRootKey,
-      resolvedFile.key,
+      keys.listRootKey,
+      keys.fileKey,
       stat.size,
       stat.mtimeMs,
       MIXTAPE_RAW_WAVEFORM_CACHE_VERSION,
@@ -276,16 +225,7 @@ export async function upsertMixtapeRawWaveformCacheEntry(
       rmsLeft,
       rmsRight
     )
-    if (resolvedFile.keyRaw && resolvedFile.keyRaw !== resolvedFile.key) {
-      db.prepare(
-        `DELETE FROM ${MIXTAPE_RAW_WAVEFORM_TABLE} WHERE list_root = ? AND file_path = ?`
-      ).run(listRootKey, resolvedFile.keyRaw)
-    }
-    if (legacyListRoot && resolvedFile.legacyAbs) {
-      db.prepare(
-        `DELETE FROM ${MIXTAPE_RAW_WAVEFORM_TABLE} WHERE list_root = ? AND file_path = ?`
-      ).run(legacyListRoot, resolvedFile.legacyAbs)
-    }
+    deleteWaveformCacheRowsByKeys(db, MIXTAPE_RAW_WAVEFORM_TABLE, keys, false)
     return true
   } catch (error) {
     log.error('[sqlite] mixtape raw waveform cache upsert failed', error)
@@ -298,26 +238,11 @@ export async function removeMixtapeRawWaveformCacheEntry(
   filePath: string
 ): Promise<boolean> {
   const db = getLibraryDb()
-  if (!db || !listRoot || !filePath) return false
-  const resolvedRoot = resolveListRootInput(listRoot)
-  if (!resolvedRoot) return false
-  const listRootKey = resolvedRoot.key
-  const listRootAbs = resolvedRoot.abs || resolveAbsoluteListRoot(listRootKey)
-  const resolvedFile = resolveFilePathInput(listRootAbs, filePath)
-  if (!resolvedFile) return false
-  const legacyListRoot =
-    resolvedRoot.legacyAbs && resolvedRoot.legacyAbs !== listRootKey
-      ? resolvedRoot.legacyAbs
-      : undefined
+  if (!db) return false
+  const keys = resolveWaveformCachePathKeys(listRoot, filePath)
+  if (!keys) return false
   try {
-    const del = db.prepare(
-      `DELETE FROM ${MIXTAPE_RAW_WAVEFORM_TABLE} WHERE list_root = ? AND file_path = ?`
-    )
-    del.run(listRootKey, resolvedFile.key)
-    if (resolvedFile.keyRaw) del.run(listRootKey, resolvedFile.keyRaw)
-    if (legacyListRoot && resolvedFile.legacyAbs) {
-      del.run(legacyListRoot, resolvedFile.legacyAbs)
-    }
+    deleteWaveformCacheRowsByKeys(db, MIXTAPE_RAW_WAVEFORM_TABLE, keys)
     return true
   } catch (error) {
     log.error('[sqlite] mixtape raw waveform cache delete failed', error)
