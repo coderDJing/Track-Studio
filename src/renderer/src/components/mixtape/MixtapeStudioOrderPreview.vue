@@ -482,7 +482,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
               >{{ result.mix.rows[i].join!.bars }}
             </BubbleBoxTrigger>
           </td>
-          <td>
+          <td class="order-num">
             <span v-if="row.from !== i + 1">{{ row.from }} → </span>{{ i + 1 }}
           </td>
           <td class="order-title-cell">
@@ -495,13 +495,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
             >
             <small v-if="row.locked">{{ t('mixtape.harmonicOrder.linked') }}</small>
           </td>
-          <td>{{ formatPlayerTime(row.at) }}</td>
-          <td>
+          <td class="order-num">{{ formatPlayerTime(row.at) }}</td>
+          <td class="order-num">
             <MixtapeStudioKeyBadge :musical-key="row.key || ''" /><small v-if="row.pitchDelta"
               >{{ row.pitchDelta > 0 ? '+' : '' }}{{ row.pitchDelta }}</small
             >
           </td>
-          <td>
+          <td class="order-num">
             <template v-if="joins[i]"
               ><MixtapeHarmonyIcon :move="joins[i]!" />
               {{ t('mixtape.studio.move_' + joins[i]) }}</template
@@ -575,6 +575,12 @@ select {
 .apply {
   margin-inline-start: auto;
 }
+button:enabled {
+  cursor: pointer;
+}
+button:enabled:hover {
+  background: var(--hover);
+}
 button:disabled {
   opacity: 0.5;
 }
@@ -620,7 +626,8 @@ tbody tr.is-auditioning {
   flex-wrap: wrap;
   gap: 8px;
 }
-.speed {
+.speed,
+.order-num {
   white-space: nowrap;
 }
 .speed small {
