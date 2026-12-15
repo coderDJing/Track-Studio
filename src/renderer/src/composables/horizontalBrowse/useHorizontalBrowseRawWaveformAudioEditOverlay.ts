@@ -100,6 +100,7 @@ export const useHorizontalBrowseRawWaveformAudioEditOverlay = (
   })
 
   return {
+    overlayViewport,
     audioEditSelectionStyle,
     audioEditInsertedStyles,
     audioEditBoundStyles

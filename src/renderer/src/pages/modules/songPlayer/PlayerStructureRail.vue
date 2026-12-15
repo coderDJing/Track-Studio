@@ -3,16 +3,9 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ISongInfo } from 'src/types/globals'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import {
-  buildAudioEditPlaybackSequence,
-  roundAudioEditSec,
-  type AudioEditClip
-} from '@shared/audioEditTimeline'
-import { sectionDisplayLabels } from '@shared/playbackRange'
+import type { AudioEditClip } from '@shared/audioEditTimeline'
 import { formatPlayerTime } from '@shared/playerTime'
-import { projectRekordboxPhrase } from '@shared/rekordboxPhrase'
-import { productSectionKind } from '@shared/songStructureEngine/sectionNames'
-import { resolveUsableSongStructure } from '@shared/songStructure'
+import { resolveSongStructureTimeline } from '@shared/songStructureTimeline'
 
 const props = defineProps<{
   song: ISongInfo | null
@@ -26,109 +19,39 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const structure = computed(() => {
-  const song = props.song
-  const native = song?.externalSourceKind === 'usb' ? song.rekordboxPhrase : undefined
-  if (native) {
-    // A native grid edit moves the same PSSI beat positions on the playback timeline.
-    const timeline = song?.rekordboxGridEntries?.length
-      ? projectRekordboxPhrase(native.sections, song.rekordboxGridEntries)
-      : native
-    if (timeline)
-      return {
-        durationSec: timeline.durationSec,
-        sections: timeline.sections.map((s) => ({
-          ...s,
-          kind: productSectionKind(s.kind),
-          confidence: 0.76
-        }))
-      }
-  }
-  const local = resolveUsableSongStructure(song)
-  if (!local) return undefined
-  return {
-    durationSec: local.durationSec,
-    sections: local.sections.map((s) => ({
-      startSec: s.startSec,
-      endSec: s.endSec,
-      kind: s.kind,
-      fillStartSec:
-        'fill' in s &&
-        s.fill &&
-        s.fillStartSec !== null &&
-        s.fillStartSec >= s.startSec &&
-        s.fillStartSec < s.endSec
-          ? s.fillStartSec
-          : null,
-      confidence: 'confidence' in s ? s.confidence : 0.76
-    }))
-  }
-})
-const totalSeconds = computed(() =>
-  Number.isFinite(props.durationSeconds) && props.durationSeconds > 0
-    ? props.durationSeconds
-    : (structure.value?.durationSec ?? 0)
+const resolvedTimeline = computed(() =>
+  resolveSongStructureTimeline({
+    song: props.song,
+    durationSeconds: props.durationSeconds,
+    audioEditClips: props.audioEditClips
+  })
 )
-
-const timelineSections = computed(() => {
-  const sections = structure.value?.sections ?? []
-  if (!props.audioEditClips?.length) return sections
-  const { segments } = buildAudioEditPlaybackSequence(props.audioEditClips)
-  return segments.flatMap((segment) =>
-    sections.flatMap((section) => {
-      const startSec = Math.max(section.startSec, segment.sourceStartSec)
-      const endSec = Math.min(section.endSec, segment.sourceEndSec)
-      if (endSec <= startSec) return []
-      return [
-        {
-          ...section,
-          fillStartSec:
-            section.fillStartSec !== null && section.fillStartSec < endSec
-              ? roundAudioEditSec(
-                  segment.planStartSec +
-                    Math.max(startSec, section.fillStartSec) -
-                    segment.sourceStartSec
-                )
-              : null,
-          startSec: roundAudioEditSec(segment.planStartSec + startSec - segment.sourceStartSec),
-          endSec: roundAudioEditSec(segment.planStartSec + endSec - segment.sourceStartSec)
-        }
-      ]
-    })
-  )
-})
+const totalSeconds = computed(() => resolvedTimeline.value.durationSec)
 
 const structureSections = computed(() => {
   const duration = totalSeconds.value
   if (duration <= 0) return []
-  const labels = sectionDisplayLabels(timelineSections.value)
-  return timelineSections.value.flatMap((section, index) => {
-    const startSec = section.startSec
-    const endSec = Math.min(duration, section.endSec)
-    if (endSec <= startSec) return []
-    const name = labels[index]
-    const fillStart = section.fillStartSec
-    const hasFill = fillStart !== null && fillStart >= startSec && fillStart < endSec
+  return resolvedTimeline.value.sections.map((section) => {
+    const { startSec, endSec, name, fillStartSec } = section
+    const hasFill = fillStartSec !== null
     const seekHint = t('player.seekToSection', {
       section: name,
       time: formatPlayerTime(startSec)
     })
-    return [
-      {
-        key: `${section.kind}-${startSec}-${index}`,
-        kind: section.kind,
-        name,
-        fillWidth: hasFill ? `${(100 * (endSec - fillStart)) / (endSec - startSec)}%` : undefined,
-        tooltip: hasFill ? `${seekHint} · Fill ${formatPlayerTime(fillStart)}` : seekHint,
-        startSec,
-        endSec,
-        style: {
-          left: `${(startSec / duration) * 100}%`,
-          width: `${((endSec - startSec) / duration) * 100}%`,
-          '--structure-strength': String(Math.max(0.36, Math.min(0.76, section.confidence)))
-        }
+    return {
+      key: section.key,
+      kind: section.kind,
+      name,
+      fillWidth: hasFill ? `${(100 * (endSec - fillStartSec)) / (endSec - startSec)}%` : undefined,
+      tooltip: hasFill ? `${seekHint} · Fill ${formatPlayerTime(fillStartSec)}` : seekHint,
+      startSec,
+      endSec,
+      style: {
+        left: `${(startSec / duration) * 100}%`,
+        width: `${((endSec - startSec) / duration) * 100}%`,
+        '--structure-strength': String(Math.max(0.36, Math.min(0.76, section.confidence)))
       }
-    ]
+    }
   })
 })
 

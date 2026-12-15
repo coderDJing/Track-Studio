@@ -1,17 +1,31 @@
 <div
-  ref="wrapRef"
   :class="[
-    'raw-detail-waveform',
-    `raw-detail-waveform--${props.direction}`,
-    {
-      'is-dragging': dragging,
-      'is-loading': previewLoading,
-      'is-interaction-disabled': props.interactionDisabled
-    }
+    'raw-detail-waveform-shell',
+    `raw-detail-waveform-shell--${props.direction}`,
+    { 'has-phrase-rail': hasDetailPhrases }
   ]"
-  @pointerdown.stop="handlePointerDown"
   @wheel.prevent.stop="handleWheel"
 >
+  <HorizontalBrowseDetailPhraseRail
+    v-if="hasDetailPhrases && props.direction === 'up'"
+    :segments="detailPhraseSegments"
+    direction="up"
+  />
+  <div class="raw-detail-waveform-stage">
+    <div
+      ref="wrapRef"
+      :class="[
+        'raw-detail-waveform',
+        `raw-detail-waveform--${props.direction}`,
+        {
+          'has-phrase-rail': hasDetailPhrases,
+          'is-dragging': dragging,
+          'is-loading': previewLoading,
+          'is-interaction-disabled': props.interactionDisabled
+        }
+      ]"
+      @pointerdown.stop="handlePointerDown"
+    >
   <div ref="waveformSurfaceRef" class="raw-detail-waveform__surface">
     <div ref="waveformTempoScalerRef" class="raw-detail-waveform__tempo-scaler">
       <canvas
@@ -91,10 +105,28 @@
   >
     <span>{{ bound.label }}</span>
   </div>
+  <div
+    v-for="boundary in detailPhraseBoundaries"
+    :key="boundary.key"
+    class="raw-detail-waveform__phrase-boundary"
+    :class="[
+      `raw-detail-waveform__phrase-boundary--${boundary.kind}`,
+      `raw-detail-waveform__phrase-boundary--${boundary.markerType}`
+    ]"
+    :style="{ left: `${boundary.leftPct}%` }"
+    aria-hidden="true"
+  ></div>
   <CueShiftWaveformFlag
     v-if="cueShift?.active && props.direction === 'up'"
     :shift="cueShift"
     :start="previewStartSec"
     :duration="resolveVisibleDurationSec()"
+  />
+    </div>
+  </div>
+  <HorizontalBrowseDetailPhraseRail
+    v-if="hasDetailPhrases && props.direction === 'down'"
+    :segments="detailPhraseSegments"
+    direction="down"
   />
 </div>

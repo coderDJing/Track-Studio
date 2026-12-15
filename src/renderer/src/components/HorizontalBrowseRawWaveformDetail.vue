@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import CueShiftWaveformFlag from './CueShiftWaveformFlag.vue'
+import HorizontalBrowseDetailPhraseRail from './HorizontalBrowseDetailPhraseRail.vue'
 import { cueShiftKey } from '@renderer/composables/horizontalBrowse/useCueShift'
 import { computed, ref, watch, inject } from 'vue'
 import { t } from '@renderer/utils/translate'
@@ -43,6 +44,7 @@ import { isHorizontalBrowseWaveformTileRenderingEnabled } from '@renderer/compos
 import { HORIZONTAL_BROWSE_WAVEFORM_TILE_SLOT_COUNT } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformTileLayout'
 import { useHorizontalBrowseRawWaveformSourceLoader } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseRawWaveformSourceLoader'
 import { useHorizontalBrowseRawWaveformAudioEditOverlay } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseRawWaveformAudioEditOverlay'
+import { useHorizontalBrowseDetailPhraseOverlay } from '@renderer/composables/horizontalBrowse/horizontalBrowseDetailPhraseRail'
 import {
   useHorizontalBrowseRawWaveformDetailLifecycle,
   watchHorizontalBrowseRawWaveformLoadingChange
@@ -1034,7 +1036,7 @@ useHorizontalBrowseRawWaveformDetailLifecycle({
   }
 })
 
-const { audioEditSelectionStyle, audioEditInsertedStyles, audioEditBoundStyles } =
+const { overlayViewport, audioEditSelectionStyle, audioEditInsertedStyles, audioEditBoundStyles } =
   useHorizontalBrowseRawWaveformAudioEditOverlay({
     hasSong: () => Boolean(props.song),
     selection: () => props.audioEditSelection,
@@ -1046,6 +1048,14 @@ const { audioEditSelectionStyle, audioEditInsertedStyles, audioEditBoundStyles }
     displayViewportDurationSec,
     previewStartSec,
     resolveVisibleDurationSec
+  })
+
+const { hasDetailPhrases, detailPhraseSegments, detailPhraseBoundaries } =
+  useHorizontalBrowseDetailPhraseOverlay({
+    song: () => props.song,
+    durationSeconds: resolvePreviewDurationSec,
+    audioEditClips: () => props.audioEditClips,
+    viewport: overlayViewport
   })
 
 const reanchorActiveDrag = (anchorSec: number) => {
