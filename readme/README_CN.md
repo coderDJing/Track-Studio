@@ -66,3 +66,9 @@ Track Studio 来自 DJ 的日常整理需求：快速筛歌、听歌、移动真
 - [计划开发的功能](../backlog.md)
 - [云同步后端 FRKB-API](https://github.com/coderDJing/FRKB-API)
 - **许可证：**CoderDJing 编写的项目代码使用 [PolyForm Noncommercial License 1.0.0](../LICENSE)，仅允许非商业用途。打包应用包含 GPL/LGPL 第三方组件，详见[第三方组件声明](../THIRD_PARTY_NOTICES.md)。
+
+## 赞助名单
+
+感谢以下赞助者对 Track Studio 的支持：
+
+- DJ VISC

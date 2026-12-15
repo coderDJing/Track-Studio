@@ -66,3 +66,9 @@ Track Studio grew out of a DJ workflow: sort music quickly, hear it, move the re
 - [Planned work](./backlog.md)
 - [Cloud sync backend (FRKB-API)](https://github.com/coderDJing/FRKB-API)
 - **License:** Project code by CoderDJing uses the [PolyForm Noncommercial License 1.0.0](./LICENSE). Packaged builds include GPL/LGPL components; see [third-party notices](./THIRD_PARTY_NOTICES.md).
+
+## Sponsors
+
+Thanks to everyone supporting Track Studio:
+
+- DJ VISC
