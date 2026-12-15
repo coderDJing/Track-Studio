@@ -67,15 +67,41 @@ function duplicateSelectedBlock() {
   state.controls.insertBlock(block.effect, duplicateRange.value)
 }
 function handleTrackFxKeyDown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || event.defaultPrevented || capturing?.value) return
+  if (event.defaultPrevented || capturing?.value) return
   const target = event.target as HTMLElement | null
   if (
     target?.closest('input, textarea, select, [contenteditable="true"], [popover], [role="dialog"]')
   )
     return
-  event.preventDefault()
-  if (vstActive.value) vstActive.value = false
-  else fx.close()
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    if (vstActive.value) vstActive.value = false
+    else fx.close()
+    return
+  }
+  if (!vstActive.value && !editor.value?.browsingPlugins) {
+    if (
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      state.strips.length > 1
+    ) {
+      event.preventDefault()
+      stepBlock(event.key === 'ArrowLeft' ? -1 : 1)
+      return
+    }
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'd' &&
+      duplicateRange.value
+    ) {
+      event.preventDefault()
+      duplicateSelectedBlock()
+    }
+  }
 }
 </script>
 <template>
@@ -140,6 +166,7 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
             :aria-label="t('mixtape.studio.trackEffects')"
             :value="state.selected?.id ?? ''"
             @change="locate"
+            @wheel.prevent="!capturing && stepBlock($event.deltaY > 0 ? 1 : -1)"
           >
             <option value="" disabled>{{ t('mixtape.studio.trackEffects') }}</option>
             <option v-for="strip in state.strips" :key="strip.block.id" :value="strip.block.id">

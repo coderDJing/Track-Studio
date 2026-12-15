@@ -76,8 +76,7 @@ watchEffect(
   },
   { flush: 'post' }
 )
-function changeBank(event: Event) {
-  const id = (event.target as HTMLSelectElement).value
+function selectBankById(id: string) {
   if (id === 'vst') return emit('browse', 'vst')
   emit('browse', 'bank')
   const custom = lists.value.find((b) => b.id === id)
@@ -90,6 +89,22 @@ function changeBank(event: Event) {
       next.items.find((item) => props.fx.active.includes(item)) ??
       next.items[0]
   )
+}
+function changeBank(event: Event) {
+  selectBankById((event.target as HTMLSelectElement).value)
+}
+function wheelBank(event: WheelEvent) {
+  if (props.busy || props.fx.busy || !event.deltaY) return
+  const ids = [
+    ...lists.value.filter((entry) => entry.items.length > 0).map((entry) => entry.id),
+    ...category.map((entry) => entry.id),
+    ...(props.rack ? ['vst'] : [])
+  ]
+  const currentId = props.plugins ? 'vst' : bank.value.id
+  const index = ids.indexOf(currentId)
+  if (index < 0) return
+  const nextId = ids[index + (event.deltaY > 0 ? 1 : -1)]
+  if (nextId) selectBankById(nextId)
 }
 async function onBankKeyDown(event: KeyboardEvent) {
   if (
@@ -135,6 +150,7 @@ async function onBankKeyDown(event: KeyboardEvent) {
       :aria-label="t('mixtape.studio.effectGroup')"
       :disabled="busy || fx.busy"
       @change="changeBank"
+      @wheel.prevent="wheelBank"
     >
       <option
         v-for="entry in lists"
