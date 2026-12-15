@@ -12,6 +12,10 @@ import {
   getTextareaCaretY,
   resolveScrollTopToShowRange
 } from '@renderer/components/mixtapeChapterDialogCaret'
+import {
+  formatChapterText,
+  type ChapterExportFormat
+} from '@renderer/components/mixtapeChapterDialogFormat'
 
 const scope = uuidV4()
 const CHAPTER_SCROLL_HEIGHT = 280
@@ -54,11 +58,18 @@ const draftText = computed({
   get: () => props.text,
   set: (value: string) => emit('update:text', value)
 })
+const sourceText = ref(props.text)
+const activeFormat = ref<ChapterExportFormat>('youtube')
+const chapterFormats: ChapterExportFormat[] = ['youtube', 'numbered', 'plain', 'markdown']
+const selectFormat = (format: ChapterExportFormat) => {
+  activeFormat.value = format
+  emit('update:text', formatChapterText(sourceText.value, format))
+}
 
 const copyLabel = computed(() => (copied.value ? t('mixtape.chaptersCopied') : t('common.copy')))
 const chapterLineCount = computed(
   () =>
-    draftText.value
+    sourceText.value
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean).length
@@ -66,11 +77,14 @@ const chapterLineCount = computed(
 const downloadChaptersTxt = () => {
   const content = draftText.value
   if (!content.trim()) return
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+  const isMd = activeFormat.value === 'markdown'
+  const blob = new Blob([content], {
+    type: isMd ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8'
+  })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = 'chapters.txt'
+  link.download = isMd ? 'chapters.md' : 'chapters.txt'
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
@@ -205,6 +219,20 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
+        <div class="chapter-format-row" role="group" :aria-label="t('mixtape.chaptersFormatLabel')">
+          <button
+            v-for="format in chapterFormats"
+            :key="format"
+            type="button"
+            class="chapter-format-btn"
+            :class="{ 'is-active': activeFormat === format }"
+            :aria-pressed="activeFormat === format"
+            :data-chapter-format="format"
+            @click="selectFormat(format)"
+          >
+            {{ t('mixtape.chaptersFormat_' + format) }}
+          </button>
+        </div>
         <OverlayScrollbarsComponent
           ref="scrollRef"
           class="chapter-scroll"
@@ -287,6 +315,36 @@ onUnmounted(() => {
   &:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+}
+
+.chapter-format-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chapter-format-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  &.is-active {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
+    color: var(--text);
+    font-weight: 600;
   }
 }
 
