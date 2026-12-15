@@ -21,6 +21,15 @@ const props = defineProps<{
 
 const hoveredGridKey = ref('')
 
+const handleRepeatWheel = (event: WheelEvent) => {
+  const control = props.overlay?.repeatControl
+  if (!control || control.pending) return
+  const step: -1 | 1 = event.deltaY < 0 ? 1 : -1
+  if (step === 1 && !control.canIncrease) return
+  if (step === -1 && !control.canDecrease) return
+  props.handleTrackLoopRepeatStep(props.item, step)
+}
+
 const resolveGridTone = (level: 'downbeat' | 'beat') => {
   if (level === 'downbeat') return 'var(--mixtape-loop-grid-beat)'
   return 'color-mix(in srgb, var(--mixtape-loop-grid-beat) 70%, transparent)'
@@ -317,6 +326,7 @@ const resolveStatusMetaStyle = (tone: 'info' | 'error' | undefined): CSSProperti
       :class="{ 'is-pending': overlay.repeatControl.pending }"
       :style="resolveRepeatControlsStyle(overlay.repeatControl)"
       @mousedown.stop.prevent
+      @wheel.prevent.stop="handleRepeatWheel"
     >
       <bubbleBoxTrigger
         wrapper-tag="span"

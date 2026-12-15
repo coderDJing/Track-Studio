@@ -57,6 +57,23 @@ function finish(event: PointerEvent) {
   } else if (Math.abs(event.clientX - state.x) < 4)
     props.splits.choose(props.item, visible.value, state.start.sec, event.shiftKey)
 }
+function nudgeSplitPoint(point: VisibleSplit, dir: -1 | 1, fine: boolean) {
+  if (props.splits.disabled.value) return
+  const beatSec = 60 / Math.max(20, Number(props.item.track.bpm) || 120)
+  const delta = fine ? 0.05 : beatSec
+  const position = clock.value.snap(point.sec + dir * delta, fine)
+  if (
+    position &&
+    Math.abs(position.sec - point.sec) > 0.0005 &&
+    !visible.value.some((p) => p !== point && Math.abs(p.sec - position.sec) < 0.001)
+  ) {
+    void props.splits.edit(props.item, point.point, position.point)
+  }
+}
+function handleSplitWheel(event: WheelEvent, point: VisibleSplit) {
+  if (drag.value) return
+  nudgeSplitPoint(point, event.deltaY < 0 ? 1 : -1, event.shiftKey)
+}
 function key(event: KeyboardEvent, point: VisibleSplit) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
   if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -64,18 +81,8 @@ function key(event: KeyboardEvent, point: VisibleSplit) {
     if (!event.repeat) void props.splits.edit(props.item, point.point)
   } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault()
-    if (event.repeat || props.splits.disabled.value) return
-    const dir = event.key === 'ArrowLeft' ? -1 : 1
-    const beatSec = 60 / Math.max(20, Number(props.item.track.bpm) || 120)
-    const delta = event.shiftKey ? 0.05 : beatSec
-    const position = clock.value.snap(point.sec + dir * delta, event.shiftKey)
-    if (
-      position &&
-      Math.abs(position.sec - point.sec) > 0.0005 &&
-      !visible.value.some((p) => p !== point && Math.abs(p.sec - position.sec) < 0.001)
-    ) {
-      void props.splits.edit(props.item, point.point, position.point)
-    }
+    if (event.repeat) return
+    nudgeSplitPoint(point, event.key === 'ArrowLeft' ? -1 : 1, event.shiftKey)
   } else if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
     props.splits.choose(props.item, visible.value, point.sec, event.shiftKey)
@@ -108,6 +115,7 @@ watch([visible, () => props.interactive], () => {
         :aria-label="label(mark.sec)"
         :disabled="splits.disabled.value"
         @pointerdown.prevent.stop="begin($event, mark)"
+        @wheel.prevent.stop="handleSplitWheel($event, mark)"
         @pointermove.stop="move"
         @pointerup.stop="finish"
         @pointercancel.stop="drag = undefined"
@@ -123,9 +131,11 @@ watch([visible, () => props.interactive], () => {
           <path d="M6 2V8" stroke="var(--bg)" stroke-width="1.5" />
         </svg>
       </BubbleBoxTrigger>
-      <output v-if="drag?.start === mark && drag.position">{{
-        formatTransitionTime(item.startSec + drag.position.sec)
-      }}</output>
+      <output
+        v-if="drag?.start === mark && drag.position"
+        :class="{ 'is-flip-left': clock.duration > 0 && drag.position.sec / clock.duration > 0.82 }"
+        >{{ formatTransitionTime(item.startSec + drag.position.sec) }}</output
+      >
     </div>
   </div>
 </template>
@@ -182,5 +192,9 @@ output {
   padding: 2px 4px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+output.is-flip-left {
+  left: auto;
+  right: 5px;
 }
 </style>
