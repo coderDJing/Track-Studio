@@ -39,6 +39,9 @@ const addingPath = ref('')
 const addedPaths = ref(new Set<string>())
 const query = ref('')
 const onlyHarmonic = ref(false)
+const bpmLimit = ref<0 | 3 | 6>(0)
+const energyDir = ref<'all' | 'up' | 'steady' | 'down'>('all')
+const autoChain = ref(true)
 const suggestions = ref<NextTrackSuggestion[]>([])
 const previewVisible = ref(true)
 const previewError = ref('')
@@ -53,11 +56,33 @@ function togglePreview(item: NextTrackSuggestion) {
     filePath: item.filePath
   })
 }
+function stepRefTrack(delta: -1 | 1) {
+  const list = orderedTracks.value
+  if (list.length < 2) return
+  const index = list.findIndex((tr) => tr.id === refTrack.value?.id)
+  if (index < 0) return
+  const next = list[index + delta]
+  if (next) refTrackId.value = next.id
+}
+const hasEnergyFilter = computed(
+  () =>
+    typeof refTrack.value?.energyScore === 'number' &&
+    suggestions.value.some((item) => typeof item.energyScore === 'number')
+)
 
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
+  const refEnergy = refTrack.value?.energyScore
   return suggestions.value.filter((item) => {
     if (onlyHarmonic.value && (item.move === 'distant' || item.move === 'unknown')) return false
+    if (bpmLimit.value > 0 && Math.abs(item.bpmPercent) > bpmLimit.value) return false
+    if (energyDir.value !== 'all' && typeof refEnergy === 'number') {
+      if (typeof item.energyScore !== 'number') return false
+      if (energyDir.value === 'up' && item.energyScore < refEnergy + 0.04) return false
+      if (energyDir.value === 'down' && item.energyScore > refEnergy - 0.04) return false
+      if (energyDir.value === 'steady' && Math.abs(item.energyScore - refEnergy) > 0.08)
+        return false
+    }
     if (!q) return true
     return `${item.title} ${item.artist} ${item.key} ${item.bpm}`.toLowerCase().includes(q)
   })
@@ -126,6 +151,16 @@ async function appendTrack(item: NextTrackSuggestion) {
           normalizeFilePathForComparison(s.filePath, isCurrentRendererWindowsPathPlatform()) !==
           targetKey
       )
+      if (autoChain.value) {
+        const appended = orderedTracks.value.find(
+          (tr) =>
+            normalizeFilePathForComparison(tr.filePath, isCurrentRendererWindowsPathPlatform()) ===
+            targetKey
+        )
+        if (appended) {
+          refTrackId.value = appended.id
+        }
+      }
     }
   } finally {
     addingPath.value = ''
@@ -174,6 +209,7 @@ onBeforeUnmount(() => {
           v-model="refTrackId"
           class="suggest-ref-select"
           :aria-label="t('mixtape.studio.suggestNextRef')"
+          @wheel.prevent="stepRefTrack($event.deltaY > 0 ? 1 : -1)"
         >
           <option v-for="tr in orderedTracks" :key="tr.id" :value="tr.id">
             {{ tr.mixOrder }}. {{ mix.resolveTrackTitle(tr) }} ({{
@@ -193,6 +229,52 @@ onBeforeUnmount(() => {
           @click="onlyHarmonic = !onlyHarmonic"
         >
           {{ t('mixtape.studio.suggestHarmonicOnly') }}
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="suggest-filter-btn"
+          data-suggest-bpm-limit
+          :aria-pressed="bpmLimit > 0"
+          :title="t('mixtape.studio.suggestBpmLimitHint')"
+          @click="bpmLimit = bpmLimit === 0 ? 3 : bpmLimit === 3 ? 6 : 0"
+        >
+          {{ bpmLimit > 0 ? `±${bpmLimit}% BPM` : t('mixtape.studio.suggestBpmAny') }}
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          v-if="hasEnergyFilter"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="suggest-filter-btn"
+          data-suggest-energy-dir
+          :aria-pressed="energyDir !== 'all'"
+          :title="t('mixtape.studio.suggestEnergyDirHint')"
+          @click="
+            energyDir =
+              energyDir === 'all'
+                ? 'up'
+                : energyDir === 'up'
+                  ? 'steady'
+                  : energyDir === 'steady'
+                    ? 'down'
+                    : 'all'
+          "
+        >
+          {{ t('mixtape.studio.suggestEnergy_' + energyDir) }}
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="suggest-filter-btn"
+          data-suggest-auto-chain
+          :aria-pressed="autoChain"
+          :title="t('mixtape.studio.suggestAutoChainHint')"
+          @click="autoChain = !autoChain"
+        >
+          {{ t('mixtape.studio.suggestAutoChain') }}
         </BubbleBoxTrigger>
         <input
           v-model="query"
