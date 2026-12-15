@@ -70,6 +70,15 @@ function chooseAmount(event: Event) {
   field.value = String(current.value)
   if (option && !option.disabled) option.apply()
 }
+function handleAmountWheel(event: WheelEvent) {
+  if (props.disabled || (!props.swap && !props.method)) return
+  const enabled = controls.value.filter((item) => !item.disabled)
+  const index = enabled.findIndex((item) => item.n === current.value)
+  if (index < 0) return
+  const nextIndex = Math.max(0, Math.min(enabled.length - 1, index + (event.deltaY < 0 ? 1 : -1)))
+  if (nextIndex === index) return
+  enabled[nextIndex].apply()
+}
 </script>
 <template>
   <section
@@ -163,6 +172,7 @@ function chooseAmount(event: Event) {
           :disabled="disabled || (!swap && !method)"
           :aria-label="label"
           @change="chooseAmount"
+          @wheel.prevent="handleAmountWheel"
         >
           <option v-for="item in controls" :key="item.n" :value="item.n" :disabled="item.disabled">
             {{ item.label }}
@@ -231,6 +241,7 @@ button {
   height: 22px;
   padding: 0 6px;
   cursor: pointer;
+  white-space: nowrap;
 }
 button + button {
   border-left: 1px solid var(--border);
