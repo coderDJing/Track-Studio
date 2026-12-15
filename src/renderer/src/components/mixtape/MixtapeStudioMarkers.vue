@@ -20,6 +20,7 @@ const color = ref<MarkerColor>('amber')
 const fixedTime = ref<number>()
 const editing = ref<StudioMarker>()
 const query = ref('')
+const colorFilter = ref<MarkerColor | ''>('')
 const copied = ref(false)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -27,12 +28,23 @@ const sortedMarkers = computed(() =>
   [...markers.items.value].filter((m) => m.sec <= duration).sort((a, b) => a.sec - b.sec)
 )
 const displayMarkers = computed(() => [...markers.items.value].sort((a, b) => a.sec - b.sec))
+const usedColors = computed(() => {
+  const counts = new Map<MarkerColor, number>()
+  for (const m of displayMarkers.value) {
+    const key = m.color ?? 'amber'
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return markerColors
+    .filter((c) => (counts.get(c) ?? 0) > 0)
+    .map((c) => ({ color: c, count: counts.get(c) ?? 0 }))
+})
 const filteredMarkers = computed(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return displayMarkers.value
-  return displayMarkers.value.filter(
-    (m) => m.name.toLowerCase().includes(q) || formatTransitionTime(m.sec).includes(q)
-  )
+  return displayMarkers.value.filter((m) => {
+    if (colorFilter.value && (m.color ?? 'amber') !== colorFilter.value) return false
+    if (!q) return true
+    return m.name.toLowerCase().includes(q) || formatTransitionTime(m.sec).includes(q)
+  })
 })
 const activeMarkerId = computed(() => {
   const at = markers.atCursor()
@@ -74,6 +86,7 @@ function reset() {
   editing.value = undefined
   name.value = ''
   query.value = ''
+  colorFilter.value = ''
   color.value = 'amber'
 }
 watch(
@@ -294,6 +307,21 @@ async function rename(marker: StudioMarker, event: Event) {
       {{ t('common.retry') }}
     </button>
     <template v-if="fixedTime === undefined">
+      <div v-if="usedColors.length > 1" class="marker-color-filter" role="group">
+        <button
+          v-for="entry in usedColors"
+          :key="entry.color"
+          type="button"
+          class="marker-color-chip"
+          :class="{ 'is-active': colorFilter === entry.color }"
+          :style="{ '--swatch': 'var(--marker-' + entry.color + ')' }"
+          :aria-pressed="colorFilter === entry.color"
+          @click="colorFilter = colorFilter === entry.color ? '' : entry.color"
+        >
+          <i aria-hidden="true" />
+          <span>{{ entry.count }}</span>
+        </button>
+      </div>
       <input
         v-if="displayMarkers.length > 4"
         v-model="query"
@@ -523,6 +551,37 @@ form button,
 }
 button:disabled {
   opacity: 0.5;
+}
+.marker-color-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+.marker-color-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.marker-color-chip i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--swatch);
+}
+.marker-color-chip.is-active {
+  border-color: var(--swatch);
+  background: color-mix(in srgb, var(--swatch) 18%, var(--bg));
+  color: var(--text);
 }
 .marker-search {
   width: 100%;
