@@ -112,12 +112,32 @@ function wheelCustomBars(event: WheelEvent) {
   const step = event.shiftKey ? 4 : 1
   custom.value = Math.max(1, Math.min(128, safe + (event.deltaY < 0 ? step : -step)))
 }
+const overlapModes = ['current', '2', '4', '8', '16', '32', 'custom'] as const
+function wheelOverlapMode(event: WheelEvent) {
+  if (props.locked || props.busy || !event.deltaY) return
+  const index = overlapModes.indexOf(mode.value as (typeof overlapModes)[number])
+  if (index < 0) return
+  const next = overlapModes[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next) mode.value = next
+}
+function wheelOverlapFade(event: WheelEvent) {
+  if (props.locked || props.busy || !event.deltaY) return
+  const index = overlapFades.indexOf(fade.value)
+  if (index < 0) return
+  const next = overlapFades[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next) fade.value = next
+}
 </script>
 <template>
   <form class="overlap-controls" @submit.prevent="apply">
     <label
       >{{ t('mixtape.studio.overlap.length') }}
-      <select v-model="mode" data-overlap-length :disabled="locked || busy">
+      <select
+        v-model="mode"
+        data-overlap-length
+        :disabled="locked || busy"
+        @wheel.prevent="wheelOverlapMode"
+      >
         <option value="current">{{ t('mixtape.studio.overlap.current', { n: current }) }}</option>
         <option v-for="n in [2, 4, 8, 16, 32]" :key="n" :value="String(n)">
           {{ t('mixtape.transitionSize.bars', { n }) }}
@@ -183,7 +203,12 @@ function wheelCustomBars(event: WheelEvent) {
     </div>
     <label
       >{{ t('mixtape.studio.overlap.fade') }}
-      <select v-model="fade" data-overlap-fade :disabled="locked || busy">
+      <select
+        v-model="fade"
+        data-overlap-fade
+        :disabled="locked || busy"
+        @wheel.prevent="wheelOverlapFade"
+      >
         <option v-for="f in overlapFades" :key="f" :value="f">
           {{ t('mixtape.studio.overlap.' + f) }}
         </option>
