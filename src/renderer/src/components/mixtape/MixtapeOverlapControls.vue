@@ -277,10 +277,10 @@ function wheelCustomBars(event: WheelEvent) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px 9px;
+  gap: 3px 6px;
   font-size: 11px;
   color: var(--text-secondary);
-  padding: 2px 0 6px;
+  padding: 1px 0 4px;
   border-bottom: 1px solid var(--border);
 }
 .quick-bars {
@@ -289,8 +289,8 @@ function wheelCustomBars(event: WheelEvent) {
   gap: 2px;
 }
 .quick-bar-pill {
-  min-width: 24px;
-  padding: 0 5px;
+  min-width: 20px;
+  padding: 0 4px;
   font-variant-numeric: tabular-nums;
   border-color: var(--border) !important;
 }
@@ -309,7 +309,7 @@ select,
 input,
 button {
   box-sizing: border-box;
-  height: 24px;
+  height: 22px;
   border: 1px solid var(--border);
   border-radius: 3px;
   background: var(--bg-elev);
@@ -321,7 +321,7 @@ button {
   cursor: pointer;
 }
 button {
-  padding: 0 9px;
+  padding: 0 6px;
 }
 input {
   width: 58px;
@@ -342,8 +342,14 @@ button:enabled:hover {
   outline-offset: 1px;
 }
 .fade-preview {
-  width: 46px;
-  height: 20px;
+  width: 40px;
+  height: 18px;
+}
+@media (max-width: 1160px) {
+  .fade-preview,
+  .overlap-controls > output {
+    display: none;
+  }
 }
 polyline {
   fill: none;

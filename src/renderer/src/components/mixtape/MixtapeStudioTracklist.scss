@@ -5,13 +5,18 @@
   box-sizing: border-box;
   min-height: 32px;
   align-items: center;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 4px 5px;
   display: flex;
-  padding: 3px 8px;
+  padding: 4px 8px;
   background: var(--bg-elev);
   border-bottom: 1px solid var(--border);
 }
+.tracklist-actions > * {
+  flex: 0 0 auto;
+}
 .multi-hint {
+  flex: 1 1 80px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -25,9 +30,10 @@
   color: var(--text);
   font: inherit;
   font-size: 11px;
+  white-space: nowrap;
   border: 1px solid var(--border);
   border-radius: 3px;
-  padding: 2px 8px;
+  padding: 2px 7px;
   cursor: pointer;
 }
 .auto-order:disabled {
@@ -444,6 +450,11 @@ tbody tr.linked:not(.selected):not(:hover) {
 .no-match {
   text-align: center;
   cursor: default;
+}
+@media (max-width: 1240px) {
+  .multi-hint {
+    display: none;
+  }
 }
 @media (max-width: 1060px) {
   .relation span {

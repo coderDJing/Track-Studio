@@ -32,8 +32,8 @@
 }
 .cover-pitch {
   position: absolute;
-  top: calc(var(--art) - 17px);
-  right: max(0px, calc((var(--card) - var(--art)) / 2 - 4px));
+  top: calc(var(--art) - 18px);
+  right: calc((var(--card) - var(--art)) / 2 + 3px);
   display: flex;
   border-radius: 3px;
   box-shadow: 0 0 0 1px var(--bg-elev);

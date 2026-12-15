@@ -410,10 +410,10 @@ const nextTransitionHint = computed(() => {
     padding-inline-start: 4px;
   }
 }
-@media (max-width: 740px) {
+@media (max-width: 820px) {
   .transport-dock--studio {
     justify-content: center;
-    row-gap: 0;
+    row-gap: 2px;
   }
   .transport-dock--studio::before {
     content: '';
@@ -428,6 +428,9 @@ const nextTransitionHint = computed(() => {
   }
   .dock-clock-group {
     order: 1;
+  }
+  .dock-clock strong {
+    font-size: 14px;
   }
   .transport-view {
     order: 4;

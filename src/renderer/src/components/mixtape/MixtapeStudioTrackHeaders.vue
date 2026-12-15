@@ -696,6 +696,8 @@ function locateDeckTrack(trackId: string, openEditor = false) {
 .studio-deck-eq {
   display: flex;
   justify-content: space-between;
+  gap: 2px;
+  margin-inline: -3px;
   margin-top: 8px;
 }
 .studio-song-knobs .studio-eq-band {
@@ -710,11 +712,15 @@ function locateDeckTrack(trackId: string, openEditor = false) {
 }
 .studio-eq-band {
   flex: 1;
+  min-width: 0;
   display: grid;
   justify-items: center;
   gap: 2px;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: 9px;
+  line-height: 11px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 @container (max-height: 60px) {
   .studio-deck-eq {
