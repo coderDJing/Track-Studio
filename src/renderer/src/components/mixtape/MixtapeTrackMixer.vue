@@ -318,7 +318,7 @@ section.is-selected {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: -4px;
+  margin-top: 0;
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   color: var(--text-weak);
@@ -329,7 +329,7 @@ section.is-selected {
   gap: 6px;
   flex: 1;
   min-width: 0;
-  height: 25px;
+  height: 22px;
   background: none;
   border: none;
   font: inherit;

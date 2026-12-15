@@ -155,6 +155,8 @@
     max-width: 100%;
     height: 20px;
     box-sizing: border-box;
+    container-type: inline-size;
+    overflow: hidden;
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -200,9 +202,23 @@
 
   .studio-clip-bpm {
     flex: none;
+    white-space: nowrap;
     color: var(--text-secondary);
     font-size: 10px;
     font-variant-numeric: tabular-nums;
+  }
+
+  @container (max-width: 190px) {
+    .studio-clip-bpm,
+    .studio-clip-vinyl {
+      display: none;
+    }
+  }
+
+  @container (max-width: 90px) {
+    .lane-track__meta :deep(.studio-clip-pitch-anchor) {
+      display: none;
+    }
   }
   .studio-timeline-phrases {
     position: absolute;
