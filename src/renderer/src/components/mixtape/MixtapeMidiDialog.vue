@@ -84,6 +84,39 @@ function changeSection(next: 'transport' | 'lanes') {
   section.value = next
   learning.value = undefined
 }
+const importInput = ref<HTMLInputElement>()
+const importStatus = ref('')
+function exportMappingsJson() {
+  if (!device.value.id || !boundCounts.value.total) return
+  const payload = JSON.stringify(
+    { version: 1, device: device.value.name, bindings: bindings.value },
+    null,
+    2
+  )
+  const blob = new Blob([payload], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `frkb-midi-${(device.value.name || 'mapping').replace(/[^a-zA-Z0-9_-]+/g, '_')}.json`
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+async function handleImportMappings(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const parsed = JSON.parse(await file.text()) as unknown
+    const count = props.midi.importBindings(parsed)
+    importStatus.value =
+      count > 0 ? t('mixtape.midi.importSuccess', { count }) : t('mixtape.midi.importEmpty')
+  } catch {
+    importStatus.value = t('mixtape.midi.importFailed')
+  }
+}
 onMounted(() => dialog.value?.showModal())
 </script>
 <template>
@@ -143,6 +176,34 @@ onMounted(() => dialog.value?.showModal())
           {{ t('mixtape.midi.' + s) }}
           <span v-if="boundCounts[s] > 0" class="tab-count">{{ boundCounts[s] }}</span>
         </button>
+        <input
+          ref="importInput"
+          type="file"
+          accept=".json,application/json"
+          hidden
+          @change="handleImportMappings"
+        />
+        <bubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="clear-all"
+          data-midi-import
+          :title="t('mixtape.midi.importHint')"
+          @click="importInput?.click()"
+          >{{ t('mixtape.midi.import') }}</bubbleBoxTrigger
+        >
+        <bubbleBoxTrigger
+          v-if="boundCounts.total > 0"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="clear-all"
+          data-midi-export
+          :title="t('mixtape.midi.exportHint')"
+          @click="exportMappingsJson"
+          >{{ t('mixtape.midi.export') }}</bubbleBoxTrigger
+        >
         <bubbleBoxTrigger
           v-if="boundCounts.total > 0"
           tag="button"
@@ -155,6 +216,7 @@ onMounted(() => dialog.value?.showModal())
           >{{ t('mixtape.midi.clearAll') }}</bubbleBoxTrigger
         >
       </nav>
+      <p v-if="importStatus" class="notice" role="status">{{ importStatus }}</p>
       <div v-if="section === 'lanes'" class="source lanes">
         <label for="midi-lane">{{ t('mixtape.midi.lanes') }}</label>
         <BaseSelect
