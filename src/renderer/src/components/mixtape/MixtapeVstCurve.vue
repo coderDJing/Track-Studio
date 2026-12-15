@@ -142,6 +142,25 @@ function cancel() {
   drag = undefined
   brush.value = undefined
 }
+const hover = ref<{ time: string; pct: string } | null>(null)
+function updateHover(e: PointerEvent) {
+  if (props.overlay || !el.value || !timeline.value) return
+  const box = el.value.getBoundingClientRect()
+  if (!(box.width > 0) || !(box.height > 0)) return
+  const at = time(e)
+  const v = vstStep(Math.max(0, Math.min(1, (box.bottom - e.clientY) / box.height)), steps())
+  const line = timeline.value
+  const sec = line.start + line.snap.timeMap.mapSourceToLocal(at)
+  hover.value = { time: formatTransitionTime(sec), pct: `${(v * 100).toFixed(1)}%` }
+}
+function wheelPoint(i: number, e: WheelEvent) {
+  if (disabled.value || drag || !e.deltaY) return
+  if (!selected(i)) selection.value = { first: i, last: i }
+  if (!selection.value) return
+  const dy = (e.deltaY < 0 ? 1 : -1) * (steps() ? 1 / steps() : e.shiftKey ? 0.01 : 0.05)
+  const result = moveVstPoints(points.value, selection.value, 0, dy, duration(), steps())
+  void setCurve(result.points, result.selection)
+}
 watch([() => param.value?.id, () => props.model.slot.value?.id, disabled, points], () => {
   cancel()
   if (props.recording || (selection.value && selection.value.last >= points.value.length))
@@ -171,6 +190,7 @@ function begin(e: PointerEvent, index?: number) {
   }
 }
 function move(e: PointerEvent) {
+  updateHover(e)
   const root = el.value
   if (!drag || drag.id !== e.pointerId || !root || !timeline.value) return
   const at = time(e)
@@ -358,6 +378,7 @@ function hint(sec: number, v: number) {
     @pointerdown.stop.prevent="begin($event)"
     @wheel="scroll"
     @pointermove.stop="move"
+    @pointerleave="hover = null"
     @pointerup.stop="end"
     @pointercancel="cancel"
     @lostpointercapture="cancel"
@@ -393,10 +414,12 @@ function hint(sec: number, v: number) {
       :title="hint(sec, v) + ' · ' + t('mixtape.studio.vstCurveHint')"
       :style="style"
       @pointerdown.prevent.stop="begin($event, i)"
+      @wheel.stop.prevent="wheelPoint(i, $event)"
       @dblclick.stop="remove(i)"
       @contextmenu.prevent.stop="pointMenu($event, i)"
       @keydown.stop="key($event, i)"
     />
+    <output v-if="!overlay && hover" class="vst-readout">{{ hover.time }} · {{ hover.pct }}</output>
   </div>
 </template>
 <style scoped>
@@ -501,5 +524,21 @@ span {
 .disabled button,
 .disabled .hit {
   pointer-events: none;
+}
+.vst-readout {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  z-index: 3;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 9px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
 }
 </style>
