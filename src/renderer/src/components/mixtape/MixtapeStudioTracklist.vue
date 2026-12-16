@@ -1005,6 +1005,8 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     :right="match.right"
     :anchor="match.anchor"
     :can-edit="!!matchRow.entrance"
+    :entrance-start="matchRow.entrance?.start"
+    :entrance-end="matchRow.entrance?.end"
     @close="match = undefined"
     @edit="editMatch"
   />

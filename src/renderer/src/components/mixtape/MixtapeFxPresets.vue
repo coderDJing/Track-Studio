@@ -138,14 +138,27 @@ const pending = ref('')
 const failed = ref(false)
 const saved = ref('')
 const bank = computed(() => props.bank ?? { id: '', items: [props.effect] })
-const scopes = computed(() => [
-  ['bank', bank.value.id ? tr('fxBank.' + bank.value.id) : label(props.effect)],
-  ['effect', tr('fxLibraryFilter')],
-  ['all', tr('fxLibraryAll')],
-  ['personal', tr('fxLibraryMine')],
-  ['favorites', tr('fxLibraryFavorites')],
-  ...(props.rack ? [['vst', tr('vstLibraryScope')]] : [])
-])
+const scopes = computed(
+  () =>
+    [
+      ['bank', bank.value.id ? tr('fxBank.' + bank.value.id) : label(props.effect)],
+      ['effect', tr('fxLibraryFilter')],
+      ['all', tr('fxLibraryAll')],
+      ['personal', tr('fxLibraryMine')],
+      ['favorites', tr('fxLibraryFavorites')],
+      ...(props.rack ? [['vst', tr('vstLibraryScope')]] : [])
+    ] as const
+)
+function onScopeWheel(event: WheelEvent) {
+  const list = scopes.value
+  if (list.length < 2) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const current = list.findIndex(([id]) => id === scope.value)
+  if (current < 0) return
+  const next = Math.max(0, Math.min(list.length - 1, current + (delta > 0 ? 1 : -1)))
+  if (next !== current) scope.value = list[next][0] as LibraryScope
+}
 const { pins, togglePin, pinError } = useScratchFavorites()
 const all = computed(() =>
   fxLibraryItems(catalog.value.items, favorites.value, lengths.value, tr, pins.value)
@@ -360,7 +373,12 @@ const deleteLabel = (item: FxLibraryItem) =>
             <path d="M7 3 2 8l5 5M2 8h12" stroke="currentColor" fill="none" stroke-width="1.3" />
           </svg>
         </BubbleBoxTrigger>
-        <select v-model="scope" data-preset-scope :aria-label="tr('fxLibraryScope')">
+        <select
+          v-model="scope"
+          data-preset-scope
+          :aria-label="tr('fxLibraryScope')"
+          @wheel.prevent="onScopeWheel"
+        >
           <option v-for="[id, text] in scopes" :key="id" :value="id">{{ text }}</option>
         </select>
         <label class="search">
