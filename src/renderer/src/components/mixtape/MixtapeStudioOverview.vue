@@ -201,6 +201,22 @@ function handleOverviewPointerDown(event: PointerEvent) {
   }
   navigation.begin(event)
 }
+function resolveNearestMarkerLabel(sec: number, stageWidth: number): string {
+  const duration = mix.timelineDurationSec.value
+  if (!markers.length || !(duration > 0) || !(stageWidth > 0)) return ''
+  const toleranceSec = (8 / stageWidth) * duration
+  let nearest: StudioMarker | null = null
+  let bestDist = toleranceSec
+  for (const marker of markers) {
+    if (marker.sec > duration) continue
+    const dist = Math.abs(marker.sec - sec)
+    if (dist <= bestDist) {
+      bestDist = dist
+      nearest = marker
+    }
+  }
+  return nearest?.name?.trim() ? `[${nearest.name.trim()}]` : ''
+}
 function updateOverviewHover(event: PointerEvent) {
   if (!hasArrangement.value || isOverviewDragging.value) {
     hoverTip.value = null
@@ -213,13 +229,13 @@ function updateOverviewHover(event: PointerEvent) {
   const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left))
   const sec = (x / rect.width) * mix.timelineDurationSec.value
   const trackSummary = resolveOverviewTrackSummary(sec)
+  const markerLabel = resolveNearestMarkerLabel(sec, rect.width)
   const inClash = clashZones.value.some((zone) => sec >= zone.start && sec <= zone.end)
-  const baseLabel = trackSummary
-    ? `${formatPlayerTime(sec)} · ${trackSummary}`
-    : formatPlayerTime(sec)
+  const parts = [formatPlayerTime(sec), markerLabel, trackSummary].filter(Boolean)
+  if (inClash) parts.push(t('mixtape.studio.overviewClashTag'))
   hoverTip.value = {
     leftPx: x,
-    label: inClash ? `${baseLabel} · ${t('mixtape.studio.overviewClashTag')}` : baseLabel,
+    label: parts.join(' · '),
     flipLeft: x > rect.width * 0.65
   }
 }
@@ -268,6 +284,17 @@ function handleOverviewWheel(event: WheelEvent) {
   if (event.deltaY === 0) return
   const factor = event.deltaY < 0 ? 1.25 : 1 / 1.25
   mix.setZoomValue(mix.renderZoomLevel.value * factor)
+}
+const laneSizeChoices = [0, ...studioLaneSizes] as const
+function wheelLaneSize(event: WheelEvent) {
+  if (!event.deltaY) return
+  const index = laneSizeChoices.indexOf(laneSize.value)
+  if (index < 0) return
+  const next = laneSizeChoices[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next !== undefined) {
+    laneSize.value = next
+    mix.timelineRootRef.value?.focus({ preventScroll: true })
+  }
 }
 </script>
 
@@ -369,6 +396,12 @@ function handleOverviewWheel(event: WheelEvent) {
             v-for="item in items"
             :key="item.track.id"
             class="studio-overview-clip"
+            :class="{
+              'is-selected': mix.arrangementSelection.value.has(item.track.id),
+              'is-muted':
+                mix.laneMonitor.mutedTracks.value.has(item.track.id) ||
+                mix.laneMonitor.muted.value.has(lane)
+            }"
             :style="mix.resolveOverviewTrackStyle(item)"
           />
         </div>
@@ -435,6 +468,7 @@ function handleOverviewWheel(event: WheelEvent) {
           v-model="laneSize"
           :aria-label="t('mixtape.studio.laneHeight')"
           @change="mix.timelineRootRef.value?.focus({ preventScroll: true })"
+          @wheel.prevent="wheelLaneSize"
         >
           <option :value="0">{{ t('mixtape.studio.fitHeight') }}</option>
           <option v-for="height in studioLaneSizes" :key="height" :value="height">
@@ -674,6 +708,16 @@ function handleOverviewWheel(event: WheelEvent) {
   min-width: 1px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--clip-color) 66%, var(--waveform-bg-elev));
+}
+
+.studio-overview-clip.is-selected {
+  background: color-mix(in srgb, var(--accent) 78%, var(--clip-color));
+  box-shadow: inset 0 0 0 1px var(--accent);
+  z-index: 1;
+}
+
+.studio-overview-clip.is-muted {
+  opacity: 0.3;
 }
 
 .studio-overview-window {

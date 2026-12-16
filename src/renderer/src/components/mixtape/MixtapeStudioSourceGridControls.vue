@@ -88,6 +88,13 @@ function open() {
   chosen.value = (row ?? pending.value[0] ?? rows.value[0])?.track.id ?? ''
   panel.value?.showPopover()
 }
+function wheelChosenTrack(event: WheelEvent) {
+  if (disabled.value || !event.deltaY) return
+  const index = rows.value.findIndex((row) => row.track.id === chosen.value)
+  if (index < 0) return
+  const next = rows.value[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next) chosen.value = next.track.id
+}
 function close() {
   panel.value?.hidePopover()
 }
@@ -234,7 +241,12 @@ onScopeDispose(() => window.removeEventListener('keydown', onKey, true))
           {{ t('mixtape.studio.gridAdjust') }}
         </button>
       </header>
-      <select v-model="chosen" :disabled="disabled" :aria-label="t('mixtape.studio.gridProject')">
+      <select
+        v-model="chosen"
+        :disabled="disabled"
+        :aria-label="t('mixtape.studio.gridProject')"
+        @wheel.prevent="wheelChosenTrack"
+      >
         <option v-for="{ track, library } in rows" :key="track.id" :value="track.id">
           {{ library ? '● ' : '' }}{{ mix.resolveTrackTitle(track) }}
         </option>
