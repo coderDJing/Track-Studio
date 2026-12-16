@@ -76,6 +76,11 @@ function nudge(px: number) {
   measure()
   height.value = clamp(actual.value + px)
 }
+function onSplitterWheel(event: WheelEvent) {
+  if (dragging.value || !event.deltaY) return
+  const step = (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 64 : 24)
+  nudge(step)
+}
 onBeforeUnmount(() => observer?.disconnect())
 function begin(event: PointerEvent) {
   measure()
@@ -118,10 +123,10 @@ function end(event: PointerEvent) {
       @pointercancel="end"
       @lostpointercapture="end"
       @dblclick.stop.prevent="resetHeight"
-      @dblclick.prevent="height = null"
-      @keydown.up.stop.prevent="nudge(24)"
-      @keydown.down.stop.prevent="nudge(-24)"
-      @keydown.home.stop.prevent="height = null"
+      @wheel.prevent="onSplitterWheel"
+      @keydown.up.stop.prevent="nudge($event.shiftKey ? 64 : 24)"
+      @keydown.down.stop.prevent="nudge($event.shiftKey ? -64 : -24)"
+      @keydown.home.stop.prevent="resetHeight"
       @keydown.end.stop.prevent="height = maximum"
       @keydown.esc.stop.prevent="emit('close')"
     ></BubbleBoxTrigger>

@@ -64,6 +64,26 @@ function onWorkspaceWheel(event: WheelEvent) {
   const next = modes[Math.max(0, Math.min(modes.length - 1, idx + (delta > 0 ? 1 : -1)))]
   if (next && next.id !== currentId) switchView(next)
 }
+function onWorkspaceKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  const group = event.currentTarget as HTMLElement | null
+  if (!group) return
+  const buttons = [...group.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  if (buttons.length < 2) return
+  const idx = buttons.indexOf(event.target as HTMLButtonElement)
+  if (idx < 0) return
+  let nextIdx = -1
+  if (event.key === 'ArrowLeft') nextIdx = (idx + buttons.length - 1) % buttons.length
+  else if (event.key === 'ArrowRight') nextIdx = (idx + 1) % buttons.length
+  else if (event.key === 'Home') nextIdx = 0
+  else if (event.key === 'End') nextIdx = buttons.length - 1
+  if (nextIdx < 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  const targetBtn = buttons[nextIdx]
+  targetBtn?.focus({ preventScroll: true })
+  targetBtn?.click()
+}
 function handleWorkspaceShortcut(event: KeyboardEvent) {
   if (
     !event.altKey ||
@@ -132,6 +152,7 @@ const runtime = useRuntimeStore()
           role="group"
           :aria-label="t('mixtape.studio.workspace.view')"
           @wheel.prevent="onWorkspaceWheel"
+          @keydown="onWorkspaceKeydown"
         >
           <BubbleBoxTrigger
             v-for="(mode, index) in modes"

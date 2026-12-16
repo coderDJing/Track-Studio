@@ -107,6 +107,22 @@ function handleEdgeKeydown(event: KeyboardEvent) {
     cancel()
     return
   }
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    (event.key === '[' || event.key === ']')
+  ) {
+    if (props.disabled) return
+    event.preventDefault()
+    event.stopPropagation()
+    const scaled =
+      event.key === '[' ? Math.round(length.value / 2) : Math.round(Math.max(1, length.value) * 2)
+    const bars = Math.min(maxBars.value, Math.max(1, scaled))
+    if (Math.abs(bars - length.value) > 0.0001) emit('resize', bars, props.edge)
+    return
+  }
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
   event.preventDefault()
   event.stopPropagation()

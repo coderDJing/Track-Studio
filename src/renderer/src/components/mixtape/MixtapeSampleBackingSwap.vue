@@ -32,7 +32,8 @@ const position = computed(() =>
     beat: 1 + (beat.value % 4)
   })
 )
-let drag: { id: number; x: number; secondsPerPixel: number; onset: number } | undefined
+let drag:
+  { id: number; x: number; secondsPerPixel: number; onset: number; el: HTMLElement } | undefined
 function begin(event: PointerEvent) {
   if (props.busy || drag || event.button || !event.isPrimary || !root.value?.clientWidth) return
   const el = event.currentTarget as HTMLElement
@@ -42,7 +43,8 @@ function begin(event: PointerEvent) {
     id: event.pointerId,
     x: event.clientX,
     secondsPerPixel: (props.end - props.start) / root.value.clientWidth,
-    onset: props.swap.beats[beat.value]
+    onset: props.swap.beats[beat.value],
+    el
   }
 }
 function move(event: PointerEvent) {
@@ -58,8 +60,10 @@ function move(event: PointerEvent) {
   draft.value = nearest
 }
 function cancel() {
+  const active = drag
   draft.value = undefined
   drag = undefined
+  if (active?.el.hasPointerCapture(active.id)) active.el.releasePointerCapture(active.id)
 }
 function finish(event: PointerEvent) {
   if (!drag || drag.id !== event.pointerId) return
@@ -73,10 +77,23 @@ function step(offset: number) {
   if (!props.busy && next !== beat.value) emit('change', next)
 }
 function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && drag) {
+    event.preventDefault()
+    event.stopPropagation()
+    cancel()
+    return
+  }
   if (event.key === 'Home') {
     event.preventDefault()
     event.stopPropagation()
     if (!props.busy && beat.value !== 0) emit('change', 0)
+    return
+  }
+  if (event.key === 'End') {
+    event.preventDefault()
+    event.stopPropagation()
+    const last = lastBackingSwapBeat(props.swap.beats)
+    if (!props.busy && beat.value !== last) emit('change', last)
     return
   }
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return

@@ -278,10 +278,27 @@ function clearSearch() {
   query.value = ''
   search.value?.focus()
 }
-function escape() {
+function escape(e?: KeyboardEvent) {
+  if (e?.target === field.value) {
+    if (name.value) {
+      name.value = ''
+      saved.value = ''
+    } else {
+      search.value?.focus({ preventScroll: true })
+    }
+    return
+  }
   if (pending.value) pending.value = ''
   else if (query.value) query.value = ''
   else emit('close')
+}
+function stepScope(direction: -1 | 1) {
+  const list = scopes.value
+  if (list.length < 2) return
+  const current = list.findIndex(([id]) => id === scope.value)
+  if (current < 0) return
+  const next = Math.max(0, Math.min(list.length - 1, current + direction))
+  if (next !== current) scope.value = list[next][0] as LibraryScope
 }
 function navigate(e: KeyboardEvent) {
   const grid = library.value
@@ -330,6 +347,46 @@ function navigate(e: KeyboardEvent) {
 }
 function key(e: KeyboardEvent) {
   if (e.isComposing) return
+  const inTextInput = e.target === search.value || e.target === field.value
+  if (!inTextInput && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === '[' || e.key === ']')) {
+    e.preventDefault()
+    stepScope(e.key === ']' ? 1 : -1)
+    return
+  }
+  if (
+    e.target instanceof HTMLButtonElement &&
+    e.target.hasAttribute('data-preset-apply') &&
+    !props.busy &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey
+  ) {
+    const entry = e.target.closest('.entry')
+    if ((e.shiftKey && e.key === 'Enter') || (!e.shiftKey && (e.key === 'r' || e.key === 'R'))) {
+      const replaceBtn = entry?.querySelector<HTMLButtonElement>('[data-preset-replace]:enabled')
+      if (replaceBtn) {
+        e.preventDefault()
+        if (!e.repeat) replaceBtn.click()
+        return
+      }
+    }
+    if (!e.shiftKey && (e.key === 'Delete' || e.key === 'Backspace')) {
+      const deleteBtn = entry?.querySelector<HTMLButtonElement>('[data-preset-delete]:enabled')
+      if (deleteBtn) {
+        e.preventDefault()
+        if (!e.repeat) deleteBtn.click()
+        return
+      }
+    }
+    if (!e.shiftKey && (e.key === 'p' || e.key === 'P' || e.key === 'f' || e.key === 'F')) {
+      const pinBtn = entry?.querySelector<HTMLButtonElement>('[data-preset-pin]:enabled')
+      if (pinBtn) {
+        e.preventDefault()
+        if (!e.repeat) pinBtn.click()
+        return
+      }
+    }
+  }
   if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') return navigate(e)
   if (
     e.key === 'Enter' &&
@@ -343,7 +400,7 @@ function key(e: KeyboardEvent) {
   if (e.repeat) return
   if (e.key === 'Escape') {
     e.preventDefault()
-    escape()
+    escape(e)
   } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyF') {
     e.preventDefault()
     search.value?.focus()

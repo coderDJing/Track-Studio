@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useTemplateRef } from 'vue'
+import { computed, nextTick, useTemplateRef } from 'vue'
 import { STUDIO_SAMPLE_LANE_LIMIT } from '@shared/mixtapeSampleClips'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
@@ -92,6 +92,45 @@ function wheelSampleCount(event: WheelEvent) {
   )
   if (next !== current) display.setSampleCount(next)
 }
+function onPopoverToggle() {
+  const el = panel.value
+  if (!el?.matches(':popover-open')) return
+  void nextTick(() => {
+    el.querySelector<HTMLElement>('select:enabled,input:enabled,button:enabled')?.focus({
+      preventScroll: true
+    })
+  })
+}
+function onPopoverKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    panel.value?.hidePopover()
+    return
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (!event.shiftKey && (event.key === 'r' || event.key === 'R') && hasCustomDisplay.value) {
+    event.preventDefault()
+    resetDisplayDefaults()
+    return
+  }
+  if (
+    (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+    !(document.activeElement instanceof HTMLSelectElement)
+  ) {
+    const el = panel.value
+    if (!el) return
+    const items = [
+      ...el.querySelectorAll<HTMLElement>('select:enabled,input:enabled,button:enabled')
+    ]
+    if (!items.length) return
+    event.preventDefault()
+    const idx = items.indexOf(document.activeElement as HTMLElement)
+    const dir = event.key === 'ArrowDown' ? 1 : -1
+    const nextIdx =
+      idx < 0 ? (dir > 0 ? 0 : items.length - 1) : (idx + dir + items.length) % items.length
+    items[nextIdx]?.focus({ preventScroll: true })
+  }
+}
 </script>
 <template>
   <BubbleBoxTrigger
@@ -103,6 +142,7 @@ function wheelSampleCount(event: WheelEvent) {
     aria-haspopup="dialog"
     :aria-label="t('mixtape.studio.workspace.display')"
     :title="t('mixtape.studio.workspace.display')"
+    @wheel.prevent="wheelCurveView"
   >
     <svg viewBox="0 0 16 16" aria-hidden="true">
       <path d="M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8Z" />
@@ -115,8 +155,8 @@ function wheelSampleCount(event: WheelEvent) {
     popover="auto"
     role="dialog"
     :aria-label="t('mixtape.studio.workspace.display')"
-    @keydown.stop
-    @keydown.esc.prevent="panel?.hidePopover()"
+    @toggle="onPopoverToggle"
+    @keydown.stop="onPopoverKeydown"
   >
     <strong>{{ t('mixtape.studio.workspace.display') }}</strong>
     <label class="curve-choice"

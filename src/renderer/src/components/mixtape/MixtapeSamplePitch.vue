@@ -48,11 +48,16 @@ function setPitch(value: unknown) {
 function wheelPitch(event: WheelEvent) {
   if (props.busy || !event.deltaY) return
   const current = props.clip.pitchSemitones ?? inherited.value
-  const next = Math.max(
-    -MAX_PITCH_SEMITONES,
-    Math.min(MAX_PITCH_SEMITONES, current + (event.deltaY < 0 ? 1 : -1))
-  )
+  const step = (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 12 : 1)
+  const next = Math.max(-MAX_PITCH_SEMITONES, Math.min(MAX_PITCH_SEMITONES, current + step))
   setPitch(next)
+}
+function handlePitchKeydown(event: KeyboardEvent) {
+  if (props.busy || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === '0' || event.key === 'Home' || event.key === 'Backspace') {
+    event.preventDefault()
+    setPitch('inherit')
+  }
 }
 </script>
 <template>
@@ -63,7 +68,7 @@ function wheelPitch(event: WheelEvent) {
     :style="hue !== undefined ? { '--sample-hue': hue } : undefined"
     @pointerdown.stop
     @mousedown.stop
-    @keydown.stop
+    @keydown.stop="handlePitchKeydown"
     @wheel.stop.prevent="wheelPitch"
     @dblclick.stop.prevent="setPitch('inherit')"
   >

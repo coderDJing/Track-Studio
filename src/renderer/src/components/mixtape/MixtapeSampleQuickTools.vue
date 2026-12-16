@@ -133,6 +133,44 @@ function handleGainWheel(e: WheelEvent) {
     )
   )
 }
+function handleLoopWheel(e: WheelEvent) {
+  if (props.busy || drag.value || e.deltaY >= 0) return
+  repeat(e.shiftKey ? Math.min(4, MAX_SAMPLE_COPIES) : 1)
+}
+function handleLoopKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    cancel()
+    return
+  }
+  if (props.busy || drag.value || e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key === 'ArrowRight' || e.key === '+' || e.key === '=') {
+    e.preventDefault()
+    e.stopPropagation()
+    repeat(e.shiftKey ? Math.min(4, MAX_SAMPLE_COPIES) : 1)
+  }
+}
+function handleQuickRootKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.stopPropagation()
+    e.preventDefault()
+    cancel()
+    return
+  }
+  if (
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    (e.key === 'q' || e.key === 'Q') &&
+    canQuantizeSample(props.clip) &&
+    !props.busy &&
+    (quantized.value || !!quantizeTarget.value)
+  ) {
+    e.preventDefault()
+    e.stopPropagation()
+    toggleQuantize()
+  }
+}
 watch(() => [props.clip, props.length, props.lane, props.pxPerSec, props.busy], cancel)
 </script>
 <template>
@@ -143,7 +181,7 @@ watch(() => [props.clip, props.length, props.lane, props.pxPerSec, props.busy], 
     @pointerup.stop="finish"
     @pointercancel="cancel"
     @lostpointercapture="cancel"
-    @keydown.esc.stop.prevent="cancel"
+    @keydown="handleQuickRootKey"
     @mousedown.stop
   >
     <BubbleBoxTrigger
@@ -192,6 +230,8 @@ watch(() => [props.clip, props.length, props.lane, props.pxPerSec, props.busy], 
       :disabled="busy"
       :title="drag ? '' : t('mixtape.studio.sampleDragLoop')"
       @pointerdown.stop.prevent="begin($event, 'repeat')"
+      @wheel.prevent.stop="handleLoopWheel"
+      @keydown="handleLoopKey"
       @click.stop="!$event.detail && repeat(1)"
       @dblclick.stop="repeat(1)"
     >

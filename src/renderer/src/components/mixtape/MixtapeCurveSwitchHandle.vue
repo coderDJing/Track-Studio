@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { resolveMagneticEnvelopeTime } from '@renderer/composables/mixtape/gainEnvelopeEditing'
@@ -16,6 +16,17 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ preview: [time: number]; commit: [time: number]; cancel: [] }>()
 const { t } = useI18n()
+const isDragging = ref(false)
+const flashActive = ref(false)
+let flashTimer: number | undefined
+function triggerFlash() {
+  flashActive.value = true
+  window.clearTimeout(flashTimer)
+  flashTimer = window.setTimeout(() => {
+    flashActive.value = false
+  }, 800)
+}
+const readoutLabel = computed(() => `+${Math.max(0, props.time - props.range.start).toFixed(2)} s`)
 let drag:
   { id: number; x: number; scale: number; target: HTMLElement; latched: number | null } | undefined
 function begin(e: PointerEvent) {
@@ -25,6 +36,7 @@ function begin(e: PointerEvent) {
   if (!width) return
   target.focus({ preventScroll: true })
   target.setPointerCapture(e.pointerId)
+  isDragging.value = true
   drag = {
     id: e.pointerId,
     x: e.clientX,
@@ -52,6 +64,7 @@ function move(e: PointerEvent) {
   if (time !== undefined) emit('preview', time)
 }
 function cancel() {
+  isDragging.value = false
   if (!drag) return
   const { target, id } = drag
   drag = undefined
@@ -72,7 +85,10 @@ function nudge(direction: number, steps = 1) {
       ? available.filter((t) => t > props.time + 0.0002)
       : available.filter((t) => t < props.time - 0.0002).reverse()
   const time = candidates[Math.min(steps - 1, candidates.length - 1)]
-  if (time !== undefined) emit('commit', time)
+  if (time !== undefined) {
+    triggerFlash()
+    emit('commit', time)
+  }
 }
 function resetCenter() {
   if (props.disabled) return
@@ -83,14 +99,20 @@ function resetCenter() {
     undefined
   )
   const target = nearest ?? Math.min(props.cut.max, Math.max(props.cut.min, mid))
-  if (Math.abs(target - props.time) > 0.0002) emit('commit', target)
+  if (Math.abs(target - props.time) > 0.0002) {
+    triggerFlash()
+    emit('commit', target)
+  }
 }
 function handleWheel(e: WheelEvent) {
   if (props.disabled || drag || !e.deltaY) return
   nudge(e.deltaY < 0 ? 1 : -1, e.shiftKey ? 4 : 1)
 }
 watch([() => props.cut, () => props.disabled], cancel)
-onBeforeUnmount(cancel)
+onBeforeUnmount(() => {
+  window.clearTimeout(flashTimer)
+  cancel()
+})
 </script>
 <template>
   <BubbleBoxTrigger
@@ -114,9 +136,28 @@ onBeforeUnmount(cancel)
     @keydown.right.stop.prevent="nudge(1, $event.shiftKey ? 4 : 1)"
   >
     <span aria-hidden="true">↔</span>
+    <output v-if="isDragging || flashActive" class="switch-readout">{{ readoutLabel }}</output>
   </BubbleBoxTrigger>
 </template>
 <style scoped>
+.switch-readout {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .switch-handle {
   position: absolute;
   top: 50%;

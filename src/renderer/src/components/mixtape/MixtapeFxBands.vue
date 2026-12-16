@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { supportsFxBands, type StudioTransitionEffect } from '@shared/mixtapeStudioTransitionFx'
+import { stepFxBandMask, toggleFxBandBit } from '../../composables/mixtape/fxBandCycle'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 const props = defineProps<{ effect: StudioTransitionEffect; bands: number; disabled?: boolean }>()
 const emit = defineEmits<{ change: [mask: number | undefined] }>()
@@ -11,12 +12,30 @@ const labels = [
   'mixtape.studio.fxBandHigh'
 ] as const
 function change(bit: number, solo: boolean) {
-  const next = solo ? bit : props.bands ^ bit
-  emit('change', next === 7 || next === 0 ? undefined : next)
+  emit('change', toggleFxBandBit(props.bands, bit, solo))
+}
+function onWheel(event: WheelEvent) {
+  if (props.disabled || !event.deltaY) return
+  emit('change', stepFxBandMask(props.bands, event.deltaY > 0 ? 1 : -1))
+}
+function onKeydown(event: KeyboardEvent) {
+  if (props.disabled || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === '0' || event.key === 'a' || event.key === 'A') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('change', undefined)
+    return
+  }
+  const digit = Number.parseInt(event.code.replace('Digit', ''), 10)
+  if (digit >= 1 && digit <= 3) {
+    event.preventDefault()
+    event.stopPropagation()
+    change(1 << (digit - 1), event.shiftKey)
+  }
 }
 </script>
 <template>
-  <div v-if="supportsFxBands(effect)" class="bands">
+  <div v-if="supportsFxBands(effect)" class="bands" @wheel.prevent="onWheel" @keydown="onKeydown">
     <BubbleBoxTrigger
       v-for="(label, i) in labels"
       :key="label"

@@ -61,6 +61,19 @@ const beats = computed(() => {
 const cursor = computed(
   () => (props.mix.playheadSec.value - props.pair.start) / (props.pair.end - props.pair.start)
 )
+function seekCompareRows(event: PointerEvent) {
+  if (!event.altKey || event.button !== 0 || !(props.pair.end > props.pair.start)) return
+  const el = event.currentTarget as HTMLElement | null
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  const plotLeft = rect.left + 52
+  const plotWidth = rect.width - 52
+  if (!(plotWidth > 0)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const ratio = Math.max(0, Math.min(1, (event.clientX - plotLeft) / plotWidth))
+  props.mix.transitionAudio.seek(props.pair.start + ratio * (props.pair.end - props.pair.start))
+}
 </script>
 <template>
   <div class="compare-curves" :aria-label="mix.t('mixtape.audition.curves')">
@@ -69,7 +82,7 @@ const cursor = computed(
         <span>{{ i === 0 ? 'A' : 'B' }}</span
         >{{ mix.resolveTrackTitle(item.track) }}
       </header>
-      <div class="compare-rows">
+      <div class="compare-rows" @pointerdown.capture="seekCompareRows">
         <MixtapeTransitionCurveRow
           v-for="lane in lanes"
           :key="lane"

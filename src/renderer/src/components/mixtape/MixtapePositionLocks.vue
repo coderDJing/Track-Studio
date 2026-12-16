@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { PositionLockMarker } from '@renderer/composables/mixtape/positionLockMarkers'
 
-defineProps<{ markers: PositionLockMarker[]; lane: number; busy: boolean }>()
+const props = defineProps<{ markers: PositionLockMarker[]; lane: number; busy: boolean }>()
 const emit = defineEmits<{ toggle: [marker: PositionLockMarker] }>()
 const { t } = useI18n()
 const label = (marker: PositionLockMarker) =>
@@ -11,6 +11,34 @@ const label = (marker: PositionLockMarker) =>
     first: marker.first.track.title,
     second: marker.second.track.title
   })
+function handleLockKeydown(marker: PositionLockMarker, event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.key === 'l' || event.key === 'L') {
+    if (props.busy) return
+    event.preventDefault()
+    event.stopPropagation()
+    emit('toggle', marker)
+    return
+  }
+  if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    const parent = (event.currentTarget as HTMLElement | null)?.closest(
+      '.position-link'
+    )?.parentElement
+    if (!parent) return
+    const buttons = [...parent.querySelectorAll<HTMLButtonElement>('button.position-lock')]
+    const idx = buttons.indexOf(event.currentTarget as HTMLButtonElement)
+    const next = buttons[idx + (event.key === 'ArrowRight' || event.key === ']' ? 1 : -1)]
+    if (!next) return
+    event.preventDefault()
+    event.stopPropagation()
+    next.focus({ preventScroll: true })
+  }
+}
 </script>
 
 <template>
@@ -38,6 +66,7 @@ const label = (marker: PositionLockMarker) =>
       @pointerdown.stop
       @mousedown.stop
       @dblclick.stop.prevent
+      @keydown="handleLockKeydown(marker, $event)"
       @click.stop="!busy && emit('toggle', marker)"
     >
       <svg

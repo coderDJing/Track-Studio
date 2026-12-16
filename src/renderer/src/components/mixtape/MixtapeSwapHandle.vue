@@ -22,6 +22,15 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 const draft = ref<number>()
+const stepFlash = ref(false)
+let stepFlashTimer: number | undefined
+function flashBeatReadout() {
+  stepFlash.value = true
+  window.clearTimeout(stepFlashTimer)
+  stepFlashTimer = window.setTimeout(() => {
+    stepFlash.value = false
+  }, 800)
+}
 const beat = computed(() => draft.value ?? props.swap.timing.beat)
 const gap = computed(() => props.swap.timing.gap)
 const pos = (b: number) => (props.model.timeAt(b) - props.start) * props.scale
@@ -82,14 +91,18 @@ function finish(e: PointerEvent) {
 function step(delta: number) {
   if (props.disabled) return
   const b = bounded(beat.value + delta)
-  if (b > gap.value && b !== beat.value)
+  if (b > gap.value && b !== beat.value) {
+    flashBeatReadout()
     emit('change', props.swap.param, { beat: b, gap: gap.value })
+  }
 }
 function resetCenter() {
   if (props.disabled) return
   const center = bounded(props.model.beats / 2)
-  if (center > gap.value && center !== beat.value)
+  if (center > gap.value && center !== beat.value) {
+    flashBeatReadout()
     emit('change', props.swap.param, { beat: center, gap: gap.value })
+  }
 }
 function handleGripKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
@@ -114,7 +127,10 @@ function handleGripWheel(e: WheelEvent) {
   step((e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 4 : 1))
 }
 watch([() => props.model, () => props.disabled, () => props.scale], cancel)
-onUnmounted(cancel)
+onUnmounted(() => {
+  window.clearTimeout(stepFlashTimer)
+  cancel()
+})
 </script>
 <template>
   <i
@@ -152,7 +168,9 @@ onUnmounted(cancel)
     >
       <svg viewBox="0 0 16 12" aria-hidden="true"><path d="M1 6h14M5 2 1 6l4 4m6-8 4 4-4 4" /></svg
       >{{ t('mixtape.studio.swapGrip', { lane })
-      }}<template v-if="draft !== undefined"> · {{ Number((beat + 1).toFixed(1)) }}</template>
+      }}<template v-if="draft !== undefined || stepFlash">
+        · {{ Number((beat + 1).toFixed(1)) }}</template
+      >
     </BubbleBoxTrigger>
   </div>
 </template>

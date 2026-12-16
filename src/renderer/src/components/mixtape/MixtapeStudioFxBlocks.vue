@@ -318,6 +318,45 @@ function key(event: KeyboardEvent, effect: StudioTransitionEffect, part: Part) {
     fill(effect)
     return
   }
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    (event.key === 'r' || event.key === 'R') &&
+    !props.disabled &&
+    !props.controls.busy
+  ) {
+    const currentRange = rangeOf(effect)
+    if (hasCustomFxParameters(currentRange)) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) props.controls.setRange(effect, resetFxRangeParameters(currentRange))
+    }
+    return
+  }
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+    props.controls.active.length > 1
+  ) {
+    const curIdx = props.controls.active.indexOf(effect)
+    const nextEffect = props.controls.active[curIdx + (event.key === 'ArrowDown' ? 1 : -1)]
+    if (nextEffect) {
+      event.preventDefault()
+      event.stopPropagation()
+      props.controls.select(nextEffect)
+      rows.value
+        ?.querySelector<HTMLButtonElement>(
+          `button[data-effect="${nextEffect}"][data-part="${part}"]`
+        )
+        ?.focus({ preventScroll: true })
+    }
+    return
+  }
   if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || props.controls.busy || props.disabled)
     return
   event.preventDefault()

@@ -42,6 +42,8 @@ function handleWheel(event: WheelEvent) {
       @change="change"
       @wheel.prevent="handleWheel"
       @dblclick="emit('change')"
+      @keydown.home.prevent.stop="!disabled && emit('change')"
+      @keydown.0.prevent.stop="!disabled && emit('change')"
     >
       <option v-for="(n, i) of fxPeriods" :key="n" :value="n">
         {{ t('mixtape.studio.delayBeatUnit', { n: fractions[i] ?? n }) }}

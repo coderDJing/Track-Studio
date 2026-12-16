@@ -54,7 +54,7 @@ function mute(index: number) {
   a[index] = c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()
   emit('pattern', a.join(''))
 }
-function nudgeHandleWheel(index: number, event: WheelEvent) {
+function stepHandle(index: number, delta: number, absolute?: number) {
   if (!props.editable || grip) return
   const a = props.value.pattern.split('')
   const c = a[index]
@@ -63,10 +63,40 @@ function nudgeHandleWheel(index: number, event: WheelEvent) {
   const baseCode = isUpper ? 65 : 97
   const current = c.charCodeAt(0) - baseCode
   if (current < 0 || current > 16) return
-  const next = Math.max(0, Math.min(16, current + (event.deltaY < 0 ? 1 : -1)))
+  const next = Math.max(0, Math.min(16, absolute ?? current + delta))
   if (next === current) return
   a[index] = String.fromCharCode(baseCode + next)
   emit('pattern', a.join(''))
+}
+function nudgeHandleWheel(index: number, event: WheelEvent) {
+  if (!event.deltaY) return
+  stepHandle(index, event.deltaY < 0 ? 1 : -1)
+}
+function onNodeKeydown(moveIndex: number, patternIndex: number, event: KeyboardEvent) {
+  if (!props.editable || grip || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    stepHandle(patternIndex, (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 4 : 1))
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    event.stopPropagation()
+    stepHandle(patternIndex, 0, 8)
+  } else if (event.key === 'm' || event.key === 'M' || event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    mute(patternIndex)
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    const targetIdx = moveIndex + (event.key === 'ArrowRight' ? 1 : -1)
+    const nextNode = graph.value?.querySelector<SVGRectElement>(
+      `rect[data-scratch-move="${targetIdx}"]`
+    )
+    if (nextNode) {
+      event.preventDefault()
+      event.stopPropagation()
+      nextNode.focus({ preventScroll: true })
+    }
+  }
 }
 </script>
 <template>
@@ -74,7 +104,7 @@ function nudgeHandleWheel(index: number, event: WheelEvent) {
     ref="graph"
     viewBox="0 0 100 100"
     preserveAspectRatio="none"
-    aria-hidden="true"
+    :aria-hidden="!editable || undefined"
     :class="{ editable }"
     @pointermove="move"
     @pointerup="end"
@@ -93,6 +123,11 @@ function nudgeHandleWheel(index: number, event: WheelEvent) {
       <rect
         v-if="editable"
         :data-scratch-move="i"
+        tabindex="0"
+        role="slider"
+        aria-valuemin="0"
+        aria-valuemax="16"
+        :aria-valuenow="Math.round(((94 - line.y) / 88) * 16)"
         :x="line.x - 1"
         :y="line.y - 6"
         width="2"
@@ -100,6 +135,7 @@ function nudgeHandleWheel(index: number, event: WheelEvent) {
         :class="{ silent: line.silent }"
         @pointerdown.prevent="begin($event, line.index)"
         @wheel.prevent="nudgeHandleWheel(line.index, $event)"
+        @keydown="onNodeKeydown(i, line.index, $event)"
         @contextmenu.stop.prevent="mute(line.index)"
       />
     </g>
@@ -134,6 +170,9 @@ polyline {
 rect {
   cursor: ns-resize;
   fill: var(--studio-amber);
+}
+rect:focus-visible {
+  outline: 1px solid var(--studio-transition);
 }
 .silent {
   stroke: var(--studio-sample);

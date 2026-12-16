@@ -46,6 +46,16 @@ function key(e: KeyboardEvent, part: LoopPart) {
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
     props.region.step(part, (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 4 : 1))
   else if (e.key === 'Delete' || e.key === 'Backspace') props.region.clear()
+  else if (
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    (e.key === 'l' || e.key === 'L' || (part === 'move' && e.key === 'Enter'))
+  )
+    props.region.toggle()
+  else if (e.key === 'Home' && props.region.start.value !== null)
+    emit('seek', props.region.start.value)
+  else if (e.key === 'End' && props.region.end.value !== null) emit('seek', props.region.end.value)
   else return
   e.preventDefault()
   e.stopPropagation()

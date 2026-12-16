@@ -103,15 +103,36 @@ function reversePattern() {
 }
 function onScratchKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+  const inInput =
+    event.target instanceof Element && event.target.closest('input,select,textarea,[role=slider]')
   if (
     (event.code === 'Space' || event.key === ' ') &&
-    !(event.target instanceof Element && event.target.closest('input,select,textarea,button'))
+    !inInput &&
+    !(event.target instanceof Element && event.target.closest('button'))
   ) {
     if (running.value || (!playBlocked.value && valid.value)) {
       event.preventDefault()
       event.stopPropagation()
       toggle()
     }
+    return
+  }
+  if (inInput || event.shiftKey) return
+  if (event.key === 'r' || event.key === 'R') {
+    event.preventDefault()
+    event.stopPropagation()
+    reversePattern()
+  } else if (
+    (event.key === 'f' || event.key === 'F' || event.key === 'p' || event.key === 'P') &&
+    key.value
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    togglePin(preview.value.pattern)
+  } else if ((event.key === 'd' || event.key === 'D') && !props.fx.busy) {
+    event.preventDefault()
+    event.stopPropagation()
+    write({ incoming: !value.value.incoming })
   }
 }
 function commit() {
@@ -293,7 +314,10 @@ function handleEasingWheel(event: WheelEvent) {
           @change="write()"
           @wheel.prevent="handleEasingWheel"
           @dblclick.stop="resetEasing"
-        /><output class="easing-output" @dblclick.stop="resetEasing"
+        /><output
+          class="easing-output"
+          @dblclick.stop="resetEasing"
+          @wheel.prevent="handleEasingWheel"
           >{{ Math.round(easing * 100) }}%</output
         ></label
       >
