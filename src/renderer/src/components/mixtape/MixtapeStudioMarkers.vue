@@ -68,9 +68,12 @@ function jumpRelative(direction: -1 | 1) {
 }
 
 async function copyTimestamps() {
-  const list = sortedMarkers.value
-  if (!list.length) return
-  const text = list.map((m) => `${formatPlayerTime(m.sec)} ${m.name}`).join('\n')
+  const base =
+    colorFilter.value || query.value.trim()
+      ? filteredMarkers.value.filter((m) => m.sec <= duration)
+      : sortedMarkers.value
+  if (!base.length) return
+  const text = base.map((m) => `${formatPlayerTime(m.sec)} ${m.name}`).join('\n')
   try {
     await navigator.clipboard.writeText(text)
     copied.value = true
@@ -79,6 +82,15 @@ async function copyTimestamps() {
       copied.value = false
     }, 1500)
   } catch {}
+}
+async function cycleMarkerColor(marker: StudioMarker, event: WheelEvent) {
+  if (markers.busy.value || !event.deltaY) return
+  const cur = marker.color ?? 'amber'
+  const idx = markerColors.indexOf(cur)
+  if (idx < 0) return
+  const next =
+    markerColors[(idx + (event.deltaY > 0 ? 1 : -1) + markerColors.length) % markerColors.length]
+  if (next !== cur) await markers.edit(marker, { ...marker, color: next })
 }
 
 function reset() {
@@ -330,6 +342,7 @@ async function rename(marker: StudioMarker, event: Event) {
         data-marker-search
         :placeholder="t('mixtape.studio.markerSearch')"
         :aria-label="t('mixtape.studio.markerSearch')"
+        @keydown.esc.stop.prevent="query ? (query = '') : menu?.hidePopover()"
       />
       <div
         v-for="marker in filteredMarkers"
@@ -357,6 +370,7 @@ async function rename(marker: StudioMarker, event: Event) {
           :aria-label="t('mixtape.studio.editMarker') + ' · ' + marker.name"
           :disabled="markers.busy.value"
           @click="openAt(marker.sec, marker)"
+          @wheel.prevent="cycleMarkerColor(marker, $event)"
         />
         <input
           :value="marker.name"
