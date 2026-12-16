@@ -18,6 +18,7 @@ import utils from '../utils/utils'
 import { t, tLabel, toLibraryDisplayName } from '@renderer/utils/translate'
 import { uniqueRendererFilePaths } from '@renderer/utils/filePathComparison'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 const hintIcon = hintIconAsset
 
 type Mode = 'scan' | 'drop' | 'playlistImport' | 'neteaseCopy'
@@ -67,6 +68,7 @@ const willDeleteSource = computed(
 const willRemoveFromPlaylist = computed(
   () => isNeteaseCopyMode() && props.canRemoveFromPlaylist && settingData.value.removeFromPlaylist
 )
+const isDestructiveAction = computed(() => willDeleteSource.value || willRemoveFromPlaylist.value)
 const actionLabel = computed(() => {
   if (willDeleteSource.value) return t('import.importAndDeleteSource')
   if (willRemoveFromPlaylist.value) return t('netease.copyAndRemoveFromPlaylist')
@@ -210,13 +212,21 @@ const emits = defineEmits(['cancel'])
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const flashArea = ref('') // 控制动画是否正在播放
+let flashTimer: ReturnType<typeof setInterval> | null = null
+const clearFlashTimer = () => {
+  if (flashTimer !== null) {
+    clearInterval(flashTimer)
+    flashTimer = null
+  }
+}
 const flashBorder = (flashAreaName: string) => {
+  clearFlashTimer()
   flashArea.value = flashAreaName
   let count = 0
-  const interval = setInterval(() => {
+  flashTimer = setInterval(() => {
     count++
     if (count >= 3) {
-      clearInterval(interval)
+      clearFlashTimer()
       flashArea.value = ''
     }
   }, 500)
@@ -333,13 +343,28 @@ const innerStyle = computed(() =>
     ? 'width: 500px; height: auto; display: flex; flex-direction: column'
     : 'width: 500px; height: 530px; display: flex; flex-direction: column'
 )
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
 const fileSelectRef = useTemplateRef<HTMLButtonElement>('fileSelectRef')
-const songListSelectRef = useTemplateRef<HTMLDivElement>('songListSelectRef')
+const songListSelectRef = useTemplateRef<HTMLButtonElement>('songListSelectRef')
+const isInteractiveShortcutTarget = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  Boolean(
+    target.closest(
+      'button, a, input, textarea, select, [role="button"], [role="checkbox"], [role="radio"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
 onMounted(() => {
-  hotkeys('E,Enter', uuid, () => {
+  shell.value?.focus?.({ preventScroll: true })
+  hotkeys('E,Enter', uuid, (event) => {
+    if (isDestructiveAction.value || event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
+    event.preventDefault()
     confirm()
   })
-  hotkeys('Esc', uuid, () => {
+  hotkeys('Esc', uuid, (event) => {
+    if (event.isComposing || event.keyCode === 229) return
+    event.preventDefault()
     cancel()
   })
   utils.setHotkeysScpoe(uuid)
@@ -354,13 +379,24 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  clearFlashTimer()
   utils.delHotkeysScope(uuid)
 })
 </script>
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner" :style="innerStyle">
-      <div class="dialog-title dialog-header">
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="`${uuid}-title`"
+      :style="innerStyle"
+      @keydown.tab.capture="keepTabInDialog"
+    >
+      <div :id="`${uuid}-title`" class="dialog-title dialog-header">
         <span v-if="props.mode === 'neteaseCopy'">
           {{
             t('netease.copyToLibraryTitle', {
@@ -423,14 +459,16 @@ onUnmounted(() => {
 
         <div style="margin-top: 20px">{{ tLabel('library.selectPlaylist') }}</div>
         <div style="margin-top: 10px">
-          <div
+          <button
             ref="songListSelectRef"
             class="chooseDirDiv flashing-border"
             :class="{ 'is-flashing': flashArea == 'songListPathVal' }"
+            type="button"
+            @keydown.enter.stop
             @click="clickChooseSongList()"
           >
             {{ songListSelectedDisplay || t('library.clickToSelect') }}
-          </div>
+          </button>
           <bubbleBox
             :dom="songListSelectRef || undefined"
             :title="songListSelectedDisplay || t('library.clickToSelect')"
@@ -588,7 +626,8 @@ onUnmounted(() => {
 
       <DialogActionFooter
         :action-label="actionLabel"
-        :destructive="willDeleteSource || willRemoveFromPlaylist"
+        :destructive="isDestructiveAction"
+        :action-shortcut="isDestructiveAction ? '' : 'E'"
         @confirm="confirm"
         @cancel="cancel"
       />

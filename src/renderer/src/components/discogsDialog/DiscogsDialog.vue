@@ -3,6 +3,7 @@ import { onMounted, useTemplateRef } from 'vue'
 import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
@@ -118,17 +119,20 @@ function openAttribution() {
               </div>
               <p v-if="!hasToken" class="hint-text">{{ t('metadata.discogsIntroNoToken') }}</p>
               <div class="discogs-panel-actions">
-                <button
+                <bubbleBoxTrigger
+                  tag="button"
+                  wrapper-tag="span"
                   type="button"
                   class="button"
                   :disabled="state.searching || !hasQueryTextInput"
+                  :title="!hasQueryTextInput ? t('metadata.discogsNeedKeyword') : ''"
                   @keydown.enter.stop="runDialogShortcut($event, searchDiscogs)"
                   @click="searchDiscogs"
                 >
                   {{
                     state.searching ? t('metadata.discogsSearching') : t('metadata.discogsSearch')
                   }}
-                </button>
+                </bubbleBoxTrigger>
               </div>
               <div v-if="showTokenPanel" class="acoustid-panel">
                 <div class="panel-title">{{ t('metadata.discogsSetupTitle') }}</div>
@@ -210,16 +214,17 @@ function openAttribution() {
               <div v-if="shouldShowEmptyState" class="hint-text">
                 {{ t('metadata.discogsNoResult') }}
               </div>
-              <div v-else class="result-list">
+              <div v-else class="discogs-results">
                 <button
                   v-for="match in state.results"
                   :key="matchKey(match)"
                   type="button"
-                  class="result-item"
-                  :class="{ selected: state.selectedMatchKey === matchKey(match) }"
+                  class="discogs-result"
+                  :aria-pressed="state.selectedMatchKey === matchKey(match)"
+                  @keydown.enter.stop="runDialogShortcut($event, () => selectMatch(match))"
                   @click="selectMatch(match)"
                 >
-                  <div class="result-title">
+                  <div class="result-title-row">
                     <span
                       >{{ match.artist || '--' }} — {{ match.title || match.album || '--' }}</span
                     >
@@ -232,7 +237,7 @@ function openAttribution() {
                     <span v-if="match.country">{{ match.country }}</span>
                     <span v-if="match.format">{{ match.format }}</span>
                   </div>
-                  <div v-if="describeMatchedFields(match)" class="result-matched">
+                  <div v-if="describeMatchedFields(match)" class="result-meta small">
                     {{ describeMatchedFields(match) }}
                   </div>
                 </button>
@@ -247,7 +252,7 @@ function openAttribution() {
               <div v-else-if="state.suggestionError" class="error-text" role="alert">
                 {{ state.suggestionError }}
               </div>
-              <div v-else-if="state.suggestion" class="discogs-suggestion">
+              <div v-else-if="state.suggestion" class="discogs-suggestion-body">
                 <div class="discogs-suggestion-meta">
                   <div>
                     {{ t('metadata.discogsChosenRelease') }}:
@@ -285,7 +290,12 @@ function openAttribution() {
                   </div>
                 </div>
                 <div class="attribution">
-                  <button type="button" class="linkish" @click="openAttribution">
+                  <button
+                    type="button"
+                    class="linkish"
+                    @keydown.enter.stop="runDialogShortcut($event, openAttribution)"
+                    @click="openAttribution"
+                  >
                     {{ state.suggestion.attribution?.text || t('metadata.discogsAttribution') }}
                   </button>
                 </div>
@@ -548,6 +558,9 @@ function openAttribution() {
 }
 
 .result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   font-size: 12px;
   color: var(--text-secondary, #888);
 }

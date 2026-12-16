@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import type {
   UsbInspectionProgress,
@@ -19,20 +22,33 @@ const props = defineProps<{ drive: PioneerDriveIcon }>()
 const emit = defineEmits<{ close: [changed: boolean] }>()
 useConfirmDialogPresence()
 const shell = useTemplateRef<HTMLElement>('shell')
+const conflictsRef = useTemplateRef<InstanceType<typeof PioneerUsbConflicts>>('conflictsRef')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const report = shallowRef<UsbSyncReport>()
 const title = computed(() => t(usbSyncTitleKey(report.value?.state ?? props.drive.syncState)))
 const review = ref(false)
 const selected = computed(() => Object.keys(choices.value).length)
+const remainingCount = computed(() =>
+  report.value ? report.value.conflicts.filter((row) => !choices.value[row.key]).length : 0
+)
+const errorSource = ref<'inspect' | 'execute' | ''>('')
 const comparing = computed(
   () =>
     !!report.value?.actions.length &&
     !busy.value &&
     !success.value &&
-    !error.value &&
+    !(error.value && errorSource.value === 'inspect') &&
     !!(report.value.conflicts.length || report.value.exclusive)
 )
 const choices = ref<Record<string, UsbSyncChoice>>({})
+const initialChoices = ref<Record<string, UsbSyncChoice>>({})
+const hasModifiedChoices = computed(() => {
+  const keys = new Set([...Object.keys(choices.value), ...Object.keys(initialChoices.value)])
+  for (const key of keys) {
+    if (choices.value[key] !== initialChoices.value[key]) return true
+  }
+  return false
+})
 const busy = ref(false),
   error = ref(''),
   success = ref('')
@@ -56,11 +72,41 @@ const cancelInspection = () => {
   ipc.send('pioneer-device-library:cancel-inspect-sync', inspectionId)
   inspectionId = ''
 }
+let confirmCloseOpen = false
 const close = () => {
   if (busy.value && report.value) return
   cancelInspection()
   closeWithAnimation(() => emit('close', !!success.value))
 }
+const requestClose = async () => {
+  if ((busy.value && report.value) || confirmCloseOpen) return
+  if (hasModifiedChoices.value && !success.value && !busy.value) {
+    confirmCloseOpen = true
+    try {
+      const result = await confirm({
+        title: tr('compare.discardChoicesTitle'),
+        content: [tr('compare.discardChoicesBody')],
+        confirmText: tr('compare.discardChoicesConfirm'),
+        cancelText: t('common.cancel'),
+        destructive: true
+      })
+      if (result !== 'confirm') return
+    } finally {
+      confirmCloseOpen = false
+    }
+  }
+  close()
+}
+const handleEscapeClose = () => {
+  if (busy.value && report.value) return
+  if (conflictsRef.value?.dismissOverlay()) return
+  if (review.value) {
+    review.value = false
+    return
+  }
+  void requestClose()
+}
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, handleEscapeClose)
 const ready = computed(() => report.value?.conflicts.every((row) => !!choices.value[row.key]))
 const tr = (key: string, values?: Record<string, unknown>) => t('pioneerUsb.' + key, values)
 const onProgress = (_event: unknown, id: string, update: UsbInspectionProgress) => {
@@ -71,13 +117,15 @@ onBeforeUnmount(() => {
   cancelInspection()
   stopProgress()
 })
-async function run(task: () => Promise<void>) {
+async function run(source: 'inspect' | 'execute', task: () => Promise<void>) {
   busy.value = true
   error.value = ''
+  errorSource.value = ''
   try {
     await task()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
+    errorSource.value = source
   } finally {
     writeId = ''
     busy.value = false
@@ -88,7 +136,7 @@ async function load() {
   report.value = undefined
   success.value = ''
   completedAction.value = ''
-  await run(async () => {
+  await run('inspect', async () => {
     progress.value = { stage: 'detect' }
     const id = crypto.randomUUID()
     inspectionId = id
@@ -99,16 +147,18 @@ async function load() {
     } finally {
       inspectionId = ''
     }
-    choices.value = Object.fromEntries(
-      data.conflicts.filter((c) => c.allowBoth).map((c) => [c.key, 'both'])
+    const defaults = Object.fromEntries(
+      data.conflicts.filter((c) => c.allowBoth).map((c) => [c.key, 'both' as UsbSyncChoice])
     )
+    choices.value = { ...defaults }
+    initialChoices.value = { ...defaults }
     report.value = data
   })
 }
 async function execute(action: UsbSyncAction) {
   const current = report.value
   if (busy.value || !current || !ready.value || (comparing.value && !review.value)) return
-  await run(async () => {
+  await run('execute', async () => {
     writeId = crypto.randomUUID()
     progress.value = { stage: 'saving' }
     const drive = props.drive
@@ -150,7 +200,6 @@ async function execute(action: UsbSyncAction) {
   })
 }
 onMounted(() => {
-  shell.value?.focus()
   void load()
 })
 </script>
@@ -163,11 +212,12 @@ onMounted(() => {
       :class="{ comparing }"
       role="dialog"
       aria-modal="true"
-      :aria-label="title"
+      :aria-labelledby="titleId"
       tabindex="-1"
-      @keydown.esc.stop.prevent="close"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
-      <div class="dialog-title dialog-header">{{ title }}</div>
+      <div :id="titleId" class="dialog-title dialog-header">{{ title }}</div>
       <main :class="{ summary: comparing }">
         <div class="source">{{ drive.tooltip }}</div>
         <template v-if="success">
@@ -175,8 +225,24 @@ onMounted(() => {
           <p class="usb-sync-result-copy">{{ success }}</p>
         </template>
         <PioneerUsbSyncProgress v-else-if="busy" :progress="progress" :saving="!!report" />
-        <p v-else-if="error" role="alert">{{ error }}</p>
+        <p v-else-if="error && errorSource === 'inspect'" class="usb-sync-error" role="alert">
+          {{ error }}
+        </p>
         <template v-else-if="report">
+          <div v-if="error && errorSource === 'execute'" class="usb-sync-error-banner" role="alert">
+            <span>{{ error }}</span>
+            <button
+              type="button"
+              class="usb-sync-error-dismiss"
+              :aria-label="t('common.close')"
+              @click="
+                error = ''
+                errorSource = ''
+              "
+            >
+              ×
+            </button>
+          </div>
           <strong v-if="!comparing || report.state === 'repair'">{{
             tr('state.' + report.state)
           }}</strong>
@@ -207,6 +273,7 @@ onMounted(() => {
       </main>
       <PioneerUsbConflicts
         v-if="comparing && report"
+        ref="conflictsRef"
         :report="report"
         :choices="choices"
         :review="review"
@@ -217,24 +284,39 @@ onMounted(() => {
         <span v-if="comparing && report?.conflicts.length" class="progress">{{
           tr('compare.progress', { n: selected, total: report.conflicts.length })
         }}</span>
-        <button v-if="comparing && review" class="button" @click="review = false">
+        <button v-if="comparing && review" type="button" class="button" @click="review = false">
           {{ tr('compare.back') }}
         </button>
-        <button v-if="error || report?.state === 'protected'" class="button" @click="load">
+        <button
+          v-if="error || report?.state === 'protected'"
+          type="button"
+          class="button"
+          @click="load"
+        >
           {{ tr('checkAgain') }}
         </button>
-        <button
+        <BubbleBoxTrigger
           v-if="comparing && !review"
-          class="button button--primary"
-          :disabled="!ready"
-          @click="review = true"
+          tag="span"
+          class="action-anchor"
+          :title="
+            !ready && remainingCount ? tr('compare.reviewDisabledHint', { n: remainingCount }) : ''
+          "
         >
-          {{ tr('compare.review') }}
-        </button>
-        <template v-else-if="!busy && !error && !success">
+          <button
+            type="button"
+            class="button button--primary"
+            :disabled="!ready"
+            @click="review = true"
+          >
+            {{ tr('compare.review') }}
+          </button>
+        </BubbleBoxTrigger>
+        <template v-else-if="!busy && !(error && errorSource === 'inspect') && !success">
           <button
             v-for="action in report?.actions"
             :key="action"
+            type="button"
             class="button"
             :class="{ 'button--primary': action !== 'restore' && action !== 'undo' }"
             :disabled="!ready"
@@ -244,10 +326,11 @@ onMounted(() => {
           </button>
         </template>
         <button
+          type="button"
           class="button"
           :class="{ 'button--primary': !!success }"
           :disabled="busy && !!report"
-          @click="close"
+          @click="requestClose"
         >
           {{
             t(
@@ -299,6 +382,42 @@ p {
 }
 .source {
   margin-bottom: 8px;
+}
+.usb-sync-error {
+  color: var(--danger-text);
+}
+.usb-sync-error-banner {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--danger-text);
+  background: color-mix(in srgb, var(--danger-text) 10%, var(--bg-elev));
+  color: var(--danger-text);
+}
+.usb-sync-error-dismiss {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.usb-sync-error-dismiss:hover {
+  background: var(--hover);
+}
+.usb-sync-error-dismiss:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.action-anchor {
+  display: inline-flex;
 }
 .comparing {
   width: min(1150px, calc(100vw - 44px));

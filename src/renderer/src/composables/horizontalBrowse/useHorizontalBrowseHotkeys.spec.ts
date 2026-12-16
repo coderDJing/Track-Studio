@@ -120,6 +120,14 @@ describe('next-track trigger vs open popover hotkey isolation', () => {
       /class="overview__toolbar-group overview__tempo-nudge-control"[\s\S]*?data-native-space-activation/
     )
 
+    const moveButtonSource = readFileSync(
+      resolve(__dirname, '../../components/HorizontalBrowseDeckMoveButton.vue'),
+      'utf8'
+    )
+    expect(moveButtonSource).toMatch(
+      /class="deck-move-button__menu[\s\S]*?data-horizontal-browse-popover/
+    )
+
     class FakeElement {}
     const hadHtmlElement = 'HTMLElement' in globalThis
     const previousHtmlElement = globalThis.HTMLElement
@@ -130,7 +138,12 @@ describe('next-track trigger vs open popover hotkey isolation', () => {
         closest: (selector: string) =>
           selector.includes('[data-horizontal-browse-popover]') ? {} : null
       })
+      const comboboxTarget = Object.assign(new FakeElement(), {
+        isContentEditable: false,
+        closest: (selector: string) => (selector.includes('[role="combobox"]') ? {} : null)
+      })
       expect(isHorizontalBrowseEditableTarget(pitchPanelChild as unknown as EventTarget)).toBe(true)
+      expect(isHorizontalBrowseEditableTarget(comboboxTarget as unknown as EventTarget)).toBe(true)
     } finally {
       if (hadHtmlElement) {
         Object.assign(globalThis, { HTMLElement: previousHtmlElement })

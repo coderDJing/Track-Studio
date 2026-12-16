@@ -39,6 +39,13 @@ const enabled = computed(() =>
       ? discard.value
       : !plan.value.unresolved
 )
+const applyDisabledHint = computed(() => {
+  if (props.busy) return props.progress || t('collectionHealth.busy')
+  if (enabled.value) return ''
+  if (props.review.batch) return t('collectionHealth.cues.applyDisabledBatchEmpty')
+  if (blocked.value) return t('collectionHealth.cues.applyDisabledBlocked')
+  return t('collectionHealth.cues.applyDisabledUnresolved')
+})
 const caption = computed(() => {
   if (props.review.batch)
     return t('collectionHealth.cues.mergeCount', { count: eligible.value.length })
@@ -249,14 +256,17 @@ function choose(id: string, value: string) {
       <button type="button" :disabled="busy" @click="emit('cancel')">
         {{ t('collectionHealth.cues.hold') }}
       </button>
-      <button
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
         class="apply"
         type="button"
         :disabled="busy || !enabled"
+        :title="applyDisabledHint"
         @click="emit('apply', choices, discard)"
       >
         {{ caption }}
-      </button>
+      </BubbleBoxTrigger>
     </footer>
   </section>
 </template>

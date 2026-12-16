@@ -142,6 +142,13 @@ const removeQqDownloads = (above: boolean) => {
   const mid = song.value?.qqMusicOrigin?.mid
   if (mid) sendCommand({ type: 'deleteQqDownloads', above, mid, anchor: getBarAnchor() })
 }
+const handleDeleteAction = () => {
+  if (isQqDownloads.value) {
+    removeQqDownloads(false)
+    return
+  }
+  void handleDelete()
+}
 const { coverBlobUrl, setCoverByIPC } = useCover(runtime)
 const timeText = computed(() => formatPlayerTime(currentSeconds.value))
 const durationText = computed(() => formatPlayerTime(durationSeconds.value))
@@ -624,7 +631,7 @@ usePlayerHotkeys(
     nextSong: () => sendCommand({ type: 'next' }),
     previousSong: () => sendCommand({ type: 'previous' }),
     delSong: () => {
-      void handleDelete()
+      handleDeleteAction()
     },
     moveToListLibrary: () =>
       openTransferDialog('FilterLibrary', isReadOnlyPlaybackSource.value ? 'copy' : 'move'),
@@ -734,7 +741,7 @@ onUnmounted(() => {
           @fast-backward="sendCommand({ type: 'fastBackward' })"
           @next-song="sendCommand({ type: 'next' })"
           @previous-song="sendCommand({ type: 'previous' })"
-          @del-song="handleDelete"
+          @del-song="handleDeleteAction"
           @move-to-list-library="
             (_song, actionMode) => openTransferDialog('FilterLibrary', actionMode || 'move')
           "

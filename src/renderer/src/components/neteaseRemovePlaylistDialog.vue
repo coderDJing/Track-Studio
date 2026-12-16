@@ -29,6 +29,7 @@ const rememberChoice = ref(false)
   <ConfirmDialog
     :title="t(headingKey)"
     :confirm-text="t(headingKey)"
+    destructive
     :inner-width="440"
     :content="[t(messageKey, { title, count }), t(downloadedCountKey, { count: downloadedCount })]"
     @confirm="props.confirmCallback({ alsoDeleteLocal, remember: rememberChoice })"

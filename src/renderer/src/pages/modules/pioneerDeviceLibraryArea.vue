@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PlaylistSearchClearButton from '@renderer/components/PlaylistSearchClearButton.vue'
 import PlaylistCollapseButton from '@renderer/components/PlaylistCollapseButton.vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { isSongCartDrag, reportSongCartTarget } from '@renderer/utils/songCart/songCartDragOut'
 import { usePioneerUsbPlaylistDrop } from '@renderer/composables/rekordboxDesktop/usePioneerUsbPlaylistDrop'
 import { isSeratoV4SourcePath } from '@shared/externalLibrary'
@@ -13,11 +14,14 @@ import confirm from '@renderer/components/confirmDialog'
 import openRekordboxDesktopCreateNodeDialog from '@renderer/components/rekordboxDesktopCreateNodeDialog'
 import RekordboxDesktopWritingOverlay from '@renderer/components/RekordboxDesktopWritingOverlay.vue'
 import { ensureRekordboxDesktopWriteAvailable } from '@renderer/utils/rekordboxDesktopWriteAvailability'
+import { clearRekordboxSourceCachesByKind } from '@renderer/utils/rekordboxLibraryCache'
 import {
-  buildRekordboxSourceCacheKey,
-  clearRekordboxSourceCachesByKind,
-  setCachedRekordboxSourceTree
-} from '@renderer/utils/rekordboxLibraryCache'
+  buildDeleteNodeConfirmLines,
+  buildPioneerTreeStatusText,
+  buildTreeSignature,
+  refreshDesktopSourceTree,
+  syncRuntimeDesktopTree as syncRuntimeDesktopSourceTree
+} from './pioneerDeviceTreeHelpers'
 import { t, externalLibraryTextKey } from '@renderer/utils/translate'
 import { usePioneerUsbPlaylistDelete } from '@renderer/composables/rekordboxDesktop/usePioneerUsbPlaylistDelete'
 import emitter from '@renderer/utils/mitt'
@@ -42,7 +46,6 @@ import {
   openBatchSimilarTracksDialogForSeeds
 } from '@renderer/utils/similarTracksActions'
 import {
-  countNodeDescendants,
   findNodeById,
   isPlayablePlaylistNode,
   normalizeKeyword,
@@ -72,6 +75,14 @@ const playlistSearchInputRef = useTemplateRef<HTMLInputElement>('playlistSearchI
 const clearPlaylistSearch = () => {
   sidebarSearch.value = ''
   playlistSearchInputRef.value?.focus()
+}
+const handlePlaylistSearchKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Escape' && sidebarSearch.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    clearPlaylistSearch()
+  }
 }
 
 useSearchFocusTarget({
@@ -144,18 +155,6 @@ const {
   searchKey
 } = usePioneerSidebar(isExternalSource, playlistSearch)
 
-const findExternalNode = (
-  nodes: IPioneerPlaylistTreeNode[],
-  externalId: string
-): IPioneerPlaylistTreeNode | null => {
-  for (const node of nodes) {
-    if (node.externalId === externalId) return node
-    const nested = findExternalNode(node.children || [], externalId)
-    if (nested) return nested
-  }
-  return null
-}
-
 const runWithDialogWriting = async <T,>(task: () => Promise<T>): Promise<T> => {
   dialogWriting.value = true
   try {
@@ -180,82 +179,16 @@ const runWithLocalLibraryCopying = async <T,>(task: () => Promise<T>): Promise<T
 }
 
 const syncRuntimeDesktopTree = (nodes: IPioneerPlaylistTreeNode[], preferredPlaylistId = 0) => {
-  const sourceKey = String(runtime.pioneerDeviceLibrary.selectedSourceKey || '').trim()
-  const rootPath = String(runtime.pioneerDeviceLibrary.selectedSourceRootPath || '').trim()
-  if (!sourceKey || !rootPath) return
-  if (isExternalSource.value) {
-    const kind = runtime.externalDjLibrary.selectedKind
-    if (kind) {
-      setCachedRekordboxSourceTree(`external-library::${kind}::${sourceKey}`, nodes, {
-        selectedPlaylistId: preferredPlaylistId
-      })
-    }
-    runtime.pioneerDeviceLibrary.treeNodes = nodes
-    runtime.pioneerDeviceLibrary.selectedPlaylistId = preferredPlaylistId
-    return
-  }
-
-  const sourceCacheKey = buildRekordboxSourceCacheKey({
-    sourceKind: 'desktop',
-    sourceKey,
-    rootPath,
-    libraryType: runtime.pioneerDeviceLibrary.selectedLibraryType || 'masterDb'
-  })
-  setCachedRekordboxSourceTree(sourceCacheKey, nodes, {
-    selectedPlaylistId: preferredPlaylistId
-  })
-  if (runtime.pioneerDeviceLibrary.selectedSourceKind !== 'desktop') return
-  runtime.pioneerDeviceLibrary.treeNodes = nodes
-  runtime.pioneerDeviceLibrary.selectedPlaylistId = preferredPlaylistId
+  syncRuntimeDesktopSourceTree(runtime, isExternalSource.value, nodes, preferredPlaylistId)
 }
 
 const refreshDesktopTree = async (preferredPlaylistId = 0) => {
-  if (isExternalSource.value) {
-    const selectedBefore = findNodeById(
-      originalTreeNodes.value,
-      Number(runtime.pioneerDeviceLibrary.selectedPlaylistId) || 0
-    )
-    const kind = runtime.externalDjLibrary.selectedKind
-    const sourcePath = runtime.externalDjLibrary.selectedSourcePath
-    if (!kind || !sourcePath) return
-    const result = (await window.electron.ipcRenderer.invoke('external-library:load-tree', {
-      kind,
-      path: sourcePath
-    })) as { treeNodes?: IPioneerPlaylistTreeNode[] }
-    const treeNodes = Array.isArray(result?.treeNodes) ? result.treeNodes : []
-    const preferredNode =
-      preferredPlaylistId > 0 ? findNodeById(treeNodes, preferredPlaylistId) : null
-    const currentSelectedNode = selectedBefore?.externalId
-      ? findExternalNode(treeNodes, selectedBefore.externalId)
-      : null
-    const nextSelectedId =
-      preferredPlaylistId > 0 && isPlayablePlaylistNode(preferredNode)
-        ? preferredPlaylistId
-        : isPlayablePlaylistNode(currentSelectedNode)
-          ? currentSelectedNode.id
-          : 0
-    syncRuntimeDesktopTree(treeNodes, nextSelectedId)
-    return
-  }
-  const result = (await window.electron.ipcRenderer.invoke(
-    buildRekordboxSourceChannel('desktop', 'load-tree')
-  )) as {
-    treeNodes?: IPioneerPlaylistTreeNode[]
-  }
-  const treeNodes = Array.isArray(result?.treeNodes) ? result.treeNodes : []
-  const preferredNode =
-    preferredPlaylistId > 0 ? findNodeById(treeNodes, preferredPlaylistId) : null
-  const currentSelectedNode =
-    Number(runtime.pioneerDeviceLibrary.selectedPlaylistId) > 0
-      ? findNodeById(treeNodes, Number(runtime.pioneerDeviceLibrary.selectedPlaylistId))
-      : null
-  const nextSelectedId =
-    preferredPlaylistId > 0 && isPlayablePlaylistNode(preferredNode)
-      ? preferredPlaylistId
-      : isPlayablePlaylistNode(currentSelectedNode)
-        ? Number(runtime.pioneerDeviceLibrary.selectedPlaylistId) || 0
-        : 0
-  syncRuntimeDesktopTree(treeNodes, nextSelectedId)
+  await refreshDesktopSourceTree(
+    runtime,
+    isExternalSource.value,
+    originalTreeNodes.value,
+    preferredPlaylistId
+  )
 }
 
 const showFailureDialog = async (message: string, logPath?: string) => {
@@ -317,27 +250,18 @@ const showHint = computed(
     !String(playlistSearch.value || '').trim()
 )
 
-const statusText = computed(() => {
-  if (runtime.pioneerDeviceLibrary.loading) {
-    if (isSeratoSource.value) return t('library.seratoLoadingPlaylistTree')
-    if (isTraktorSource.value) return t('library.traktorLoadingPlaylistTree')
-    if (isEngineDjSource.value) return t('library.engineDjLoadingPlaylistTree')
-    if (isExternalSource.value) return t('library.externalLibraryLoadingTree')
-    return isDesktopSource.value
-      ? t('rekordboxDesktop.loadingPlaylistTree')
-      : t('pioneer.loadingPlaylistTree')
-  }
-  if (String(playlistSearch.value || '').trim() && !visibleTreeNodes.value.length) {
-    return t('pioneer.noMatchingPlaylists')
-  }
-  if (isSeratoSource.value) return t('library.seratoEmptyPlaylistTree')
-  if (isTraktorSource.value) return t('library.traktorEmptyPlaylistTree')
-  if (isEngineDjSource.value) return t('library.engineDjEmptyPlaylistTree')
-  if (isExternalSource.value) return t('library.externalLibraryEmptyTree')
-  return isDesktopSource.value
-    ? t('rekordboxDesktop.emptyPlaylistTree')
-    : t('pioneer.emptyPlaylistTree')
-})
+const statusText = computed(() =>
+  buildPioneerTreeStatusText({
+    loading: runtime.pioneerDeviceLibrary.loading,
+    playlistSearch: playlistSearch.value,
+    visibleCount: visibleTreeNodes.value.length,
+    isSeratoSource: isSeratoSource.value,
+    isTraktorSource: isTraktorSource.value,
+    isEngineDjSource: isEngineDjSource.value,
+    isExternalSource: isExternalSource.value,
+    isDesktopSource: isDesktopSource.value
+  })
+)
 
 const createEmptyPlaylist = async (playlistName: string, parentId = 0) => {
   if (!isEditableSource.value || dialogWriting.value) return false
@@ -526,45 +450,7 @@ const confirmDeleteNode = async (node: IPioneerPlaylistTreeNode) => {
   if (!isEditableSource.value || dialogWriting.value || node.isSmartPlaylist || node.isAllTracks)
     return
 
-  const lines = node.isFolder
-    ? (() => {
-        const descendants = countNodeDescendants(node)
-        const content = [
-          sourceText(
-            'rekordboxDesktop.deleteFolderConfirmLine1',
-            'library.deleteSeratoFolderConfirmLine1',
-            { name: node.name }
-          ),
-          sourceText(
-            'rekordboxDesktop.deleteFolderConfirmLine2',
-            'library.deleteSeratoFolderConfirmLine2'
-          )
-        ]
-        if (descendants.folderCount > 0 || descendants.playlistCount > 0) {
-          content.push(
-            sourceText(
-              'rekordboxDesktop.deleteFolderDescendants',
-              'library.deleteSeratoFolderDescendants',
-              {
-                folderCount: descendants.folderCount,
-                playlistCount: descendants.playlistCount
-              }
-            )
-          )
-        }
-        return content
-      })()
-    : [
-        sourceText(
-          'rekordboxDesktop.deletePlaylistConfirmLine1',
-          'library.deleteSeratoPlaylistConfirmLine1',
-          { name: node.name }
-        ),
-        sourceText(
-          'rekordboxDesktop.deletePlaylistConfirmLine2',
-          'library.deleteSeratoPlaylistConfirmLine2'
-        )
-      ]
+  const lines = buildDeleteNodeConfirmLines(node, sourceText)
 
   const result = await confirm({
     confirmText: t(
@@ -574,6 +460,7 @@ const confirmDeleteNode = async (node: IPioneerPlaylistTreeNode) => {
       ? sourceText('rekordboxDesktop.deleteFolderTitle', 'library.deleteSeratoFolderTitle')
       : sourceText('rekordboxDesktop.deletePlaylistTitle', 'library.deleteSeratoPlaylistTitle'),
     content: lines,
+    destructive: true,
     innerWidth: 620,
     innerHeight: 0,
     textAlign: 'left'
@@ -895,8 +782,6 @@ const { cleanMissingFilesFromPlaylist } = useCleanMissingFiles({
 
 const lastTreeSignature = ref('')
 const lastExpandedSourceKey = ref('')
-const buildTreeSignature = (nodes: IPioneerPlaylistTreeNode[]) =>
-  nodes.map((node) => `${node.id}:${node.order}:${node.children?.length || 0}`).join('|')
 
 const syncExpandedWhenTreeChanges = () => {
   const sourceKey = `${runtime.pioneerDeviceLibrary.selectedSourceKey}:${runtime.pioneerDeviceLibrary.selectedLibraryType}`
@@ -938,7 +823,9 @@ watch(
 <template>
   <div class="content" @contextmenu.stop.prevent="contextmenuEvent($event)">
     <div class="unselectable libraryTitle">
-      <span class="libraryTitleText">{{ title }}</span>
+      <bubbleBoxTrigger class="libraryTitleText" :title="title" :only-when-overflow="true">
+        {{ title }}
+      </bubbleBoxTrigger>
       <PlaylistCollapseButton
         v-if="showingPlaylists"
         :disabled="dialogWriting"
@@ -973,6 +860,7 @@ watch(
             :placeholder="t(searchKey)"
             :aria-label="t(searchKey)"
             :disabled="dialogWriting"
+            @keydown="handlePlaylistSearchKeydown"
           />
           <PlaylistSearchClearButton
             v-if="sidebarSearch"
@@ -1010,6 +898,8 @@ watch(
       >
         <div
           class="libraryTreeDropSurface"
+          role="tree"
+          :aria-label="title"
           @dragover.prevent="handleDragOverRootEnd"
           @dragenter.prevent="handleDragEnterRootEnd"
           @dragleave="handleDragLeaveRootEnd"
@@ -1024,11 +914,7 @@ watch(
               :context-menu-node-id="contextMenuNodeId"
               :interaction-disabled="dialogWriting || usbPlaylistDrop.pending.value"
               :draggable-nodes="isEditableSource && !normalizeKeyword(playlistSearch)"
-              :contextmenu-enabled="
-                (isEditableSource || isCopyableSource) &&
-                !localLibraryCopying &&
-                !normalizeKeyword(playlistSearch)
-              "
+              :contextmenu-enabled="(isEditableSource || isCopyableSource) && !localLibraryCopying"
               :drag-target-node-id="
                 usbPlaylistDrop.targetId.value || dragTarget?.nodeId || undefined
               "

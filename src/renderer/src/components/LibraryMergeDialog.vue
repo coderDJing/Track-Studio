@@ -5,6 +5,7 @@ import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import confirmDialog from '@renderer/components/confirmDialog'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
 import {
@@ -12,58 +13,26 @@ import {
   localizeLibraryMergeMessage
 } from '@renderer/utils/libraryMergeMessages'
 import utils from '@renderer/utils/utils'
-
-type LibraryMergeMode = 'copy' | 'delete-source'
-type LibraryMergeScope = 'full' | 'curated'
-type LibraryMergeDuplicatePlaylistPolicy = 'rename' | 'merge-into'
-type LibraryMergePhase =
-  'preflight' | 'staging' | 'promoting' | 'committing' | 'deleting-source' | 'completed' | 'failed'
-type LibraryMergeStep = 'intro' | 'setup' | 'checking' | 'running' | 'completed' | 'failed'
-type LibraryMergeProgress = {
-  phase: LibraryMergePhase
-  copiedBytes: number
-  totalBytes: number
-  copiedFiles: number
-  totalFiles: number
-  currentPath?: string
-}
-type SourceCheckIssueKind =
-  | 'invalid-selection'
-  | 'same-library'
-  | 'nested-library'
-  | 'version-incompatible'
-  | 'unregistered-data'
-  | 'invalid-library'
-  | 'empty-curated-library'
-  | 'insufficient-space'
-  | 'space-unavailable'
-  | 'current-library'
-  | 'unavailable'
-type SourceCheckIssue = {
-  kind: SourceCheckIssueKind
-}
-type MergeResultSummary = {
-  songListCount: number
-  copiedFileCount: number
-  sourceDeleteError: string
-}
-type LibraryMergeBusyReason =
-  | 'key-analysis'
-  | 'metadata-auto-fill'
-  | 'mixtape-waveform'
-  | 'mixtape-raw-waveform'
-  | 'background-task'
-  | 'import'
-  | 'audio-conversion'
-  | 'playlist-batch-rename'
-  | 'mixtape-stem'
-  | 'mixtape-window'
-  | 'recording'
-  | 'unknown'
-type LibraryMergeBusyDetails = {
-  blocking: LibraryMergeBusyReason[]
-  cancellable: LibraryMergeBusyReason[]
-}
+import {
+  formatBytes,
+  getBusyDetails,
+  getErrorCode,
+  getNumber,
+  getSourceCheckIssueKind,
+  getString,
+  isRecord,
+  isSuccessResponse,
+  normalizeBusyReason,
+  type LibraryMergeBusyReason,
+  type LibraryMergeDuplicatePlaylistPolicy,
+  type LibraryMergeMode,
+  type LibraryMergePhase,
+  type LibraryMergeProgress,
+  type LibraryMergeScope,
+  type LibraryMergeStep,
+  type MergeResultSummary,
+  type SourceCheckIssue
+} from './libraryMergeHelpers'
 
 const props = withDefaults(
   defineProps<{
@@ -102,6 +71,9 @@ const sourceChecked = ref(false)
 const sourceCheckIssue = ref<SourceCheckIssue | null>(null)
 const failureMessage = ref('')
 const isSelectingSource = ref(false)
+const isStartingMerge = ref(false)
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
 const progress = ref<LibraryMergeProgress>({
   phase: 'preflight',
   copiedBytes: 0,
@@ -113,52 +85,8 @@ const resultSummary = ref<MergeResultSummary | null>(null)
 const sourcePathRef = useTemplateRef<HTMLElement>('sourcePathRef')
 const currentPathRef = useTemplateRef<HTMLElement>('currentPathRef')
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value)
-
-const getString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
-
-const getNumber = (value: unknown): number => {
-  const numeric = Number(value)
-  return Number.isFinite(numeric) ? Math.max(0, numeric) : 0
-}
-
-const isSuccessResponse = (value: unknown): value is Record<string, unknown> =>
-  isRecord(value) && value.success === true
-
 const getErrorMessage = (value: unknown): string =>
   getLibraryMergeErrorMessage(value, t(`${dialogTextPrefix.value}.busyCancelFailed`))
-const getErrorCode = (value: unknown): string =>
-  isRecord(value) ? getString(value.code).toUpperCase() : ''
-
-const KNOWN_BUSY_REASONS = new Set<LibraryMergeBusyReason>([
-  'key-analysis',
-  'metadata-auto-fill',
-  'mixtape-waveform',
-  'mixtape-raw-waveform',
-  'background-task',
-  'import',
-  'audio-conversion',
-  'playlist-batch-rename',
-  'mixtape-stem',
-  'mixtape-window',
-  'recording'
-])
-
-const normalizeBusyReason = (value: unknown): LibraryMergeBusyReason => {
-  const reason = getString(value) as LibraryMergeBusyReason
-  return KNOWN_BUSY_REASONS.has(reason) ? reason : 'unknown'
-}
-
-const getBusyDetails = (value: unknown): LibraryMergeBusyDetails => {
-  const details = isRecord(value) && isRecord(value.details) ? value.details : null
-  const blockingRaw = details && Array.isArray(details.blocking) ? details.blocking : []
-  const cancellableRaw = details && Array.isArray(details.cancellable) ? details.cancellable : []
-  return {
-    blocking: blockingRaw.map(normalizeBusyReason),
-    cancellable: cancellableRaw.map(normalizeBusyReason)
-  }
-}
 
 const formatBusyReasonLines = (reasons: LibraryMergeBusyReason[]): string[] => {
   const unique = Array.from(new Set(reasons.filter(Boolean)))
@@ -197,35 +125,6 @@ const confirmCancelCancellableTasks = async (
   return result === 'confirm'
 }
 
-const getSourceCheckIssueKind = (value: unknown): SourceCheckIssueKind => {
-  const code = getErrorCode(value)
-  if (code === 'SOURCE_MANIFEST_INVALID') return 'invalid-selection'
-  if (code === 'SOURCE_EQUALS_TARGET') return 'same-library'
-  if (code === 'NESTED_LIBRARY_ROOT') return 'nested-library'
-  if (code === 'SOURCE_VERSION_INCOMPATIBLE' || code === 'SOURCE_SCHEMA_UNSUPPORTED') {
-    return 'version-incompatible'
-  }
-  if (code === 'SOURCE_METADATA_UNSUPPORTED') return 'unregistered-data'
-  if (code === 'SOURCE_CURATED_EMPTY') return 'empty-curated-library'
-  if (code === 'INSUFFICIENT_SPACE') return 'insufficient-space'
-  if (code === 'CAPACITY_UNAVAILABLE') return 'space-unavailable'
-  if (code === 'TARGET_NOT_READY' || code === 'TARGET_VERSION_INCOMPATIBLE') {
-    return 'current-library'
-  }
-  if (
-    [
-      'SOURCE_DATABASE_CORRUPT',
-      'SOURCE_TREE_INVALID',
-      'SOURCE_FILE_UNSAFE',
-      'SOURCE_DATA_INVALID',
-      'SOURCE_ANALYSIS_INVALID'
-    ].includes(code)
-  ) {
-    return 'invalid-library'
-  }
-  return 'unavailable'
-}
-
 const setSourceCheckIssue = (value: unknown) => {
   sourceChecked.value = false
   sourceCheckIssue.value = { kind: getSourceCheckIssueKind(value) }
@@ -235,14 +134,26 @@ const sourceCheckPassed = computed(
   () => step.value === 'setup' && sourceChecked.value && !sourceCheckIssue.value
 )
 const isWorking = computed(
-  () => step.value === 'checking' || step.value === 'running' || isSelectingSource.value
+  () =>
+    step.value === 'checking' ||
+    step.value === 'running' ||
+    isSelectingSource.value ||
+    isStartingMerge.value
 )
 const canStart = computed(
   () => step.value === 'setup' && sourceCheckPassed.value && !isWorking.value
 )
+const startDisabledHint = computed(() => {
+  if (canStart.value) return ''
+  if (step.value === 'checking') return t(`${dialogTextPrefix.value}.checkingSource`)
+  if (sourceCheckIssue.value) return t(sourceCheckIssueTitleKey.value)
+  return t(`${dialogTextPrefix.value}.sourceRequired`)
+})
 // Allow closing during source inspection so a multi-second integrity check cannot trap the UI.
 // The actual merge run remains non-cancellable.
-const canClose = computed(() => step.value !== 'running' && !isSelectingSource.value)
+const canClose = computed(
+  () => step.value !== 'running' && !isSelectingSource.value && !isStartingMerge.value
+)
 const inspectGeneration = ref(0)
 const currentPath = computed(() => getString(progress.value.currentPath))
 const hasKnownByteTotal = computed(() => progress.value.totalBytes > 0)
@@ -266,19 +177,6 @@ const sourceCheckIssueDescriptionKey = computed(
   () =>
     `${dialogTextPrefix.value}.sourceIssues.${sourceCheckIssue.value?.kind || 'unavailable'}.description`
 )
-
-const formatBytes = (value: number) => {
-  const bytes = Math.max(0, Number(value) || 0)
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let index = 0
-  let result = bytes
-  while (result >= 1024 && index < units.length - 1) {
-    result /= 1024
-    index += 1
-  }
-  const precision = index === 0 || result >= 100 ? 0 : 1
-  return `${result.toFixed(precision)} ${units[index]}`
-}
 
 const cancelActiveInspect = () => {
   inspectGeneration.value += 1
@@ -398,86 +296,101 @@ const handleBusyStartFailure = async (response: unknown): Promise<'handled' | 'r
 
 const startMerge = async () => {
   if (!canStart.value) return
-  failureMessage.value = ''
-  resultSummary.value = null
-  progress.value = {
-    phase: 'preflight',
-    copiedBytes: 0,
-    totalBytes: 0,
-    copiedFiles: 0,
-    totalFiles: 0
-  }
-
-  let cancelCancellableTasks = false
+  isStartingMerge.value = true
   try {
-    // Scope-aware probe: curated skips mixtape-window/stem hard-blocks; pending-only
-    // analysis is not reported here and is cleared silently when the lock is taken.
-    const busyStatus: unknown = await window.electron.ipcRenderer.invoke(
-      'library-merge:busy-status',
-      { scope: props.scope }
-    )
-    if (isSuccessResponse(busyStatus)) {
-      const blocking = Array.isArray(busyStatus.blocking)
-        ? busyStatus.blocking.map(normalizeBusyReason)
-        : []
-      const cancellable = Array.isArray(busyStatus.cancellable)
-        ? busyStatus.cancellable.map(normalizeBusyReason)
-        : []
-      if (blocking.length > 0) {
-        await showBusyBlockingDialog(blocking)
-        return
-      }
-      if (cancellable.length > 0) {
-        const confirmed = await confirmCancelCancellableTasks(cancellable)
-        if (!confirmed) return
-        cancelCancellableTasks = true
-      }
+    if (mode.value === 'delete-source') {
+      const confirmed = await confirmDialog({
+        title: t(`${dialogTextPrefix.value}.deleteMode`),
+        content: [t(`${dialogTextPrefix.value}.deleteDescription`), sourceRoot.value],
+        confirmText: t(`${dialogTextPrefix.value}.startMerge`),
+        destructive: true,
+        textAlign: 'left'
+      })
+      if (confirmed !== 'confirm') return
     }
-  } catch {
-    // If the probe fails, fall through and let the start lock report the real busy state.
-  }
+    failureMessage.value = ''
+    resultSummary.value = null
+    progress.value = {
+      phase: 'preflight',
+      copiedBytes: 0,
+      totalBytes: 0,
+      copiedFiles: 0,
+      totalFiles: 0
+    }
 
-  step.value = 'running'
-  try {
-    let response: unknown = await invokeStartMerge(cancelCancellableTasks)
-    let code = getErrorCode(response)
-    if (
-      code === 'LIBRARY_BUSY_BLOCKING' ||
-      code === 'LIBRARY_BUSY_CANCELLABLE' ||
-      code === 'LIBRARY_BUSY_CANCEL_FAILED'
-    ) {
-      step.value = 'setup'
-      const action = await handleBusyStartFailure(response)
-      if (action !== 'retry-cancel') return
-      step.value = 'running'
-      response = await invokeStartMerge(true)
-      code = getErrorCode(response)
+    let cancelCancellableTasks = false
+    try {
+      // Scope-aware probe: curated skips mixtape-window/stem hard-blocks; pending-only
+      // analysis is not reported here and is cleared silently when the lock is taken.
+      const busyStatus: unknown = await window.electron.ipcRenderer.invoke(
+        'library-merge:busy-status',
+        { scope: props.scope }
+      )
+      if (isSuccessResponse(busyStatus)) {
+        const blocking = Array.isArray(busyStatus.blocking)
+          ? busyStatus.blocking.map(normalizeBusyReason)
+          : []
+        const cancellable = Array.isArray(busyStatus.cancellable)
+          ? busyStatus.cancellable.map(normalizeBusyReason)
+          : []
+        if (blocking.length > 0) {
+          await showBusyBlockingDialog(blocking)
+          return
+        }
+        if (cancellable.length > 0) {
+          const confirmed = await confirmCancelCancellableTasks(cancellable)
+          if (!confirmed) return
+          cancelCancellableTasks = true
+        }
+      }
+    } catch {
+      // If the probe fails, fall through and let the start lock report the real busy state.
+    }
+
+    step.value = 'running'
+    try {
+      let response: unknown = await invokeStartMerge(cancelCancellableTasks)
+      let code = getErrorCode(response)
       if (
         code === 'LIBRARY_BUSY_BLOCKING' ||
         code === 'LIBRARY_BUSY_CANCELLABLE' ||
         code === 'LIBRARY_BUSY_CANCEL_FAILED'
       ) {
         step.value = 'setup'
-        await handleBusyStartFailure(response)
+        const action = await handleBusyStartFailure(response)
+        if (action !== 'retry-cancel') return
+        step.value = 'running'
+        response = await invokeStartMerge(true)
+        code = getErrorCode(response)
+        if (
+          code === 'LIBRARY_BUSY_BLOCKING' ||
+          code === 'LIBRARY_BUSY_CANCELLABLE' ||
+          code === 'LIBRARY_BUSY_CANCEL_FAILED'
+        ) {
+          step.value = 'setup'
+          await handleBusyStartFailure(response)
+          return
+        }
+      }
+
+      if (!isSuccessResponse(response) || !isRecord(response.result)) {
+        failureMessage.value = getErrorMessage(response)
+        step.value = 'failed'
         return
       }
-    }
-
-    if (!isSuccessResponse(response) || !isRecord(response.result)) {
-      failureMessage.value = getErrorMessage(response)
+      const result = response.result
+      resultSummary.value = {
+        songListCount: getNumber(result.songListCount),
+        copiedFileCount: getNumber(result.copiedFileCount),
+        sourceDeleteError: localizeLibraryMergeMessage(getString(result.sourceDeleteError))
+      }
+      step.value = 'completed'
+    } catch (error) {
+      failureMessage.value = error instanceof Error ? error.message : t('common.unknownError')
       step.value = 'failed'
-      return
     }
-    const result = response.result
-    resultSummary.value = {
-      songListCount: getNumber(result.songListCount),
-      copiedFileCount: getNumber(result.copiedFileCount),
-      sourceDeleteError: localizeLibraryMergeMessage(getString(result.sourceDeleteError))
-    }
-    step.value = 'completed'
-  } catch (error) {
-    failureMessage.value = error instanceof Error ? error.message : t('common.unknownError')
-    step.value = 'failed'
+  } finally {
+    isStartingMerge.value = false
   }
 }
 
@@ -513,13 +426,17 @@ const handleProgress = (_event: unknown, payload: unknown) => {
 }
 
 onMounted(() => {
+  shell.value?.focus({ preventScroll: true })
   hotkeys('Esc', uuid, () => {
     close()
     return false
   })
-  hotkeys('Enter', uuid, () => {
+  hotkeys('Enter', uuid, (event) => {
+    if (event.isComposing || event.keyCode === 229) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('button, input, textarea, select, a')) return
     if (step.value === 'intro') openSetup()
-    else if (canStart.value) void startMerge()
+    else if (canStart.value && mode.value !== 'delete-source') void startMerge()
     return false
   })
   utils.setHotkeysScpoe(uuid)
@@ -541,7 +458,13 @@ onUnmounted(() => {
     aria-modal="true"
     aria-labelledby="library-merge-dialog-title"
   >
-    <section v-dialog-drag="'.dialog-title'" class="inner">
+    <section
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+    >
       <div id="library-merge-dialog-title" class="dialog-title dialog-header">
         {{ t(`${dialogTextPrefix}.title`) }}
       </div>
@@ -572,6 +495,7 @@ onUnmounted(() => {
                 :class="{ 'library-merge-dialog__button--disabled': isWorking }"
                 type="button"
                 :disabled="isWorking"
+                @keydown.enter.stop
                 @click="selectSource"
               >
                 {{ t(`${dialogTextPrefix}.selectSource`) }}
@@ -740,8 +664,10 @@ onUnmounted(() => {
         v-else-if="step === 'setup' || step === 'checking'"
         :action-label="t(`${dialogTextPrefix}.startMerge`)"
         :action-disabled="!canStart"
+        :action-disabled-hint="startDisabledHint"
         :cancel-disabled="!canClose"
-        action-shortcut="Enter"
+        :destructive="mode === 'delete-source'"
+        :action-shortcut="mode === 'delete-source' ? '' : 'Enter'"
         @confirm="startMerge"
         @cancel="close"
       >

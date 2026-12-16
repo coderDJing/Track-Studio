@@ -1,14 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
-import utils from '../utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { t } from '@renderer/utils/translate'
 import type { CuratedLibrarySyncJoinMode } from '../../../shared/curatedLibrarySync'
 
-const uuid = uuidV4()
 const emits = defineEmits<{
   choose: [mode: CuratedLibrarySyncJoinMode]
   cancel: []
@@ -31,6 +28,7 @@ const props = defineProps<{
   cancelLabel: string
 }>()
 
+const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const pendingMode = ref<CuratedLibrarySyncJoinMode | null>(null)
 
@@ -117,16 +115,7 @@ const cancel = () => {
   closeWithAnimation(() => emits('cancel'))
 }
 
-onMounted(() => {
-  hotkeys('Esc', uuid, () => {
-    cancel()
-    return false
-  })
-  utils.setHotkeysScpoe(uuid)
-})
-onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
-})
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
 </script>
 <template>
   <div
@@ -134,8 +123,18 @@ onUnmounted(() => {
     :class="{ 'dialog-visible': dialogVisible }"
     style="font-size: 14px; z-index: var(--z-dialog-raised)"
   >
-    <div v-dialog-drag="'.dialog-title'" class="inner join-dialog">
-      <div class="dialog-title dialog-header">
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner join-dialog"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">
         <span>{{
           pendingMode ? t('cloudSync.curatedLibrary.joinConfirmTitle') : props.title
         }}</span>

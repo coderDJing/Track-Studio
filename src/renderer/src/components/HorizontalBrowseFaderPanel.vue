@@ -44,7 +44,9 @@ const {
   faderTicks,
   faderThumbStyle,
   faderDragging,
+  crossfaderValue,
   syncCrossfaderValue,
+  stopFaderDragging,
   handleFaderPointerDown,
   handleFaderWheel,
   handleFaderDoubleClick,
@@ -54,6 +56,31 @@ const {
   nativeTransport: props.nativeTransport,
   mainWindowVolume: mainWindowVolumeRef
 })
+
+const handleFaderKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+  if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    event.stopPropagation()
+    nudgeCrossfaderByKeyboard(1)
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
+    event.preventDefault()
+    event.stopPropagation()
+    nudgeCrossfaderByKeyboard(-1)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    event.stopPropagation()
+    syncCrossfaderValue(1)
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    event.stopPropagation()
+    syncCrossfaderValue(-1)
+  } else if (event.key === '0' || event.code === 'Digit0' || event.code === 'Numpad0') {
+    event.preventDefault()
+    event.stopPropagation()
+    resetCrossfaderByKeyboard()
+  }
+}
 
 const resolvedFaderTicks = computed(() => faderTicks as FaderTick[])
 const resolvedFaderThumbStyle = computed(() => faderThumbStyle.value as CSSProperties)
@@ -87,7 +114,16 @@ defineExpose({
       ref="faderRef"
       class="fader"
       :class="{ 'is-dragging': faderDragging }"
+      role="slider"
+      tabindex="0"
+      aria-orientation="vertical"
+      :aria-label="t('horizontalBrowse.crossfaderKeyboardHint')"
+      :aria-valuemin="-1"
+      :aria-valuemax="1"
+      :aria-valuenow="Number(crossfaderValue.toFixed(2))"
       @pointerdown="handleFaderPointerDown"
+      @lostpointercapture="stopFaderDragging"
+      @keydown="handleFaderKeydown"
       @wheel.prevent.stop="handleFaderWheel"
       @dblclick.prevent="handleFaderDoubleClick"
     >
@@ -119,9 +155,17 @@ defineExpose({
       </div>
     </div>
 
-    <button
+    <bubbleBoxTrigger
+      tag="button"
       class="fader-panel__toggle"
       type="button"
+      :title="
+        t(
+          props.expanded
+            ? 'horizontalBrowse.collapseFaderPanel'
+            : 'horizontalBrowse.expandFaderPanel'
+        )
+      "
       :aria-expanded="props.expanded"
       :aria-label="
         t(
@@ -142,7 +186,7 @@ defineExpose({
           stroke-linejoin="round"
         />
       </svg>
-    </button>
+    </bubbleBoxTrigger>
 
     <bubbleBoxTrigger
       v-if="props.expanded"
@@ -203,6 +247,13 @@ defineExpose({
   column-gap: 2px;
   box-sizing: border-box;
   touch-action: none;
+  cursor: ns-resize;
+  border-radius: 3px;
+}
+
+.fader:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .fader__scale {
@@ -313,6 +364,11 @@ defineExpose({
   color: var(--text);
 }
 
+.fader-panel__toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .fader-panel.is-expanded .fader-panel__toggle {
   color: var(--accent);
 }
@@ -357,6 +413,11 @@ defineExpose({
   border-color: var(--border-strong, var(--shell-border));
   background: var(--vscode-btn-hover, var(--hover));
   color: var(--text-bright, var(--text));
+}
+
+.fader-panel__sync-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .fader-panel__sync-button.is-active {

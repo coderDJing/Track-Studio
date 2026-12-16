@@ -72,7 +72,15 @@ export function buildDiscogsSearchParams(query: DiscogsSearchQuery): URLSearchPa
 }
 
 export function hasDiscogsSearchTerms(query: DiscogsSearchQuery): boolean {
-  return !!(query.catalogNumber || query.barcode || query.artist || query.album || query.title)
+  return !!(
+    query.catalogNumber ||
+    query.barcode ||
+    query.artist ||
+    query.album ||
+    query.title ||
+    query.label ||
+    query.year
+  )
 }
 
 export function mapDiscogsStylesToGenre(styles?: string[], genres?: string[]): string | undefined {

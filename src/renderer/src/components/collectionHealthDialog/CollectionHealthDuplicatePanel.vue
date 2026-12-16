@@ -158,7 +158,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
       <button
         type="button"
         class="mini-button accent"
-        :disabled="!sureJobs.length"
+        :disabled="busy || !sureJobs.length"
         @click="emits('mergeSure', sureJobs)"
       >
         {{ t('collectionHealth.duplicates.mergeSure', { count: sureJobs.length }) }}
@@ -291,7 +291,12 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
           </div>
 
           <div class="duplicate-footer">
-            <button type="button" class="mini-button muted" @click="emits('mark', group)">
+            <button
+              type="button"
+              class="mini-button muted"
+              :disabled="busy"
+              @click="emits('mark', group)"
+            >
               {{
                 group.confidence === 'versions'
                   ? t('collectionHealth.duplicates.markVersions')
@@ -301,6 +306,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
             <button
               type="button"
               class="mini-button review-group"
+              :disabled="busy"
               @click="emits('remove', group, keeperOf(group))"
             >
               {{
@@ -336,7 +342,12 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
                 </div>
               </div>
               <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
-              <button type="button" class="mini-button" @click="emits('restore', hit)">
+              <button
+                type="button"
+                class="mini-button"
+                :disabled="busy"
+                @click="emits('restore', hit)"
+              >
                 {{ t('collectionHealth.restoreIgnore') }}
               </button>
             </div>

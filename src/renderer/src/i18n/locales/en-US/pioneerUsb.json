@@ -147,7 +147,11 @@
       "recording": "Track",
       "audio": "Audio",
       "close": "Close details",
-      "missing": "Absent from this version"
+      "missing": "Absent from this version",
+      "reviewDisabledHint": "{n} conflicts still need a choice",
+      "discardChoicesTitle": "Discard choices",
+      "discardChoicesBody": "You have unresolved changes to conflict choices. Close without saving them?",
+      "discardChoicesConfirm": "Discard and close"
     }
   }
 }

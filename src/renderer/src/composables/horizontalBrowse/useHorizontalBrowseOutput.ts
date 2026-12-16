@@ -26,6 +26,8 @@ export const useHorizontalBrowseOutput = ({
   const faderRef = ref<HTMLElement | null>(null)
   const faderRailRef = ref<HTMLElement | null>(null)
   const faderDragging = ref(false)
+  let activePointerId: number | null = null
+  let capturedTarget: HTMLElement | null = null
   let pendingWheelValue: number | null = null
   let wheelRequestId = 0
 
@@ -45,8 +47,10 @@ export const useHorizontalBrowseOutput = ({
   const resolveCrossfaderValue = () =>
     clampNumber(Number(nativeTransport.state.output?.crossfaderValue) || 0, -1, 1)
 
+  const crossfaderValue = computed(resolveCrossfaderValue)
+
   const faderThumbStyle = computed(() => ({
-    top: `${resolveCrossfaderTravelPercentByValue(resolveCrossfaderValue())}%`
+    top: `${resolveCrossfaderTravelPercentByValue(crossfaderValue.value)}%`
   }))
 
   const syncCrossfaderValue = (value: number) => {
@@ -89,30 +93,52 @@ export const useHorizontalBrowseOutput = ({
   }
 
   const stopFaderDragging = () => {
+    if (capturedTarget && activePointerId !== null) {
+      if (capturedTarget.hasPointerCapture?.(activePointerId)) {
+        try {
+          capturedTarget.releasePointerCapture(activePointerId)
+        } catch {}
+      }
+    }
+    capturedTarget = null
+    activePointerId = null
     if (!faderDragging.value) return
     faderDragging.value = false
     window.removeEventListener('pointermove', handleWindowFaderPointerMove)
     window.removeEventListener('pointerup', handleWindowFaderPointerUp)
     window.removeEventListener('pointercancel', handleWindowFaderPointerUp)
+    window.removeEventListener('blur', stopFaderDragging)
   }
 
   const handleWindowFaderPointerMove = (event: PointerEvent) => {
     if (!faderDragging.value) return
+    if (activePointerId !== null && event.pointerId !== activePointerId) return
+    if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+      stopFaderDragging()
+      return
+    }
     syncCrossfaderValue(resolveCrossfaderValueByClientY(event.clientY))
   }
 
-  const handleWindowFaderPointerUp = () => {
+  const handleWindowFaderPointerUp = (event: PointerEvent) => {
+    if (activePointerId !== null && event.pointerId !== activePointerId) return
     stopFaderDragging()
   }
 
   const handleFaderPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || !event.isPrimary || faderDragging.value) return
     event.preventDefault()
     faderDragging.value = true
+    activePointerId = event.pointerId
+    capturedTarget = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+    try {
+      capturedTarget?.setPointerCapture?.(event.pointerId)
+    } catch {}
     syncCrossfaderValue(resolveCrossfaderValueByClientY(event.clientY))
     window.addEventListener('pointermove', handleWindowFaderPointerMove)
     window.addEventListener('pointerup', handleWindowFaderPointerUp)
     window.addEventListener('pointercancel', handleWindowFaderPointerUp)
+    window.addEventListener('blur', stopFaderDragging)
   }
 
   const handleFaderDoubleClick = () => {
@@ -138,7 +164,9 @@ export const useHorizontalBrowseOutput = ({
     faderTicks,
     faderThumbStyle,
     faderDragging,
+    crossfaderValue,
     syncCrossfaderValue,
+    stopFaderDragging,
     handleFaderPointerDown,
     handleFaderWheel,
     handleFaderDoubleClick,

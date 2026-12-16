@@ -1,28 +1,34 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import { v4 as uuidV4 } from 'uuid'
-import hotkeys from 'hotkeys-js'
-import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import SetLibrarySyncSettings from './settingDialog/SetLibrarySyncSettings.vue'
 
 const emits = defineEmits(['cancel'])
-const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const close = () => closeWithAnimation(() => emits('cancel'))
-onMounted(() => {
-  utils.setHotkeysScpoe(uuid)
-  hotkeys('esc', uuid, close)
-})
-onUnmounted(() => utils.delHotkeysScope(uuid))
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close)
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="title dialog-title dialog-header">{{ t('cloudSync.syncSetLibrary') }}</div>
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="title dialog-title dialog-header">
+        {{ t('cloudSync.syncSetLibrary') }}
+      </div>
       <OverlayScrollbarsComponent
         class="body-scroll"
         :options="{
@@ -33,7 +39,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
         <div class="body"><SetLibrarySyncSettings /></div>
       </OverlayScrollbarsComponent>
       <div class="dialog-footer">
-        <button class="button" @click="close">
+        <button type="button" class="button" @click="close">
           {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
         </button>
       </div>
@@ -61,5 +67,9 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
 }
 button {
   font: inherit;
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 </style>

@@ -183,7 +183,10 @@
       "unknown": "Cue data unavailable",
       "counts": "Hot cues {hot} · Memory cues {memory}",
       "ready": "Ready to merge",
-      "held": "Held for review"
+      "held": "Held for review",
+      "applyDisabledBatchEmpty": "No eligible groups to merge automatically",
+      "applyDisabledBlocked": "Confirm keeping only the selected file's cues first",
+      "applyDisabledUnresolved": "Resolve all conflicting cues first"
     },
     "duplicates": {
       "hint": "Groups share a fingerprint. Sure groups can be merged at once; likely groups should be heard first; versions leave the list without deleting files.",

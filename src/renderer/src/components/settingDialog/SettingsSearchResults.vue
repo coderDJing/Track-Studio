@@ -9,6 +9,10 @@ const props = defineProps<{
   resultIds: SettingId[]
 }>()
 
+const emit = defineEmits<{
+  focusSearch: []
+}>()
+
 const results = ref<HTMLElement | null>(null)
 function selectFirst(activate: boolean) {
   const first = results.value?.querySelector<HTMLButtonElement>('.settings-jump-item')
@@ -39,6 +43,11 @@ defineExpose({ selectFirst })
       <div class="settings-search-results__empty-desc">{{ t('settings.shell.emptyDesc') }}</div>
     </div>
 
-    <SettingsJumpList v-else :setting-ids="props.resultIds" :columns="1" />
+    <SettingsJumpList
+      v-else
+      :setting-ids="props.resultIds"
+      :columns="1"
+      @arrow-up-top="emit('focusSearch')"
+    />
   </section>
 </template>

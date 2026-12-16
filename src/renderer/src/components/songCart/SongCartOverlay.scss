@@ -26,6 +26,11 @@
     background: var(--hover);
   }
 
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
   &.is-moving {
     transition: none;
     cursor: grabbing;
@@ -176,7 +181,19 @@
 }
 
 .song-cart-panel__actions {
-  gap: 3px;
+  gap: 6px;
+}
+
+.song-cart-panel__action-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+  flex: none;
+}
+
+.song-cart-panel__icon-btn--danger:hover:not(:disabled) {
+  color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger-text) 12%, transparent);
 }
 
 .song-cart-panel__icon-btn,

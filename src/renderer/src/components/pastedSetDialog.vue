@@ -1,10 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, toRaw, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  toRaw,
+  useTemplateRef,
+  watch
+} from 'vue'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { t } from '@renderer/utils/translate'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import utils from '@renderer/utils/utils'
 import { v4 as uuidV4 } from 'uuid'
 import MatchWorker from '@renderer/workers/pastedSet.worker?worker'
 import type { SetMatchRow, SetMatchTrack } from '@shared/pastedSet'
@@ -17,6 +27,8 @@ const props = defineProps<{
 }>()
 useConfirmDialogPresence()
 const scope = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
+const doneCloseButton = useTemplateRef<HTMLButtonElement>('doneCloseButton')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const input = ref<HTMLTextAreaElement>()
 const text = ref('')
@@ -124,9 +136,28 @@ async function load() {
     loadingCatalog = false
   }
 }
+const actionDisabledHint = computed(() => {
+  if (saving.value) return t('common.loading')
+  if (busy.value) return t('library.pasteSetMatching')
+  if (!text.value.trim()) return t('library.pasteSetInput')
+  if (!ready.value || !selected.value.length) return t('library.pasteSetChoose')
+  return ''
+})
 function close() {
   if (!saving.value) closeWithAnimation(props.close)
 }
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close, {
+  focusShell: false
+})
+watch(
+  done,
+  (isDone) => {
+    if (isDone) {
+      ;(doneCloseButton.value ?? shell.value)?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
 async function submit() {
   if (done.value) {
     close()
@@ -158,7 +189,6 @@ async function copyRest() {
   }
 }
 onMounted(() => {
-  utils.setHotkeysScpoe(scope)
   void nextTick(() => input.value?.focus())
 })
 onUnmounted(() => {
@@ -166,24 +196,23 @@ onUnmounted(() => {
   if (loadingCatalog) void window.electron.ipcRenderer.invoke('setList:cancel-match-catalog', scope)
   clearTimeout(timer)
   worker?.terminate()
-  utils.delHotkeysScope(scope)
 })
 </script>
 
 <template>
-  <div
-    class="dialog"
-    :class="{ 'dialog-visible': dialogVisible }"
-    @keydown.esc.stop.prevent="close"
-  >
+  <div class="dialog" :class="{ 'dialog-visible': dialogVisible }">
     <section
+      ref="shell"
       v-dialog-drag="'.dialog-title'"
       class="inner paste-set"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="paste-set-heading"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
-      <div id="paste-set-heading" class="dialog-title dialog-header">
+      <div :id="titleId" class="dialog-title dialog-header">
         {{ t('library.pasteSet') }}
       </div>
       <div class="body">
@@ -211,6 +240,7 @@ onUnmounted(() => {
               }}</strong>
               <button
                 v-if="rows.some((r) => r.reason === 'matched')"
+                type="button"
                 class="link"
                 @click="expanded = !expanded"
               >
@@ -245,13 +275,13 @@ onUnmounted(() => {
           <div class="rows" tabindex="0">
             <div v-for="row in unresolved" :key="row.position" class="row">{{ row.line }}</div>
           </div>
-          <button class="button" @click="copyRest">
+          <button type="button" class="button" @click="copyRest">
             {{ t(copied ? 'library.pasteSetCopied' : 'library.pasteSetCopy') }}
           </button>
         </template>
         <div v-if="error" role="alert">
           {{ error }}
-          <button v-if="!done && !saving" class="link" @click="load">
+          <button v-if="!done && !saving" type="button" class="link" @click="load">
             {{ t('library.pasteSetRetry') }}
           </button>
         </div>
@@ -260,13 +290,16 @@ onUnmounted(() => {
         v-if="!done"
         :action-label="t('library.pasteSetCreate', { count: selected.length })"
         :action-disabled="!selected.length || busy || saving || !ready"
+        :action-disabled-hint="actionDisabledHint"
         :cancel-disabled="saving"
         hide-shortcuts
         @cancel="close"
         @confirm="submit"
       />
       <div v-else class="finished">
-        <button class="button button--primary" @click="close">{{ t('common.close') }}</button>
+        <button ref="doneCloseButton" type="button" class="button button--primary" @click="close">
+          {{ t('common.close') }}
+        </button>
       </div>
     </section>
   </div>

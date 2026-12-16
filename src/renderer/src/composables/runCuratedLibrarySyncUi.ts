@@ -115,6 +115,7 @@ export const continueCuratedLibrarySyncUi = async (
         ],
         confirmText: t('cloudSync.curatedLibrary.overwriteConfirm'),
         cancelText: t('common.cancel'),
+        destructive: true,
         innerHeight: 260
       })
       if (confirmed !== 'confirm') {

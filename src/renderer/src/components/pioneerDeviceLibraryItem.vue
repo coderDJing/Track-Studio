@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import listIconAsset from '@renderer/assets/listIcon.svg?asset'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { IPioneerPlaylistTreeNode } from '../../../types/globals'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
 import {
@@ -81,6 +82,7 @@ const hasChildren = computed(
   () => Array.isArray(props.node.children) && props.node.children.length > 0
 )
 const isExpanded = computed(() => props.expandedIds.has(props.node.id))
+const displayName = computed(() => getPlaylistNodeDisplayName(props.node))
 const paddingLeft = computed(() => `${Math.max(0, props.depth) * 10}px`)
 const isSelected = computed(
   () => !props.node.isFolder && runtime.pioneerDeviceLibrary.selectedPlaylistId === props.node.id
@@ -114,6 +116,73 @@ const handleClick = () => {
     return
   }
   emit('selectPlaylist', props.node)
+}
+
+const focusAdjacentTreeRow = (
+  currentRow: HTMLElement,
+  direction: 'next' | 'prev' | 'first' | 'last'
+) => {
+  const treeEl = currentRow.closest('[role="tree"]')
+  if (!treeEl) return
+  const rows = Array.from(treeEl.querySelectorAll<HTMLElement>('.mainBody'))
+  if (!rows.length) return
+  const index = rows.indexOf(currentRow)
+  let target: HTMLElement | undefined
+  if (direction === 'first') target = rows[0]
+  else if (direction === 'last') target = rows[rows.length - 1]
+  else if (direction === 'next' && index >= 0) target = rows[Math.min(rows.length - 1, index + 1)]
+  else if (direction === 'prev' && index >= 0) target = rows[Math.max(0, index - 1)]
+  target?.focus({ preventScroll: false })
+}
+
+const focusParentTreeRow = (currentRow: HTMLElement) => {
+  const currentItem = currentRow.closest('[role="treeitem"]')
+  const parentItem = currentItem?.parentElement?.closest('[role="treeitem"]')
+  parentItem?.querySelector<HTMLElement>(':scope > .mainBody')?.focus({ preventScroll: false })
+}
+
+const handleKeydown = (event: KeyboardEvent) => {
+  if (props.interactionDisabled || event.isComposing || event.keyCode === 229) return
+  const currentRow = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  const expandable = props.node.isFolder || hasChildren.value
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    handleClick()
+    return
+  }
+  if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    if (expandable && !isExpanded.value) emit('toggleFolder', props.node)
+    else if (expandable && isExpanded.value && hasChildren.value && currentRow) {
+      focusAdjacentTreeRow(currentRow, 'next')
+    }
+    return
+  }
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    if (expandable && isExpanded.value) emit('toggleFolder', props.node)
+    else if (currentRow) focusParentTreeRow(currentRow)
+    return
+  }
+  if (event.key === 'ArrowDown' && currentRow) {
+    event.preventDefault()
+    focusAdjacentTreeRow(currentRow, 'next')
+    return
+  }
+  if (event.key === 'ArrowUp' && currentRow) {
+    event.preventDefault()
+    focusAdjacentTreeRow(currentRow, 'prev')
+    return
+  }
+  if (event.key === 'Home' && currentRow) {
+    event.preventDefault()
+    focusAdjacentTreeRow(currentRow, 'first')
+    return
+  }
+  if (event.key === 'End' && currentRow) {
+    event.preventDefault()
+    focusAdjacentTreeRow(currentRow, 'last')
+  }
 }
 
 const handleContextmenu = (event: MouseEvent) => {
@@ -176,9 +245,16 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
 </script>
 
 <template>
-  <div class="pioneer-tree-item">
+  <div
+    class="pioneer-tree-item"
+    role="treeitem"
+    :aria-level="depth + 1"
+    :aria-selected="isSelected"
+    :aria-expanded="node.isFolder || hasChildren ? isExpanded : undefined"
+  >
     <div
       class="mainBody"
+      tabindex="0"
       style="display: flex; box-sizing: border-box"
       :style="{ paddingLeft, '--tree-drag-indent': paddingLeft }"
       :class="{
@@ -193,6 +269,7 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
       }"
       :draggable="canDrag"
       @click.stop="handleClick"
+      @keydown.stop="handleKeydown"
       @contextmenu.stop.prevent="handleContextmenu"
       @dragstart.stop="handleDragStart"
       @dragover.stop.prevent="emit('dragoverNode', $event, node)"
@@ -234,12 +311,14 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
       </div>
       <div style="height: 23px; width: calc(100% - 20px)">
         <div class="nameRow">
-          <span class="nameText">{{ getPlaylistNodeDisplayName(node) }}</span>
+          <bubbleBoxTrigger class="nameText" :title="displayName" :only-when-overflow="true">
+            {{ displayName }}
+          </bubbleBoxTrigger>
         </div>
       </div>
     </div>
 
-    <div v-if="isExpanded && hasChildren" style="width: 100%; box-sizing: border-box">
+    <div v-if="isExpanded && hasChildren" role="group" style="width: 100%; box-sizing: border-box">
       <template v-for="child of node.children" :key="`${child.id}:${child.order}`">
         <pioneerDeviceLibraryItem
           :node="child"
@@ -319,6 +398,11 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
 
   &:hover {
     background-color: var(--hover);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
   }
 }
 

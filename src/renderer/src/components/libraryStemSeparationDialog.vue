@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDemucsUltraModel, type StemProfile } from '@renderer/composables/useDemucsUltraModel'
 import StemWaveformPreview from '@renderer/components/StemWaveformPreview.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -13,30 +11,15 @@ import {
   isCurrentRendererWindowsPathPlatform,
   normalizeFilePathForComparison
 } from '@shared/filePathComparison'
-
-type StemId = 'vocal' | 'inst' | 'bass' | 'drums'
-type StemStatus = 'idle' | 'pending' | 'running' | 'ready' | 'failed'
-type StemProgressStage = 'separating' | 'rendering' | 'validating' | 'saving' | 'cleaning'
-type LibraryStemStatusSnapshot = {
-  filePath: string
-  model: string
-  status: StemStatus
-  errorMessage: string | null
-  vocalPath: string | null
-  instPath: string | null
-  bassPath: string | null
-  drumsPath: string | null
-  percent: number | null
-  activityConfirmedAt: number | null
-  device: string | null
-  stage: StemProgressStage | null
-  stageCompleted: number | null
-  stageTotal: number | null
-}
-const STEM_MODEL_BY_PROFILE: Record<StemProfile, string> = {
-  quality: 'htdemucs@quality',
-  ultra: 'htdemucs_ft@ultra'
-}
+import {
+  createIdleStemSnapshot,
+  isRecord,
+  parseLibraryStemSnapshot,
+  resolveStemProfile,
+  STEM_MODEL_BY_PROFILE,
+  type LibraryStemStatusSnapshot,
+  type StemId
+} from './libraryStemSeparationHelpers'
 
 const props = defineProps<{
   filePath: string
@@ -49,7 +32,7 @@ const emit = defineEmits<{
   minimize: [snapshot: LibraryStemStatusSnapshot]
 }>()
 
-const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition(160)
 const starting = ref(false)
 const closing = ref(false)
@@ -60,6 +43,8 @@ const stemPreviewById = new Map<StemId, StemWaveformPreviewController>()
 const stemWaveforms = ref<Partial<Record<StemId, number[]>>>({})
 const loadingStemWaveforms = ref(false)
 let stemWaveformRequest = 0
+let statusRequestSeq = 0
+let disposed = false
 const selectedProfile = ref<StemProfile>('quality')
 const {
   ultraModelInfo,
@@ -69,92 +54,16 @@ const {
   handleUltraModelDownloadState
 } = useDemucsUltraModel(selectedProfile)
 const selectedModel = computed(() => STEM_MODEL_BY_PROFILE[selectedProfile.value])
-const snapshot = ref<LibraryStemStatusSnapshot>({
-  filePath: props.filePath,
-  model: STEM_MODEL_BY_PROFILE.quality,
-  status: 'idle',
-  errorMessage: null,
-  vocalPath: null,
-  instPath: null,
-  bassPath: null,
-  drumsPath: null,
-  percent: null,
-  activityConfirmedAt: null,
-  device: null,
-  stage: null,
-  stageCompleted: null,
-  stageTotal: null
-})
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value)
-
-const normalizeStatus = (value: unknown): StemStatus => {
-  if (value === 'pending' || value === 'running' || value === 'ready' || value === 'failed') {
-    return value
-  }
-  return 'idle'
-}
-
-const normalizeOptionalText = (value: unknown) =>
-  typeof value === 'string' && value.trim() ? value.trim() : null
-
-const normalizeStemModel = (value: unknown) => {
-  if (typeof value !== 'string') return STEM_MODEL_BY_PROFILE.quality
-  const normalized = value.trim()
-  return normalized === STEM_MODEL_BY_PROFILE.ultra
-    ? STEM_MODEL_BY_PROFILE.ultra
-    : STEM_MODEL_BY_PROFILE.quality
-}
-
-const resolveStemProfile = (model: string): StemProfile =>
-  model === STEM_MODEL_BY_PROFILE.ultra ? 'ultra' : 'quality'
-
-const normalizeOptionalNumber = (value: unknown) => {
-  const numberValue = Number(value)
-  return Number.isFinite(numberValue) ? numberValue : null
-}
-
-const normalizeProgressStage = (value: unknown): StemProgressStage | null => {
-  if (
-    value === 'separating' ||
-    value === 'rendering' ||
-    value === 'validating' ||
-    value === 'saving' ||
-    value === 'cleaning'
-  ) {
-    return value
-  }
-  return null
-}
-
-const parseSnapshot = (value: unknown): LibraryStemStatusSnapshot | null => {
-  if (!isRecord(value)) return null
-  const filePath = normalizeOptionalText(value.filePath)
-  if (!filePath) return null
-  return {
-    filePath,
-    model: normalizeStemModel(value.model),
-    status: normalizeStatus(value.status),
-    errorMessage: normalizeOptionalText(value.errorMessage),
-    vocalPath: normalizeOptionalText(value.vocalPath),
-    instPath: normalizeOptionalText(value.instPath),
-    bassPath: normalizeOptionalText(value.bassPath),
-    drumsPath: normalizeOptionalText(value.drumsPath),
-    percent: normalizeOptionalNumber(value.percent),
-    activityConfirmedAt: normalizeOptionalNumber(value.activityConfirmedAt),
-    device: normalizeOptionalText(value.device),
-    stage: normalizeProgressStage(value.stage),
-    stageCompleted: normalizeOptionalNumber(value.stageCompleted),
-    stageTotal: normalizeOptionalNumber(value.stageTotal)
-  }
-}
+const snapshot = ref<LibraryStemStatusSnapshot>(
+  createIdleStemSnapshot(props.filePath, STEM_MODEL_BY_PROFILE.quality)
+)
 
 const normalizePathKey = (value: string) =>
   normalizeFilePathForComparison(value, isCurrentRendererWindowsPathPlatform())
 const isCurrentSong = (value: string) =>
   normalizePathKey(value) === normalizePathKey(props.filePath)
 
+const parseSnapshot = parseLibraryStemSnapshot
 const initialSnapshot = parseSnapshot(props.initialSnapshot)
 if (initialSnapshot && isCurrentSong(initialSnapshot.filePath)) {
   selectedProfile.value = resolveStemProfile(initialSnapshot.model)
@@ -330,13 +239,17 @@ const loadStemWaveforms = async () => {
 }
 
 const refreshStatus = async () => {
+  const reqSeq = ++statusRequestSeq
+  const model = selectedModel.value
   try {
     const next = await window.electron.ipcRenderer.invoke('library-stem:get-status', {
       filePath: props.filePath,
-      model: selectedModel.value
+      model
     })
+    if (disposed || reqSeq !== statusRequestSeq || model !== selectedModel.value) return
     applySnapshot(next)
   } catch (error) {
+    if (disposed || reqSeq !== statusRequestSeq || model !== selectedModel.value) return
     snapshot.value = {
       ...snapshot.value,
       status: 'failed',
@@ -431,29 +344,20 @@ const openUltraModelDownloadDialog = async () => {
 }
 
 const selectProfile = async (profile: StemProfile) => {
-  if (profile === selectedProfile.value || isSeparating.value || starting.value || closing.value)
+  if (
+    profile === selectedProfile.value ||
+    isSeparating.value ||
+    starting.value ||
+    closing.value ||
+    Boolean(exportingStem.value)
+  )
     return
   selectedProfile.value = profile
   stemWaveformRequest += 1
   loadingStemWaveforms.value = false
   stemWaveforms.value = {}
   for (const preview of stemPreviewById.values()) preview.pause()
-  snapshot.value = {
-    filePath: props.filePath,
-    model: selectedModel.value,
-    status: 'idle',
-    errorMessage: null,
-    vocalPath: null,
-    instPath: null,
-    bassPath: null,
-    drumsPath: null,
-    percent: null,
-    activityConfirmedAt: null,
-    device: null,
-    stage: null,
-    stageCompleted: null,
-    stageTotal: null
-  }
+  snapshot.value = createIdleStemSnapshot(props.filePath, selectedModel.value)
   if (profile === 'ultra') {
     void refreshStatus()
     if (!ultraModelReady.value) await openUltraModelDownloadDialog()
@@ -463,7 +367,7 @@ const selectProfile = async (profile: StemProfile) => {
 }
 
 const closeDialog = async () => {
-  if (closing.value) return
+  if (closing.value || Boolean(exportingStem.value)) return
   if (isSeparating.value) {
     const result = await confirm({
       title: t('stemSeparation.cancelConfirmTitle'),
@@ -491,6 +395,10 @@ const closeDialog = async () => {
   closeWithAnimation(() => emit('close'))
 }
 
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => {
+  void closeDialog()
+})
+
 const minimizeDialog = () => {
   if (!isSeparating.value || closing.value) return
   const minimizedSnapshot = { ...snapshot.value }
@@ -509,14 +417,11 @@ watch(
 onMounted(() => {
   window.electron.ipcRenderer.on('library-stem-status-updated', handleStemStatusUpdated)
   window.electron.ipcRenderer.on('demucs-model-download-state', handleUltraModelDownloadState)
-  hotkeys('Esc', uuid, () => {
-    void closeDialog()
-  })
-  utils.setHotkeysScpoe(uuid)
   void Promise.all([refreshStatus(), refreshUltraModelInfo()])
 })
 
 onUnmounted(() => {
+  disposed = true
   window.electron.ipcRenderer.removeListener('library-stem-status-updated', handleStemStatusUpdated)
   window.electron.ipcRenderer.removeListener(
     'demucs-model-download-state',
@@ -525,21 +430,35 @@ onUnmounted(() => {
   stemWaveformRequest += 1
   for (const preview of stemPreviewById.values()) preview.pause()
   stemPreviewById.clear()
-  utils.delHotkeysScope(uuid)
 })
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner library-stem-dialog__inner">
-      <div class="dialog-title dialog-header">
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner library-stem-dialog__inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">
         <span>{{ t('stemSeparation.dialogTitle') }}</span>
       </div>
       <div class="library-stem-dialog__body">
         <section class="library-stem-dialog__summary">
-          <div class="library-stem-dialog__song-title">
+          <bubbleBoxTrigger
+            tag="div"
+            class="library-stem-dialog__song-title"
+            :title="props.songTitle || t('tracks.unknownTrack')"
+            only-when-overflow
+          >
             {{ props.songTitle || t('tracks.unknownTrack') }}
-          </div>
+          </bubbleBoxTrigger>
           <div
             class="library-stem-dialog__profile-picker"
             :aria-label="t('stemSeparation.profileLabel')"
@@ -548,7 +467,7 @@ onUnmounted(() => {
               class="library-stem-dialog__profile-option"
               type="button"
               :class="{ 'is-selected': selectedProfile === 'quality' }"
-              :disabled="isSeparating || starting || closing"
+              :disabled="isSeparating || starting || closing || Boolean(exportingStem)"
               @click="selectProfile('quality')"
             >
               {{ t('stemSeparation.qualityProfile') }}
@@ -557,7 +476,7 @@ onUnmounted(() => {
               class="library-stem-dialog__profile-option"
               type="button"
               :class="{ 'is-selected': selectedProfile === 'ultra' }"
-              :disabled="isSeparating || starting || closing"
+              :disabled="isSeparating || starting || closing || Boolean(exportingStem)"
               @click="selectProfile('ultra')"
             >
               {{ t('stemSeparation.ultraProfile') }}
@@ -652,28 +571,33 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="dialog-footer library-stem-dialog__footer">
-        <div
+        <button
+          type="button"
           class="button library-stem-dialog__footer-button library-stem-dialog__footer-primary"
           :class="{ disabled: primaryActionDisabled }"
+          :disabled="primaryActionDisabled"
           @click="runPrimaryAction"
         >
           {{ starting || exportingStem === 'all' ? t('common.loading') : primaryActionLabel }}
-        </div>
-        <div
+        </button>
+        <button
           v-if="isSeparating && !closing"
+          type="button"
           class="button library-stem-dialog__footer-button"
           @click="minimizeDialog"
         >
           {{ t('stemSeparation.minimize') }}
-        </div>
-        <div
+        </button>
+        <button
+          type="button"
           class="button library-stem-dialog__footer-button"
-          :class="{ disabled: closing }"
+          :class="{ disabled: closing || Boolean(exportingStem) }"
+          :disabled="closing || Boolean(exportingStem)"
           @click="closeDialog"
         >
           {{ closing ? t('common.loading') : t('common.close') }}
           <kbd v-if="!closing" aria-hidden="true">Esc</kbd>
-        </div>
+        </button>
       </div>
     </div>
   </div>

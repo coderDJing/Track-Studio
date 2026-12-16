@@ -1,24 +1,38 @@
 .moreMenu {
   width: 280px;
   background-color: var(--bg-elev);
-  position: absolute;
+  position: fixed;
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: 5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
   z-index: var(--z-popover);
-  bottom: 58px;
-  left: 250px;
   font-size: 14px;
   color: var(--text);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  outline: none;
 
   .menuButton {
     display: flex;
+    align-items: center;
     justify-content: space-between;
+    width: 100%;
+    box-sizing: border-box;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
     padding: 5px 20px;
     border-radius: 5px;
+    cursor: pointer;
 
-    &:hover {
+    &:hover,
+    &:focus-visible {
       background-color: var(--accent);
       color: #ffffff;
+      outline: none;
     }
   }
 
@@ -27,33 +41,26 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    flex: 0 0 auto;
+    margin-left: 8px;
   }
-  .menuButton .shortcut span {
+
+  .menuButton .shortcut-icon {
+    width: 14px;
+    height: 14px;
+    margin-right: 5px;
+    flex: 0 0 auto;
+    background: currentColor;
+    opacity: 0.78;
+    -webkit-mask: url('../assets/shortcutIcon.svg') center / contain no-repeat;
+    mask: url('../assets/shortcutIcon.svg') center / contain no-repeat;
+  }
+
+  .menuButton .shortcut span:last-child {
     display: inline-block;
     width: 1.5ch; /* 约等于一个数字字符宽，足够容纳 Q/E/F 等 */
     text-align: center; /* 居中，保证不同字符的视觉中心一致 */
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
-  }
-
-  .hasSubmenu {
-    position: relative;
-
-    &.submenuOpen {
-      background-color: var(--accent);
-      color: #ffffff;
-    }
-  }
-
-  .submenu {
-    position: absolute;
-    left: 100%;
-    bottom: 0;
-    width: 200px;
-    background-color: var(--bg-elev);
-    border: 1px solid var(--border);
-    border-radius: 3px;
-    padding: 5px 5px;
-    z-index: var(--z-popover);
   }
 }
 
@@ -73,11 +80,6 @@
 
 .playerControlsRoot--compact {
   position: relative;
-
-  .moreMenu {
-    left: 0;
-    bottom: 100%;
-  }
 }
 
 .playerControls {

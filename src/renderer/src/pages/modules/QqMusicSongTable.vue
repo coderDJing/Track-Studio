@@ -49,6 +49,7 @@ const props = defineProps<{
   id: string
   title: string
   loading: boolean
+  error?: string
   downloadedSummary?: string
   orphanCount?: number
   checked: Set<string>
@@ -61,6 +62,7 @@ const emit = defineEmits<{
   menu: [event: MouseEvent, row: QqTrack, selection: QqTrack[]]
   close: []
   cleanupDownloads: []
+  retry: []
   copyPreview: [mid: string, target: 'FilterLibrary' | 'CuratedLibrary']
 }>()
 const runtime = useRuntimeStore()
@@ -575,8 +577,15 @@ function drag(e: DragEvent, s: ISongInfo) {
       :description="dragHintDescription"
     />
     <SongsAreaDragHint :visible="Boolean(feedbackHint)" :title="feedbackHint" />
+    <SongListState v-if="id && error && !loading && !tracks.length" alert :title="error">
+      <template #actions>
+        <button type="button" class="qq-state-action" @click="emit('retry')">
+          {{ t('common.retry') }}
+        </button>
+      </template>
+    </SongListState>
     <SongListState
-      v-if="id && shouldShowEmptyState"
+      v-else-if="id && shouldShowEmptyState"
       :title="emptyTitleText"
       :hint="emptyHintText"
     />
@@ -604,5 +613,23 @@ function drag(e: DragEvent, s: ISongInfo) {
 .qq-song-viewport {
   flex: 1;
   min-height: 0;
+}
+.qq-state-action {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.qq-state-action:hover {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+.qq-state-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 </style>

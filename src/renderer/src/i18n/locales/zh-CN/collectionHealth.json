@@ -183,7 +183,10 @@
       "unknown": "Cue 待读取",
       "counts": "Hot Cue {hot} · Memory Cue {memory}",
       "ready": "可合并",
-      "held": "暂留"
+      "held": "暂留",
+      "applyDisabledBatchEmpty": "没有可直接批量合并的组",
+      "applyDisabledBlocked": "请先勾选确认仅保留选中文件的 Cue",
+      "applyDisabledUnresolved": "请先处理全部冲突 Cue"
     },
     "duplicates": {
       "hint": "声纹相同才进组。确定项可以一次合并；可能项先听；版本只移出重复列表，不删除。",

@@ -148,50 +148,60 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
     >
       <div class="cue-panel__placeholder">
         <div v-if="panel.mode === 'hot-cue'" class="cue-panel__hotcue-grid">
-          <bubbleBoxTrigger
+          <div
             v-for="row in panel.hotCueRows"
             :key="`${panel.deck}-${row.slot}`"
-            tag="button"
-            type="button"
             class="cue-panel__hotcue-row"
             :class="{
               'has-value': row.active,
               'is-reference': panel.deck === 'top' && props.referenceId === 'hot-' + row.slot
             }"
             :style="{ '--cue-slot-color': row.color }"
-            :disabled="!row.active && !panel.hotCueEditable"
-            :title="row.title"
-            @click="emit('hotcue-press', { deck: panel.deck, slot: row.slot })"
           >
-            <span v-if="row.active" class="cue-panel__hotcue-label">
-              {{ row.label }}
-            </span>
-            <span v-else class="cue-panel__hotcue-label-placeholder"></span>
-            <span class="cue-panel__hotcue-time">
-              <span class="cue-panel__time-inline">
-                <span class="cue-panel__time-text">{{ row.timeText }}</span>
-                <span v-if="row.isLoop" class="cue-panel__loop-icon" aria-hidden="true">
-                  <svg viewBox="0 0 16 16" focusable="false">
-                    <path d="M3 5.5h7.5l-1.75-1.75M13 10.5H5.5l1.75 1.75M12.5 5.5v5M3.5 10.5v-5" />
-                  </svg>
+            <bubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              wrapper-class="cue-panel__hotcue-main-wrap"
+              type="button"
+              class="cue-panel__hotcue-main"
+              :disabled="!row.active && !panel.hotCueEditable"
+              :title="row.title"
+              @click="emit('hotcue-press', { deck: panel.deck, slot: row.slot })"
+            >
+              <span v-if="row.active" class="cue-panel__hotcue-label">
+                {{ row.label }}
+              </span>
+              <span v-else class="cue-panel__hotcue-label-placeholder"></span>
+              <span class="cue-panel__hotcue-time">
+                <span class="cue-panel__time-inline">
+                  <span class="cue-panel__time-text">{{ row.timeText }}</span>
+                  <span v-if="row.isLoop" class="cue-panel__loop-icon" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" focusable="false">
+                      <path
+                        d="M3 5.5h7.5l-1.75-1.75M13 10.5H5.5l1.75 1.75M12.5 5.5v5M3.5 10.5v-5"
+                      />
+                    </svg>
+                  </span>
                 </span>
               </span>
-            </span>
-            <span class="cue-panel__hotcue-key" aria-hidden="true">{{ row.keyHint }}</span>
+              <span class="cue-panel__hotcue-key" aria-hidden="true">{{ row.keyHint }}</span>
+            </bubbleBoxTrigger>
             <bubbleBoxTrigger
               v-if="row.active"
               tag="button"
+              wrapper-tag="span"
+              wrapper-class="cue-panel__action-wrap"
               type="button"
               class="cue-panel__hotcue-delete"
               :disabled="!panel.hotCueEditable"
-              title="Delete Hot Cue"
-              aria-label="Delete Hot Cue"
+              :title="t('horizontalBrowse.deleteHotCue')"
+              :aria-label="t('horizontalBrowse.deleteHotCue')"
               @click.stop="emit('hotcue-delete', { deck: panel.deck, slot: row.slot })"
             >
               ×
             </bubbleBoxTrigger>
             <span v-else class="cue-panel__hotcue-delete-placeholder"></span>
-          </bubbleBoxTrigger>
+          </div>
         </div>
         <OverlayScrollbarsComponent
           v-else
@@ -202,10 +212,9 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
           }"
         >
           <div class="cue-panel__memory-rows">
-            <bubbleBoxTrigger
+            <div
               v-for="memoryCue in panel.memoryCueRows"
               :key="memoryCue.key"
-              tag="div"
               class="cue-panel__memory-row"
               :class="{
                 'has-engine-address': memoryCue.engineCue,
@@ -213,34 +222,44 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
                   panel.deck === 'top' && props.referenceId === 'memory-' + memoryCue.key
               }"
               :style="{ '--memory-cue-row-color': memoryCue.color }"
-              :title="memoryCue.title"
-              @click="
-                emit('memorycue-press', {
-                  deck: panel.deck,
-                  sec: memoryCue.sec,
-                  key: memoryCue.key,
-                  engineCue: memoryCue.engineCue
-                })
-              "
             >
-              <span class="cue-panel__memory-time">
-                <span v-if="memoryCue.label" class="cue-panel__native-label">{{
-                  memoryCue.label
-                }}</span>
-                <span class="cue-panel__time-inline">
-                  <span class="cue-panel__time-text">{{ memoryCue.timeText }}</span>
-                  <span v-if="memoryCue.isLoop" class="cue-panel__loop-icon" aria-hidden="true">
-                    <svg viewBox="0 0 16 16" focusable="false">
-                      <path
-                        d="M3 5.5h7.5l-1.75-1.75M13 10.5H5.5l1.75 1.75M12.5 5.5v5M3.5 10.5v-5"
-                      />
-                    </svg>
+              <bubbleBoxTrigger
+                tag="button"
+                wrapper-tag="span"
+                wrapper-class="cue-panel__memory-main-wrap"
+                type="button"
+                class="cue-panel__memory-main"
+                :title="memoryCue.title"
+                @click="
+                  emit('memorycue-press', {
+                    deck: panel.deck,
+                    sec: memoryCue.sec,
+                    key: memoryCue.key,
+                    engineCue: memoryCue.engineCue
+                  })
+                "
+              >
+                <span class="cue-panel__memory-time">
+                  <span v-if="memoryCue.label" class="cue-panel__native-label">{{
+                    memoryCue.label
+                  }}</span>
+                  <span class="cue-panel__time-inline">
+                    <span class="cue-panel__time-text">{{ memoryCue.timeText }}</span>
+                    <span v-if="memoryCue.isLoop" class="cue-panel__loop-icon" aria-hidden="true">
+                      <svg viewBox="0 0 16 16" focusable="false">
+                        <path
+                          d="M3 5.5h7.5l-1.75-1.75M13 10.5H5.5l1.75 1.75M12.5 5.5v5M3.5 10.5v-5"
+                        />
+                      </svg>
+                    </span>
                   </span>
                 </span>
-              </span>
+              </bubbleBoxTrigger>
               <bubbleBoxTrigger
                 v-if="memoryCue.engineCue"
                 tag="button"
+                wrapper-tag="span"
+                wrapper-class="cue-panel__action-wrap"
                 type="button"
                 class="cue-panel__memory-delete"
                 :title="
@@ -267,18 +286,20 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
               >
               <bubbleBoxTrigger
                 tag="button"
+                wrapper-tag="span"
+                wrapper-class="cue-panel__action-wrap"
                 type="button"
                 class="cue-panel__memory-delete"
                 :disabled="!panel.memoryCueEditable"
                 :title="
                   memoryCue.label
                     ? t('horizontalBrowse.deleteNativeCue', { name: memoryCue.label })
-                    : 'Delete Memory Cue'
+                    : t('horizontalBrowse.deleteMemoryCue')
                 "
                 :aria-label="
                   memoryCue.label
                     ? t('horizontalBrowse.deleteNativeCue', { name: memoryCue.label })
-                    : 'Delete Memory Cue'
+                    : t('horizontalBrowse.deleteMemoryCue')
                 "
                 @click.stop="
                   emit('memorycue-delete', {
@@ -290,7 +311,7 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
               >
                 ×
               </bubbleBoxTrigger>
-            </bubbleBoxTrigger>
+            </div>
             <div v-if="panel.memoryCueRows.length === 0" class="cue-panel__memory-empty"></div>
           </div>
         </OverlayScrollbarsComponent>
@@ -381,12 +402,37 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
   column-gap: 6px;
   box-shadow: inset 2px 0 0 var(--memory-cue-row-color, transparent);
   padding-left: 4px;
-  cursor: pointer;
   box-sizing: border-box;
 }
 
 .cue-panel__memory-row.has-engine-address {
   grid-template-columns: minmax(0, 1fr) 14px 12px;
+}
+
+.cue-panel__memory-main-wrap {
+  display: flex;
+  min-width: 0;
+  width: 100%;
+}
+
+.cue-panel__memory-main {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  appearance: none;
+}
+
+.cue-panel__action-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .cue-panel__native-label {
@@ -456,19 +502,48 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
   background: transparent;
   color: var(--text-weak);
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 32px 12px;
+  grid-template-columns: minmax(0, 1fr) 12px;
   align-items: center;
   column-gap: 6px;
-  text-align: left;
-  cursor: pointer;
   box-sizing: border-box;
   transition:
     background-color 0.14s ease,
     color 0.14s ease,
     box-shadow 0.14s ease;
   pointer-events: auto;
-  outline: none;
+}
+
+.cue-panel__hotcue-main-wrap {
+  display: flex;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.cue-panel__hotcue-main {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 32px;
+  align-items: center;
+  column-gap: 6px;
+  text-align: left;
+  cursor: pointer;
   appearance: none;
+}
+
+.cue-panel__hotcue-main:disabled,
+.cue-panel__hotcue-delete:disabled,
+.cue-panel__memory-delete:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .cue-panel__hotcue-row:last-child {
@@ -656,15 +731,21 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
     color 0.12s ease;
 }
 
-.cue-panel__hotcue-row:focus,
-.cue-panel__hotcue-row:focus-visible,
+.cue-panel__hotcue-main:focus,
+.cue-panel__memory-main:focus,
 .cue-panel__memory-delete:focus,
-.cue-panel__memory-delete:focus-visible,
 .cue-panel__hotcue-delete:focus,
-.cue-panel__hotcue-delete:focus-visible,
-.cue-panel__mode-btn:focus,
-.cue-panel__mode-btn:focus-visible {
+.cue-panel__mode-btn:focus {
   outline: none;
+}
+
+.cue-panel__hotcue-main:focus-visible,
+.cue-panel__memory-main:focus-visible,
+.cue-panel__memory-delete:focus-visible,
+.cue-panel__hotcue-delete:focus-visible,
+.cue-panel__mode-btn:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .cue-panel__mode-btn:hover:not(.is-active) {

@@ -375,7 +375,7 @@ export function useWaveform(params: {
     if (!pioneerPreviewData && !compactVisualData) {
       audioBuffer = null
       drawWaveform(true)
-      syncHoverOverlay(0)
+      syncHoverOverlay(null)
       return
     }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject } from 'vue'
+import { inject, ref } from 'vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import confirm from '@renderer/components/confirmDialog'
 import dangerConfirmWithInput from '@renderer/components/dangerConfirmWithInputDialog'
@@ -18,6 +18,7 @@ if (!ctx) throw new Error('settingDialogContext is missing')
 const { runtime, setSetting, cancel, isDevOrPrerelease } = ctx
 const { songFingerprintListLength, clearTracksFingerprintLibrary } = useFingerprintLibrary(runtime)
 const { clearLibraryDirtyData, clearAnalysisRuntime } = useMaintenanceActions(runtime)
+const resettingCloudData = ref(false)
 
 const openCloudSyncSettings = () => {
   cancel()
@@ -25,6 +26,7 @@ const openCloudSyncSettings = () => {
 }
 
 const clearCloudFingerprints = async () => {
+  if (resettingCloudData.value) return
   if (runtime.isProgressing) {
     await confirm({
       title: t('common.setting'),
@@ -37,12 +39,12 @@ const clearCloudFingerprints = async () => {
   const config = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
   const userKey = config?.userKey || ''
   if (!userKey) {
-    openCloudSyncSettings()
     await confirm({
       title: t('cloudSync.settings'),
       content: [t('cloudSync.needUserKeyBeforeDanger')],
       confirmShow: false
     })
+    openCloudSyncSettings()
     return
   }
 
@@ -55,6 +57,7 @@ const clearCloudFingerprints = async () => {
   })
   if (danger === 'cancel') return
 
+  resettingCloudData.value = true
   try {
     const response = await window.electron.ipcRenderer.invoke('cloudSync/resetUserData', {
       notes: 'reset from client'
@@ -75,6 +78,8 @@ const clearCloudFingerprints = async () => {
       content: [t('cloudSync.errors.cannotConnect')],
       confirmShow: false
     })
+  } finally {
+    resettingCloudData.value = false
   }
 }
 </script>
@@ -116,6 +121,8 @@ const clearCloudFingerprints = async () => {
           <button
             type="button"
             class="settings-inline-button settings-inline-button--danger"
+            :disabled="resettingCloudData"
+            :aria-busy="resettingCloudData"
             @click="clearCloudFingerprints()"
           >
             {{ t('cloudSync.reset.short') }}

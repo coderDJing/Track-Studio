@@ -197,6 +197,10 @@ const name = computed(() => {
 const showError = (e: unknown) => {
   error.value = e instanceof Error ? e.message : String(e)
 }
+const paneError = computed(() => error.value || qqCatalog.error || '')
+const paneLoading = computed(
+  () => loading.value || (!paneError.value && requestedId.value !== active.value)
+)
 const api = window.electron.ipcRenderer
 function resetList() {
   ++epoch
@@ -384,6 +388,22 @@ async function sync(options?: { sessionChanged?: boolean }) {
   if (!live) return
   if (qqCatalog.error) showError(qqCatalog.error)
   else if (qqCatalog.albumError) showError(t('qqMusic.albumError'))
+}
+
+async function retryPane() {
+  error.value = ''
+  if (!qqCatalog.status || qqCatalog.error) {
+    await sync()
+  }
+  if (!live || !requestedId.value) return
+  if (
+    requestedId.value === 'downloaded' ||
+    (signedIn.value && lists.value.some((list) => list.id === requestedId.value))
+  ) {
+    await openList(requestedId.value, true)
+  } else {
+    loadRequestedList(true)
+  }
 }
 
 function loadRequestedList(refresh = false) {
@@ -815,6 +835,7 @@ watch([qqLibraryRequest, syncing], () => {
 onMounted(async () => {
   if (paneState) {
     if (!qqCatalog.status) await syncQqCatalog()
+    if (live && qqCatalog.error) showError(qqCatalog.error)
     loadRequestedList()
     return
   }
@@ -866,8 +887,28 @@ onUnmounted(() => {
         }}</small>
       </template>
     </QqMusicTree>
-    <div v-if="error" class="notice" role="alert">{{ error }}</div>
-    <div v-else-if="notice" class="notice" role="status">{{ notice }}</div>
+    <div v-if="error" class="notice is-error" role="alert">
+      <span class="notice-text">{{ error }}</span>
+      <button
+        type="button"
+        class="notice-dismiss"
+        :aria-label="t('common.close')"
+        @click="error = ''"
+      >
+        ×
+      </button>
+    </div>
+    <div v-else-if="notice" class="notice" role="status">
+      <span class="notice-text">{{ notice }}</span>
+      <button
+        type="button"
+        class="notice-dismiss"
+        :aria-label="t('common.close')"
+        @click="notice = ''"
+      >
+        ×
+      </button>
+    </div>
   </div>
   <QqMusicSongTable
     v-else-if="paneState"
@@ -876,7 +917,8 @@ onUnmounted(() => {
     :title="
       pane === 'single' || requestedId === 'downloaded' ? name : t('qqMusic.name') + ' / ' + name
     "
-    :loading="loading || requestedId !== active"
+    :loading="paneLoading"
+    :error="paneError"
     :downloaded-summary="active === 'downloaded' ? downloadedSummary : ''"
     :orphan-count="orphanMids.size"
     :tracks="tableRows"
@@ -889,13 +931,34 @@ onUnmounted(() => {
     @remove="removeSelected"
     @close="emit('close')"
     @cleanup-downloads="cleanOrphans"
+    @retry="retryPane"
   >
     <template #feedback>
-      <div v-if="notice" class="notice" role="status">{{ notice }}</div>
+      <div v-if="notice" class="notice" role="status">
+        <span class="notice-text">{{ notice }}</span>
+        <button
+          type="button"
+          class="notice-dismiss"
+          :aria-label="t('common.close')"
+          @click="notice = ''"
+        >
+          ×
+        </button>
+      </div>
       <details v-if="downloadBatch?.failures.length" class="download-summary">
         <summary>
-          <span role="status">{{ batchSummary }}</span>
-          <span class="download-summary-action">{{ t('qqMusic.downloadDetails') }}</span>
+          <span class="download-summary-main">
+            <span role="status">{{ batchSummary }}</span>
+            <span class="download-summary-action">{{ t('qqMusic.downloadDetails') }}</span>
+          </span>
+          <button
+            type="button"
+            class="notice-dismiss"
+            :aria-label="t('common.close')"
+            @click.stop.prevent="downloadBatch = undefined"
+          >
+            ×
+          </button>
         </summary>
         <ul>
           <li v-for="failure in downloadBatch.failures" :key="failure.mid">
@@ -904,8 +967,28 @@ onUnmounted(() => {
           </li>
         </ul>
       </details>
-      <div v-else-if="downloadBatch" class="notice" role="status">{{ batchSummary }}</div>
-      <div v-if="error" class="notice" role="alert">{{ error }}</div>
+      <div v-else-if="downloadBatch" class="notice" role="status">
+        <span class="notice-text">{{ batchSummary }}</span>
+        <button
+          type="button"
+          class="notice-dismiss"
+          :aria-label="t('common.close')"
+          @click="downloadBatch = undefined"
+        >
+          ×
+        </button>
+      </div>
+      <div v-if="paneError && tableRows.length" class="notice is-error" role="alert">
+        <span class="notice-text">{{ paneError }}</span>
+        <button
+          type="button"
+          class="notice-dismiss"
+          :aria-label="t('common.close')"
+          @click="error = ''"
+        >
+          ×
+        </button>
+      </div>
     </template>
   </QqMusicSongTable>
 </template>
@@ -931,6 +1014,14 @@ onUnmounted(() => {
 }
 .download-summary summary {
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.download-summary-main {
+  min-width: 0;
+  flex: 1;
 }
 .download-summary-action {
   margin-inline-start: 8px;
@@ -951,8 +1042,44 @@ onUnmounted(() => {
   padding: 3px 0;
 }
 .notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 13px;
   color: var(--text-weak);
-  padding: 9px;
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--border);
+}
+.notice.is-error {
+  color: var(--danger-text);
+}
+.notice-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.notice-dismiss {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.notice-dismiss:hover {
+  background: var(--hover);
+}
+.notice-dismiss:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 </style>

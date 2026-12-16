@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { onMounted, useTemplateRef } from 'vue'
 import welcomeLogoAsset from '@renderer/assets/welcomeLogo.png?asset'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { t } from '@renderer/utils/translate'
 import type { UserGuideAudience } from '@shared/userGuide'
 
@@ -8,11 +10,26 @@ const emit = defineEmits<{
 }>()
 
 const welcomeLogo = welcomeLogoAsset
+const shell = useTemplateRef<HTMLElement>('shell')
+const firstChoice = useTemplateRef<HTMLButtonElement>('firstChoice')
+const { titleId, keepTabInDialog } = useScopedDialogFocus(shell, undefined, { focusShell: false })
+
+onMounted(() => {
+  firstChoice.value?.focus({ preventScroll: true })
+})
 </script>
 
 <template>
   <div class="user-guide-identity-mask unselectable">
-    <div class="user-guide-identity-shell">
+    <div
+      ref="shell"
+      class="user-guide-identity-shell"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+    >
       <img
         class="user-guide-identity-logo theme-icon"
         :src="welcomeLogo"
@@ -21,11 +38,14 @@ const welcomeLogo = welcomeLogoAsset
         alt=""
         draggable="false"
       />
-      <div class="user-guide-identity-title">{{ t('userGuide.identity.welcome') }}</div>
+      <div :id="titleId" class="user-guide-identity-title">
+        {{ t('userGuide.identity.welcome') }}
+      </div>
       <p class="user-guide-identity-line">{{ t('userGuide.identity.line1') }}</p>
       <p class="user-guide-identity-line">{{ t('userGuide.identity.line2') }}</p>
       <div class="user-guide-identity-actions">
         <button
+          ref="firstChoice"
           class="user-guide-identity-choice"
           type="button"
           @click="emit('select', 'rekordbox')"
@@ -78,6 +98,8 @@ const welcomeLogo = welcomeLogoAsset
 
 .user-guide-identity-shell {
   width: min(880px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
   padding: 28px 28px 24px;
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 12px;
@@ -139,6 +161,17 @@ const welcomeLogo = welcomeLogoAsset
 .user-guide-identity-choice:hover {
   border-color: var(--accent);
   background: var(--hover);
+}
+
+.user-guide-identity-choice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  .user-guide-identity-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .user-guide-identity-choice--quiet {

@@ -19,6 +19,7 @@ import { t } from '@renderer/utils/translate'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import folderIcon from '@renderer/assets/folder.svg?asset'
 import rightClickMenu from '@renderer/components/rightClickMenu'
+import { resolveIcloudErrorKey } from './icloudPanelHelpers'
 const props = defineProps<{ node: IcloudFolderNode; depth: number }>()
 const emit = defineEmits<{
   toggle: [node: IcloudFolderNode]
@@ -112,16 +113,75 @@ function drop(event: DragEvent) {
   )
     selectIcloudDirectory(props.node.relativePath)
 }
+function focusAdjacentRow(currentRow: HTMLElement, direction: 'next' | 'prev' | 'first' | 'last') {
+  if (typeof currentRow.closest !== 'function') return
+  const treeEl = currentRow.closest('[role="tree"]')
+  if (!treeEl || typeof treeEl.querySelectorAll !== 'function') return
+  const rows = Array.from(treeEl.querySelectorAll<HTMLElement>('.cloud-folder-row'))
+  if (!rows.length) return
+  const index = rows.indexOf(currentRow)
+  let target: HTMLElement | undefined
+  if (direction === 'first') target = rows[0]
+  else if (direction === 'last') target = rows[rows.length - 1]
+  else if (direction === 'next' && index >= 0) target = rows[Math.min(rows.length - 1, index + 1)]
+  else if (direction === 'prev' && index >= 0) target = rows[Math.max(0, index - 1)]
+  target?.focus({ preventScroll: false })
+}
+function focusParentRow(currentRow: HTMLElement) {
+  if (typeof currentRow.closest !== 'function') return
+  const currentItem = currentRow.closest('[role="treeitem"]')
+  const parentItem = currentItem?.parentElement?.closest('[role="treeitem"]')
+  const parentRow = parentItem?.querySelector<HTMLElement>(':scope > .cloud-folder-row')
+  parentRow?.focus({ preventScroll: false })
+}
 function keydown(event: KeyboardEvent) {
-  if (event.key === 'ArrowRight' && props.node.hasChildren !== false && !props.node.expanded) {
-    event.preventDefault()
-    emit('toggle', props.node)
+  if (event.isComposing || event.keyCode === 229) return
+  const currentRow =
+    typeof HTMLElement !== 'undefined' && event.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : null
+  if (event.key === 'ArrowRight') {
+    if (props.node.hasChildren !== false && !props.node.expanded) {
+      event.preventDefault()
+      emit('toggle', props.node)
+    } else if (props.node.expanded && props.node.children.length > 0 && currentRow) {
+      event.preventDefault()
+      focusAdjacentRow(currentRow, 'next')
+    }
+    return
   }
-  if (event.key === 'ArrowLeft' && props.node.expanded) {
+  if (event.key === 'ArrowLeft') {
+    if (props.node.expanded) {
+      event.preventDefault()
+      emit('toggle', props.node)
+    } else if (currentRow) {
+      event.preventDefault()
+      focusParentRow(currentRow)
+    }
+    return
+  }
+  if (event.key === 'ArrowDown' && currentRow) {
     event.preventDefault()
-    emit('toggle', props.node)
+    focusAdjacentRow(currentRow, 'next')
+    return
+  }
+  if (event.key === 'ArrowUp' && currentRow) {
+    event.preventDefault()
+    focusAdjacentRow(currentRow, 'prev')
+    return
+  }
+  if (event.key === 'Home' && currentRow) {
+    event.preventDefault()
+    focusAdjacentRow(currentRow, 'first')
+    return
+  }
+  if (event.key === 'End' && currentRow) {
+    event.preventDefault()
+    focusAdjacentRow(currentRow, 'last')
+    return
   }
   if (event.key === 'Enter' || event.key === ' ') {
+    if (event.target !== event.currentTarget) return
     event.preventDefault()
     selectIcloudDirectory(props.node.relativePath)
   }
@@ -157,6 +217,7 @@ function keydown(event: KeyboardEvent) {
     >
       <button
         v-if="node.hasChildren !== false"
+        type="button"
         class="expander"
         :aria-label="t(node.expanded ? 'icloud.collapseFolder' : 'icloud.expandFolder')"
         :aria-expanded="node.expanded"
@@ -188,8 +249,8 @@ function keydown(event: KeyboardEvent) {
     </div>
     <bubbleBox :dom="anchor" :title="node.relativePath || node.name" :only-when-overflow="true" />
     <div v-if="menuError" class="folder-state" role="alert">
-      {{ t(`icloud.errors.${menuError}`) }}
-      <button @click.stop="refreshAfterError">{{ t('icloud.refresh') }}</button>
+      {{ t(resolveIcloudErrorKey(menuError)) }}
+      <button type="button" @click.stop="refreshAfterError">{{ t('icloud.refresh') }}</button>
     </div>
     <div v-if="node.expanded" role="group">
       <div v-if="node.status === 'loading'" class="folder-state" role="status">
@@ -200,10 +261,8 @@ function keydown(event: KeyboardEvent) {
         class="folder-state"
         role="status"
       >
-        <span>{{
-          t(node.error === 'download' ? 'icloud.folderNotLocal' : `icloud.errors.${node.error}`)
-        }}</span>
-        <button @click.stop="emit('retry', node)">{{ t('icloud.retry') }}</button>
+        <span>{{ t(resolveIcloudErrorKey(node.error || 'failed', { folderContext: true })) }}</span>
+        <button type="button" @click.stop="emit('retry', node)">{{ t('icloud.retry') }}</button>
       </div>
       <template v-else-if="node.status === 'ready'">
         <IcloudFolderTreeNode

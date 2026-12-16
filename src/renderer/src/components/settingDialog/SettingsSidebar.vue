@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import pkg from '../../../../../package.json'
 import { t } from '@renderer/utils/translate'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { SETTINGS_PAGES, type SettingsPageId } from './settingsCatalog'
 
 const props = defineProps<{
@@ -105,7 +106,14 @@ defineExpose({ focusSearch })
         }"
         @click="emits('openPage', page.id)"
       >
-        <span class="settings-nav-item__label">{{ t(page.labelKey) }}</span>
+        <bubbleBoxTrigger
+          tag="span"
+          class="settings-nav-item__label"
+          :title="t(page.labelKey)"
+          :only-when-overflow="true"
+        >
+          {{ t(page.labelKey) }}
+        </bubbleBoxTrigger>
       </button>
     </nav>
 

@@ -22,7 +22,7 @@ export function getDialogTabStops(shell: HTMLElement): HTMLElement[] {
 }
 
 export function useDialogFocus(shell: Readonly<Ref<HTMLElement | null>>) {
-  const opener = document.activeElement
+  const opener = typeof document !== 'undefined' ? document.activeElement : null
 
   function keepTabInDialog(event: KeyboardEvent) {
     const dialog = shell.value
@@ -34,12 +34,14 @@ export function useDialogFocus(shell: Readonly<Ref<HTMLElement | null>>) {
       event.preventDefault()
       const next = event.shiftKey ? focusable.at(-1) : focusable[0]
       const target = next ?? dialog
-      target.focus()
+      target.focus?.()
     }
   }
 
   onUnmounted(() => {
     if (
+      typeof document !== 'undefined' &&
+      typeof HTMLElement !== 'undefined' &&
       document.activeElement === document.body &&
       opener instanceof HTMLElement &&
       opener.isConnected
@@ -49,12 +51,18 @@ export function useDialogFocus(shell: Readonly<Ref<HTMLElement | null>>) {
   return { keepTabInDialog }
 }
 
-export function useScopedDialogFocus(shell: Readonly<Ref<HTMLElement | null>>, close?: () => void) {
+export function useScopedDialogFocus(
+  shell: Readonly<Ref<HTMLElement | null>>,
+  close?: () => void,
+  options?: { focusShell?: boolean }
+) {
   const titleId = uuidV4()
   const { keepTabInDialog } = useDialogFocus(shell)
   onMounted(() => {
     utils.setHotkeysScpoe(titleId)
-    shell.value?.focus({ preventScroll: true })
+    if (options?.focusShell !== false && typeof shell.value?.focus === 'function') {
+      shell.value.focus({ preventScroll: true })
+    }
   })
   onUnmounted(() => utils.delHotkeysScope(titleId))
 

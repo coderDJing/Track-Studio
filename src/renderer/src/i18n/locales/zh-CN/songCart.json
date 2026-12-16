@@ -11,6 +11,7 @@
     "autoRemove": "拖出后移出",
     "autoRemoveTip": "成功拖出到目标后，自动从暂存箱移出对应曲目",
     "clear": "清空暂存箱",
+    "clearConfirmBody": "确定要清空暂存箱中的 {count} 首曲目吗？",
     "dragPlayerHint": "拖动曲目到歌单、播放器或暂存箱",
     "itemCount": "{count} 首",
     "origin": {

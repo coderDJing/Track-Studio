@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import singleCheckbox from '../singleCheckbox.vue'
+import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import confirm from '../confirmDialog'
 import SetLibrarySyncConflicts from './SetLibrarySyncConflicts.vue'
 import { t } from '@renderer/utils/translate'
@@ -27,6 +28,21 @@ const allPads = computed(
 )
 const allChosen = computed(
   () => allPads.value && status.value!.conflicts.every((c) => choices.value[c.id + '/' + c.field])
+)
+const remainingCueCount = computed(() =>
+  allPads.value && status.value
+    ? status.value.conflicts.filter((c) => !choices.value[c.id + '/' + c.field]).length
+    : 0
+)
+const startSyncDisabledHint = computed(() => {
+  if (!enabled.value) return t('cloudSync.setLibrary.disabledHint')
+  if (status.value?.running) return t('cloudSync.errors.syncInProgress')
+  return ''
+})
+const applyDisabledHint = computed(() =>
+  !allChosen.value && remainingCueCount.value
+    ? t('cloudSync.setLibrary.applyDisabledHint', { remaining: remainingCueCount.value })
+    : ''
 )
 function choose(key: string, side: SetSyncResolution) {
   if (conflictToken.value)
@@ -234,10 +250,12 @@ async function cancel() {
       </div>
       <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
       <div class="actions">
-        <button :disabled="!enabled || busy || status?.running" @click="sync()">
-          {{ t(conflictToken ? 'cloudSync.setLibrary.recheckConflicts' : 'cloudSync.startSync') }}
-        </button>
-        <button v-if="status?.running" :disabled="cancelling" @click="cancel">
+        <bubbleBoxTrigger tag="span" class="action-anchor" :title="startSyncDisabledHint">
+          <button type="button" :disabled="!enabled || busy || status?.running" @click="sync()">
+            {{ t(conflictToken ? 'cloudSync.setLibrary.recheckConflicts' : 'cloudSync.startSync') }}
+          </button>
+        </bubbleBoxTrigger>
+        <button v-if="status?.running" type="button" :disabled="cancelling" @click="cancel">
           {{ t('common.cancel') }}
         </button>
       </div>
@@ -256,15 +274,17 @@ async function cancel() {
           @choose="choose"
         />
         <div v-if="allPads" class="actions">
-          <button :disabled="busy || !allChosen" @click="sync('cloud', true)">
-            {{ t('cloudSync.setLibrary.applyCueChoices') }}
-          </button>
+          <bubbleBoxTrigger tag="span" class="action-anchor" :title="applyDisabledHint">
+            <button type="button" :disabled="busy || !allChosen" @click="sync('cloud', true)">
+              {{ t('cloudSync.setLibrary.applyCueChoices') }}
+            </button>
+          </bubbleBoxTrigger>
         </div>
         <div v-else class="actions">
-          <button :disabled="busy || !enabled" @click="sync('local')">
+          <button type="button" :disabled="busy || !enabled" @click="sync('local')">
             {{ t('cloudSync.setLibrary.keepLocal') }}
           </button>
-          <button :disabled="busy || !enabled" @click="sync('cloud')">
+          <button type="button" :disabled="busy || !enabled" @click="sync('cloud')">
             {{ t('cloudSync.setLibrary.keepCloud') }}
           </button>
         </div>
@@ -301,6 +321,9 @@ p {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
+}
+.action-anchor {
+  display: inline-flex;
 }
 button {
   font: inherit;

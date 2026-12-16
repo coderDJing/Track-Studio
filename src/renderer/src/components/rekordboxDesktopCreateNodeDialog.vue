@@ -3,8 +3,9 @@ import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '@renderer/utils/utils'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, useId, useTemplateRef } from 'vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { t } from '@renderer/utils/translate'
 
 const props = defineProps<{
@@ -18,16 +19,29 @@ const props = defineProps<{
 }>()
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
+const titleId = useId()
 const inputValue = ref(String(props.defaultValue || ''))
 const inputRef = ref<HTMLInputElement | null>(null)
 const phase = ref<'editing' | 'submitting' | 'closing'>('editing')
 const errorMessage = ref('')
 const errorId = useId()
 const flashInput = ref(false)
+let flashTimer: ReturnType<typeof setTimeout> | null = null
+
+const clearFlashTimer = () => {
+  if (flashTimer !== null) {
+    clearTimeout(flashTimer)
+    flashTimer = null
+  }
+}
 
 const triggerFlash = () => {
+  clearFlashTimer()
   flashInput.value = true
-  window.setTimeout(() => {
+  flashTimer = setTimeout(() => {
+    flashTimer = null
     flashInput.value = false
   }, 600)
 }
@@ -36,6 +50,7 @@ const handleConfirm = async () => {
   if (phase.value !== 'editing') return
   const value = String(inputValue.value || '').trim()
   if (!value) {
+    errorMessage.value = props.placeholder
     triggerFlash()
     inputRef.value?.focus()
     return
@@ -80,21 +95,34 @@ onMounted(() => {
   inputRef.value?.focus()
   inputRef.value?.select()
 })
-onUnmounted(() => utils.delHotkeysScope(scope))
+onUnmounted(() => {
+  clearFlashTimer()
+  utils.delHotkeysScope(scope)
+})
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">{{ dialogTitle }}</div>
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">{{ dialogTitle }}</div>
       <div class="content">
         <input
           ref="inputRef"
           v-model="inputValue"
           class="dialog-input"
-          :class="{ 'is-flashing': flashInput }"
+          :class="{ 'is-flashing': flashInput, 'is-invalid': Boolean(errorMessage) }"
           :placeholder="placeholder"
           :disabled="phase !== 'editing'"
+          :aria-invalid="Boolean(errorMessage)"
           :aria-describedby="errorMessage ? errorId : undefined"
           @input="errorMessage = ''"
           @keydown.enter.stop="handleInputKeydown"
@@ -148,8 +176,9 @@ onUnmounted(() => utils.delHotkeysScope(scope))
   border-color: var(--accent);
 }
 
-.dialog-input.is-flashing {
-  border-color: var(--accent);
+.dialog-input.is-flashing,
+.dialog-input.is-invalid {
+  border-color: var(--danger-text);
 }
 
 .input-error {

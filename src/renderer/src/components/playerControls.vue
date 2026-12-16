@@ -2,6 +2,7 @@
 import { usePlayerMediaSession } from './usePlayerMediaSession'
 import { localPlayerActionsAllowed } from '@renderer/utils/activeSongListContext'
 import { usePlayerTransportButtons } from './usePlayerTransportButtons'
+import { useAnchoredMenuPopover } from '@renderer/composables/useAnchoredMenuPopover'
 
 import previousSongAsset from '@renderer/assets/previousSong.svg?asset'
 import fastBackwardAsset from '@renderer/assets/fastBackward.svg?asset'
@@ -15,7 +16,6 @@ import { v4 as uuidV4 } from 'uuid'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
-import shortcutIconAsset from '@renderer/assets/shortcutIcon.svg?asset'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import { analyzeFingerprintsForPaths } from '@renderer/utils/fingerprintActions'
@@ -62,7 +62,6 @@ const play = playAsset
 const pause = pauseAsset
 const fastForward = fastForwardAsset
 const nextSong = nextSongAsset
-const shortcutIcon = shortcutIconAsset
 const uuid = uuidV4()
 const runtime = useRuntimeStore()
 const audition = computed(() => runtime.playingData.playingSongListUUID === EXTERNAL_PLAYLIST_UUID)
@@ -173,8 +172,24 @@ const playRef = useTemplateRef('playRef')
 const pauseRef = useTemplateRef('pauseRef')
 const fastForwardRef = useTemplateRef('fastForwardRef')
 const nextSongRef = useTemplateRef('nextSongRef')
-const moreButtonRef = useTemplateRef('moreButtonRef')
-const miniWindowRef = useTemplateRef('miniWindowRef')
+const moreButtonRef = useTemplateRef<HTMLButtonElement>('moreButtonRef')
+const moreMenuRef = useTemplateRef<HTMLDivElement>('moreMenuRef')
+const miniWindowRef = useTemplateRef<HTMLButtonElement>('miniWindowRef')
+
+const { popoverStyle: moreMenuPopoverStyle, handleMenuKeydown: handleMoreMenuKeydown } =
+  useAnchoredMenuPopover({
+    open: moreMenuShow,
+    anchor: moreButtonRef,
+    panel: moreMenuRef,
+    scopeId: uuid,
+    width: 280,
+    maxHeight: () => Math.max(180, window.innerHeight - 56),
+    outsideIgnoreSelector: '.player-music-search-submenu',
+    onClose: () => {
+      if (runtime.activeMenuUUID === uuid) runtime.activeMenuUUID = ''
+      moreMenuShow.value = false
+    }
+  })
 
 const handleMoreButtonClick = () => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
@@ -732,264 +747,314 @@ const { hasPrev, hasNext } = usePlayerMediaSession({
       </button>
       <bubbleBox :dom="moreButtonRef || undefined" :title="t('player.moreTrackActions')" />
       <template v-if="props.variant === 'main'">
-        <div
+        <button
           ref="miniWindowRef"
+          type="button"
           class="buttonIcon miniWindowButton"
+          :aria-label="t('player.miniWindowOpen')"
           @click.stop="emits('toggleMiniWindow')"
         >
           <span class="miniWindowIcon" aria-hidden="true"></span>
-        </div>
+        </button>
         <bubbleBox :dom="miniWindowRef || undefined" :title="t('player.miniWindowOpen')" />
       </template>
     </div>
-    <transition name="fade">
-      <div
-        v-if="moreMenuShow && localPlayerActionsAllowed(runtime.playingData.playingSong)"
-        class="moreMenu unselectable"
-      >
-        <!-- 网易云歌单里的这一首：下载/删除本地文件，其余动作和歌单右键同一套 -->
+    <Teleport to="body">
+      <transition name="fade">
         <div
-          v-if="isStreamOnlySong"
-          style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
+          v-if="moreMenuShow && localPlayerActionsAllowed(runtime.playingData.playingSong)"
+          ref="moreMenuRef"
+          class="moreMenu unselectable"
+          role="menu"
+          tabindex="-1"
+          :aria-label="t('player.moreTrackActions')"
+          :style="moreMenuPopoverStyle"
+          @click.stop
+          @keydown="handleMoreMenuKeydown"
         >
+          <!-- 网易云歌单里的这一首：下载/删除本地文件，其余动作和歌单右键同一套 -->
           <div
-            v-if="streamOnlyDownloaded === false"
-            class="menuButton"
-            @click="streamingMenu.runLocal('download')"
+            v-if="isStreamOnlySong"
+            style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
           >
-            <span>{{ t('netease.downloadToLocal') }}</span>
+            <button
+              v-if="streamOnlyDownloaded === false"
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="streamingMenu.runLocal('download')"
+            >
+              <span>{{ t('netease.downloadToLocal') }}</span>
+            </button>
+            <button
+              v-if="streamOnlyDownloaded"
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="streamingMenu.runLocal('delete')"
+            >
+              <span>{{ t('netease.removeLocalFile') }}</span>
+            </button>
+            <button
+              v-if="streamingMenu.origin.value?.id === 'downloaded' && canDeleteAllAbove"
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="delAllAbove()"
+            >
+              <span>{{ t('tracks.deleteAllAbove') }}</span>
+            </button>
+            <button
+              v-if="streamOnlyCanRemoveFromPlaylist"
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="streamingMenu.runLocal('remove')"
+            >
+              <span>{{ t('netease.removeFromPlaylist') }}</span>
+            </button>
           </div>
-          <div
-            v-if="streamOnlyDownloaded"
-            class="menuButton"
-            @click="streamingMenu.runLocal('delete')"
-          >
-            <span>{{ t('netease.removeLocalFile') }}</span>
-          </div>
-          <div
-            v-if="streamingMenu.origin.value?.id === 'downloaded' && canDeleteAllAbove"
-            class="menuButton"
-            @click="delAllAbove()"
-          >
-            <span>{{ t('tracks.deleteAllAbove') }}</span>
-          </div>
-          <div
-            v-if="streamOnlyCanRemoveFromPlaylist"
-            class="menuButton"
-            @click="streamingMenu.runLocal('remove')"
-          >
-            <span>{{ t('netease.removeFromPlaylist') }}</span>
-          </div>
-        </div>
-        <div v-else style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
-          <div class="menuButton" @click="exportTrack()">
-            <span>{{ exportTrackLabel }}</span>
-          </div>
-        </div>
-        <div
-          v-if="isStreamOnlySong"
-          style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
-        >
-          <div class="menuButton" @click="exportTrack()">
-            <span>{{ t('tracks.exportTracksCopyOnly') }}</span>
-          </div>
-        </div>
-        <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
-          <div
-            class="menuButton"
-            @click="
-              streamingMenu.run('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks', () =>
-                handleDesktopPlaylist('rekordbox')
-              )
-            "
-          >
-            <span>{{ t('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks') }}</span>
+          <div v-else style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
+            <button type="button" role="menuitem" class="menuButton" @click="exportTrack()">
+              <span>{{ exportTrackLabel }}</span>
+            </button>
           </div>
           <div
-            class="menuButton"
-            @click="
-              streamingMenu.run('library.writeToSeratoPlaylist', () =>
-                handleDesktopPlaylist('serato')
-              )
-            "
+            v-if="isStreamOnlySong"
+            style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
           >
-            <span>{{ t('library.writeToSeratoPlaylist') }}</span>
+            <button type="button" role="menuitem" class="menuButton" @click="exportTrack()">
+              <span>{{ t('tracks.exportTracksCopyOnly') }}</span>
+            </button>
           </div>
-          <div
-            class="menuButton"
-            @click="
-              streamingMenu.run('library.writeToTraktorPlaylist', () =>
-                handleDesktopPlaylist('traktor')
-              )
-            "
-          >
-            <span>{{ t('library.writeToTraktorPlaylist') }}</span>
+          <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
+            <button
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="
+                streamingMenu.run('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks', () =>
+                  handleDesktopPlaylist('rekordbox')
+                )
+              "
+            >
+              <span>{{ t('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks') }}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="
+                streamingMenu.run('library.writeToSeratoPlaylist', () =>
+                  handleDesktopPlaylist('serato')
+                )
+              "
+            >
+              <span>{{ t('library.writeToSeratoPlaylist') }}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="
+                streamingMenu.run('library.writeToTraktorPlaylist', () =>
+                  handleDesktopPlaylist('traktor')
+                )
+              "
+            >
+              <span>{{ t('library.writeToTraktorPlaylist') }}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="
+                streamingMenu.run('library.writeToEngineDjPlaylist', () =>
+                  handleDesktopPlaylist('engineDj')
+                )
+              "
+            >
+              <span>{{ t('library.writeToEngineDjPlaylist') }}</span>
+            </button>
+            <button
+              v-if="!isReadOnlyPlaybackSource"
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="
+                streamingMenu.run(
+                  'rekordboxXmlExport.menuExportSelectedTracks',
+                  handleRekordboxXmlExport
+                )
+              "
+            >
+              <span>{{ t('rekordboxXmlExport.menuExportSelectedTracks') }}</span>
+            </button>
           </div>
-          <div
-            class="menuButton"
-            @click="
-              streamingMenu.run('library.writeToEngineDjPlaylist', () =>
-                handleDesktopPlaylist('engineDj')
-              )
-            "
-          >
-            <span>{{ t('library.writeToEngineDjPlaylist') }}</span>
-          </div>
-          <div
-            v-if="!isReadOnlyPlaybackSource"
-            class="menuButton"
-            @click="
-              streamingMenu.run(
-                'rekordboxXmlExport.menuExportSelectedTracks',
-                handleRekordboxXmlExport
-              )
-            "
-          >
-            <span>{{ t('rekordboxXmlExport.menuExportSelectedTracks') }}</span>
-          </div>
-        </div>
-        <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
-          <div
-            v-if="!isReadOnlyPlaybackSource && !isStreamOnlySong"
-            class="menuButton"
-            @click="moveToListLibrary()"
-          >
-            <div>
+          <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
+            <button
+              v-if="!isReadOnlyPlaybackSource && !isStreamOnlySong"
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="moveToListLibrary()"
+            >
               <span>{{ t('library.moveToFilter') }}</span>
-            </div>
-            <div class="shortcut" style="display: flex; align-items: center">
-              <img :src="shortcutIcon" style="margin-right: 5px" :draggable="false" /><span>Q</span>
-            </div>
-          </div>
-          <div
-            v-if="!isReadOnlyPlaybackSource && !isStreamOnlySong"
-            class="menuButton"
-            @click="moveToLikeLibrary()"
-          >
-            <div>
+              <span class="shortcut">
+                <span class="shortcut-icon" aria-hidden="true"></span><span>Q</span>
+              </span>
+            </button>
+            <button
+              v-if="!isReadOnlyPlaybackSource && !isStreamOnlySong"
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="moveToLikeLibrary()"
+            >
               <span>{{ t('library.moveToCurated') }}</span>
-            </div>
-            <div class="shortcut" style="display: flex; align-items: center">
-              <img :src="shortcutIcon" style="margin-right: 5px" :draggable="false" /><span>E</span>
-            </div>
-          </div>
-          <div class="menuButton" @click="copyToListLibrary()">
-            <div>
+              <span class="shortcut">
+                <span class="shortcut-icon" aria-hidden="true"></span><span>E</span>
+              </span>
+            </button>
+            <button type="button" role="menuitem" class="menuButton" @click="copyToListLibrary()">
               <span>{{ t('library.copyToFilter') }}</span>
-            </div>
-            <div
-              v-if="isReadOnlyPlaybackSource"
-              class="shortcut"
-              style="display: flex; align-items: center"
-            >
-              <img :src="shortcutIcon" style="margin-right: 5px" :draggable="false" /><span>Q</span>
-            </div>
-          </div>
-          <div class="menuButton" @click="copyToLikeLibrary()">
-            <div>
+              <span v-if="isReadOnlyPlaybackSource" class="shortcut">
+                <span class="shortcut-icon" aria-hidden="true"></span><span>Q</span>
+              </span>
+            </button>
+            <button type="button" role="menuitem" class="menuButton" @click="copyToLikeLibrary()">
               <span>{{ t('library.copyToCurated') }}</span>
-            </div>
-            <div
-              v-if="isReadOnlyPlaybackSource"
-              class="shortcut"
-              style="display: flex; align-items: center"
+              <span v-if="isReadOnlyPlaybackSource" class="shortcut">
+                <span class="shortcut-icon" aria-hidden="true"></span><span>E</span>
+              </span>
+            </button>
+            <button type="button" role="menuitem" class="menuButton" @click="moveToSetLibrary()">
+              <span>{{ t('library.addToSet') }}</span>
+            </button>
+            <button
+              v-if="isReadOnlyPlaybackSource || isStreamOnlySong"
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="moveToMixtapeLibrary()"
             >
-              <img :src="shortcutIcon" style="margin-right: 5px" :draggable="false" /><span>E</span>
-            </div>
-          </div>
-          <div class="menuButton" @click="moveToSetLibrary()">
-            <span>{{ t('library.addToSet') }}</span>
+              <span>{{ t('library.addToMixtapeByCopy') }}</span>
+            </button>
           </div>
           <div
-            v-if="isReadOnlyPlaybackSource || isStreamOnlySong"
-            class="menuButton"
-            @click="moveToMixtapeLibrary()"
+            v-if="
+              !isStreamOnlySong &&
+              (!isReadOnlyPlaybackSource ||
+                isEditablePioneerUsbSong(runtime.playingData.playingSong))
+            "
+            style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
           >
-            <span>{{ t('library.addToMixtapeByCopy') }}</span>
-          </div>
-        </div>
-        <div
-          v-if="
-            !isStreamOnlySong &&
-            (!isReadOnlyPlaybackSource || isEditablePioneerUsbSong(runtime.playingData.playingSong))
-          "
-          style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
-        >
-          <div class="menuButton" @click="delSong()">
-            <div>
+            <button type="button" role="menuitem" class="menuButton" @click="delSong()">
               <span>{{ t(audition ? 'tracks.removeFromAudition' : 'tracks.deleteTracks') }}</span>
-            </div>
-            <div class="shortcut" style="display: flex; align-items: center">
-              <img :src="shortcutIcon" style="margin-right: 5px" :draggable="false" /><span>F</span>
-            </div>
+              <span class="shortcut">
+                <span class="shortcut-icon" aria-hidden="true"></span><span>F</span>
+              </span>
+            </button>
+            <button
+              v-if="canDeleteAllAbove"
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="delAllAbove()"
+            >
+              <span>{{
+                t(audition ? 'tracks.removeAboveFromAudition' : 'tracks.deleteAllAbove')
+              }}</span>
+            </button>
           </div>
-          <div v-if="canDeleteAllAbove" class="menuButton" @click="delAllAbove()">
-            <span>{{
-              t(audition ? 'tracks.removeAboveFromAudition' : 'tracks.deleteAllAbove')
-            }}</span>
-          </div>
-        </div>
-        <div
-          v-if="!isStreamOnlySong || streamOnlyDownloaded"
-          style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
-        >
-          <div class="menuButton" @click="streamingMenu.run('reveal', showInFileExplorer)">
-            <span>{{ t('tracks.showInFileExplorer') }}</span>
-          </div>
-        </div>
-        <PlayerMusicSearchMenu :song="runtime.playingData.playingSong" @close="closeMoreMenu" />
-        <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
-          <div class="menuButton" @click="handleSimilarTracks()">
-            <span>{{ t('similarTracks.menu') }}</span>
-          </div>
-        </div>
-        <div
-          v-if="!isStreamOnlySong"
-          style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
-        >
-          <div class="menuButton" @click="handleAutoFillMetadata()">
-            <span>{{ t('metadata.autoFillMenu') }}</span>
-          </div>
-          <div class="menuButton" @click="handleEditMetadata()">
-            <span>{{ t('tracks.editMetadata') }}</span>
-          </div>
-        </div>
-        <div
-          v-if="!isStreamOnlySong"
-          style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
-        >
-          <div class="menuButton" @click="handleAnalyzeCurrentSongFingerprint()">
-            <span>{{ t('fingerprints.analyzeAndAdd') }}</span>
-          </div>
-        </div>
-        <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
-          <div
-            class="menuButton"
-            @click="streamingMenu.run('tracks.convertFormat', handleConvertFormat)"
-          >
-            <span>{{ t('tracks.convertFormat') }}</span>
-          </div>
-          <div class="menuButton" @click="streamingMenu.run('bpmFix.menu', handleBpmFix)">
-            <span>{{ t('bpmFix.menu') }}</span>
-          </div>
-        </div>
-        <div style="padding: 5px 5px">
           <div
             v-if="!isStreamOnlySong || streamOnlyDownloaded"
-            class="menuButton"
-            @click="streamingMenu.run('tracks.clearTrackCache', handleClearTrackCache)"
+            style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
           >
-            <span>{{ t('tracks.clearTrackCache') }}</span>
+            <button
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="streamingMenu.run('reveal', showInFileExplorer)"
+            >
+              <span>{{ t('tracks.showInFileExplorer') }}</span>
+            </button>
+          </div>
+          <PlayerMusicSearchMenu :song="runtime.playingData.playingSong" @close="closeMoreMenu" />
+          <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
+            <button type="button" role="menuitem" class="menuButton" @click="handleSimilarTracks()">
+              <span>{{ t('similarTracks.menu') }}</span>
+            </button>
           </div>
           <div
-            class="menuButton"
-            @click="streamingMenu.run('stemSeparation.menu', handleStemSeparation)"
+            v-if="!isStreamOnlySong"
+            style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
           >
-            <span>{{ t('stemSeparation.menu') }}</span>
+            <button
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="handleAutoFillMetadata()"
+            >
+              <span>{{ t('metadata.autoFillMenu') }}</span>
+            </button>
+            <button type="button" role="menuitem" class="menuButton" @click="handleEditMetadata()">
+              <span>{{ t('tracks.editMetadata') }}</span>
+            </button>
+          </div>
+          <div
+            v-if="!isStreamOnlySong"
+            style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="handleAnalyzeCurrentSongFingerprint()"
+            >
+              <span>{{ t('fingerprints.analyzeAndAdd') }}</span>
+            </button>
+          </div>
+          <div style="padding: 5px 5px; border-bottom: 1px solid var(--border)">
+            <button
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="streamingMenu.run('tracks.convertFormat', handleConvertFormat)"
+            >
+              <span>{{ t('tracks.convertFormat') }}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="streamingMenu.run('bpmFix.menu', handleBpmFix)"
+            >
+              <span>{{ t('bpmFix.menu') }}</span>
+            </button>
+          </div>
+          <div style="padding: 5px 5px">
+            <button
+              v-if="!isStreamOnlySong || streamOnlyDownloaded"
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="streamingMenu.run('tracks.clearTrackCache', handleClearTrackCache)"
+            >
+              <span>{{ t('tracks.clearTrackCache') }}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menuButton"
+              @click="streamingMenu.run('stemSeparation.menu', handleStemSeparation)"
+            >
+              <span>{{ t('stemSeparation.menu') }}</span>
+            </button>
           </div>
         </div>
-      </div>
-    </transition>
+      </transition>
+    </Teleport>
   </div>
 </template>
 <style scoped lang="scss" src="./playerControls.scss"></style>

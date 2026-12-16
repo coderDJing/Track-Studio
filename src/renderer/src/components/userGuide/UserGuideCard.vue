@@ -1,9 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, toRef } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  toRef,
+  useId,
+  useTemplateRef,
+  watch
+} from 'vue'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { getUserGuideCardCopy } from '@renderer/composables/userGuideCopy'
 import { useUserGuideSpotlight } from '@renderer/composables/useUserGuideSpotlight'
 import {
@@ -27,7 +38,10 @@ const emit = defineEmits<{
 }>()
 
 const uuid = uuidV4()
+const titleId = useId()
 const panelEl = ref<HTMLElement | null>(null)
+const primaryButton = useTemplateRef<HTMLButtonElement>('primaryButton')
+const { keepTabInDialog } = useDialogFocus(panelEl)
 const stepRef = toRef(props, 'step')
 const beatRef = computed(() => props.beat || USER_GUIDE_DEFAULT_BEAT_ID)
 const rekordboxUserRef = toRef(props, 'rekordboxUser')
@@ -74,29 +88,58 @@ const setHtmlDragActive = (active: boolean) => {
 
 const handleHtmlDragStart = () => setHtmlDragActive(true)
 const handleHtmlDragFinish = () => setHtmlDragActive(false)
+const handleWindowKeydown = (event: KeyboardEvent) => {
+  if (!showSpotlight.value || event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (hotkeys.getScope() !== uuid) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    skip()
+    return
+  }
+  if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
+    event.preventDefault()
+    event.stopPropagation()
+    goNext()
+  }
+}
+
+watch(
+  [showSpotlight, () => props.step, () => props.beat],
+  async ([visible]) => {
+    if (!visible) return
+    await nextTick()
+    primaryButton.value?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
 
 onMounted(() => {
-  hotkeys('Enter,E', uuid, () => {
-    if (!showSpotlight.value) return false
+  hotkeys('Enter,E', uuid, (event) => {
+    if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return false
+    if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) return false
     goNext()
     return false
   })
-  hotkeys('Esc', uuid, () => {
-    if (!showSpotlight.value) return false
+  hotkeys('Esc', uuid, (event) => {
+    if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return false
     skip()
     return false
   })
   utils.setHotkeysScpoe(uuid)
+  window.addEventListener('keydown', handleWindowKeydown, true)
   window.addEventListener('dragstart', handleHtmlDragStart, true)
   window.addEventListener('dragend', handleHtmlDragFinish, true)
   window.addEventListener('drop', handleHtmlDragFinish, true)
   void nextTick(() => {
     update()
+    if (showSpotlight.value) primaryButton.value?.focus({ preventScroll: true })
   })
 })
 
 onUnmounted(() => {
   utils.delHotkeysScope(uuid)
+  window.removeEventListener('keydown', handleWindowKeydown, true)
   window.removeEventListener('dragstart', handleHtmlDragStart, true)
   window.removeEventListener('dragend', handleHtmlDragFinish, true)
   window.removeEventListener('drop', handleHtmlDragFinish, true)
@@ -111,6 +154,7 @@ onUnmounted(() => {
     :class="{ 'is-pending': !showSpotlight }"
     role="dialog"
     aria-modal="true"
+    :aria-labelledby="titleId"
   >
     <template v-if="showSpotlight">
       <svg
@@ -130,12 +174,14 @@ onUnmounted(() => {
         class="user-guide-panel"
         :class="`user-guide-panel--arrow-${arrowSide}`"
         :style="{ width: `${panelWidth}px`, ...panelStyle }"
+        tabindex="-1"
+        @keydown.tab.capture="keepTabInDialog"
       >
         <div v-if="copy.kicker || showProgress" class="user-guide-panel__meta">
           <div v-if="copy.kicker" class="user-guide-panel__kicker">{{ copy.kicker }}</div>
           <div v-if="showProgress" class="user-guide-panel__progress">{{ progressText }}</div>
         </div>
-        <div class="user-guide-panel__title">{{ copy.title }}</div>
+        <div :id="titleId" class="user-guide-panel__title">{{ copy.title }}</div>
         <p v-for="(line, index) in copy.lines" :key="index" class="user-guide-panel__line">
           {{ line }}
         </p>
@@ -143,10 +189,22 @@ onUnmounted(() => {
           {{ copy.hint }}
         </p>
         <div class="user-guide-panel__actions">
-          <div v-if="showProgress && hasNext" class="button" @click="skip">
+          <button
+            v-if="showProgress && hasNext"
+            type="button"
+            class="button user-guide-panel__btn"
+            @click="skip"
+          >
             {{ t('userGuide.skip') }}
-          </div>
-          <div class="button" @click="goNext">{{ primaryLabel }}</div>
+          </button>
+          <button
+            ref="primaryButton"
+            type="button"
+            class="button user-guide-panel__btn"
+            @click="goNext"
+          >
+            {{ primaryLabel }}
+          </button>
         </div>
       </div>
     </template>
@@ -266,6 +324,17 @@ onUnmounted(() => {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 4px;
+}
+
+.user-guide-panel__btn {
+  border: 0;
+  font: inherit;
+  color: var(--text);
+}
+
+.user-guide-panel__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .user-guide-panel::before {

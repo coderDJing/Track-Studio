@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { formatAnalysisRuntimeBytes } from '@renderer/utils/analysisRuntimeDownloadUi'
 
 type DownloadStatus = 'idle' | 'available' | 'downloading' | 'extracting' | 'ready' | 'failed'
@@ -38,7 +36,7 @@ const emit = defineEmits<{
   ready: []
 }>()
 
-const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition(160)
 const info = ref<UltraModelInfo | null>(null)
 const starting = ref(false)
@@ -170,6 +168,8 @@ const closeDialog = () => {
   closeWithAnimation(() => emit('close'))
 }
 
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, closeDialog)
+
 const handleDownloadState = (_event: unknown, payload: unknown) => {
   const state = parseState(payload)
   if (!state) return
@@ -189,21 +189,28 @@ const handleDownloadState = (_event: unknown, payload: unknown) => {
 
 onMounted(() => {
   window.electron.ipcRenderer.on('demucs-model-download-state', handleDownloadState)
-  hotkeys('Esc', uuid, closeDialog)
-  utils.setHotkeysScpoe(uuid)
   void refreshInfo()
 })
 
 onUnmounted(() => {
   window.electron.ipcRenderer.removeListener('demucs-model-download-state', handleDownloadState)
-  utils.delHotkeysScope(uuid)
 })
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner demucs-ultra-download-dialog__inner">
-      <div class="dialog-title dialog-header">
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner demucs-ultra-download-dialog__inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">
         <span>{{ t('stemSeparation.ultraDownloadDialogTitle') }}</span>
       </div>
       <div class="demucs-ultra-download-dialog__body">
@@ -230,17 +237,25 @@ onUnmounted(() => {
         </section>
       </div>
       <div class="dialog-footer demucs-ultra-download-dialog__footer">
-        <div
+        <button
           v-if="!isReady"
+          type="button"
           class="button"
           :class="{ disabled: isDownloading || starting }"
+          :disabled="isDownloading || starting"
           @click="startDownload"
         >
           {{ primaryLabel }}
-        </div>
-        <div class="button" :class="{ disabled: starting }" @click="closeDialog">
+        </button>
+        <button
+          type="button"
+          class="button"
+          :class="{ disabled: starting }"
+          :disabled="starting"
+          @click="closeDialog"
+        >
           {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
-        </div>
+        </button>
       </div>
     </div>
   </div>

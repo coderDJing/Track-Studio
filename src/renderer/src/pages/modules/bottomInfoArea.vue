@@ -130,8 +130,11 @@ const cloudSyncTaskVisible = computed(
 const cloudSyncTaskPercent = computed(() =>
   Math.max(0, Math.min(100, Math.round(runtime.cloudSync.percent || 0)))
 )
+const visibleTasks = computed(() =>
+  tasks.value.filter((task) => !isBpmFixInactive(task) || !bpmFixDialogOpen.value)
+)
 const hasAnyVisibleTask = computed(
-  () => cloudSyncTaskVisible.value || libraryStemTaskVisible.value || tasks.value.length > 0
+  () => cloudSyncTaskVisible.value || libraryStemTaskVisible.value || visibleTasks.value.length > 0
 )
 useBottomInfoTaskProgressMirror({
   runtime,
@@ -373,9 +376,14 @@ const handleRendererProgressSet = (payload: unknown) => {
 }
 emitter.on('renderer-progressSet', handleRendererProgressSet)
 
-watch(hasAnyVisibleTask, (visible) => {
+watch([hasAnyVisibleTask, () => tasks.value.length], ([visible, taskCount], [, prevTaskCount]) => {
   if (visible) {
     showTotalRow.value = false
+    return
+  }
+  const leavingTransitionTask = (prevTaskCount ?? 0) > 0 && taskCount === 0
+  if (!leavingTransitionTask) {
+    showTotalRow.value = true
   }
 })
 
@@ -434,23 +442,44 @@ const pauseKeyAnalysisBackground = async (mode: '1h' | '3h' | 'until-restart') =
   }
 }
 
-const handleCancelClick = async (task: Task) => {
+let cancelMenuTriggerEl: HTMLButtonElement | null = null
+
+const closeCancelMenu = (restoreFocus = false) => {
+  if (!cancelMenuTaskId.value) return
+  cancelMenuTaskId.value = null
+  if (restoreFocus && cancelMenuTriggerEl?.isConnected) {
+    cancelMenuTriggerEl.focus({ preventScroll: true })
+  }
+  cancelMenuTriggerEl = null
+}
+
+const handleCancelClick = async (task: Task, event?: MouseEvent) => {
   if (task.id === backgroundTaskId) {
     if (task.canceling) return
-    cancelMenuTaskId.value = cancelMenuTaskId.value === task.id ? null : task.id
+    if (cancelMenuTaskId.value === task.id) {
+      closeCancelMenu(false)
+    } else {
+      cancelMenuTriggerEl =
+        event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null
+      cancelMenuTaskId.value = task.id
+    }
     return
   }
-  if (cancelMenuTaskId.value) {
-    cancelMenuTaskId.value = null
-  }
+  closeCancelMenu(false)
   await cancelTask(task)
 }
 
 const handleDocumentClick = () => {
-  if (cancelMenuTaskId.value) {
-    cancelMenuTaskId.value = null
-  }
+  closeCancelMenu(false)
 }
+
+const handleDocumentKeydown = (event: KeyboardEvent) => {
+  if (!cancelMenuTaskId.value || event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  closeCancelMenu(true)
+}
+window.addEventListener('keydown', handleDocumentKeydown, true)
 
 const handleKeyAnalysisStageUpdate = (
   _event: unknown,
@@ -790,6 +819,7 @@ window.electron.ipcRenderer.on('audio:convert:done', handleAudioConvertDone)
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocumentClick)
+  window.removeEventListener('keydown', handleDocumentKeydown, true)
   backgroundStatusRevision++
   for (const frameId of progressTransitionRestoreFrames.values()) {
     cancelAnimationFrame(frameId)
@@ -817,6 +847,10 @@ onBeforeUnmount(() => {
   window.electron?.ipcRenderer?.removeListener(
     'key-analysis:manual-batch-start',
     handleManualKeyAnalysisBatchStart
+  )
+  window.electron?.ipcRenderer?.removeListener(
+    'key-analysis:manual-batch-end',
+    handleManualBatchFailureSummary
   )
   window.removeEventListener('library-stem:minimized', handleLibraryStemMinimized)
   window.electron?.ipcRenderer?.removeListener(
@@ -908,18 +942,25 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="task.cancelable" class="actions">
           <button
+            type="button"
             class="cancel-btn"
             :disabled="task.canceling"
-            @click.stop="handleCancelClick(task)"
+            :aria-haspopup="task.id === backgroundTaskId ? 'menu' : undefined"
+            :aria-expanded="task.id === backgroundTaskId ? cancelMenuTaskId === task.id : undefined"
+            @click.stop="handleCancelClick(task, $event)"
           >
             {{ t('common.cancel') }}
           </button>
           <div
             v-if="task.id === backgroundTaskId && cancelMenuTaskId === task.id"
             class="cancel-menu"
+            role="menu"
             @click.stop
+            @keydown.esc.stop.prevent="closeCancelMenu(true)"
           >
             <button
+              type="button"
+              role="menuitem"
               class="cancel-menu-item"
               :disabled="task.canceling"
               @click.stop="pauseKeyAnalysisBackground('1h')"
@@ -927,6 +968,8 @@ onBeforeUnmount(() => {
               {{ t('keyAnalysis.pause1h') }}
             </button>
             <button
+              type="button"
+              role="menuitem"
               class="cancel-menu-item"
               :disabled="task.canceling"
               @click.stop="pauseKeyAnalysisBackground('3h')"
@@ -934,6 +977,8 @@ onBeforeUnmount(() => {
               {{ t('keyAnalysis.pause3h') }}
             </button>
             <button
+              type="button"
+              role="menuitem"
               class="cancel-menu-item"
               :disabled="task.canceling"
               @click.stop="pauseKeyAnalysisBackground('until-restart')"

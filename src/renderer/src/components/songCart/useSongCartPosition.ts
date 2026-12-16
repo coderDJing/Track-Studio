@@ -140,26 +140,29 @@ export function useSongCartPosition() {
     clampPositions()
   }
 
-  const stopMove = () => {
+  const stopMove = (cancelled = false) => {
     if (!draggingTarget) return
     const target = draggingTarget
     const moved = didDragMove
     draggingTarget = null
     moving.value = false
     window.removeEventListener('mousemove', onMouseMove)
-    window.removeEventListener('mouseup', stopMove)
-    window.removeEventListener('blur', stopMove)
+    window.removeEventListener('mouseup', onMouseUp)
+    window.removeEventListener('blur', onWindowBlur)
     if (target === 'ball') {
       if (moved) {
         snapBallToEdge()
         persist()
-      } else {
+      } else if (!cancelled) {
         toggleExpanded(true)
       }
       return
     }
     if (moved) persist()
   }
+
+  const onMouseUp = () => stopMove(false)
+  const onWindowBlur = () => stopMove(true)
 
   const startBallPointer = (event: MouseEvent) => {
     if (event.button !== 0) return
@@ -171,8 +174,8 @@ export function useSongCartPosition() {
     originX = ballX.value
     originY = ballY.value
     window.addEventListener('mousemove', onMouseMove)
-    window.addEventListener('mouseup', stopMove)
-    window.addEventListener('blur', stopMove)
+    window.addEventListener('mouseup', onMouseUp)
+    window.addEventListener('blur', onWindowBlur)
   }
 
   const startPanelHeaderPointer = (event: MouseEvent) => {
@@ -187,8 +190,8 @@ export function useSongCartPosition() {
     originX = panelX.value
     originY = panelY.value
     window.addEventListener('mousemove', onMouseMove)
-    window.addEventListener('mouseup', stopMove)
-    window.addEventListener('blur', stopMove)
+    window.addEventListener('mouseup', onMouseUp)
+    window.addEventListener('blur', onWindowBlur)
   }
 
   const handleResize = () => {
@@ -204,8 +207,8 @@ export function useSongCartPosition() {
   onBeforeUnmount(() => {
     window.removeEventListener('resize', handleResize)
     window.removeEventListener('mousemove', onMouseMove)
-    window.removeEventListener('mouseup', stopMove)
-    window.removeEventListener('blur', stopMove)
+    window.removeEventListener('mouseup', onMouseUp)
+    window.removeEventListener('blur', onWindowBlur)
   })
 
   return {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { OverlayScrollbars } from 'overlayscrollbars'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type {
@@ -22,8 +22,36 @@ const pageCount = computed(() => Math.max(1, Math.ceil(props.conflicts.length / 
 const start = computed(() => (page.value - 1) * pageSize)
 const rows = computed(() => props.conflicts.slice(start.value, start.value + pageSize))
 const allPads = computed(() => props.conflicts.every((c) => c.field.startsWith('hotCue.')))
+const resolvedCount = computed(
+  () => props.conflicts.filter((c) => Boolean(props.choices[c.id + '/' + c.field])).length
+)
+const hasUnresolved = computed(() => resolvedCount.value < props.conflicts.length)
 const sides = ['local', 'cloud'] as const
 let listViewport: HTMLElement | undefined
+
+function jumpToNextUnresolved() {
+  const total = props.conflicts.length
+  if (!total) return
+  const searchFrom = Math.min(start.value + pageSize, total)
+  let targetIndex = -1
+  for (let offset = 0; offset < total; offset++) {
+    const idx = (searchFrom + offset) % total
+    const item = props.conflicts[idx]
+    if (!props.choices[item.id + '/' + item.field]) {
+      targetIndex = idx
+      break
+    }
+  }
+  if (targetIndex < 0) return
+  const targetPage = Math.floor(targetIndex / pageSize) + 1
+  if (targetPage !== page.value) navigate(targetPage)
+  const localIdx = targetIndex - (targetPage - 1) * pageSize
+  void nextTick(() => {
+    const row = listViewport?.querySelectorAll<HTMLElement>('.conflict')[localIdx]
+    row?.scrollIntoView({ block: 'nearest' })
+    row?.querySelector<HTMLInputElement>('input[type="radio"]')?.focus()
+  })
+}
 
 watch(
   () => props.token,
@@ -53,6 +81,24 @@ function display(value: SetSyncConflictValue): string {
 
 <template>
   <section class="conflicts" :aria-label="t('cloudSync.setLibrary.conflicts')">
+    <div v-if="allPads && conflicts.length > 0" class="conflict-progress-bar">
+      <span aria-live="polite">
+        {{
+          t('cloudSync.setLibrary.cueResolvedProgress', {
+            resolved: resolvedCount,
+            total: conflicts.length
+          })
+        }}
+      </span>
+      <button
+        v-if="hasUnresolved"
+        type="button"
+        class="jump-unresolved"
+        @click="jumpToNextUnresolved"
+      >
+        {{ t('cloudSync.setLibrary.jumpToNextUnresolved') }}
+      </button>
+    </div>
     <OverlayScrollbarsComponent
       class="conflict-scroll"
       :options="{
@@ -120,6 +166,32 @@ function display(value: SetSyncConflictValue): string {
 .conflicts {
   min-width: 0;
   container-type: inline-size;
+}
+.conflict-progress-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.jump-unresolved {
+  font: inherit;
+  padding: 2px 8px;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.jump-unresolved:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+.jump-unresolved:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .conflict-scroll {
   max-height: min(37vh, 300px);

@@ -78,7 +78,6 @@ import { addAnalysisLockMenu } from '@renderer/utils/analysisLockActions'
 import { analysisFilePath } from '@renderer/utils/analysisLockState'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import selectSongListDialog from '@renderer/components/selectSongListDialog'
-import bubbleBox from '@renderer/components/bubbleBox.vue'
 import ascendingOrder from '@renderer/assets/ascending-order.svg?asset'
 import descendingOrder from '@renderer/assets/descending-order.svg?asset'
 import emitter from '@renderer/utils/mitt'
@@ -95,6 +94,13 @@ import {
   type IcloudAnalysisRow
 } from '@renderer/utils/icloudAnalysisRows'
 import type { IcloudMetadataItem, IcloudSongMetadata } from '@shared/icloudLibrary'
+import {
+  buildIcloudSongInfo,
+  icloudEntryKey,
+  isIcloudInteractiveKeyTarget,
+  logicalIcloudRelative,
+  resolveIcloudErrorKey
+} from './icloudPanelHelpers'
 
 type OverlayScrollbarsComponentRef = InstanceType<typeof OverlayScrollbarsComponent> | null
 const runtime = useRuntimeStore()
@@ -103,11 +109,11 @@ const total = ref(0),
   query = ref(''),
   loading = ref(true),
   error = ref(''),
+  actionError = ref(''),
   rootToken = ref(''),
   hasLoaded = ref(false)
 const selected = ref<string[]>([]),
-  scrollHost = ref<HTMLElement>(),
-  cancelAnchor = ref<HTMLElement>()
+  scrollHost = ref<HTMLElement>()
 const songsAreaRef = useTemplateRef<OverlayScrollbarsComponentRef>('songsAreaRef')
 const { externalScrollTop, externalViewportHeight } = useParentRafSampler({ songsAreaRef })
 const {
@@ -162,10 +168,8 @@ function loadVisibleMetadata(rows: ISongInfo[], force = false) {
   void metadataLoader.load(local, rootToken.value)
 }
 const playMetadataLoader = createIcloudMetadataLoader(metadataOptions)
-const keyFor = (entry: IcloudEntry) =>
-  `icloud-song:${entry.relativePath.replace(/(^|\/)\.([^/]+)\.icloud$/, '$1$2')}`
-
-const logicalRelative = (relative: string) => relative.replace(/(^|\/)\.([^/]+)\.icloud$/, '$1$2')
+const keyFor = icloudEntryKey
+const logicalRelative = logicalIcloudRelative
 const resolveLocalSource = (key: string) => {
   const playing = runtime.playingData.playingSong
   const entry =
@@ -229,35 +233,14 @@ watch(
   async () => {
     const version = ++songMergeEpoch,
       token = rootToken.value
-    const next = entries.value.map((entry) => {
-      const metadata = metadataByPath.value[entry.relativePath],
-        key = keyFor(entry),
-        analysis = analysisByRelative.value[logicalRelative(entry.relativePath)]
-      return {
-        filePath: key,
-        fileName: entry.name,
-        title: metadata?.title || entry.name.replace(/\.[^.]+$/, ''),
-        fileFormat: entry.name.split('.').pop() || '',
-        cover: null,
-        artist: metadata?.artist,
-        album: metadata?.album,
-        duration: metadata?.duration || '',
-        bpm: analysis?.bpm ?? metadata?.bpm,
-        key: analysis?.key || metadata?.key,
-        ...(analysis?.beatGridMap ? { beatGridMap: analysis.beatGridMap } : {}),
-        comment: metadata?.comment,
-        genre: metadata?.genre,
-        label: metadata?.label,
-        bitrate: metadata?.bitrate,
-        container: metadata?.container,
-        icloudOrigin: {
-          localFilePath: analysis?.localFilePath,
-          relativePath: entry.relativePath.replace(/(^|\/)\.([^/]+)\.icloud$/, '$1$2'),
-          rootToken: token,
-          key
-        }
-      } as ISongInfo
-    })
+    const next = entries.value.map((entry) =>
+      buildIcloudSongInfo(
+        entry,
+        metadataByPath.value[entry.relativePath],
+        analysisByRelative.value[logicalRelative(entry.relativePath)],
+        token
+      )
+    )
     const merge = await planSongListMerge({
       current: sourceSongs.value,
       next,
@@ -396,6 +379,7 @@ async function performLoad() {
   const directory = icloudDirectory.value
   loading.value = !hasLoaded.value
   error.value = ''
+  actionError.value = ''
   try {
     const state = await refreshIcloudState()
     if (!alive || id !== generation || directory !== icloudDirectory.value) return
@@ -598,9 +582,10 @@ async function context(event: MouseEvent, song: ISongInfo) {
   if (choice === 'cancel' || (await handleLock(choice.menuName))) return
   const search = resolveMusicSearchMenuAction(choice.menuName, song)
   if (search) {
-    if (!search.query) error.value = search.emptyMessageKey
+    actionError.value = ''
+    if (!search.query) actionError.value = search.emptyMessageKey
     else if (!(await openMusicSearch(search.provider, search.query)))
-      error.value = getMusicSearchOpenFailedMessageKey(search.provider)
+      actionError.value = getMusicSearchOpenFailedMessageKey(search.provider)
     return
   }
   if (choice.menuName === 'icloud.play') await play(song)
@@ -608,9 +593,10 @@ async function context(event: MouseEvent, song: ISongInfo) {
   else if (choice.menuName === 'library.copyToCurated') await addToPlaylist('CuratedLibrary')
   else if (choice.menuName === 'icloud.reveal' || choice.menuName === 'tracks.showInFileExplorer') {
     const entry = findEntry(song)
+    actionError.value = ''
     if (entry)
       await icloudInvoke('icloud:reveal', entry.relativePath, rootToken.value).catch((reason) => {
-        error.value = reason.message
+        actionError.value = reason instanceof Error ? reason.message : 'failed'
       })
   } else {
     const selectedSongs = songs.value.filter((item) => selected.value.includes(item.filePath))
@@ -710,6 +696,7 @@ function changeDirectory() {
   selected.value = []
   total.value = 0
   query.value = ''
+  actionError.value = ''
   anchorIndex = -1
   cursorIndex = -1
   cursorKey = ''
@@ -752,8 +739,15 @@ watch(songs, (value) => {
       runtime.playingData.playingSongListData = queue
   }
 })
+function dismissTransferSummary() {
+  if (icloudTransfer.busy) return
+  icloudTransfer.error = ''
+  icloudTransfer.results = []
+  icloudTransfer.progress = null
+}
 function keydown(event: KeyboardEvent) {
-  if (event.target instanceof HTMLInputElement) return
+  if (event.isComposing || event.keyCode === 229 || isIcloudInteractiveKeyTarget(event.target))
+    return
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
     event.preventDefault()
     event.stopPropagation()
@@ -923,6 +917,17 @@ onUnmounted(() => {
         >↻</bubbleBoxTrigger
       >
     </SongListPaneChrome>
+    <div v-if="actionError" class="action-error-banner" role="alert">
+      <span class="action-error-banner__text">{{ t(resolveIcloudErrorKey(actionError)) }}</span>
+      <button
+        type="button"
+        class="action-error-banner__close"
+        :aria-label="t('common.close')"
+        @click="actionError = ''"
+      >
+        ×
+      </button>
+    </div>
     <div class="song-scroll" @click="clearBlank">
       <SongListViewport
         ref="songsAreaRef"
@@ -968,17 +973,20 @@ onUnmounted(() => {
         >
           <template #cell-icloudStatus="{ song }">
             <span role="status">{{ label(song) }}</span>
-            <button
+            <bubbleBoxTrigger
               v-if="waiting(song)"
-              ref="cancelAnchor"
+              tag="button"
+              type="button"
               class="row-action"
+              :title="t('icloud.cancelHint')"
               @click.stop="cancel(song)"
               @dblclick.stop
             >
               {{ t('icloud.cancel') }}
-            </button>
+            </bubbleBoxTrigger>
             <button
               v-else-if="rowStatus(song)?.state === 'failed'"
+              type="button"
               class="row-action"
               @click.stop="play(song)"
               @dblclick.stop
@@ -992,16 +1000,14 @@ onUnmounted(() => {
       <SongListState
         v-else-if="error"
         alert
-        :title="
-          t(
-            error.startsWith('tracks.')
-              ? error
-              : error === 'download'
-                ? 'icloud.folderNotLocal'
-                : `icloud.errors.${error}`
-          )
-        "
-      />
+        :title="t(resolveIcloudErrorKey(error, { folderContext: true }))"
+      >
+        <template #actions>
+          <button type="button" class="state-action" @click="load()">
+            {{ t('icloud.retry') }}
+          </button>
+        </template>
+      </SongListState>
       <SongListState
         v-else-if="icloudState && !icloudState.available"
         :title="t('icloud.unavailable')"
@@ -1017,21 +1023,29 @@ onUnmounted(() => {
         "
       />
     </div>
-    <bubbleBox :dom="cancelAnchor" :title="t('icloud.cancelHint')" />
     <footer v-if="icloudTransfer.busy || icloudTransfer.error || transferSummary">
       <span v-if="icloudTransfer.busy && icloudTransfer.progress" role="status"
         >{{ icloudTransfer.progress.done }} / {{ icloudTransfer.progress.total }} ·
         {{ icloudTransfer.progress.current }}</span
       >
-      <button v-if="icloudTransfer.busy" @click="cancelIcloudTransfer">
+      <button v-if="icloudTransfer.busy" type="button" @click="cancelIcloudTransfer">
         {{ t('icloud.cancel') }}
       </button>
-      <span v-if="icloudTransfer.error" role="alert">{{
-        t(`icloud.errors.${icloudTransfer.error}`)
+      <span v-if="icloudTransfer.error" class="footer-error" role="alert">{{
+        t(resolveIcloudErrorKey(icloudTransfer.error))
       }}</span>
       <span v-if="!icloudTransfer.busy && transferSummary" role="status">{{
         transferSummary
       }}</span>
+      <button
+        v-if="!icloudTransfer.busy"
+        type="button"
+        class="footer-dismiss"
+        :aria-label="t('common.close')"
+        @click="dismissTransferSummary"
+      >
+        ×
+      </button>
     </footer>
     <ColumnHeaderContextMenu
       v-model="menuOpen"

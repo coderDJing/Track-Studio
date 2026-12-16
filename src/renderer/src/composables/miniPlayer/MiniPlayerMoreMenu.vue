@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, useTemplateRef } from 'vue'
-import shortcutIconAsset from '@renderer/assets/shortcutIcon.svg?asset'
 import { t } from '@renderer/utils/translate'
 import type { MiniPlayerOverlayMenuAction } from '@shared/miniPlayerWindow'
 
-const shortcutIcon = shortcutIconAsset
 const props = defineProps<{
   isAudition?: boolean
   isReadOnly: boolean
@@ -29,13 +27,16 @@ onMounted(() => menu.value?.querySelector('button')?.focus())
 const handleKeydown = (event: KeyboardEvent) => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
   const buttons = Array.from(menu.value?.querySelectorAll('button') ?? [])
+  if (!buttons.length) return
   const index = buttons.findIndex((button) => button === document.activeElement)
   switch (event.key.toLowerCase()) {
     case 'arrowdown':
-      buttons[(index + 1) % buttons.length]?.focus()
+      buttons[index < 0 ? 0 : (index + 1) % buttons.length]?.focus()
       break
     case 'arrowup':
-      buttons[(index + buttons.length - 1) % buttons.length]?.focus()
+      buttons[
+        index < 0 ? buttons.length - 1 : (index + buttons.length - 1) % buttons.length
+      ]?.focus()
       break
     case 'home':
       buttons[0]?.focus()
@@ -79,7 +80,7 @@ const handleKeydown = (event: KeyboardEvent) => {
             <span>{{ t('library.moveToFilter') }}</span>
           </div>
           <div class="shortcut">
-            <img alt="" :src="shortcutIcon" draggable="false" /><span>Q</span>
+            <span class="shortcut-icon" aria-hidden="true"></span><span>Q</span>
           </div>
         </button>
         <button
@@ -92,7 +93,7 @@ const handleKeydown = (event: KeyboardEvent) => {
             <span>{{ t('library.moveToCurated') }}</span>
           </div>
           <div class="shortcut">
-            <img alt="" :src="shortcutIcon" draggable="false" /><span>E</span>
+            <span class="shortcut-icon" aria-hidden="true"></span><span>E</span>
           </div>
         </button>
         <button type="button" class="menuButton" @click="emit('action', 'copyToFilter')">
@@ -100,7 +101,7 @@ const handleKeydown = (event: KeyboardEvent) => {
             <span>{{ t('library.copyToFilter') }}</span>
           </div>
           <div v-if="isReadOnly" class="shortcut">
-            <img alt="" :src="shortcutIcon" draggable="false" /><span>Q</span>
+            <span class="shortcut-icon" aria-hidden="true"></span><span>Q</span>
           </div>
         </button>
         <button type="button" class="menuButton" @click="emit('action', 'copyToCurated')">
@@ -108,7 +109,7 @@ const handleKeydown = (event: KeyboardEvent) => {
             <span>{{ t('library.copyToCurated') }}</span>
           </div>
           <div v-if="isReadOnly" class="shortcut">
-            <img alt="" :src="shortcutIcon" draggable="false" /><span>E</span>
+            <span class="shortcut-icon" aria-hidden="true"></span><span>E</span>
           </div>
         </button>
         <button type="button" class="menuButton" @click="emit('action', 'addToSet')">
@@ -134,7 +135,7 @@ const handleKeydown = (event: KeyboardEvent) => {
             </span>
           </div>
           <div class="shortcut">
-            <img alt="" :src="shortcutIcon" draggable="false" /><span>F</span>
+            <span class="shortcut-icon" aria-hidden="true"></span><span>F</span>
           </div>
         </button>
         <button
@@ -204,8 +205,15 @@ const handleKeydown = (event: KeyboardEvent) => {
   align-items: center;
   justify-content: flex-end;
 
-  img {
+  .shortcut-icon {
+    width: 14px;
+    height: 14px;
     margin-right: 5px;
+    flex: 0 0 auto;
+    background: currentColor;
+    opacity: 0.78;
+    -webkit-mask: url('@renderer/assets/shortcutIcon.svg') center / contain no-repeat;
+    mask: url('@renderer/assets/shortcutIcon.svg') center / contain no-repeat;
   }
 
   span {

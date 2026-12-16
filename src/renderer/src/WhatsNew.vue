@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import chromeMinimizeAsset from '@renderer/assets/chrome-minimize.svg?asset'
 import logoAsset from '@renderer/assets/logo.png?asset'
@@ -45,6 +45,28 @@ const acknowledge = () => {
 const retry = () => {
   window.electron.ipcRenderer.send('whatsNew-retry')
 }
+
+const handleKeydown = (event: KeyboardEvent) => {
+  if (
+    event.key !== 'Escape' ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.repeat
+  )
+    return
+  event.preventDefault()
+  if (!loading.value && release.value) acknowledge()
+  else toggleClose()
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown)
+})
 
 watch(
   () => props.state,
@@ -124,7 +146,7 @@ watch(
             :aria-label="t('whatsNew.minimize')"
             @click="toggleMinimize"
           >
-            <img :src="chromeMinimize" alt="" :draggable="false" />
+            <img :src="chromeMinimize" alt="" :draggable="false" class="theme-icon" />
           </button>
           <button
             type="button"

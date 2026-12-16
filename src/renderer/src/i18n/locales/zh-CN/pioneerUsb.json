@@ -147,7 +147,11 @@
       "recording": "曲目",
       "audio": "音乐信息",
       "close": "关闭曲目详情",
-      "missing": "此版本无此曲目"
+      "missing": "此版本无此曲目",
+      "reviewDisabledHint": "还有 {n} 项冲突待选择",
+      "discardChoicesTitle": "放弃当前选择",
+      "discardChoicesBody": "已修改冲突保留方案，关闭后将不会保存这些选择。确定关闭吗？",
+      "discardChoicesConfirm": "放弃并关闭"
     }
   }
 }

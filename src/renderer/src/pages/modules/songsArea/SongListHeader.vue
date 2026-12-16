@@ -8,7 +8,6 @@ import filterDialog from '@renderer/components/filterDialog.vue'
 import KeyFilterDialog from '@renderer/components/KeyFilterDialog.vue'
 import { parseSelectedKeyFilter } from '@shared/keyDisplay'
 import { useRuntimeStore } from '@renderer/stores/runtime'
-import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import SongListColumnTitle from './SongListColumnTitle.vue'
 import {
@@ -102,10 +101,6 @@ const emit = defineEmits<{
 // 创建一个 ref 来存储可见的、可拖拽的列
 const draggableVisibleColumns = ref<ISongsAreaColumn[]>([])
 const draggableInstanceKey = ref(0) // 新增：用于强制重新渲染 draggable 容器的 key
-const indexActionButtonRef = ref<HTMLElement | null>(null)
-const setIndexActionButtonRef = (el: Element | null) => {
-  indexActionButtonRef.value = (el as HTMLElement | null) || null
-}
 
 // 监听 props.columns 的变化，仅在可见列序列变化时重建 draggable 实例，避免排序/调宽销毁整棵表头 DOM
 let prevVisibleKeySignature = ''
@@ -253,14 +248,18 @@ const autoFitColumnWidth = (col: ISongsAreaColumn) => {
     const titleWidth = Math.ceil(ctx.measureText(props.t(col.columnName)).width) + 46
     maxMeasured = Math.max(maxMeasured, titleWidth)
     if (host && colIndex >= 0) {
-      const rows = host.querySelectorAll('.song-row, .songItem:not(.songListHeader)')
+      const rows = host.querySelectorAll<HTMLElement>('.song-row-columns')
       const limit = Math.min(rows.length, 60)
+      if (limit > 0) {
+        const rowFont = getComputedStyle(rows[0]).font
+        if (rowFont) ctx.font = rowFont
+      }
       for (let i = 0; i < limit; i++) {
         const cell = rows[i]?.children[colIndex] as HTMLElement | undefined
         if (!cell) continue
         const text = (cell.textContent || '').trim()
         if (!text) continue
-        const measured = Math.ceil(ctx.measureText(text).width) + 26
+        const measured = Math.ceil(ctx.measureText(text).width) + 28
         if (measured > maxMeasured) maxMeasured = measured
       }
     }
@@ -481,10 +480,13 @@ const handleIndexActionClick = () => {
         ></span>
       </span>
       <div v-if="col.key === 'index' && props.showIndexAction" class="header-action">
-        <button
-          :ref="setIndexActionButtonRef"
+        <bubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
           class="headerActionButton"
           type="button"
+          :title="props.indexActionTitle"
+          :max-width="220"
           :aria-label="props.indexActionTitle"
           :disabled="props.indexActionDisabled"
           @click.stop="handleIndexActionClick"
@@ -517,22 +519,20 @@ const handleIndexActionClick = () => {
               stroke-linejoin="round"
             />
           </svg>
-        </button>
-        <bubbleBox
-          :dom="indexActionButtonRef || undefined"
-          :title="props.indexActionTitle"
-          :max-width="220"
-        />
+        </bubbleBoxTrigger>
       </div>
       <bubbleBoxTrigger
         v-else-if="col.key !== 'index' && col.filterType"
-        tag="span"
-        class="mask-icon filter-icon"
+        tag="button"
+        type="button"
+        class="filter-icon-btn"
         :class="{ 'is-active': col.filterActive }"
-        :style="filterIconMaskStyle"
         :title="getFilterTooltip(col)"
+        :aria-label="getFilterTooltip(col)"
         @click.stop="openFilterDialog(col)"
-      />
+      >
+        <span class="mask-icon filter-icon" :style="filterIconMaskStyle" aria-hidden="true" />
+      </bubbleBoxTrigger>
       <Teleport to="body">
         <KeyFilterDialog
           v-if="filterActiveKey === col.key && col.key === 'key'"
@@ -632,6 +632,11 @@ const handleIndexActionClick = () => {
     background: color-mix(in srgb, var(--bg) 60%, var(--accent) 40%);
     border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
     color: var(--accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
   }
 
   &:disabled {
@@ -744,14 +749,37 @@ const handleIndexActionClick = () => {
   cursor: pointer;
 }
 
-.filter-icon {
+.filter-icon-btn {
   flex: none;
-  width: 18px;
-  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   cursor: pointer;
   color: var(--text-weak);
+
+  &:hover {
+    color: var(--text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  &.is-active {
+    color: var(--accent);
+  }
 }
-.filter-icon.is-active {
-  color: var(--accent);
+
+.filter-icon {
+  width: 18px;
+  height: 20px;
+  pointer-events: none;
 }
 </style>

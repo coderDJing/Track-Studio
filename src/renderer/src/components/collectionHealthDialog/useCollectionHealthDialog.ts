@@ -393,6 +393,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       wroteInCurrentReview = false
       coverPreview.value = preview
     } catch (error) {
+      if (disposed) return
       await confirm({
         title: t('common.error'),
         content: [
@@ -471,6 +472,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         })
       }
     } catch (error) {
+      if (disposed) return
       await confirm({
         title: t('common.error'),
         content: [
@@ -530,6 +532,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         await confirm({ title: t('common.error'), content, confirmShow: false })
       }
     } catch (error) {
+      if (disposed) return
       await confirm({
         title: t('common.error'),
         content: [
@@ -638,6 +641,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       }
       setSnapshot(response?.snapshot ?? null)
       if (response?.failed?.length) {
+        if (disposed) return
         await confirm({
           title: t('common.error'),
           content: [

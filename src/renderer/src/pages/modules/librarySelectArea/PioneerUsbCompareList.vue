@@ -89,6 +89,22 @@ function badge(cell: UsbDiffCell) {
   if (cell.status === 'moved') return tr('to', { n: cell.peer })
   return tr(cell.status)
 }
+function handleSearchEscape(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (query.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    query.value = ''
+  }
+}
+function dismissOverlay(): boolean {
+  if (focus.value) {
+    focus.value = undefined
+    return true
+  }
+  return false
+}
+defineExpose({ dismissOverlay })
 </script>
 <template>
   <div class="comparison">
@@ -107,7 +123,13 @@ function badge(cell: UsbDiffCell) {
       <label v-if="!exclusive"
         ><input v-model="changes" type="checkbox" />{{ tr('differences') }}</label
       >
-      <input v-model="query" type="search" :placeholder="tr('search')" :aria-label="tr('search')" />
+      <input
+        v-model="query"
+        type="search"
+        :placeholder="tr('search')"
+        :aria-label="tr('search')"
+        @keydown.esc="handleSearchEscape"
+      />
     </div>
     <div class="pair headings">
       <div v-for="side in columns" :key="side" class="heading">

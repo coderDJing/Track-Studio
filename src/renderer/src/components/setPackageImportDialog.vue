@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import hotkeys from 'hotkeys-js'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import singleCheckbox from './singleCheckbox.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { getSetPackageFailureLines } from '@renderer/utils/setPackageMessages'
 import { t } from '@renderer/utils/translate'
@@ -18,6 +19,8 @@ const props = defineProps<{
 }>()
 useConfirmDialogPresence()
 const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const picked = ref<SetPackageImportDialogResult['picked'] | null>(null)
 const deleteSourceAfterImport = ref(false)
@@ -54,9 +57,29 @@ const confirm = () => {
 const cancel = () => {
   if (!isPicking.value) closeWithAnimation(() => props.cancelCallback?.())
 }
+const isInteractiveShortcutTarget = (target: EventTarget | null) =>
+  typeof HTMLElement !== 'undefined' &&
+  target instanceof HTMLElement &&
+  Boolean(
+    target.closest(
+      'button, a, input, textarea, select, [role="button"], [role="checkbox"], [role="radio"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
 onMounted(() => {
-  hotkeys('E,Enter', uuid, confirm)
-  hotkeys('Esc', uuid, cancel)
+  if (typeof shell.value?.focus === 'function') {
+    shell.value.focus({ preventScroll: true })
+  }
+  hotkeys('E,Enter', uuid, (event) => {
+    if (deleteSourceAfterImport.value || event?.isComposing || event?.keyCode === 229) return
+    if (event?.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
+    event?.preventDefault?.()
+    confirm()
+  })
+  hotkeys('Esc', uuid, (event) => {
+    if (event?.isComposing || event?.keyCode === 229) return
+    event?.preventDefault?.()
+    cancel()
+  })
   utils.setHotkeysScpoe(uuid)
 })
 onUnmounted(() => {
@@ -66,8 +89,19 @@ onUnmounted(() => {
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner set-package-import-dialog">
-      <div class="dialog-title dialog-header">{{ t('library.importSetPackage') }}</div>
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner set-package-import-dialog"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="`${uuid}-title`"
+      @keydown.tab.capture="keepTabInDialog"
+    >
+      <div :id="`${uuid}-title`" class="dialog-title dialog-header">
+        {{ t('library.importSetPackage') }}
+      </div>
       <div class="set-package-import-dialog__content">
         <p class="set-package-import-dialog__intro">{{ t('library.setPackageImportHint') }}</p>
         <div class="set-package-import-dialog__file-row">
@@ -77,7 +111,13 @@ onUnmounted(() => {
           >
             {{ picked?.manifestPath || t('library.setPackageChoosePlaceholder') }}
           </bubbleBoxTrigger>
-          <button class="button" :disabled="isPicking" @click="pickFile">
+          <button
+            type="button"
+            class="button"
+            :disabled="isPicking"
+            @keydown.enter.stop
+            @click="pickFile"
+          >
             {{ t('library.setPackageChooseFile') }}
           </button>
         </div>
@@ -107,7 +147,11 @@ onUnmounted(() => {
           )
         "
         :destructive="deleteSourceAfterImport"
+        :action-shortcut="deleteSourceAfterImport ? '' : 'E'"
         :action-disabled="!picked || isPicking"
+        :action-disabled-hint="
+          !picked && !isPicking ? t('library.setPackageChoosePlaceholder') : ''
+        "
         :cancel-disabled="isPicking"
         @confirm="confirm"
         @cancel="cancel"
@@ -176,6 +220,10 @@ p {
 }
 .button:hover:not(:disabled) {
   color: #fff;
+}
+.button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .button:disabled:hover {
   background: var(--hover);

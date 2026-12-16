@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
+import confirm from '@renderer/components/confirmDialog'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
@@ -22,7 +21,7 @@ import type { BpmFixTrack } from '@shared/bpmFix'
 
 const emit = defineEmits<{ close: []; minimize: [] }>()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
-const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
 const error = ref('')
 const submitting = ref(false)
 const cancelling = ref(false)
@@ -114,8 +113,28 @@ const selectReliable = (checked: boolean) => {
           settings.allowLowConfidence)
   }
 }
+const isOverwriteAction = computed(
+  () =>
+    draft.saveMode === 'overwrite' &&
+    (snapshot.value?.status === 'ready' ||
+      (snapshot.value?.status === 'pending' && !advanced.value))
+)
+const startDisabledHint = computed(() => {
+  if (submitting.value) return t('bpmFix.starting')
+  if (snapshot.value?.status === 'ready' && !selected.value) return t('bpmFix.noSelection')
+  return ''
+})
 const start = async () => {
   if (!canConfigure.value) return
+  if (isOverwriteAction.value) {
+    const answer = await confirm({
+      title: t('bpmFix.overwriteConfirmTitle'),
+      content: [t('bpmFix.overwriteConfirmBody')],
+      confirmText: t('bpmFix.start'),
+      destructive: true
+    })
+    if (answer !== 'confirm' || !canConfigure.value) return
+  }
   submitting.value = true
   error.value = ''
   try {
@@ -141,25 +160,29 @@ const close = () => {
   closeWithAnimation(() => (busy.value ? emit('minimize') : emit('close')))
 }
 const minimize = () => closeWithAnimation(() => emit('minimize'))
+const dismissOnEscape = () => {
+  if (canMinimize.value) minimize()
+  else close()
+}
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, dismissOnEscape)
 const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-folder', path)
-onMounted(() => {
-  hotkeys('Esc', uuid, () => (canMinimize.value ? minimize() : close()))
-  utils.setHotkeysScpoe(uuid)
-})
-onUnmounted(() => {
-  hotkeys.unbind('Esc', uuid)
-  utils.delHotkeysScope(uuid)
-})
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
     <div
+      ref="shell"
       v-dialog-drag="'.dialog-title'"
       class="inner bpm-fix-dialog"
       :class="{ 'bpm-fix-dialog--advanced': advanced }"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
-      <div class="dialog-title dialog-header">
+      <div :id="titleId" class="dialog-title dialog-header">
         <span>{{ t('bpmFix.title') }}</span>
       </div>
       <OverlayScrollbarsComponent
@@ -194,10 +217,10 @@ onUnmounted(() => {
             </singleCheckbox>
           </div>
           <div v-if="editable" class="batch-tools">
-            <button class="button" @click="selectReliable(true)">
+            <button type="button" class="button" @click="selectReliable(true)">
               {{ t('bpmFix.selectAll') }}
             </button>
-            <button class="button" @click="selectReliable(false)">
+            <button type="button" class="button" @click="selectReliable(false)">
               {{ t('bpmFix.selectNone') }}
             </button>
             <div class="batch-field">
@@ -221,7 +244,7 @@ onUnmounted(() => {
                 :aria-label="t('bpmFix.target')"
               />
             </label>
-            <button class="button" @click="applyToSelection">
+            <button type="button" class="button" @click="applyToSelection">
               {{ t('bpmFix.applySelection') }}
             </button>
             <span class="selection-count">{{ t('bpmFix.selected', { count: selected }) }}</span>
@@ -251,18 +274,30 @@ onUnmounted(() => {
                   @click="focusedId = track.id"
                 >
                   <td v-if="advanced">
-                    <singleCheckbox
+                    <bubbleBoxTrigger
                       v-if="draft.tracks[track.id]"
-                      v-model="draft.tracks[track.id].enabled"
-                      :disabled="
-                        !editable ||
-                        track.status !== 'ready' ||
-                        ((track.analysis?.confidence || 0) < 0.5 &&
-                          !draft.tracks[track.id].allowLowConfidence)
+                      tag="span"
+                      :title="
+                        editable &&
+                        track.status === 'ready' &&
+                        (track.analysis?.confidence || 0) < 0.5 &&
+                        !draft.tracks[track.id].allowLowConfidence
+                          ? t('bpmFix.lowConfidenceUnlockHint')
+                          : ''
                       "
-                      :aria-label="t('bpmFix.process')"
-                      @click.stop
-                    />
+                    >
+                      <singleCheckbox
+                        v-model="draft.tracks[track.id].enabled"
+                        :disabled="
+                          !editable ||
+                          track.status !== 'ready' ||
+                          ((track.analysis?.confidence || 0) < 0.5 &&
+                            !draft.tracks[track.id].allowLowConfidence)
+                        "
+                        :aria-label="t('bpmFix.process')"
+                        @click.stop
+                      />
+                    </bubbleBoxTrigger>
                   </td>
                   <td class="song-cell">
                     <bubbleBoxTrigger :title="track.filePath"
@@ -311,6 +346,7 @@ onUnmounted(() => {
                   <td>
                     <button
                       v-if="track.outputPath"
+                      type="button"
                       class="link"
                       @click.stop="reveal(track.outputPath)"
                     >
@@ -430,10 +466,15 @@ onUnmounted(() => {
         </div>
       </OverlayScrollbarsComponent>
       <div v-if="snapshot" class="dialog-footer bpm-footer">
-        <button
+        <bubbleBoxTrigger
           v-if="canStart"
-          class="button button-primary"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="button"
+          :class="isOverwriteAction ? 'button-danger' : 'button-primary'"
           :disabled="(snapshot.status === 'ready' && !selected) || submitting"
+          :title="startDisabledHint"
           @click="start"
         >
           <template v-if="starting">{{ t('bpmFix.starting') }}</template>
@@ -441,14 +482,14 @@ onUnmounted(() => {
             {{ t('bpmFix.startAnalysis') }}
           </template>
           <template v-else>{{ t('bpmFix.start') }}</template>
-        </button>
-        <button v-if="busy" class="button" :disabled="cancelling" @click="cancel">
+        </bubbleBoxTrigger>
+        <button v-if="busy" type="button" class="button" :disabled="cancelling" @click="cancel">
           {{ t(cancelling ? 'bpmFix.cancelling' : 'bpmFix.cancel') }}
         </button>
-        <button v-if="canMinimize" class="button" @click="minimize">
+        <button v-if="canMinimize" type="button" class="button" @click="minimize">
           {{ t('bpmFix.minimize') }} <kbd aria-hidden="true">Esc</kbd>
         </button>
-        <button v-if="!busy" class="button" :disabled="submitting" @click="close">
+        <button v-if="!busy" type="button" class="button" :disabled="submitting" @click="close">
           {{ t('bpmFix.close') }}
           <kbd v-if="!canMinimize" aria-hidden="true">Esc</kbd>
         </button>
@@ -709,6 +750,16 @@ input:disabled {
 .button-primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 85%, var(--text));
   border-color: var(--accent);
+  color: #fff;
+}
+.button-danger {
+  background: var(--danger-text);
+  border-color: var(--danger-text);
+  color: #fff;
+}
+.button-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger-text) 85%, #000000);
+  border-color: var(--danger-text);
   color: #fff;
 }
 .button:disabled {

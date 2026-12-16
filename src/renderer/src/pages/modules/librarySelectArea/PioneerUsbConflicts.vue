@@ -22,6 +22,7 @@ const options = computed<UsbSyncChoice[]>(() =>
 )
 const track = computed(() => current.value?.track)
 const nav = useTemplateRef<HTMLElement>('nav')
+const compareListRef = useTemplateRef<InstanceType<typeof PioneerUsbCompareList>>('compareListRef')
 const pending = computed(() => props.report.conflicts.filter((c) => !props.choices[c.key]).length)
 const isSequence = (row: UsbSyncConflict) => ['playlist', 'members', 'order'].includes(row.field)
 function value(row: UsbSyncConflict, side: 'device' | 'one' | 'baseline') {
@@ -71,6 +72,9 @@ watch([index, () => props.review], async () => {
   await nextTick()
   nav.value?.querySelector('.active')?.scrollIntoView({ block: 'nearest' })
 })
+defineExpose({
+  dismissOverlay: () => compareListRef.value?.dismissOverlay() ?? false
+})
 </script>
 <template>
   <div v-if="review" class="review">
@@ -79,6 +83,7 @@ watch([index, () => props.review], async () => {
     <button
       v-for="(row, i) in report.conflicts"
       :key="row.key"
+      type="button"
       class="review-row"
       @click="select(i)"
     >
@@ -87,7 +92,7 @@ watch([index, () => props.review], async () => {
       <span>{{ outcome(row) }}</span>
       <span>{{ tr('edit') }}</span>
     </button>
-    <button v-if="report.exclusive" class="review-row" @click="select(-1)">
+    <button v-if="report.exclusive" type="button" class="review-row" @click="select(-1)">
       <span>{{ tr('unique') }}</span
       ><strong>{{
         tr('tracks', { n: report.exclusive.device.length + report.exclusive.one.length })
@@ -101,7 +106,7 @@ watch([index, () => props.review], async () => {
     <div class="sidebar">
       <div class="section">
         <strong>{{ tr('conflicts', { n: report.conflicts.length }) }}</strong>
-        <button v-if="pending" class="jump" @click="next">
+        <button v-if="pending" type="button" class="jump" @click="next">
           {{ tr('pending', { n: pending }) }} ›
         </button>
       </div>
@@ -110,6 +115,7 @@ watch([index, () => props.review], async () => {
           v-for="(row, i) in report.conflicts"
           :key="row.key"
           tag="button"
+          type="button"
           class="entry"
           :class="{ active: index === i }"
           :aria-current="index === i"
@@ -130,6 +136,7 @@ watch([index, () => props.review], async () => {
       </nav>
       <button
         v-if="report.exclusive"
+        type="button"
         class="entry exclusive"
         :class="{ active: index === -1 }"
         @click="select(-1)"
@@ -167,6 +174,7 @@ watch([index, () => props.review], async () => {
         <button
           v-for="side in sides"
           :key="side"
+          type="button"
           :class="{ selected: choices[current.key] === side }"
           @click="emit('choose', current.key, side)"
         >
@@ -181,6 +189,7 @@ watch([index, () => props.review], async () => {
       />
       <PioneerUsbCompareList
         v-if="current.lists"
+        ref="compareListRef"
         :lists="current.lists"
         :entries="['order', 'tags', 'bank'].includes(current.field)"
       />
@@ -216,7 +225,7 @@ watch([index, () => props.review], async () => {
         <h3>{{ tr('unique') }}</h3>
         <p>{{ tr('safe') }}</p>
       </div>
-      <PioneerUsbCompareList :lists="report.exclusive" exclusive />
+      <PioneerUsbCompareList ref="compareListRef" :lists="report.exclusive" exclusive />
     </section>
   </div>
 </template>

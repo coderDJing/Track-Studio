@@ -11,6 +11,63 @@
   min-height: 0;
   position: relative;
 }
+.action-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--danger-text);
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+}
+.action-error-banner__text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.action-error-banner__close,
+.footer-dismiss {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.footer-dismiss {
+  margin-left: auto;
+}
+.action-error-banner__close:hover,
+.footer-dismiss:hover {
+  background: var(--hover);
+}
+.footer-error {
+  color: var(--danger-text);
+}
+.state-action {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.state-action:hover {
+  background: var(--hover);
+  border-color: var(--accent);
+}
 footer,
 .transfer-details {
   font-size: 12px;

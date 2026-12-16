@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { setIcloudLibraryIconVisible } from '@renderer/utils/icloudLibraryPreferences'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
@@ -19,15 +19,23 @@ const visible = computed({
 })
 async function change(value: boolean) {
   if (saving.value) return
+  const hadFocus =
+    typeof document !== 'undefined' &&
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement.id === 'setting-checkbox-showIcloudLibraryIcon'
   saving.value = true
   failed.value = false
   try {
     await setIcloudLibraryIconVisible(value)
   } catch {
     failed.value = true
-  } finally {
     revision.value += 1
+  } finally {
     saving.value = false
+    if (hadFocus && typeof document !== 'undefined') {
+      await nextTick()
+      document.getElementById('setting-checkbox-showIcloudLibraryIcon')?.focus()
+    }
   }
 }
 </script>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { createIcloudFolderTree, type IcloudFolderNode } from '@renderer/utils/icloudFolderTree'
 import {
   icloudDirectory,
@@ -26,9 +26,17 @@ const tree = createIcloudFolderTree({
     }
   }
 })
+const refreshing = ref(false)
+const isRootBusy = computed(() => refreshing.value || tree.root.status === 'loading')
 async function refreshNode(node: IcloudFolderNode) {
-  await tree.refresh(node)
-  emitter.emit('icloud/refresh-directory', node.relativePath)
+  if (node === tree.root && refreshing.value) return
+  if (node === tree.root) refreshing.value = true
+  try {
+    await tree.refresh(node)
+    emitter.emit('icloud/refresh-directory', node.relativePath)
+  } finally {
+    if (node === tree.root) refreshing.value = false
+  }
 }
 let alive = true
 watch(
@@ -75,7 +83,14 @@ onUnmounted(() => {
   <div class="icloud-folder-tree">
     <header>
       <span>{{ t('icloud.folders') }}</span
-      ><button @click="refreshNode(tree.root)">{{ t('icloud.refresh') }}</button>
+      ><button
+        type="button"
+        :disabled="isRootBusy"
+        :aria-busy="isRootBusy"
+        @click="refreshNode(tree.root)"
+      >
+        {{ t('icloud.refresh') }}
+      </button>
     </header>
     <div role="tree" :aria-label="t('icloud.folders')">
       <IcloudFolderTreeNode
@@ -115,6 +130,10 @@ button {
   padding: 2px 8px;
   cursor: pointer;
   font: inherit;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 button:focus-visible {
   outline: 1px solid var(--accent);

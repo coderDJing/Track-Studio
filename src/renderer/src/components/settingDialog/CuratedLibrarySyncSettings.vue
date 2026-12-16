@@ -18,12 +18,28 @@ import type {
 
 const runtime = useRuntimeStore()
 const { status: syncStatus } = useCuratedLibrarySyncStatus()
+const savingSetting = ref(false)
+const clearingConflicts = ref(false)
+const clearingFailures = ref(false)
+const actionError = ref('')
 
 const persistSetting = async () => {
-  await window.electron.ipcRenderer.invoke(
-    'setSetting',
-    JSON.parse(JSON.stringify(runtime.setting))
-  )
+  if (savingSetting.value) return
+  const nextValue = runtime.setting.curatedLibrarySyncEnabled === true
+  const previousValue = !nextValue
+  savingSetting.value = true
+  actionError.value = ''
+  try {
+    await window.electron.ipcRenderer.invoke(
+      'setSetting',
+      JSON.parse(JSON.stringify(runtime.setting))
+    )
+  } catch (error) {
+    runtime.setting.curatedLibrarySyncEnabled = previousValue
+    actionError.value = error instanceof Error ? error.message : t('cloudSync.errors.syncFailed')
+  } finally {
+    savingSetting.value = false
+  }
 }
 
 const CONFLICT_KIND_KEYS: Record<CuratedLibrarySyncConflictKind, string> = {
@@ -59,6 +75,7 @@ const emptyOverview = (): CuratedLibrarySyncOverview => ({
 const overview = ref<CuratedLibrarySyncOverview>(emptyOverview())
 const MAX_VISIBLE_FAILURES = 8
 let liveTimer: ReturnType<typeof setInterval> | null = null
+let enabledRefreshTimer: number | ReturnType<typeof setTimeout> | null = null
 
 const enabledModel = computed<boolean>({
   get: () => runtime.setting.curatedLibrarySyncEnabled === true,
@@ -135,16 +152,31 @@ const refreshOverview = async () => {
 watch(
   () => runtime.setting.curatedLibrarySyncEnabled,
   () => {
-    window.setTimeout(() => {
+    if (enabledRefreshTimer != null) clearTimeout(enabledRefreshTimer)
+    enabledRefreshTimer = window.setTimeout(() => {
+      enabledRefreshTimer = null
       void refreshOverview()
     }, 400)
   }
 )
 
+const retryDisabledHint = computed(() => {
+  if (!enabledModel.value) return t('cloudSync.curatedLibrary.errors.notEnabled')
+  if (syncStatus.value.running) return t('cloudSync.errors.syncInProgress')
+  return ''
+})
+
 const retryFailures = async () => {
   if (!enabledModel.value || syncStatus.value.running) return
-  await runCuratedLibrarySyncUi({ trigger: 'manual' })
-  await refreshOverview()
+  actionError.value = ''
+  try {
+    await runCuratedLibrarySyncUi({ trigger: 'manual' })
+  } catch (error) {
+    actionError.value =
+      error instanceof Error ? error.message : t('cloudSync.curatedLibrary.syncFailed')
+  } finally {
+    await refreshOverview()
+  }
 }
 
 const conflictLine = (item: CuratedLibrarySyncConflictItem) => {
@@ -171,13 +203,31 @@ const showConflicts = async () => {
 }
 
 const clearConflicts = async () => {
-  await window.electron.ipcRenderer.invoke('curatedLibrarySync/clearConflicts')
-  await refreshOverview()
+  if (clearingConflicts.value) return
+  clearingConflicts.value = true
+  actionError.value = ''
+  try {
+    await window.electron.ipcRenderer.invoke('curatedLibrarySync/clearConflicts')
+    await refreshOverview()
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : t('cloudSync.errors.syncFailed')
+  } finally {
+    clearingConflicts.value = false
+  }
 }
 
 const clearFailures = async () => {
-  await window.electron.ipcRenderer.invoke('curatedLibrarySync/clearFailures')
-  await refreshOverview()
+  if (clearingFailures.value) return
+  clearingFailures.value = true
+  actionError.value = ''
+  try {
+    await window.electron.ipcRenderer.invoke('curatedLibrarySync/clearFailures')
+    await refreshOverview()
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : t('cloudSync.errors.syncFailed')
+  } finally {
+    clearingFailures.value = false
+  }
 }
 
 const failureText = (item: CuratedLibrarySyncFailureItem) => {
@@ -208,6 +258,10 @@ onBeforeUnmount(() => {
     clearInterval(liveTimer)
     liveTimer = null
   }
+  if (enabledRefreshTimer != null) {
+    clearTimeout(enabledRefreshTimer)
+    enabledRefreshTimer = null
+  }
 })
 </script>
 
@@ -220,8 +274,10 @@ onBeforeUnmount(() => {
       <singleCheckbox
         id="setting-checkbox-curatedLibrarySync"
         v-model="enabledModel"
+        :disabled="savingSetting"
         @change="persistSetting()"
       />
+      <div v-if="actionError" class="status-value warn" role="alert">{{ actionError }}</div>
       <div class="setting-hint">{{ t('cloudSync.curatedLibrary.enabledHint') }}</div>
       <div class="setting-hint">{{ t('cloudSync.curatedLibrary.scopeHint') }}</div>
     </div>
@@ -244,6 +300,9 @@ onBeforeUnmount(() => {
         <div v-if="activityVisible" class="status-value on">{{ activityText }}</div>
         <div v-else-if="syncStatus.terminalStatus === 'success'" class="status-value on">
           {{ t('cloudSync.curatedLibrary.syncSuccess') }}
+        </div>
+        <div v-else-if="syncStatus.terminalStatus === 'up_to_date'" class="status-value on">
+          {{ t('cloudSync.curatedLibrary.alreadyLatest') }}
         </div>
         <div v-else-if="syncStatus.terminalStatus === 'failed'" class="status-value warn">
           {{ t('cloudSync.curatedLibrary.syncFailed') }}
@@ -290,12 +349,17 @@ onBeforeUnmount(() => {
           {{ t('cloudSync.curatedLibrary.conflictsCount', { count: overview.conflicts.length }) }}
         </div>
         <div class="buttonRow">
-          <div class="button settings-inline-button" @click="void showConflicts()">
+          <button type="button" class="button settings-inline-button" @click="void showConflicts()">
             {{ t('cloudSync.curatedLibrary.viewConflicts') }}
-          </div>
-          <div class="button settings-inline-button" @click="void clearConflicts()">
+          </button>
+          <button
+            type="button"
+            class="button settings-inline-button"
+            :disabled="clearingConflicts"
+            @click="void clearConflicts()"
+          >
             {{ t('cloudSync.curatedLibrary.clearConflicts') }}
-          </div>
+          </button>
         </div>
       </div>
     </template>
@@ -327,22 +391,24 @@ onBeforeUnmount(() => {
           {{ t('cloudSync.curatedLibrary.failuresMore', { count: extraFailureCount }) }}
         </div>
         <div class="buttonRow">
-          <bubbleBoxTrigger
-            tag="div"
-            class="button-anchor"
-            :title="enabledModel ? '' : t('cloudSync.curatedLibrary.errors.notEnabled')"
-          >
-            <div
+          <bubbleBoxTrigger tag="span" class="button-anchor" :title="retryDisabledHint">
+            <button
+              type="button"
               class="button settings-inline-button"
-              :class="{ disabled: !enabledModel || syncStatus.running }"
-              @click="enabledModel ? void retryFailures() : undefined"
+              :disabled="!enabledModel || syncStatus.running"
+              @click="void retryFailures()"
             >
               {{ t('cloudSync.curatedLibrary.retryAll') }}
-            </div>
+            </button>
           </bubbleBoxTrigger>
-          <div class="button settings-inline-button" @click="void clearFailures()">
+          <button
+            type="button"
+            class="button settings-inline-button"
+            :disabled="clearingFailures"
+            @click="void clearFailures()"
+          >
             {{ t('cloudSync.curatedLibrary.clearFailures') }}
-          </div>
+          </button>
         </div>
       </div>
     </template>
@@ -400,11 +466,19 @@ label.setting-block {
   width: fit-content;
   min-width: 110px;
   text-align: center;
+  border: 0;
+  font: inherit;
+  color: var(--text);
 }
 
-.settings-inline-button.disabled {
+.settings-inline-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.settings-inline-button:disabled {
   opacity: 0.5;
-  pointer-events: none;
+  cursor: default;
 }
 
 .status-value {
@@ -419,7 +493,7 @@ label.setting-block {
 
 .status-value.warn,
 .warn-hint {
-  color: #e81123;
+  color: var(--danger-text);
 }
 
 .quota-bar {
@@ -438,7 +512,7 @@ label.setting-block {
 }
 
 .quota-bar.warn .quota-bar-fill {
-  background: #e81123;
+  background: var(--danger-text);
 }
 
 .failure-list {

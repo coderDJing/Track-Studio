@@ -160,7 +160,9 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
         query.barcode.trim() ||
         query.title.trim() ||
         query.artist.trim() ||
-        query.album.trim()
+        query.album.trim() ||
+        query.label.trim() ||
+        query.year.trim()
       )
   )
   const shouldShowEmptyState = computed(
@@ -229,6 +231,12 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
     }
   }
 
+  function syncFieldSelections(result: IDiscogsSuggestionResult | null) {
+    FIELD_KEYS_WITH_COVER.forEach((key) => {
+      fieldSelections[key] = hasDiscogsValue(key, result)
+    })
+  }
+
   async function selectMatch(match: IDiscogsMatch) {
     const key = matchKey(match)
     state.selectedMatchKey = key
@@ -242,9 +250,11 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
       })) as IDiscogsSuggestionResult
       if (revision !== suggestionRevision) return
       state.suggestion = suggestion
+      syncFieldSelections(suggestion)
     } catch (error) {
       if (revision !== suggestionRevision) return
       state.suggestion = null
+      syncFieldSelections(null)
       state.suggestionError = mapSearchError(getErrorMessage(error))
     } finally {
       if (revision === suggestionRevision) state.suggestionLoading = false
@@ -395,8 +405,10 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
       handleCancel()
     })
     hotkeys('enter', uuid, (event) => {
-      if ((event.target as HTMLElement)?.tagName === 'TEXTAREA') return
-      if ((event.target as HTMLElement)?.tagName === 'INPUT') return
+      if (event.isComposing || event.keyCode === 229) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('textarea, input, button, a, select, [role="button"], [role="checkbox"]'))
+        return
       event.preventDefault()
       handleConfirm()
     })

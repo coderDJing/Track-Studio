@@ -144,9 +144,18 @@ export const restoreBpmFix = async () => {
       bpmFixDialogOpen.value = false
     }
     const close = async () => {
-      await window.electron.ipcRenderer.invoke('audio:bpm-fix:close', snapshot.id)
-      applySnapshot(null)
-      unmount()
+      try {
+        await window.electron.ipcRenderer.invoke('audio:bpm-fix:close', snapshot.id)
+        applySnapshot(null)
+      } catch (error) {
+        void confirm({
+          title: t('common.error'),
+          content: [bpmFixErrorText(error)],
+          confirmShow: false
+        })
+      } finally {
+        unmount()
+      }
     }
     const vnode = createVNode(BpmFixDialog, { onClose: close, onMinimize: unmount })
     attachAppContext(vnode)

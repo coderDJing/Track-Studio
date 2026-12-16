@@ -1,5 +1,7 @@
 import { computed, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import hotkeys from 'hotkeys-js'
+import { v4 as uuidV4 } from 'uuid'
+import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import confirm from '@renderer/components/confirmDialog'
@@ -12,7 +14,6 @@ export type LibrarySetupStep = 'choice' | 'create-path' | 'create-fingerprint' |
 type FingerprintMode = 'pcm' | 'file'
 
 const DEFAULT_DB_NAME = DEFAULT_LIBRARY_FOLDER_NAME
-const LIBRARY_SETUP_HOTKEY_SCOPE = 'windowGlobal'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -55,13 +56,21 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
     fallback: FingerprintMode = 'pcm'
   ): FingerprintMode => (value === 'file' ? 'file' : value === 'pcm' ? 'pcm' : fallback)
 
+  let flashTimer: ReturnType<typeof setInterval> | null = null
+  const clearFlashTimer = () => {
+    if (flashTimer !== null) {
+      clearInterval(flashTimer)
+      flashTimer = null
+    }
+  }
   const flashBorder = (flashAreaName: string) => {
+    clearFlashTimer()
     flashArea.value = flashAreaName
     let count = 0
-    const interval = setInterval(() => {
+    flashTimer = setInterval(() => {
       count++
       if (count >= 3) {
-        clearInterval(interval)
+        clearFlashTimer()
         flashArea.value = ''
       }
     }, 500)
@@ -303,24 +312,30 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
     runtime.librarySetupErrorHint = null
   }
 
+  const hotkeyScope = uuidV4()
   const isLibrarySetupHotkeyForeground = () => {
     if (!runtime.librarySetupActive) return false
     const heap = runtime.hotkeysScopesHeap
-    const top = heap.length > 0 ? heap[heap.length - 1] : LIBRARY_SETUP_HOTKEY_SCOPE
-    return top === LIBRARY_SETUP_HOTKEY_SCOPE
+    const top = heap.length > 0 ? heap[heap.length - 1] : hotkeyScope
+    return top === hotkeyScope
   }
-  const handleConfirmHotkey = () => {
-    if (!isLibrarySetupHotkeyForeground()) return
-    if (step.value === 'create-fingerprint') void submitCreate()
+  const handleConfirmHotkey = (event: KeyboardEvent) => {
+    if (!isLibrarySetupHotkeyForeground() || event.isComposing || event.keyCode === 229) return
+    if (step.value === 'create-fingerprint') {
+      event.preventDefault()
+      void submitCreate()
+    }
   }
-  const handleEscapeHotkey = () => {
-    if (!isLibrarySetupHotkeyForeground()) return
+  const handleEscapeHotkey = (event: KeyboardEvent) => {
+    if (!isLibrarySetupHotkeyForeground() || event.isComposing || event.keyCode === 229) return
+    event.preventDefault()
     void cancelOrExit()
   }
 
   onMounted(async () => {
-    hotkeys('E,Enter', LIBRARY_SETUP_HOTKEY_SCOPE, handleConfirmHotkey)
-    hotkeys('Esc', LIBRARY_SETUP_HOTKEY_SCOPE, handleEscapeHotkey)
+    hotkeys('E,Enter', hotkeyScope, handleConfirmHotkey)
+    hotkeys('Esc', hotkeyScope, handleEscapeHotkey)
+    utils.setHotkeysScpoe(hotkeyScope)
     try {
       const hidden = await window.electron.ipcRenderer.invoke('get-windows-hide-ext')
       windowsHideExt.value = !!hidden
@@ -341,12 +356,12 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
   })
 
   onUnmounted(() => {
+    clearFlashTimer()
     window.electron.ipcRenderer.removeListener(
       'databaseInitWindow-showErrorHint',
       handleShowErrorHint
     )
-    hotkeys.unbind('E,Enter', handleConfirmHotkey)
-    hotkeys.unbind('Esc', handleEscapeHotkey)
+    utils.delHotkeysScope(hotkeyScope)
   })
 
   return {

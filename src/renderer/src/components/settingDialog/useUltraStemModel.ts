@@ -50,8 +50,13 @@ const parseUltraModelInfo = (value: unknown): DemucsUltraModelManagerInfo | null
 
 export const useUltraStemModel = () => {
   const info = ref<DemucsUltraModelManagerInfo | null>(null)
+  const loading = ref(true)
+  const loadError = ref(false)
+  const removing = ref(false)
 
   const statusText = computed(() => {
+    if (loading.value && !info.value) return t('settings.ultraStemModel.statusChecking')
+    if (loadError.value && !info.value) return t('settings.ultraStemModel.statusUnavailable')
     if (!info.value) return t('settings.ultraStemModel.statusChecking')
     if (info.value.alreadyAvailable) {
       return t('settings.ultraStemModel.statusInstalled', {
@@ -63,11 +68,18 @@ export const useUltraStemModel = () => {
   })
 
   const refresh = async () => {
+    loading.value = true
+    loadError.value = false
     try {
       const response = await window.electron.ipcRenderer.invoke('demucs-model:get-ultra-status')
-      info.value = parseUltraModelInfo(response)
+      const parsed = parseUltraModelInfo(response)
+      info.value = parsed
+      loadError.value = !parsed || Boolean(parsed.error)
     } catch {
       info.value = null
+      loadError.value = true
+    } finally {
+      loading.value = false
     }
   }
 
@@ -97,7 +109,7 @@ export const useUltraStemModel = () => {
   }
 
   const remove = async () => {
-    if (!info.value?.alreadyAvailable) return
+    if (!info.value?.alreadyAvailable || removing.value) return
     const confirmed = await confirm({
       confirmText: t('settings.ultraStemModel.removeButton'),
       title: t('common.warning'),
@@ -107,12 +119,14 @@ export const useUltraStemModel = () => {
         }),
         t('settings.ultraStemModel.removeConfirmLine2')
       ],
+      destructive: true,
       textAlign: 'left',
       innerWidth: 560,
       innerHeight: 0
     })
-    if (confirmed !== 'confirm') return
+    if (confirmed !== 'confirm' || removing.value) return
 
+    removing.value = true
     try {
       const result = await window.electron.ipcRenderer.invoke('demucs-model:remove-ultra')
       if (result?.busy === true) {
@@ -138,6 +152,8 @@ export const useUltraStemModel = () => {
         content: [t('settings.ultraStemModel.removeFailed'), getErrorMessage(error)],
         confirmShow: false
       })
+    } finally {
+      removing.value = false
     }
   }
 
@@ -153,6 +169,9 @@ export const useUltraStemModel = () => {
   return {
     ultraModelInfo: info,
     ultraModelStatusText: statusText,
+    ultraModelLoading: loading,
+    ultraModelLoadError: loadError,
+    ultraModelRemoving: removing,
     refreshUltraModelInfo: refresh,
     removeUltraModel: remove
   }

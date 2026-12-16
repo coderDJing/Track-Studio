@@ -3,6 +3,7 @@ import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import utils from '@renderer/utils/utils'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
+import PlaylistSearchClearButton from '@renderer/components/PlaylistSearchClearButton.vue'
 import { isExternalLibraryKind, isSeratoV4SourcePath } from '@shared/externalLibrary'
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
@@ -344,6 +345,7 @@ const confirmDeleteNode = async (node: IPioneerPlaylistTreeNode) => {
       ? sourceText('library.deleteSeratoFolderTitle')
       : sourceText('library.deleteSeratoPlaylistTitle'),
     content: lines,
+    destructive: true,
     innerWidth: 620,
     innerHeight: 0,
     textAlign: 'left'
@@ -580,6 +582,11 @@ const cancel = () => {
   closeWithAnimation(props.cancelCallback)
 }
 
+const clearSearch = () => {
+  search.value = ''
+  searchInputRef.value?.focus({ preventScroll: true })
+}
+
 const handleKeydown = (event: KeyboardEvent) => {
   if (
     hotkeys.getScope() !== scope ||
@@ -591,8 +598,16 @@ const handleKeydown = (event: KeyboardEvent) => {
   event.preventDefault()
   event.stopPropagation()
   if (event.repeat || (interactionLocked.value && event.key === 'Enter')) return
-  if (event.key === 'Escape') cancel()
-  else confirm()
+  if (event.key === 'Escape') {
+    if (search.value) {
+      clearSearch()
+      return
+    }
+    cancel()
+    return
+  }
+  if (selectedNode.value) confirm()
+  else if (canCreateAtRoot.value) void createPlaylist()
 }
 
 onMounted(() => {
@@ -627,16 +642,23 @@ onUnmounted(() => {
       <div class="dialog-body">
         <div class="librarySearchWrapper">
           <div class="searchRow">
-            <input
-              ref="searchInputRef"
-              v-model="search"
-              class="searchInput"
-              :disabled="phase !== 'ready'"
-              :placeholder="t('library.externalWriteSearch')"
-              :aria-label="t('library.externalWriteSearch')"
-              @keydown.enter="handleKeydown"
-              @keydown.esc="handleKeydown"
-            />
+            <div class="searchInputWrapper">
+              <input
+                ref="searchInputRef"
+                v-model="search"
+                class="searchInput"
+                :disabled="phase !== 'ready'"
+                :placeholder="t('library.externalWriteSearch')"
+                :aria-label="t('library.externalWriteSearch')"
+                @keydown.enter="handleKeydown"
+                @keydown.esc="handleKeydown"
+              />
+              <PlaylistSearchClearButton
+                v-if="search"
+                :disabled="phase !== 'ready'"
+                @clear="clearSearch"
+              />
+            </div>
             <button
               v-if="canCreateAtRoot"
               type="button"
@@ -693,13 +715,15 @@ onUnmounted(() => {
                     />
                   </template>
                   <div
-                    v-if="treeState !== 'ready' || errorMessage || !visibleNodes.length"
+                    v-if="treeState !== 'ready' || !visibleNodes.length"
                     class="libraryEmptyHint"
                   >
                     <span v-if="treeState === 'loading'">{{
                       t('library.externalWritePlaylistLoading')
                     }}</span
-                    ><span v-else-if="errorMessage" role="alert">{{ errorMessage }}</span
+                    ><span v-else-if="treeState === 'failed' && errorMessage" role="alert">{{
+                      errorMessage
+                    }}</span
                     ><span v-else>{{
                       t(
                         keyword
@@ -728,6 +752,17 @@ onUnmounted(() => {
           </OverlayScrollbarsComponent>
         </div>
       </div>
+      <div v-if="treeState === 'ready' && errorMessage" class="target-error-banner" role="alert">
+        <span class="target-error-banner__text">{{ errorMessage }}</span>
+        <button
+          type="button"
+          class="target-error-banner__close"
+          :aria-label="t('common.close')"
+          @click="errorMessage = ''"
+        >
+          ×
+        </button>
+      </div>
       <div class="target-summary" aria-live="polite">
         <span>{{ selectedPath || t('library.externalWriteChoosePlaylist') }}</span>
         <span v-if="trackCount">{{
@@ -747,6 +782,41 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.target-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--danger-text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.target-error-banner__text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.target-error-banner__close {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.target-error-banner__close:hover {
+  background: var(--hover);
+}
+.target-error-banner__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .target-summary {
   display: flex;
   flex-direction: column;

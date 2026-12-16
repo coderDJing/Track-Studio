@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import hotkeys from 'hotkeys-js'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { v4 as uuidV4 } from 'uuid'
+import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { buildAnalysisBpmRangeOptions } from '@renderer/utils/analysisBpmRangeUi'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import {
   normalizeAnalysisBpmRangeId,
   type AnalysisBpmRangePresetId
@@ -61,7 +60,8 @@ const props = defineProps<{
 }>()
 
 useConfirmDialogPresence()
-const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
+let dismissed = false
 const purpose = computed(() => props.purpose || 'reanalysis')
 const selection = ref(
   applyTrackReanalysisSelectionDependencies(
@@ -136,7 +136,7 @@ const warning = computed(() => {
 })
 
 const confirm = async () => {
-  if (!canConfirm.value || gridSubmitBlocked.value) return
+  if (dismissed || !canConfirm.value || gridSubmitBlocked.value) return
   // 门禁等待提示框期间，快捷键与连续点击都不能重复提交。
   if (gateBusy.value) return
   const next = applyTrackReanalysisSelectionDependencies(
@@ -148,10 +148,11 @@ const confirm = async () => {
   try {
     // 需要分析运行时却没就绪时，在这里就地给出下载中 / 下载确认 / 失败提示，本次不提交。
     const runtimeReady = await ensureAnalysisRuntimeForTrackReanalysis(next)
-    if (!runtimeReady) return
+    if (!runtimeReady || dismissed) return
   } finally {
     gateBusy.value = false
   }
+  dismissed = true
   closeWithAnimation(() =>
     props.confirmCallback?.({
       selection: next,
@@ -163,7 +164,22 @@ const confirm = async () => {
 }
 
 const cancel = () => {
+  if (dismissed || gateBusy.value) return
+  dismissed = true
   closeWithAnimation(() => props.cancelCallback?.())
+}
+
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
+
+const handleShellKeydown = (event: KeyboardEvent) => {
+  if (event.altKey || event.ctrlKey || event.metaKey) return
+  const key = event.key.toLowerCase()
+  if (key === 'e' || event.key === 'Enter') {
+    const target = event.target as HTMLElement | null
+    if (key === 'enter' && target?.closest?.('button, input, select, textarea, [role="combobox"]'))
+      return
+    runDialogShortcut(event, () => void confirm())
+  }
 }
 
 // 只补选依赖网格，避免替换整个 selection 后再次触发同一个监听器。
@@ -171,24 +187,26 @@ watch(beatGridLocked, (locked) => {
   if (locked) selection.value.beatGrid = true
 })
 
-onMounted(() => {
-  // hotkeys 的 handler 不能返回 Promise，门禁等待期间的重复触发由 gateBusy 拦截。
-  hotkeys('E,Enter', uuid, () => {
-    void confirm()
-  })
-  hotkeys('Esc', uuid, cancel)
-  utils.setHotkeysScpoe(uuid)
-})
-
 onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
+  dismissed = true
 })
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner track-reanalysis-dialog">
-      <div class="dialog-title dialog-header">
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner track-reanalysis-dialog"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+      @keydown="handleShellKeydown"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">
         <span>{{ dialogTitle }}</span>
         <span class="analysis-count">· {{ t('tracks.analysisTrackCount', { count }) }}</span>
         <span v-if="lockedCount" class="analysis-count"
@@ -278,6 +296,7 @@ onUnmounted(() => {
       <DialogActionFooter
         :action-label="t('tracks.analysisStart')"
         :action-disabled="!canConfirm || gateBusy"
+        :cancel-disabled="gateBusy"
         :action-disabled-hint="
           gridSubmitBlocked
             ? t(ANALYSIS_GRID_MODE_HINT_KEYS.productionDisabled)

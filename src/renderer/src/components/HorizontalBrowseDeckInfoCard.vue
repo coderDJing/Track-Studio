@@ -462,44 +462,55 @@ onUnmounted(() => {
 
 .deck-info-card__eject-btn {
   position: absolute;
-  inset: 0;
+  top: -5px;
+  right: -5px;
+  width: 16px;
+  height: 16px;
   padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: rgba(7, 11, 18, 0.56);
-  color: #f5f7fa;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 999px;
+  background: var(--bg-elev);
+  color: var(--text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transform: none;
+  transform: scale(0.92);
   pointer-events: none;
   cursor: pointer;
   box-sizing: border-box;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
   transition:
     opacity 0.14s ease,
+    transform 0.14s ease,
     background-color 0.14s ease,
-    box-shadow 0.14s ease;
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
+.deck-info-card:hover .deck-info-card__eject-btn,
 .deck-info-card__cover-anchor:hover .deck-info-card__eject-btn,
 .deck-info-card__cover-anchor:focus-within .deck-info-card__eject-btn {
   opacity: 1;
+  transform: scale(1);
   pointer-events: auto;
 }
 
-.deck-info-card__eject-btn:hover,
+.deck-info-card__eject-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
 .deck-info-card__eject-btn:focus-visible {
-  background: rgba(7, 11, 18, 0.72);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, white);
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .deck-info-card__eject-btn svg {
-  width: 15px;
-  height: 15px;
+  width: 9px;
+  height: 9px;
   display: block;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.28));
 }
 
 .deck-info-card__title-line,
@@ -675,6 +686,11 @@ onUnmounted(() => {
     background: var(--hover);
     border-color: var(--border);
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
 }
 
 .deck-info-action {
@@ -705,6 +721,11 @@ onUnmounted(() => {
 .deck-info-action:hover {
   background: var(--vscode-btn-hover, var(--hover));
   border-color: var(--border-strong);
+}
+
+.deck-info-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .deck-info-action.is-active {

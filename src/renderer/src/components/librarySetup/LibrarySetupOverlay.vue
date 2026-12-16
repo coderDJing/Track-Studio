@@ -1,7 +1,18 @@
 <script setup lang="ts">
-import { computed, reactive, ref, type ComponentPublicInstance } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  reactive,
+  ref,
+  useId,
+  useTemplateRef,
+  watch,
+  type ComponentPublicInstance
+} from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
@@ -11,6 +22,9 @@ import { useLibrarySetupWizard } from '@renderer/composables/useLibrarySetupWiza
 
 const runtime = useRuntimeStore()
 const flashArea = ref('')
+const panelRef = useTemplateRef<HTMLElement>('panelRef')
+const titleId = useId()
+const { keepTabInDialog } = useDialogFocus(panelRef)
 const hintIcon = hintIconAsset
 const welcomeLogo = welcomeLogoAsset
 const optionHintRefs = reactive<Record<string, HTMLElement | null>>({})
@@ -63,11 +77,36 @@ const fingerprintOptions = computed(() => [
   { label: t('fingerprints.modePCM'), value: 'pcm' },
   { label: t('fingerprints.modeFile'), value: 'file' }
 ])
+const handleDbNameKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    event.stopPropagation()
+    goNextFromPath()
+  }
+}
+onMounted(() => {
+  panelRef.value?.focus({ preventScroll: true })
+})
+watch(step, async () => {
+  await nextTick()
+  panelRef.value?.focus({ preventScroll: true })
+})
 </script>
 
 <template>
   <div class="library-setup-overlay unselectable">
-    <div class="library-setup-panel" :class="{ 'is-busy': submitting }">
+    <div
+      ref="panelRef"
+      class="library-setup-panel"
+      :class="{ 'is-busy': submitting }"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      :aria-labelledby="titleId"
+      :aria-busy="submitting"
+      @keydown.tab.capture="keepTabInDialog"
+    >
       <img
         class="library-setup-logo theme-icon"
         :src="welcomeLogo"
@@ -76,16 +115,26 @@ const fingerprintOptions = computed(() => [
         alt=""
         draggable="false"
       />
-      <div class="library-setup-title">{{ cardTitle }}</div>
+      <div :id="titleId" class="library-setup-title">{{ cardTitle }}</div>
       <p class="library-setup-line">{{ cardSubtitle }}</p>
 
       <div v-if="step === 'choice'" class="library-setup-body">
         <div class="library-setup-choices">
-          <button class="library-setup-choice" type="button" @click="goCreate()">
+          <button
+            class="library-setup-choice"
+            type="button"
+            :disabled="submitting"
+            @click="goCreate()"
+          >
             <span class="library-setup-choice__title">{{ t('database.createNewDb') }}</span>
             <span class="library-setup-choice__desc">{{ t('database.initHintCreate') }}</span>
           </button>
-          <button class="library-setup-choice" type="button" @click="goExisting()">
+          <button
+            class="library-setup-choice"
+            type="button"
+            :disabled="submitting"
+            @click="goExisting()"
+          >
             <span class="library-setup-choice__title">{{ t('database.chooseExistingDb') }}</span>
             <span class="library-setup-choice__desc">{{
               t('database.initHintExisting', { manifestName: manifestDisplayName })
@@ -96,6 +145,7 @@ const fingerprintOptions = computed(() => [
           <button
             type="button"
             class="button"
+            :disabled="submitting"
             @keydown.enter.stop.prevent="cancelOrExit()"
             @click="cancelOrExit()"
           >
@@ -105,7 +155,12 @@ const fingerprintOptions = computed(() => [
       </div>
 
       <div v-else-if="step === 'existing'" class="library-setup-body">
-        <button class="library-setup-choice" type="button" @click="clickChooseExistingDb()">
+        <button
+          class="library-setup-choice"
+          type="button"
+          :disabled="submitting"
+          @click="clickChooseExistingDb()"
+        >
           <span class="library-setup-choice__title">{{ t('database.pickManifestFile') }}</span>
           <span class="library-setup-choice__desc">{{
             t('database.initHintExisting', { manifestName: manifestDisplayName })
@@ -115,6 +170,7 @@ const fingerprintOptions = computed(() => [
           <button
             type="button"
             class="button"
+            :disabled="submitting"
             @keydown.enter.stop.prevent="goBack()"
             @click="goBack()"
           >
@@ -127,8 +183,11 @@ const fingerprintOptions = computed(() => [
         <div class="library-setup-field">
           <div class="library-setup-label">{{ t('database.pickFolder') }}</div>
           <bubbleBoxTrigger
+            tag="button"
+            type="button"
             class="library-setup-path-btn flashing-border"
             :title="folderPathVal"
+            :disabled="submitting"
             :class="{ 'is-flashing': flashArea == 'folderPathVal' }"
             @click="clickChooseDir()"
           >
@@ -141,7 +200,9 @@ const fingerprintOptions = computed(() => [
             v-model="dbName"
             class="library-setup-input flashing-border"
             :class="{ 'is-flashing': flashArea == 'dbName' }"
+            :disabled="submitting"
             :placeholder="t('database.inputDbNamePlaceholder')"
+            @keydown="handleDbNameKeydown"
           />
         </div>
         <bubbleBoxTrigger
@@ -158,6 +219,7 @@ const fingerprintOptions = computed(() => [
           <button
             type="button"
             class="button"
+            :disabled="submitting"
             @keydown.enter.stop.prevent="goBack()"
             @click="goBack()"
           >
@@ -166,6 +228,7 @@ const fingerprintOptions = computed(() => [
           <button
             type="button"
             class="button button--primary"
+            :disabled="submitting"
             @keydown.enter.stop.prevent="goNextFromPath()"
             @click="goNextFromPath()"
           >
@@ -206,6 +269,7 @@ const fingerprintOptions = computed(() => [
           <button
             type="button"
             class="button"
+            :disabled="submitting"
             @keydown.enter.stop.prevent="goBack()"
             @click="goBack()"
           >
@@ -214,6 +278,7 @@ const fingerprintOptions = computed(() => [
           <button
             type="button"
             class="button button--primary"
+            :disabled="submitting"
             @keydown.enter.stop.prevent="submitCreate()"
             @click="submitCreate()"
           >
@@ -318,6 +383,13 @@ const fingerprintOptions = computed(() => [
   background: var(--hover);
 }
 
+.library-setup-choice:focus-visible,
+.library-setup-path-btn:focus-visible,
+.library-setup-actions .button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .library-setup-choice__title {
   font-size: 14px;
   font-weight: 600;
@@ -359,6 +431,8 @@ const fingerprintOptions = computed(() => [
 
 .library-setup-path-btn {
   cursor: pointer;
+  text-align: left;
+  font: inherit;
 }
 
 .library-setup-path-btn:hover {

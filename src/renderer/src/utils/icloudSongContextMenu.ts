@@ -108,9 +108,13 @@ const runAction = async (work: () => Promise<unknown>) => {
   }
 }
 
-const acceptRisk = async (key: string, actionKey: string) =>
-  (await confirm({ title: t('dialog.hint'), content: [t(key)], confirmText: t(actionKey) })) ===
-  'confirm'
+const acceptRisk = async (key: string, actionKey: string, destructive = true) =>
+  (await confirm({
+    title: t('dialog.hint'),
+    content: [t(key)],
+    confirmText: t(actionKey),
+    destructive
+  })) === 'confirm'
 
 const prepareSelected = async (songs: ISongInfo[], onLocalized?: (relative: string) => void) => {
   const prepared = await prepareIcloudSongsForLocalAction(songs)
@@ -513,7 +517,8 @@ export async function handleIcloudSongMenuChoice(params: {
       if (
         !(await acceptRisk(
           key,
-          choice.strategy === 'replace' ? 'convert.replaceOriginal' : 'convert.newFile'
+          choice.strategy === 'replace' ? 'convert.replaceOriginal' : 'convert.newFile',
+          choice.strategy === 'replace'
         ))
       )
         return
@@ -548,7 +553,7 @@ export async function handleIcloudSongMenuChoice(params: {
   }
 
   if (params.menuName === 'bpmFix.menu') {
-    if (!songs.length || !(await acceptRisk('icloud.confirmNewFile', 'bpmFix.menu'))) return
+    if (!songs.length || !(await acceptRisk('icloud.confirmNewFile', 'bpmFix.menu', false))) return
     const prepared = await prepareSelected(songs, params.onLocalized)
     if (!prepared) return
     await startBpmFix({

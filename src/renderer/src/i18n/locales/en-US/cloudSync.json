@@ -272,6 +272,10 @@
         "empty": "Not set"
       },
       "cueConflictHint": "Other tracks continue syncing. Choose which version to keep for each disputed Hot Cue.",
+      "cueResolvedProgress": "{resolved} / {total} selected",
+      "jumpToNextUnresolved": "Jump to next unresolved",
+      "applyDisabledHint": "{remaining} items still need a choice",
+      "disabledHint": "Enable SET library sync first",
       "applyCueChoices": "Apply selected cues",
       "confirmCueChoices": "Sync the selected version of each pad to your other devices?",
       "conflictHint": "Compare both versions, then choose a side for all conflicts. Other changes will still merge.",

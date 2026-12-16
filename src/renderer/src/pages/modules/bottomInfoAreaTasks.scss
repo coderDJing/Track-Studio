@@ -136,6 +136,11 @@
   background: var(--hover);
   border-color: var(--text-weak);
 }
+.cancel-btn:focus-visible,
+.task-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
 .cancel-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -180,6 +185,10 @@
 .cancel-menu-item:hover:not(:disabled) {
   background: var(--hover);
   border-color: var(--divider);
+}
+.cancel-menu-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 .cancel-menu-item:disabled {
   opacity: 0.5;

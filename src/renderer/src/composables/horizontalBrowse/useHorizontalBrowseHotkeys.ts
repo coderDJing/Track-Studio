@@ -54,7 +54,7 @@ export const isHorizontalBrowseEditableTarget = (target: EventTarget | null) => 
   if (element.isContentEditable) return true
   return Boolean(
     element.closest(
-      'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [data-horizontal-browse-next-track], [data-horizontal-browse-popover]'
+      'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="combobox"], [role="listbox"], .base-select__floating, [data-horizontal-browse-next-track], [data-horizontal-browse-popover]'
     )
   )
 }

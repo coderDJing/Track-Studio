@@ -110,6 +110,16 @@ export function useSongCartWaveformPreview(params: {
     if (!open) stopOwnedPreview()
   })
 
+  watch(previewableSongs, (entries) => {
+    if (!ownedPreviewFilePath.value) return
+    const stillPresent = entries.some(({ item }) =>
+      sameRendererFilePath(item.song?.filePath, ownedPreviewFilePath.value)
+    )
+    if (!stillPresent) {
+      stopOwnedPreview()
+    }
+  })
+
   emitter.on('waveform-preview:state', handlePreviewState)
   onBeforeUnmount(() => {
     emitter.off('waveform-preview:state', handlePreviewState)

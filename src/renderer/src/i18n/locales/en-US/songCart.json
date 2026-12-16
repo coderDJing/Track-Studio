@@ -11,6 +11,7 @@
     "autoRemove": "Remove on drop",
     "autoRemoveTip": "Automatically remove tracks from crate after a successful drop",
     "clear": "Clear crate",
+    "clearConfirmBody": "Remove all {count} tracks from the crate?",
     "dragPlayerHint": "Drag track to a playlist, player, or crate",
     "itemCount": "{count} tracks",
     "origin": {

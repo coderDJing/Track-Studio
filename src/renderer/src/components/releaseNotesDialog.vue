@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import 'overlayscrollbars/overlayscrollbars.css'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import type { AppUpdateChannel } from '@shared/appUpdate'
 import type { ReleaseNotesRangePayload } from '@shared/releaseNotes'
 import {
@@ -20,9 +21,12 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ close: [] }>()
+const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const html = ref('')
 const renderSeq = ref(0)
+const close = () => closeWithAnimation(() => emit('close'))
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close)
 
 const overlayOptions = {
   scrollbars: { autoHide: 'leave' as const, autoHideDelay: 50, clickScroll: true },
@@ -54,22 +58,38 @@ const releasedAtText = computed(() => {
   return formatted ? `${t('update.releaseDate')} ${formatted}` : ''
 })
 
-onMounted(async () => {
-  const payload = props.releaseNotes
-  if (!payload || payload.releases.length === 0) return
-  const seq = ++renderSeq.value
-  const markdown = buildReleaseNotesMarkdown(payload, t('whatsNew.noChangelog'))
-  const rendered = await renderMarkdownToHtml(markdown)
-  if (seq === renderSeq.value) html.value = rendered
-})
-
-const close = () => closeWithAnimation(() => emit('close'))
+watch(
+  () => props.releaseNotes,
+  async (payload) => {
+    const seq = ++renderSeq.value
+    if (!payload || payload.releases.length === 0) {
+      html.value = ''
+      return
+    }
+    const markdown = buildReleaseNotesMarkdown(payload, t('whatsNew.noChangelog'))
+    const rendered = await renderMarkdownToHtml(markdown)
+    if (seq === renderSeq.value) html.value = rendered
+  },
+  { immediate: true }
+)
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner release-notes-dialog__inner">
-      <div class="dialog-title dialog-header">{{ t('update.releaseNotesTitle') }}</div>
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner release-notes-dialog__inner"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">
+        {{ t('update.releaseNotesTitle') }}
+      </div>
       <div class="release-notes-dialog__summary">
         <span class="release-notes-dialog__channel">{{ channelText }}</span>
         <span class="release-notes-dialog__version">{{ version || t('update.newVersion') }}</span>
@@ -90,7 +110,9 @@ const close = () => closeWithAnimation(() => emit('close'))
         {{ props.loading ? t('update.releaseNotesLoading') : t('update.releaseNotesEmpty') }}
       </div>
       <div class="dialog-footer">
-        <div class="button" @click="close">{{ t('common.close') }}</div>
+        <button type="button" class="button release-notes-dialog__close" @click="close">
+          {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
+        </button>
       </div>
     </div>
   </div>
@@ -139,6 +161,17 @@ const close = () => closeWithAnimation(() => emit('close'))
   flex: 1;
   min-height: 0;
   padding: 14px 20px;
+}
+
+.release-notes-dialog__close {
+  border: 0;
+  font: inherit;
+  color: var(--text);
+}
+
+.release-notes-dialog__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .release-notes-dialog__empty {

@@ -1,18 +1,61 @@
 <script setup lang="ts">
-import { ref, watchEffect } from 'vue'
+import { onBeforeUnmount, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { v4 as uuidV4 } from 'uuid'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import utils from '@renderer/utils/utils'
 import type { usePlaylistImports } from './composables/usePlaylistImports'
 
 const props = defineProps<{ model: ReturnType<typeof usePlaylistImports>; ready: boolean }>()
 const { t, locale } = useI18n()
+const runtime = useRuntimeStore()
 const dialog = ref<HTMLDialogElement | null>(null)
+const scopeId = `recent-imports-${uuidV4()}`
+let modalSessionActive = false
+let opener: HTMLElement | null = null
+
+const enterModalSession = () => {
+  if (modalSessionActive) return
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  utils.setHotkeysScpoe(scopeId)
+  runtime.openConfirmDialogCount++
+  modalSessionActive = true
+}
+
+const leaveModalSession = (restoreFocus: boolean) => {
+  if (!modalSessionActive) return
+  modalSessionActive = false
+  utils.delHotkeysScope(scopeId)
+  runtime.openConfirmDialogCount = Math.max(0, runtime.openConfirmDialogCount - 1)
+  if (restoreFocus && opener?.isConnected) {
+    opener.focus({ preventScroll: true })
+  }
+  opener = null
+}
+
 watchEffect(
   () => {
-    if (props.model.picker.value && !dialog.value?.open) dialog.value?.showModal()
-    else if (!props.model.picker.value && dialog.value?.open) dialog.value.close()
+    if (props.model.picker.value) {
+      enterModalSession()
+      if (!dialog.value?.open) dialog.value?.showModal()
+    } else {
+      if (dialog.value?.open) dialog.value.close()
+      leaveModalSession(true)
+    }
   },
   { flush: 'post' }
 )
+
+onBeforeUnmount(() => {
+  leaveModalSession(false)
+})
+
+function handleDialogClick(event: MouseEvent) {
+  if (event.target === dialog.value) {
+    props.model.picker.value = false
+  }
+}
+
 function formatTime(ms: number) {
   const d = new Date(ms),
     today = new Date(),
@@ -59,6 +102,7 @@ function count(id: string, total: number) {
     class="import-batch-dialog"
     :aria-label="t('playlist.recentImports')"
     @cancel.prevent="model.picker.value = false"
+    @click="handleDialogClick"
     @keydown.stop
   >
     <header>
@@ -125,11 +169,17 @@ function count(id: string, total: number) {
   background: var(--bg);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   color: var(--text);
+  overflow: hidden;
+}
+.import-batch-dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 .import-batch-dialog::backdrop {
   background: rgba(0, 0, 0, 0.45);
 }
 .import-batch-dialog header {
+  flex: none;
   justify-content: space-between;
   padding: 10px 16px;
   background: var(--bg-chrome);
@@ -138,10 +188,14 @@ function count(id: string, total: number) {
 .import-batch-error,
 .import-batch-status,
 .import-batch-dialog > p[role='status'] {
+  flex: none;
   margin: 0;
   padding: 12px 16px;
 }
 .import-batch-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   padding: 4px 12px 12px;
 }
 h2 {

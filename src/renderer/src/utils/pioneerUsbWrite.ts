@@ -47,6 +47,7 @@ export const prepareAndApplyPioneerUsbWrite = async (
         innerHeight: 0,
         textAlign: 'left',
         confirmText: t(keepByDefault ? 'pioneer.deleteUsbHistory' : 'common.delete'),
+        destructive: true,
         ...(keepByDefault && { cancelText: t('pioneer.keepHistory'), confirmOnEnter: false })
       })
     const { afterImport, deviceName } = options

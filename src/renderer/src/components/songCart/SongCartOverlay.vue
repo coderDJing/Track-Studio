@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type { IMenu, ISongInfo } from 'src/types/globals'
 import {
@@ -12,6 +12,7 @@ import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useSongCartStore } from '@renderer/stores/songCart'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import confirm from '@renderer/components/confirmDialog'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import WaveformPreviewCell from '@renderer/pages/modules/songsArea/SongListRows/WaveformPreviewCell.vue'
@@ -340,7 +341,82 @@ const handleRowDragStart = (item: SongCartItem, event: DragEvent) => {
   startSongCartDrag(event, orderedIds, item.id, rowEl)
 }
 
+const collapseFromKeyboard = async () => {
+  toggleExpanded(false)
+  await nextTick()
+  document.querySelector<HTMLButtonElement>('.song-cart-ball')?.focus({ preventScroll: true })
+}
+
+const handleClearCart = async () => {
+  if (cart.count === 0) return
+  const res = await confirm({
+    title: t('songCart.clear'),
+    content: [t('songCart.clearConfirmBody', { count: cart.count })],
+    confirmText: t('songCart.clear'),
+    destructive: true
+  })
+  if (res !== 'confirm') return
+  cart.clear()
+}
+
 const handlePanelKeyDown = (event: KeyboardEvent) => {
+  if (event.isComposing) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    void collapseFromKeyboard()
+    return
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+    if (!cart.items.length) return
+    event.preventDefault()
+    event.stopPropagation()
+    cart.selectedIds = cart.items.map((item) => item.id)
+    anchorId.value = cart.items[0]?.id ?? ''
+    return
+  }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (!cart.items.length) return
+    event.preventDefault()
+    event.stopPropagation()
+    const direction = event.key === 'ArrowDown' ? 1 : -1
+    const activeId = cart.selectedIds[cart.selectedIds.length - 1] ?? anchorId.value
+    const currentIndex = cart.items.findIndex((item) => item.id === activeId)
+    const nextIndex =
+      currentIndex < 0
+        ? direction === 1
+          ? 0
+          : cart.items.length - 1
+        : Math.max(0, Math.min(cart.items.length - 1, currentIndex + direction))
+    const nextItem = cart.items[nextIndex]
+    if (!nextItem) return
+    if (event.shiftKey && anchorId.value) {
+      const startIndex = cart.items.findIndex((item) => item.id === anchorId.value)
+      if (startIndex >= 0) {
+        const [from, to] =
+          startIndex < nextIndex ? [startIndex, nextIndex] : [nextIndex, startIndex]
+        cart.selectedIds = cart.items.slice(from, to + 1).map((item) => item.id)
+      } else {
+        cart.selectedIds = [nextItem.id]
+        anchorId.value = nextItem.id
+      }
+    } else {
+      cart.selectedIds = [nextItem.id]
+      anchorId.value = nextItem.id
+    }
+    const rowEl = listRef.value?.children[nextIndex] as HTMLElement | undefined
+    rowEl?.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  if (event.key === 'Enter') {
+    const activeId = cart.selectedIds[0]
+    const target = cart.items.find((item) => item.id === activeId)
+    if (!target) return
+    event.preventDefault()
+    event.stopPropagation()
+    loadCartItemToTarget(target, { kind: 'player' })
+    return
+  }
   if (event.key !== 'Delete' && event.key !== 'Backspace') return
   if (!cart.selectedIds.length) return
   event.preventDefault()
@@ -589,6 +665,7 @@ onBeforeUnmount(() => {
     :class="{ 'is-drag-over': panelDragOver, 'is-ghosted': panelGhosted }"
     :style="panelStyle"
     :aria-label="t('songCart.title')"
+    @keydown.esc.stop.prevent="collapseFromKeyboard"
     @dragover="handlePanelDragOver"
     @dragleave="handlePanelDragLeave"
     @drop="handlePanelDrop"
@@ -619,10 +696,10 @@ onBeforeUnmount(() => {
         <bubbleBoxTrigger tag="span" :title="t('songCart.clear')">
           <button
             type="button"
-            class="song-cart-panel__icon-btn"
+            class="song-cart-panel__icon-btn song-cart-panel__icon-btn--danger"
             :disabled="cart.count === 0"
             :aria-label="t('songCart.clear')"
-            @click="cart.clear()"
+            @click="handleClearCart"
           >
             <svg
               viewBox="0 0 16 16"
@@ -637,6 +714,7 @@ onBeforeUnmount(() => {
             </svg>
           </button>
         </bubbleBoxTrigger>
+        <span class="song-cart-panel__action-sep" aria-hidden="true"></span>
         <bubbleBoxTrigger
           tag="button"
           type="button"

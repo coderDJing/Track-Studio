@@ -387,6 +387,7 @@ provide(settingDialogContextKey, settingDialogContext)
             v-if="searchActive"
             :query="searchQuery"
             :result-ids="searchResultIds"
+            @focus-search="sidebarRef?.focusSearch()"
           />
           <component :is="activePageComponent" v-else :key="activePage" />
         </OverlayScrollbarsComponent>

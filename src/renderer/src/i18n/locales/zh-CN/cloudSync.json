@@ -272,6 +272,10 @@
         "empty": "未设置"
       },
       "cueConflictHint": "其余曲目会继续同步。请为每个有分歧的 Hot Cue 选择要保留的一侧。",
+      "cueResolvedProgress": "已选择 {resolved} / {total} 项",
+      "jumpToNextUnresolved": "跳到下一未选项",
+      "applyDisabledHint": "还有 {remaining} 项未选择",
+      "disabledHint": "请先开启 SET 库同步",
       "applyCueChoices": "应用所选 Cue",
       "confirmCueChoices": "将按各槽位的选择同步到其他设备。",
       "conflictHint": "请比较两边的内容，再为全部冲突选择本机或云端。其他改动会继续合并。",

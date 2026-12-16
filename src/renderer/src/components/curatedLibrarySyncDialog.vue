@@ -1,26 +1,32 @@
 <script setup lang="ts">
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { v4 as uuidV4 } from 'uuid'
-import hotkeys from 'hotkeys-js'
-import utils from '@renderer/utils/utils'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runCuratedLibrarySyncUi } from '@renderer/composables/runCuratedLibrarySyncUi'
 import { useCuratedLibrarySyncStatus } from '@renderer/composables/useCuratedLibrarySyncStatus'
 import type { CuratedLibrarySyncOverview } from '../../../shared/curatedLibrarySync'
 
 const emits = defineEmits(['cancel'])
-const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const { status, refreshStatus } = useCuratedLibrarySyncStatus()
 const engaged = ref(false)
 const invoking = ref(false)
+const startError = ref('')
 const progressTransitionEnabled = ref(true)
 const minimumTerminalUpdatedAt = ref(0)
 const overview = ref<CuratedLibrarySyncOverview | null>(null)
 
 const cancelDialog = () => closeWithAnimation(() => emits('cancel'))
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancelDialog)
+const openCuratedSyncSettings = () => {
+  closeWithAnimation(() => {
+    emits('cancel')
+    window.dispatchEvent(new CustomEvent('openDialogFromChild', { detail: 'cloudSync.settings' }))
+  })
+}
 const syncing = computed(() => engaged.value && status.value.running)
 const hasCurrentTerminal = computed(
   () =>
@@ -116,6 +122,7 @@ const waitForPaint = () =>
 const startSync = async () => {
   if (invoking.value || syncing.value) return
   invoking.value = true
+  startError.value = ''
   try {
     // 先无动画清掉上一次的 100%，避免新任务从旧结果反向过渡到初始阶段。
     progressTransitionEnabled.value = false
@@ -131,6 +138,11 @@ const startSync = async () => {
 
     // 如果自动同步正在执行，此时直接显示它的当前进度并复用该任务。
     await runCuratedLibrarySyncUi({ trigger: 'manual', allowWhenDisabled: true })
+  } catch (error) {
+    startError.value =
+      error instanceof Error && error.message
+        ? error.message
+        : t('cloudSync.curatedLibrary.syncFailed')
   } finally {
     progressTransitionEnabled.value = true
     await refreshStatus()
@@ -145,22 +157,24 @@ watch(
     if (hasCurrentTerminal.value && terminalStatus !== 'idle') void refreshOverview()
   }
 )
-
-onMounted(() => {
-  hotkeys('Esc', uuid, () => {
-    cancelDialog()
-    return false
-  })
-  utils.setHotkeysScpoe(uuid)
-})
-
-onUnmounted(() => utils.delHotkeysScope(uuid))
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="title dialog-title dialog-header">{{ t('cloudSync.syncCuratedLibrary') }}</div>
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+      :aria-labelledby="titleId"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="title dialog-title dialog-header">
+        {{ t('cloudSync.syncCuratedLibrary') }}
+      </div>
       <div class="body">
         <div class="hint">{{ t('cloudSync.curatedLibrary.manualHint') }}</div>
         <div class="stages">
@@ -175,19 +189,24 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
           </div>
         </div>
         <div class="progress">
-          <div class="bar">
-            <div
-              class="fill"
-              :class="{
-                running: syncing && status.total <= 0,
-                'with-transition': progressTransitionEnabled
-              }"
-              :style="{ width: `${progressPercent}%` }"
-            />
+          <div class="progress-row">
+            <div class="bar">
+              <div
+                class="fill"
+                :class="{
+                  running: syncing && status.total <= 0,
+                  'with-transition': progressTransitionEnabled
+                }"
+                :style="{ width: `${progressPercent}%` }"
+              />
+            </div>
             <div class="percent-text">{{ progressPercent }}%</div>
           </div>
-          <div class="progress-details">{{ syncing ? activityText : terminalText }}</div>
+          <div class="progress-details" role="status">
+            {{ syncing ? activityText : terminalText }}
+          </div>
         </div>
+        <div v-if="startError" class="sync-error" role="alert">{{ startError }}</div>
         <div
           v-if="
             engaged &&
@@ -211,6 +230,9 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
               })
             }}
           </span>
+          <button type="button" class="result-settings-btn" @click="openCuratedSyncSettings">
+            {{ t('cloudSync.settings') }}
+          </button>
         </div>
       </div>
       <DialogActionFooter
@@ -296,8 +318,16 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
   gap: 6px;
 }
 
+.progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .bar {
   position: relative;
+  flex: 1;
+  min-width: 0;
   height: 10px;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -324,12 +354,19 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
 }
 
 .percent-text {
-  position: absolute;
-  top: 50%;
-  right: 6px;
-  transform: translateY(-50%);
-  font-size: 10px;
+  flex-shrink: 0;
+  min-width: 34px;
+  text-align: right;
+  font-size: 11px;
   color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-error {
+  text-align: center;
+  font-size: 12px;
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
 }
 
 .progress-details {
@@ -340,7 +377,29 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
 .result-details {
   display: flex;
   justify-content: center;
-  gap: 18px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.result-settings-btn {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.result-settings-btn:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+.result-settings-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 @keyframes move-stripes {

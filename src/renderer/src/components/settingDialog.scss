@@ -69,6 +69,11 @@
     background-color: var(--hover);
     color: var(--text);
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
 }
 
 .settings-nav {
@@ -113,6 +118,11 @@
 
   &--common {
     margin-bottom: 6px;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 }
 
@@ -432,6 +442,11 @@
   &--active {
     border-color: var(--text);
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 }
 
 .settings-link-button {
@@ -445,6 +460,11 @@
   &:hover {
     text-decoration: underline;
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 }
 
 .settings-inline-button {
@@ -457,11 +477,21 @@
   font-size: 13px;
   cursor: pointer;
 
-  &:hover {
+  &:hover:not(:disabled) {
     border-color: var(--accent);
   }
 
-  &--danger:hover {
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  &--danger:hover:not(:disabled) {
     border-color: #c42b1c;
     background-color: #c42b1c;
     color: #ffffff;
@@ -517,6 +547,11 @@
   &:hover {
     border-color: var(--accent);
     background-color: var(--hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 }
 
@@ -634,6 +669,11 @@
   &:hover {
     border-color: var(--accent);
     background-color: var(--hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 }
 

@@ -127,6 +127,8 @@
     "storeCurrentLoop": "用当前循环更新此槽位",
     "moveMainCue": "将 Main Cue 移到当前位置",
     "deleteNativeCue": "删除 {name}",
+    "deleteHotCue": "删除 Hot Cue",
+    "deleteMemoryCue": "删除 Memory Cue",
     "waveformLoading": "正在加载详细波形…",
     "waveformUnavailable": "此曲目的详细波形不可用"
   }

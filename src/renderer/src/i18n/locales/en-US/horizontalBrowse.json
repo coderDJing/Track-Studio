@@ -116,6 +116,8 @@
     "storeCurrentLoop": "Update slot with current loop",
     "moveMainCue": "Move Main Cue to current position",
     "deleteNativeCue": "Delete {name}",
+    "deleteHotCue": "Delete Hot Cue",
+    "deleteMemoryCue": "Delete Memory Cue",
     "waveformLoading": "Loading detailed waveform…",
     "waveformUnavailable": "Detailed waveform unavailable for this track"
   }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, reactive, type ComponentPublicInstance } from 'vue'
+import { computed, inject, onUnmounted, reactive, type ComponentPublicInstance } from 'vue'
 import {
   normalizeMetadataFillSourcePreference,
   normalizeMetadataFillThresholds,
@@ -60,7 +60,15 @@ const showIdleAnalysisStatusModel = computed<boolean>({
   }
 })
 
-const { ultraModelInfo, ultraModelStatusText, removeUltraModel } = useUltraStemModel()
+const {
+  ultraModelInfo,
+  ultraModelStatusText,
+  ultraModelLoading,
+  ultraModelLoadError,
+  ultraModelRemoving,
+  refreshUltraModelInfo,
+  removeUltraModel
+} = useUltraStemModel()
 const { allFormats, audioExt, extChange } = useAudioExtSettings(runtime, setSetting)
 
 const autoFillSkipCompletedModel = computed<boolean>({
@@ -92,6 +100,14 @@ function commitFillThresholds() {
   runtime.setting.metadataFillConfirmSimilarity = normalized.confirmPercent
   void setSetting('metadataFillAutoSimilarity')
 }
+
+const unregisterFillThresholdGuard = ctx.registerBeforeLeaveGuard(() => {
+  commitFillThresholds()
+  return true
+})
+onUnmounted(() => {
+  unregisterFillThresholdGuard()
+})
 
 const sourcePreferenceModel = computed<MetadataFillSource>({
   get: () => normalizeMetadataFillSourcePreference(runtime.setting.metadataFillSourcePreference),
@@ -200,10 +216,25 @@ const onFingerprintModeChange = async () => {
             }}
           </span>
         </div>
-        <div v-if="ultraModelInfo?.alreadyAvailable" class="settings-button-row">
+        <div
+          v-if="ultraModelInfo?.alreadyAvailable || ultraModelLoadError"
+          class="settings-button-row"
+        >
           <button
+            v-if="ultraModelLoadError"
+            type="button"
+            class="settings-inline-button"
+            :disabled="ultraModelLoading"
+            @click="refreshUltraModelInfo()"
+          >
+            {{ t('common.retry') }}
+          </button>
+          <button
+            v-if="ultraModelInfo?.alreadyAvailable"
             type="button"
             class="settings-inline-button settings-inline-button--danger"
+            :disabled="ultraModelRemoving"
+            :aria-busy="ultraModelRemoving"
             @click="removeUltraModel()"
           >
             {{ t('settings.ultraStemModel.removeButton') }}
@@ -239,6 +270,7 @@ const onFingerprintModeChange = async () => {
             step="1"
             @blur="commitFillThresholds"
             @change="commitFillThresholds"
+            @keydown.enter="commitFillThresholds"
           />
           <span class="settings-unit">%</span>
         </div>
@@ -259,6 +291,7 @@ const onFingerprintModeChange = async () => {
             step="1"
             @blur="commitFillThresholds"
             @change="commitFillThresholds"
+            @keydown.enter="commitFillThresholds"
           />
           <span class="settings-unit">%</span>
         </div>
@@ -295,7 +328,7 @@ const onFingerprintModeChange = async () => {
             <img
               :ref="bindFpModeHintRef(opt.value)"
               :src="hintIcon"
-              class="settings-hint-icon"
+              class="settings-hint-icon theme-icon"
               :draggable="false"
             />
             <bubbleBox

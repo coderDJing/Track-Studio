@@ -78,9 +78,7 @@ const checkLabels: Record<CollectionHealthCheck, string> = {
 }
 
 const coverReview = computed(() => activeCheck.value === 'noCover' && !!coverPreview.value)
-const tagActionBusy = computed(
-  () => actionBusy.value && (activeCheck.value === 'albumTags' || activeCheck.value === 'genreTags')
-)
+const closeBlocked = computed(() => actionBusy.value || Boolean(cueMerge.progress.value))
 watch(
   coverReview,
   (reviewing) => {
@@ -182,7 +180,7 @@ const onRemoveTrack = (hit: CollectionHealthTrackHit) => {
 }
 
 const closeDialog = () => {
-  if (cueMerge.progress.value || tagActionBusy.value) return
+  if (closeBlocked.value) return
   if (cueMerge.review.value) {
     cueMerge.cancel()
     return
@@ -501,9 +499,17 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
           >
             {{ t('collectionHealth.refresh') }}
           </button>
-          <button type="button" class="button" :disabled="tagActionBusy" @click="closeDialog">
+          <bubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="button"
+            :disabled="closeBlocked"
+            :title="closeBlocked ? cueMerge.progress.value || t('collectionHealth.busy') : ''"
+            @click="closeDialog"
+          >
             {{ t('common.close') }}
-          </button>
+          </bubbleBoxTrigger>
         </div>
       </div>
     </div>
