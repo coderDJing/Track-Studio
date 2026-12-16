@@ -30,6 +30,28 @@ const handleRepeatWheel = (event: WheelEvent) => {
   props.handleTrackLoopRepeatStep(props.item, step)
 }
 
+const handleRepeatKeydown = (event: KeyboardEvent) => {
+  const control = props.overlay?.repeatControl
+  if (!control || control.pending || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    event.preventDefault()
+    if (!event.repeat) props.handleTrackLoopRemove(props.item.track.id, control.loopKey)
+    return
+  }
+  if (
+    event.key === 'ArrowUp' ||
+    event.key === 'ArrowRight' ||
+    event.key === '+' ||
+    event.key === '='
+  ) {
+    event.preventDefault()
+    if (control.canIncrease) props.handleTrackLoopRepeatStep(props.item, 1)
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === '-') {
+    event.preventDefault()
+    if (control.canDecrease) props.handleTrackLoopRepeatStep(props.item, -1)
+  }
+}
+
 const resolveGridTone = (level: 'downbeat' | 'beat') => {
   if (level === 'downbeat') return 'var(--mixtape-loop-grid-beat)'
   return 'color-mix(in srgb, var(--mixtape-loop-grid-beat) 70%, transparent)'
@@ -327,6 +349,7 @@ const resolveStatusMetaStyle = (tone: 'info' | 'error' | undefined): CSSProperti
       :style="resolveRepeatControlsStyle(overlay.repeatControl)"
       @mousedown.stop.prevent
       @wheel.prevent.stop="handleRepeatWheel"
+      @keydown.stop="handleRepeatKeydown"
     >
       <bubbleBoxTrigger
         wrapper-tag="span"
@@ -334,6 +357,7 @@ const resolveStatusMetaStyle = (tone: 'info' | 'error' | undefined): CSSProperti
         class="mixtape-track-loop__repeat-btn"
         type="button"
         :title="overlay.repeatControl.decreaseTitle"
+        shortcut="-"
         :aria-label="overlay.repeatControl.decreaseTitle"
         :disabled="!overlay.repeatControl.canDecrease || overlay.repeatControl.pending"
         :style="
@@ -354,6 +378,7 @@ const resolveStatusMetaStyle = (tone: 'info' | 'error' | undefined): CSSProperti
         class="mixtape-track-loop__repeat-btn"
         type="button"
         :title="overlay.repeatControl.increaseTitle"
+        shortcut="+"
         :aria-label="overlay.repeatControl.increaseTitle"
         :disabled="!overlay.repeatControl.canIncrease || overlay.repeatControl.pending"
         :style="
@@ -371,6 +396,7 @@ const resolveStatusMetaStyle = (tone: 'info' | 'error' | undefined): CSSProperti
         class="mixtape-track-loop__repeat-btn mixtape-track-loop__repeat-btn--clear"
         type="button"
         :title="overlay.repeatControl.clearTitle"
+        shortcut="Del"
         :aria-label="overlay.repeatControl.clearTitle"
         :disabled="overlay.repeatControl.pending"
         :style="resolveRepeatButtonStyle(overlay.repeatControl.pending, true)"

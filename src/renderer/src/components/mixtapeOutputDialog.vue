@@ -303,6 +303,11 @@ const onVideoThemeWheel = (event: WheelEvent) => {
   if (next) videoTheme.value = next
 }
 
+const cycleVideoVisualizer = () => {
+  const list = ['waveform', 'spectrum', 'minimal'] as const
+  videoVisualizer.value = list[(list.indexOf(videoVisualizer.value) + 1) % list.length]
+}
+
 const handlePickOutputPath = async () => {
   const result = (await window.electron.ipcRenderer.invoke('select-folder', false)) as
     string[] | null
@@ -625,6 +630,9 @@ onUnmounted(() => {
             :theme="videoTheme"
             :watermark="videoWatermark"
             :mix-title="draftFilename.replace(/\.(wav|mp3|flac|mp4)$/i, '')"
+            @cycle-visualizer="cycleVideoVisualizer"
+            @cycle-aspect="videoAspect = videoAspect === '16:9' ? '9:16' : '16:9'"
+            @wheel-theme="onVideoThemeWheel"
           />
           <div class="form-row">
             <div class="form-label">{{ tLabel('mixtape.studio.videoAspect.label') }}</div>

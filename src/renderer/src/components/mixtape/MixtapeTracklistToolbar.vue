@@ -23,7 +23,7 @@ export type TracklistStemProgressSummary = {
   idlePaths: string[]
 }
 
-defineProps<{
+const props = defineProps<{
   entryCount: number
   filteredCount: number
   selectionSize: number
@@ -69,6 +69,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
+function handleSearchEsc() {
+  if (props.search) emit('update:search', '')
+  else searchInput.value?.blur()
+}
 
 defineExpose({
   focusSearch() {
@@ -321,7 +325,8 @@ defineExpose({
       :placeholder="t('mixtape.studio.trackSearch')"
       @input="emit('update:search', ($event.target as HTMLInputElement).value)"
       @keydown.stop
-      @keydown.esc.prevent="emit('update:search', '')"
+      @keydown.enter.prevent="searchInput?.blur()"
+      @keydown.esc.prevent="handleSearchEsc"
     />
   </div>
 </template>

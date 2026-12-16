@@ -58,6 +58,7 @@ watch([() => props.plugins, installed], () => {
 })
 defineExpose({ bank, filterUid })
 const bankList = ref<HTMLElement>()
+const pluginList = ref<HTMLElement>()
 watch(
   () => bank.value.id,
   (id) => {
@@ -125,6 +126,12 @@ async function onBankKeyDown(event: KeyboardEvent) {
     props.fx.toggle(selected.value)
     return
   }
+  if (event.code === 'KeyF' && !event.repeat) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('favorite', selected.value)
+    return
+  }
   const index = items.indexOf(selected.value)
   let nextIndex: number
   if (event.key === 'ArrowDown')
@@ -139,6 +146,25 @@ async function onBankKeyDown(event: KeyboardEvent) {
   if (nextEffect !== selected.value) props.fx.select(nextEffect)
   await nextTick()
   const row = bankList.value?.children.item(nextIndex)
+  row?.querySelector<HTMLElement>('.name')?.focus({ preventScroll: true })
+}
+async function onPluginKeyDown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+    return
+  const uids = ['', ...installed.value.map((p) => p.uid)]
+  if (!uids.length) return
+  const index = Math.max(0, uids.indexOf(filterUid.value))
+  let nextIndex: number
+  if (event.key === 'ArrowDown') nextIndex = Math.min(uids.length - 1, index + 1)
+  else if (event.key === 'ArrowUp') nextIndex = Math.max(0, index - 1)
+  else if (event.key === 'Home') nextIndex = 0
+  else if (event.key === 'End') nextIndex = uids.length - 1
+  else return
+  event.preventDefault()
+  event.stopPropagation()
+  filterUid.value = uids[nextIndex]
+  await nextTick()
+  const row = pluginList.value?.children.item(nextIndex)
   row?.querySelector<HTMLElement>('.name')?.focus({ preventScroll: true })
 }
 </script>
@@ -166,7 +192,12 @@ async function onBankKeyDown(event: KeyboardEvent) {
       </option>
       <option v-if="rack" value="vst">{{ t('mixtape.studio.vstRack') }}</option>
     </select>
-    <section v-if="plugins && rack" class="bank-list plugins">
+    <section
+      v-if="plugins && rack"
+      ref="pluginList"
+      class="bank-list plugins"
+      @keydown="onPluginKeyDown"
+    >
       <div :class="{ chosen: !filterUid }">
         <button type="button" class="name" :aria-pressed="!filterUid" @click="filterUid = ''">
           {{ t('mixtape.studio.vstLibraryAll') }} ({{ installed.length }})

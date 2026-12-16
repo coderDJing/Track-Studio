@@ -18,6 +18,11 @@ const props = defineProps<{
   nextTrack?: string
   trackCount?: number
 }>()
+const emit = defineEmits<{
+  cycleVisualizer: []
+  cycleAspect: []
+  wheelTheme: [event: WheelEvent]
+}>()
 
 const spec = computed(() => resolveVideoThemeSpec(props.theme))
 const portrait = computed(() => props.aspect === '9:16')
@@ -40,6 +45,9 @@ const spectrumBars = [
         '--vp-accent': spec.accent,
         '--vp-accent2': spec.accentSecondary
       }"
+      @click="emit('cycleVisualizer')"
+      @dblclick.stop="emit('cycleAspect')"
+      @wheel.prevent="emit('wheelTheme', $event)"
     >
       <div class="vp-top-bar" />
       <div class="vp-head">
@@ -115,6 +123,7 @@ const spectrumBars = [
     var(--vp-bg);
   color: #f8fafc;
   box-sizing: border-box;
+  cursor: pointer;
   transition:
     width 0.16s ease,
     height 0.16s ease;
