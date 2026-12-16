@@ -149,12 +149,30 @@ function choosePreset(preset: StudioTransitionPreset) {
   lastAppliedPreset.value = preset
   emit('preset', preset)
 }
-watch(
-  () => props.category,
-  () => {
-    lastAppliedPreset.value = null
-  }
+const activePresetList = computed<readonly StudioTransitionPreset[]>(() =>
+  props.category === 'stems' ? stemPresets : tonePresets
 )
+function stepPreset(delta: -1 | 1) {
+  const list = activePresetList.value
+  if (
+    !list.length ||
+    props.presetBusy ||
+    props.locked ||
+    (props.category === 'stems' && !!props.stemPreparation)
+  )
+    return
+  const currentIdx = lastAppliedPreset.value ? list.indexOf(lastAppliedPreset.value) : -1
+  const nextIdx =
+    currentIdx < 0
+      ? delta > 0
+        ? 0
+        : list.length - 1
+      : (currentIdx + delta + list.length) % list.length
+  choosePreset(list[nextIdx])
+}
+watch([() => props.category, () => props.row], () => {
+  lastAppliedPreset.value = null
+})
 watch(
   () => !!props.stemPreparation,
   (needed) => {
@@ -769,6 +787,32 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
         <div class="studio-presets-heading">
           <span>{{ t('mixtape.audition.presets') }}</span>
           <div class="studio-presets-actions">
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="studio-undo-preset"
+              data-preset-prev
+              :disabled="presetBusy || locked || (category === 'stems' && !!stemPreparation)"
+              :title="t('mixtape.studio.previousPresetHint')"
+              :aria-label="t('mixtape.studio.previousPresetHint')"
+              @click="stepPreset(-1)"
+            >
+              ‹
+            </BubbleBoxTrigger>
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="studio-undo-preset"
+              data-preset-next
+              :disabled="presetBusy || locked || (category === 'stems' && !!stemPreparation)"
+              :title="t('mixtape.studio.nextPresetHint')"
+              :aria-label="t('mixtape.studio.nextPresetHint')"
+              @click="stepPreset(1)"
+            >
+              ›
+            </BubbleBoxTrigger>
             <BubbleBoxTrigger
               v-if="lastAppliedPreset && (canPrevious || canNext)"
               tag="button"

@@ -1283,6 +1283,8 @@
   "inspectorOverlapHint": "Current transition overlap duration ({sec} s)",
   "inspectorBpmHint": "Outgoing to incoming original BPM",
   "inspectorEnergyHint": "Outgoing to incoming energy progression (↑ Lift · → Steady · ↓ Cool)",
+  "previousPresetHint": "Step to previous transition preset",
+  "nextPresetHint": "Step to next transition preset",
   "inspectorKeyCompatibleHint": "Harmonic key match",
   "inspectorKeyClashHint": "Key clash (consider key shift, stems, or filter transition)",
   "playFromTrackHint": "Play from the start of this track",
