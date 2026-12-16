@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { NextTrackSuggestion } from '@shared/mixtapeNextTrackSuggest'
 import type { HarmonyMode } from '@shared/mixtapeHarmony'
@@ -9,6 +9,7 @@ import {
   isCurrentRendererWindowsPathPlatform,
   normalizeFilePathForComparison
 } from '@shared/filePathComparison'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
@@ -43,6 +44,8 @@ const bpmLimit = ref<0 | 3 | 6>(0)
 const energyDir = ref<'all' | 'up' | 'steady' | 'down'>('all')
 const autoChain = ref(true)
 const suggestions = ref<NextTrackSuggestion[]>([])
+const focusedPath = ref('')
+const bodyRef = ref<HTMLElement>()
 const previewVisible = ref(true)
 const previewError = ref('')
 const preview = useOrderTrackPreview(props.mix, previewVisible, (message) => {
@@ -167,23 +170,95 @@ async function appendTrack(item: NextTrackSuggestion) {
   }
 }
 
+watch(filtered, (list) => {
+  if (!list.length) {
+    focusedPath.value = ''
+    return
+  }
+  if (!list.some((item) => sameRendererFilePath(item.filePath, focusedPath.value))) {
+    focusedPath.value = list[0].filePath
+  }
+})
+function focusSuggestion(filePath: string) {
+  focusedPath.value = filePath
+  void nextTick(() => {
+    const idx = filtered.value.findIndex((item) => sameRendererFilePath(item.filePath, filePath))
+    if (idx < 0) return
+    bodyRef.value
+      ?.querySelectorAll<HTMLElement>('tr[data-suggest-row]')
+      [idx]?.scrollIntoView({ block: 'nearest' })
+  })
+}
 function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('close')
     return
   }
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input,select,textarea,[contenteditable="true"]')) return
+  const list = filtered.value
   if (
-    event.key === ' ' &&
-    preview.activeId.value &&
-    !(
-      event.target instanceof HTMLElement &&
-      event.target.closest('input,select,textarea,[contenteditable="true"]')
-    )
+    list.length &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    (event.key === 'ArrowDown' ||
+      event.key === 'ArrowUp' ||
+      event.key === 'Home' ||
+      event.key === 'End')
   ) {
     event.preventDefault()
     event.stopPropagation()
-    preview.stop()
+    const currentIdx = list.findIndex((item) =>
+      sameRendererFilePath(item.filePath, focusedPath.value)
+    )
+    const nextIdx =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? list.length - 1
+          : currentIdx < 0
+            ? event.key === 'ArrowDown'
+              ? 0
+              : list.length - 1
+            : Math.max(
+                0,
+                Math.min(list.length - 1, currentIdx + (event.key === 'ArrowDown' ? 1 : -1))
+              )
+    focusSuggestion(list[nextIdx].filePath)
+    return
+  }
+  if (event.key === ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (target?.closest('button')) return
+    const focusedItem =
+      list.find((item) => sameRendererFilePath(item.filePath, focusedPath.value)) ?? list[0]
+    if (focusedItem) {
+      event.preventDefault()
+      event.stopPropagation()
+      togglePreview(focusedItem)
+      return
+    }
+    if (preview.activeId.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      preview.stop()
+    }
+    return
+  }
+  if (
+    event.key === 'Enter' &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !target?.closest('button')
+  ) {
+    const focusedItem = list.find((item) => sameRendererFilePath(item.filePath, focusedPath.value))
+    if (focusedItem && !addingPath.value && !props.mix.outputRunning.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      void appendTrack(focusedItem)
+    }
   }
 }
 onMounted(() => {
@@ -288,7 +363,7 @@ onBeforeUnmount(() => {
           {{ t('common.close') }}
         </button>
       </header>
-      <div class="suggest-body">
+      <div ref="bodyRef" class="suggest-body">
         <p v-if="loading" class="suggest-empty">{{ t('common.loading') }}</p>
         <p v-else-if="!filtered.length" class="suggest-empty">
           {{ t('mixtape.studio.suggestNextEmpty') }}
@@ -309,7 +384,11 @@ onBeforeUnmount(() => {
               v-for="item in filtered"
               :key="item.filePath"
               data-suggest-row
-              :class="{ 'is-previewing': preview.activeId.value === item.filePath }"
+              :class="{
+                'is-focused': sameRendererFilePath(focusedPath, item.filePath),
+                'is-previewing': sameRendererFilePath(preview.activeId.value, item.filePath)
+              }"
+              @click="focusedPath = item.filePath"
               @dblclick="togglePreview(item)"
             >
               <td>
@@ -493,6 +572,9 @@ onBeforeUnmount(() => {
 }
 .suggest-table tbody tr:hover {
   background: var(--hover);
+}
+.suggest-table tbody tr.is-focused {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .suggest-table tbody tr.is-previewing {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
