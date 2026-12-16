@@ -111,6 +111,10 @@ async function write() {
     }
   }
 }
+
+defineExpose({
+  isBusy: () => busy.value
+})
 </script>
 
 <template>

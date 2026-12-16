@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { mapAcoustIdClientError, ACOUSTID_USER_KEY_LOGIN_URL } from '@renderer/utils/acoustid'
 import type { SettingDialogRuntimeStore, SettingPersist } from './context'
@@ -19,7 +19,21 @@ export const useAcoustIdKey = (
   )
   const validating = ref(false)
   const errorText = ref('')
+  const savedNotice = ref(false)
   const hasAppKey = ref(true)
+  const isDirty = computed(() => draft.value.trim() !== (runtime.setting.acoustIdUserKey || ''))
+  let inFlight: Promise<boolean> | null = null
+  let savedTimer: ReturnType<typeof setTimeout> | null = null
+
+  const clearSavedNotice = () => {
+    savedNotice.value = false
+    if (savedTimer) {
+      clearTimeout(savedTimer)
+      savedTimer = null
+    }
+  }
+
+  if (getCurrentInstance()) onBeforeUnmount(clearSavedNotice)
 
   void window.electron.ipcRenderer
     .invoke('acoustid:getClientKeyStatus')
@@ -32,34 +46,49 @@ export const useAcoustIdKey = (
     window.electron.ipcRenderer.send('openLocalBrowser', ACOUSTID_USER_KEY_LOGIN_URL)
   }
 
-  const handleBlur = async () => {
-    if (validating.value) return
+  const handleBlur = async (): Promise<boolean> => {
+    if (inFlight) return inFlight
     const value = draft.value.trim()
     draft.value = value
     errorText.value = ''
-    if (value === (runtime.setting.acoustIdUserKey || '')) return
+    clearSavedNotice()
+    if (value === (runtime.setting.acoustIdUserKey || '')) return true
     validating.value = true
-    try {
-      if (value) {
-        try {
-          await window.electron.ipcRenderer.invoke('acoustid:validateClientKey', value)
-        } catch (error) {
-          errorText.value = mapAcoustIdClientError(getErrorMessage(error))
-          return
+    const task = (async () => {
+      try {
+        if (value) {
+          try {
+            await window.electron.ipcRenderer.invoke('acoustid:validateClientKey', value)
+          } catch (error) {
+            errorText.value = mapAcoustIdClientError(getErrorMessage(error))
+            return false
+          }
         }
+        await persist('acoustIdUserKey', { acoustIdUserKey: value })
+        savedNotice.value = true
+        savedTimer = setTimeout(() => {
+          savedTimer = null
+          savedNotice.value = false
+        }, 2500)
+        return true
+      } catch {
+        errorText.value = t('metadata.acoustidKeySaveFailed')
+        return false
+      } finally {
+        validating.value = false
+        inFlight = null
       }
-      await persist('acoustIdUserKey', { acoustIdUserKey: value })
-    } catch {
-      errorText.value = t('metadata.acoustidKeySaveFailed')
-    } finally {
-      validating.value = false
-    }
+    })()
+    inFlight = task
+    return task
   }
 
   return {
     acoustIdKeyDraft: draft,
     acoustIdKeyValidating: validating,
     acoustIdKeyErrorText: errorText,
+    acoustIdKeySaved: savedNotice,
+    acoustIdKeyDirty: isDirty,
     acoustIdHasAppKey: hasAppKey,
     openAcoustIdSite: openApplicationPage,
     handleAcoustIdKeyBlur: handleBlur

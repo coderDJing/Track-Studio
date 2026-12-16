@@ -7,8 +7,18 @@ import {
   type DownloadTaskView
 } from '@renderer/composables/useDownloadTasks'
 
-const { tasks, hasTasks, activeCount, isBusy, collapsed, minimize, expand, isRetrying, runAction } =
-  useDownloadTasks()
+const {
+  tasks,
+  hasTasks,
+  hasFailed,
+  activeCount,
+  isBusy,
+  collapsed,
+  minimize,
+  expand,
+  isRetrying,
+  runAction
+} = useDownloadTasks()
 
 const barStyle = (task: DownloadTaskView) => ({
   width: `${Math.max(0, Math.min(100, task.percent ?? 0))}%`
@@ -30,14 +40,25 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
     <button
       v-if="collapsed"
       class="download-tasks__pill"
+      :class="{ 'download-tasks__pill--failed': hasFailed }"
       type="button"
       :aria-label="t('downloadTasks.expand')"
       @click="expand"
     >
       <span v-if="isBusy" class="download-tasks__spinner" aria-hidden="true"></span>
-      <span v-else class="download-tasks__dot" aria-hidden="true"></span>
+      <span
+        v-else
+        class="download-tasks__dot"
+        :class="{ 'download-tasks__dot--failed': hasFailed }"
+        aria-hidden="true"
+      ></span>
       <span class="download-tasks__pill-text">{{ t('downloadTasks.panelTitle') }}</span>
-      <span v-if="activeCount > 0" class="download-tasks__badge">{{ activeCount }}</span>
+      <span
+        v-if="activeCount > 0"
+        class="download-tasks__badge"
+        :class="{ 'download-tasks__badge--failed': hasFailed }"
+        >{{ activeCount }}</span
+      >
     </button>
     <div v-else class="download-tasks__card">
       <div class="download-tasks__header">
@@ -282,6 +303,10 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
   color: var(--text);
 }
 
+.download-tasks__pill--failed {
+  border-color: color-mix(in srgb, var(--danger-text) 48%, var(--border));
+}
+
 .download-tasks__badge {
   min-width: 16px;
   height: 16px;
@@ -292,6 +317,10 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
   font-size: 10px;
   line-height: 16px;
   text-align: center;
+}
+
+.download-tasks__badge--failed {
+  background: var(--danger-text);
 }
 
 .download-tasks__spinner {
@@ -310,6 +339,10 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
   margin: 0 2px;
   border-radius: 50%;
   background: var(--accent);
+}
+
+.download-tasks__dot--failed {
+  background: var(--danger-text);
 }
 
 @keyframes download-tasks-indeterminate {

@@ -116,7 +116,8 @@ const deleteRecycleBinPaths = async (
     title: t('common.delete'),
     confirmText: t('recycleBin.permanentlyDelete'),
     content: [t(messageKey), t('tracks.deleteHint')],
-    confirmOnEnter: false
+    confirmOnEnter: false,
+    destructive: true
   })
   if (res !== 'confirm') return null
   if (runtime.isProgressing) {
@@ -424,7 +425,8 @@ export async function handleSongDeleteMenuAction(
         title: t('tracks.recycleOriginal'),
         content: [t('tracks.recycleOriginalConfirm', { count: paths.length }), ...paths],
         confirmText: t('tracks.recycleOriginal'),
-        confirmOnEnter: false
+        confirmOnEnter: false,
+        destructive: true
       })
       if (answer !== 'confirm') return null
       const summary = await delSongsViaSend({ filePaths: paths, sourceType: 'external' })

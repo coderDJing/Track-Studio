@@ -1,11 +1,13 @@
 {
   "player": {
     "previous": "上一首",
+    "alreadyFirstTrack": "已是第一首",
     "fastBackward": "快退",
     "play": "播放",
     "pause": "暂停",
     "fastForward": "快进",
     "next": "下一首",
+    "alreadyLastTrack": "已是最后一首",
     "playPause": "播放 / 暂停",
     "previousNext": "上一首 / 下一首",
     "fastBackwardForward": "快退 / 快进",

@@ -188,6 +188,7 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
         <div
           v-if="props.showTempoNudge !== false"
           class="overview__toolbar-group overview__tempo-nudge-control"
+          data-native-space-activation
           role="group"
           :aria-label="t('horizontalBrowse.tempoNudgeGroup')"
         >
@@ -470,7 +471,7 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: default;
+  cursor: pointer;
   transition:
     border-color 0.14s ease,
     background-color 0.14s ease,
@@ -483,8 +484,8 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
 }
 
 .overview__tempo-nudge-btn:focus-visible {
-  outline: none;
-  box-shadow: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .overview__tempo-nudge-btn svg {

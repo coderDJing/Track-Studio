@@ -73,7 +73,7 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
       content: [t('database.parentIsInsideDb'), t('database.dirHasDatabaseOptions')],
       options: [
         { key: 'enter', label: t('database.enterExisting') },
-        { key: 'reset', label: t('database.resetRebuild') },
+        { key: 'reset', label: t('database.resetRebuild'), destructive: true },
         { key: 'cancel', label: t('common.cancel') }
       ],
       innerHeight: 220,
@@ -192,7 +192,7 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
         content: [t('database.dirHasDatabase'), t('database.dirHasDatabaseOptions')],
         options: [
           { key: 'enter', label: t('database.enterExisting') },
-          { key: 'reset', label: t('database.resetRebuild') },
+          { key: 'reset', label: t('database.resetRebuild'), destructive: true },
           { key: 'cancel', label: t('common.cancel') }
         ],
         innerHeight: 220,

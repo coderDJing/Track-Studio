@@ -1,6 +1,6 @@
 import { qqDragMime, acceptsQqDrop, dropQqSelection } from '@renderer/utils/qqMusic'
 import { ICLOUD_DRAG_MIME, dropIcloudOnPlaylist } from '@renderer/utils/icloudDrag'
-import { reactive, ref, watch, type Ref } from 'vue'
+import { onUnmounted, reactive, ref, watch, type Ref } from 'vue'
 import {
   handleDragStart,
   handleDragOver,
@@ -42,7 +42,11 @@ interface UseLibraryDragAndDropOptions {
   props: { uuid: string; libraryName: string }
   handleDropToSongList: (targetUuid: string, sourceUuid: string) => Promise<string[]>
   emitter: { emit: (event: string, payload?: unknown) => void }
+  isFolderCollapsed?: () => boolean
+  expandFolder?: () => void
 }
+
+const SPRING_LOAD_DELAY_MS = 500
 
 export function useLibraryDragAndDrop({
   runtime,
@@ -51,7 +55,9 @@ export function useLibraryDragAndDrop({
   deleteDir,
   props,
   handleDropToSongList,
-  emitter
+  emitter,
+  isFolderCollapsed,
+  expandFolder
 }: UseLibraryDragAndDropOptions) {
   const getDirData = () => dirDataRef.value
   const getFatherDirData = () => fatherDirDataRef.value
@@ -59,6 +65,43 @@ export function useLibraryDragAndDrop({
   const dragApproach = ref('')
   const dragState = reactive<DragState>({
     dragApproach: ''
+  })
+  let springLoadTimer: ReturnType<typeof setTimeout> | null = null
+
+  const clearSpringLoadTimer = () => {
+    if (springLoadTimer) {
+      clearTimeout(springLoadTimer)
+      springLoadTimer = null
+    }
+  }
+
+  const scheduleSpringLoad = () => {
+    const dirData = getDirData()
+    if (
+      !dirData ||
+      dirData.type !== 'dir' ||
+      runtime.libraryAreaSelected === 'RecycleBin' ||
+      !isFolderCollapsed?.()
+    ) {
+      return
+    }
+    if (runtime.dragItemData?.uuid === props.uuid) return
+    if (springLoadTimer) return
+    springLoadTimer = setTimeout(() => {
+      springLoadTimer = null
+      if (getDirData()?.type === 'dir' && isFolderCollapsed?.()) {
+        expandFolder?.()
+      }
+    }, SPRING_LOAD_DELAY_MS)
+  }
+
+  const handleGlobalDragEnd = () => {
+    clearSpringLoadTimer()
+  }
+  window.addEventListener('dragend', handleGlobalDragEnd)
+  onUnmounted(() => {
+    clearSpringLoadTimer()
+    window.removeEventListener('dragend', handleGlobalDragEnd)
   })
 
   watch(
@@ -186,6 +229,7 @@ export function useLibraryDragAndDrop({
 
   const dragover = (e: DragEvent) => {
     const dirData = getDirData()
+    scheduleSpringLoad()
     if (isSongCartDrag()) {
       e.stopPropagation()
       const target = resolveCartTarget()
@@ -254,6 +298,7 @@ export function useLibraryDragAndDrop({
   }
 
   const dragenter = (e: DragEvent) => {
+    scheduleSpringLoad()
     if (isSongCartDrag()) {
       dragover(e)
       return
@@ -289,9 +334,6 @@ export function useLibraryDragAndDrop({
   }
 
   const dragleave = (e?: DragEvent) => {
-    if (runtime.libraryAreaSelected === 'RecycleBin') {
-      return
-    }
     if (
       e &&
       e.currentTarget instanceof HTMLElement &&
@@ -300,10 +342,15 @@ export function useLibraryDragAndDrop({
     ) {
       return
     }
+    clearSpringLoadTimer()
+    if (runtime.libraryAreaSelected === 'RecycleBin') {
+      return
+    }
     handleDragLeave(dragState)
   }
 
   const drop = async (e: DragEvent) => {
+    clearSpringLoadTimer()
     const dirData = getDirData()
     if (isSongCartDrag()) {
       e.stopPropagation()

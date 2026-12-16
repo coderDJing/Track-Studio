@@ -114,3 +114,31 @@ it('leaves IME navigation and confirmation to the input method', async () => {
   expect(accept).not.toHaveBeenCalled()
   expect(cancel).not.toHaveBeenCalled()
 })
+
+it('clears non-empty search on Escape before cancelling the dialog', async () => {
+  const { handlePlaylistSearchKey } = await import('./selectSongListDialogNav')
+  const move = vi.fn()
+  const accept = vi.fn()
+  const cancel = vi.fn()
+  let query = 'house'
+  const clearIfNonEmpty = vi.fn(() => {
+    if (!query) return false
+    query = ''
+    return true
+  })
+  const makeEsc = () => ({
+    key: 'Escape',
+    isComposing: false,
+    keyCode: 27,
+    repeat: false,
+    preventDefault: vi.fn(),
+    stopPropagation: vi.fn()
+  })
+
+  handlePlaylistSearchKey(makeEsc(), move, accept, cancel, clearIfNonEmpty)
+  expect(query).toBe('')
+  expect(cancel).not.toHaveBeenCalled()
+
+  handlePlaylistSearchKey(makeEsc(), move, accept, cancel, clearIfNonEmpty)
+  expect(cancel).toHaveBeenCalledOnce()
+})

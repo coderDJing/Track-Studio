@@ -106,9 +106,36 @@ const setSetting: SettingPersist = (settingId, changes) => {
   return save
 }
 
+const beforeLeaveGuards = new Set<() => Promise<boolean> | boolean>()
+let leavingTransition = false
+
+const registerBeforeLeaveGuard = (guard: () => Promise<boolean> | boolean) => {
+  beforeLeaveGuards.add(guard)
+  return () => {
+    beforeLeaveGuards.delete(guard)
+  }
+}
+
+const flushActiveSettingPage = async () => {
+  if (leavingTransition) return false
+  leavingTransition = true
+  try {
+    for (const guard of Array.from(beforeLeaveGuards)) {
+      const ok = await guard()
+      if (!ok) return false
+    }
+    return true
+  } finally {
+    leavingTransition = false
+  }
+}
+
 const cancel = () => {
-  closeWithAnimation(() => {
-    emits('cancel')
+  void flushActiveSettingPage().then((canLeave) => {
+    if (!canLeave) return
+    closeWithAnimation(() => {
+      emits('cancel')
+    })
   })
 }
 
@@ -169,9 +196,13 @@ const scrollToContentTop = () => {
 }
 
 const openPage = (page: SettingsPageId) => {
-  activePage.value = page
-  searchQuery.value = ''
-  scrollToContentTop()
+  if (page === activePage.value && !searchQuery.value) return
+  void flushActiveSettingPage().then((canLeave) => {
+    if (!canLeave) return
+    activePage.value = page
+    searchQuery.value = ''
+    scrollToContentTop()
+  })
 }
 
 // 设置页滚动条是延迟初始化的。直接 scrollIntoView 会滚在它接管之前，随后被重置回顶部。
@@ -296,6 +327,7 @@ const settingDialogContext: SettingDialogContext = {
   searchQuery,
   openPage,
   navigateToSetting,
+  registerBeforeLeaveGuard,
   highlightedSettingId,
   recentSettingIds,
   isSettingVisible,

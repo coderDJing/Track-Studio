@@ -26,11 +26,34 @@ const emit = defineEmits<{
 }>()
 
 const DRAG_DISTANCE = 180
+const CLICK_DRAG_THRESHOLD_PX = 3
+const FEEDBACK_HOLD_MS = 650
 const dragStartX = ref(0)
 const dragStartY = ref(0)
 const dragStartValue = ref(0)
 const dragPointer = ref<number | null>(null)
+const dragMoved = ref(false)
+const lastNonZeroVolume = ref(0.8)
+const wheelFeedbackActive = ref(false)
+let wheelFeedbackTimer: ReturnType<typeof setTimeout> | null = null
 const dragging = computed(() => dragPointer.value !== null)
+const activeFeedback = computed(() => dragging.value || wheelFeedbackActive.value)
+
+const clearWheelFeedbackTimer = () => {
+  if (wheelFeedbackTimer) {
+    clearTimeout(wheelFeedbackTimer)
+    wheelFeedbackTimer = null
+  }
+}
+
+const pulseFeedback = () => {
+  wheelFeedbackActive.value = true
+  clearWheelFeedbackTimer()
+  wheelFeedbackTimer = setTimeout(() => {
+    wheelFeedbackTimer = null
+    wheelFeedbackActive.value = false
+  }, FEEDBACK_HOLD_MS)
+}
 
 const safeVolume = computed(() => clampVolumeValue(props.modelValue))
 const volumePercent = computed(() => Math.round(safeVolume.value * 100))
@@ -43,25 +66,44 @@ const dialStyle = computed(() => ({
 
 const emitVolume = (nextValue: number) => {
   if (props.disabled) return
-  emit('update:modelValue', clampVolumeValue(nextValue))
+  const clamped = clampVolumeValue(nextValue)
+  if (clamped > 0.001) lastNonZeroVolume.value = clamped
+  emit('update:modelValue', clamped)
+}
+
+const toggleMute = () => {
+  if (props.disabled) return
+  if (safeVolume.value > 0.001) {
+    lastNonZeroVolume.value = safeVolume.value
+    emitVolume(0)
+  } else {
+    emitVolume(lastNonZeroVolume.value > 0.001 ? lastNonZeroVolume.value : 0.8)
+  }
+  pulseFeedback()
 }
 
 const adjustByStep = (direction: 1 | -1, multiplier = 1) => {
   emitVolume(safeVolume.value + direction * props.step * multiplier)
+  pulseFeedback()
 }
 
 const updateDragVolume = (clientX: number, clientY: number) => {
   const deltaX = clientX - dragStartX.value
   const deltaY = clientY - dragStartY.value
+  if (!dragMoved.value && Math.hypot(deltaX, deltaY) >= CLICK_DRAG_THRESHOLD_PX) {
+    dragMoved.value = true
+  }
+  if (!dragMoved.value) return
   const delta = (deltaX - deltaY) / DRAG_DISTANCE
   emitVolume(dragStartValue.value + delta)
 }
 
 const cleanupPointerTracking = () => {
   dragPointer.value = null
+  dragMoved.value = false
   window.removeEventListener('pointermove', handlePointerMove)
   window.removeEventListener('pointerup', handlePointerUp)
-  window.removeEventListener('pointercancel', handlePointerUp)
+  window.removeEventListener('pointercancel', handlePointerCancel)
   window.removeEventListener('blur', cleanupPointerTracking)
 }
 
@@ -71,11 +113,11 @@ const handlePointerDown = (event: PointerEvent) => {
   dragStartX.value = event.clientX
   dragStartY.value = event.clientY
   dragStartValue.value = safeVolume.value
+  dragMoved.value = false
   dragPointer.value = event.pointerId
-  if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
   window.addEventListener('pointermove', handlePointerMove)
   window.addEventListener('pointerup', handlePointerUp)
-  window.addEventListener('pointercancel', handlePointerUp)
+  window.addEventListener('pointercancel', handlePointerCancel)
   window.addEventListener('blur', cleanupPointerTracking)
 }
 
@@ -88,9 +130,22 @@ const handlePointerMove = (event: PointerEvent) => {
   updateDragVolume(event.clientX, event.clientY)
 }
 
-const handlePointerUp = (event: PointerEvent) => {
+const handlePointerCancel = (event: PointerEvent) => {
   if (event.pointerId !== dragPointer.value) return
   cleanupPointerTracking()
+}
+
+const handlePointerUp = (event: PointerEvent) => {
+  if (event.pointerId !== dragPointer.value) return
+  const wasClick = !dragMoved.value
+  cleanupPointerTracking()
+  if (wasClick) toggleMute()
+}
+
+const handleDoubleClick = () => {
+  if (props.disabled) return
+  emitVolume(1)
+  pulseFeedback()
 }
 
 const handleWheel = (event: WheelEvent) => {
@@ -121,9 +176,14 @@ const handleKeydown = (event: KeyboardEvent) => {
       break
     case 'Home':
       emitVolume(0)
+      pulseFeedback()
       break
     case 'End':
       emitVolume(1)
+      pulseFeedback()
+      break
+    case 'Enter':
+      toggleMute()
       break
     default:
       return
@@ -133,6 +193,14 @@ const handleKeydown = (event: KeyboardEvent) => {
 }
 
 watch(
+  safeVolume,
+  (val) => {
+    if (val > 0.001) lastNonZeroVolume.value = val
+  },
+  { immediate: true }
+)
+
+watch(
   () => props.disabled,
   (disabled) => {
     if (disabled && dragging.value) cleanupPointerTracking()
@@ -140,17 +208,21 @@ watch(
   { flush: 'sync' }
 )
 
-onUnmounted(cleanupPointerTracking)
+onUnmounted(() => {
+  cleanupPointerTracking()
+  clearWheelFeedbackTimer()
+})
 </script>
 
 <template>
   <bubbleBoxTrigger
     wrapper-tag="span"
-    tag="button"
+    tag="div"
     class="windowVolumeDial"
     :class="{ 'is-dragging': dragging, 'is-disabled': disabled }"
-    type="button"
     role="slider"
+    :tabindex="disabled ? -1 : 0"
+    :aria-disabled="disabled ? 'true' : undefined"
     :aria-label="label"
     aria-valuemin="0"
     aria-valuemax="100"
@@ -158,9 +230,10 @@ onUnmounted(cleanupPointerTracking)
     :aria-valuetext="volumeLabel"
     :title="dialTitle"
     :shortcut="props.shortcut"
+    :force-visible="activeFeedback"
     :style="dialStyle"
-    :disabled="disabled"
     @pointerdown="handlePointerDown"
+    @dblclick.stop.prevent="handleDoubleClick"
     @wheel="handleWheel"
     @keydown="handleKeydown"
   >

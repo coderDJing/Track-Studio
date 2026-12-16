@@ -37,6 +37,7 @@ import {
   isPlayerGlobalShortcutAction,
   parseSeekPercentModifierInput,
   sanitizePlayerGlobalShortcuts,
+  validateGlobalAccelerator,
   type PlayerGlobalShortcutIpcPayload,
   type ShortcutChangeResult
 } from '../../../shared/playerGlobalShortcuts'
@@ -526,7 +527,9 @@ function createWindow() {
 
   ipcMain.handle('changeGlobalShortcut', (_event, value: unknown) => {
     const accelerator = typeof value === 'string' ? value.trim() : ''
-    if (!accelerator) return { success: false, reason: 'invalid' }
+    if (!accelerator || !validateGlobalAccelerator(accelerator).ok) {
+      return { success: false, reason: 'invalid' }
+    }
     return updateGlobalShortcut(
       mainWindow,
       () => stageWindowShortcut(accelerator),
@@ -539,7 +542,11 @@ function createWindow() {
     (_event, payload?: { action?: unknown; accelerator?: unknown }) => {
       const action = payload?.action
       const accelerator = typeof payload?.accelerator === 'string' ? payload.accelerator.trim() : ''
-      if (!isPlayerGlobalShortcutAction(action) || !accelerator) {
+      if (
+        !isPlayerGlobalShortcutAction(action) ||
+        !accelerator ||
+        !validateGlobalAccelerator(accelerator).ok
+      ) {
         return { success: false, reason: 'invalid' }
       }
       return updateGlobalShortcut(

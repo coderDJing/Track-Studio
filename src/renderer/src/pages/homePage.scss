@@ -195,6 +195,11 @@
   }
 }
 
+:global(body.is-sidebar-resizing) {
+  cursor: ew-resize !important;
+  user-select: none !important;
+}
+
 .dragBar {
   left: var(--library-visible-width);
   position: absolute;
@@ -209,6 +214,40 @@
   /* 确保它在其他内容之上 */
   background-color: transparent;
   /* 确保触发区域不可见 */
+
+  &:focus-visible {
+    outline: none;
+  }
+
+  &:focus-visible::before {
+    opacity: 1;
+  }
+}
+
+.dragBar.dragBarCollapsed {
+  left: 0;
+  width: 10px;
+  transform: none;
+}
+
+.dragBar.dragBarCollapsed::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 3px;
+  height: 32px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background-color: var(--border-strong, var(--border));
+  transition: background-color 0.15s ease;
+  pointer-events: none;
+}
+
+.dragBar.dragBarCollapsed:hover::after,
+.dragBar.dragBarCollapsed.dragBarHovered::after,
+.dragBar.dragBarCollapsed:focus-visible::after {
+  background-color: var(--accent);
 }
 
 .dragBar::before {

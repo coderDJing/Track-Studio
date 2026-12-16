@@ -1,16 +1,8 @@
 <script setup lang="ts">
-import listIconAsset from '@renderer/assets/list.svg?asset'
-import likeIconAsset from '@renderer/assets/like.svg?asset'
-import trashIconAsset from '@renderer/assets/trash.svg?asset'
-import { qqLibraryRequest, qqDropTarget, qqDragMime, isQqTarget } from '@renderer/utils/qqMusic'
+import { qqLibraryRequest } from '@renderer/utils/qqMusic'
 import { openStreamingLibraryMenu } from '@renderer/utils/streamingLibraryMenu'
-import qqMusicIcon from '@renderer/assets/qqMusicSidebar.svg?asset'
 import confirmDialog from '@renderer/components/confirmDialog'
 import openMusicLoginDialog from '@renderer/components/neteaseLoginDialog'
-import neteaseIconAsset from '@renderer/assets/netease.svg?asset'
-import mixtapeIconAsset from '@renderer/assets/mixtape.svg?asset'
-import setListIconAsset from '@renderer/assets/setList.svg?asset'
-import recordIconAsset from '@renderer/assets/record.svg?asset'
 import rekordboxIconAsset from '@renderer/assets/rekordbox.svg?asset'
 import rekordboxUsbIconAsset from '@renderer/assets/rekordboxUsb.svg?asset'
 import seratoIconAsset from '@renderer/assets/serato.svg?asset'
@@ -32,9 +24,15 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import { t } from '@renderer/utils/translate'
 import type { Icon, IDir } from '../../../../types/globals'
-import tempListIconAsset from '@renderer/assets/tempList.svg?asset'
 import emitter from '@renderer/utils/mitt'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import {
+  CORE_SIDEBAR_ICON_NAMES,
+  createBaseSidebarIcons,
+  createExternalPlaylistIcon,
+  createRecordingLibraryIcon,
+  handleSidebarRailKeydown
+} from './librarySelectArea/sidebarRailConfig'
 import {
   ensureNeteaseLoggedIn,
   getNeteaseStatus,
@@ -63,11 +61,7 @@ import {
   selectIcloudSiblingLibrary
 } from './librarySelectArea/useIcloudLibraryRail'
 import { resolveActivePlaybackSongListUUIDs } from '@renderer/utils/playbackSongListSources'
-import { isSongCartDrag } from '@renderer/utils/songCart/songCartDragOut'
-import {
-  handleRecycleBinDragOver,
-  handleRecycleBinDrop
-} from '@renderer/utils/songCart/recycleBinIconDrop'
+import { useSidebarDragSwitch } from './librarySelectArea/useSidebarDragSwitch'
 import { scrollIntoContainerView } from '@renderer/utils/scrollIntoContainerView'
 import { icloudOpen } from '@renderer/utils/icloudLibrary'
 const props = defineProps<{ containScroll?: boolean }>()
@@ -89,94 +83,11 @@ type PlaylistContentChangedPayload = {
 type OverlayScrollbarsComponentRef = InstanceType<typeof OverlayScrollbarsComponent> | null
 type ComponentWithElement = ComponentPublicInstance & { $el?: unknown }
 
-const externalIcon: Icon = {
-  name: 'ExternalPlaylist',
-  grey: tempListIconAsset,
-  white: tempListIconAsset,
-  src: tempListIconAsset,
-  showAlt: false,
-  i18nKey: 'library.externalPlaylist'
-}
-
-const recordingIcon: Icon = {
-  name: 'RecordingLibrary',
-  grey: recordIconAsset,
-  white: recordIconAsset,
-  src: recordIconAsset,
-  showAlt: false,
-  i18nKey: 'library.recordingLibrary'
-}
-
-const baseIcons: Icon[] = [
-  {
-    name: 'FilterLibrary',
-    grey: listIconAsset,
-    white: listIconAsset,
-    src: listIconAsset,
-    showAlt: false,
-    // i18n key for tooltip
-    i18nKey: 'library.filter'
-  },
-  {
-    name: 'CuratedLibrary',
-    grey: likeIconAsset,
-    white: likeIconAsset,
-    src: likeIconAsset,
-    showAlt: false,
-    i18nKey: 'library.curated'
-  },
-  {
-    name: 'SetLibrary',
-    grey: setListIconAsset,
-    white: setListIconAsset,
-    src: setListIconAsset,
-    showAlt: false,
-    i18nKey: 'library.setLibrary'
-  },
-  {
-    name: 'MixtapeLibrary',
-    grey: mixtapeIconAsset,
-    white: mixtapeIconAsset,
-    src: mixtapeIconAsset,
-    showAlt: false,
-    i18nKey: 'library.mixtapeLibrary'
-  },
-  {
-    name: 'RecycleBin',
-    grey: trashIconAsset,
-    white: trashIconAsset,
-    src: trashIconAsset,
-    showAlt: false,
-    i18nKey: 'recycleBin.recycleBin'
-  },
-  {
-    name: 'NeteaseLibrary',
-    grey: neteaseIconAsset,
-    white: neteaseIconAsset,
-    src: neteaseIconAsset,
-    showAlt: false,
-    i18nKey: 'library.neteaseLibrary'
-  },
-  {
-    name: 'QqMusicLibrary',
-    grey: qqMusicIcon,
-    white: qqMusicIcon,
-    src: qqMusicIcon,
-    showAlt: false,
-    i18nKey: 'qqMusic.name'
-  }
-]
-
+const externalIcon: Icon = createExternalPlaylistIcon()
+const recordingIcon: Icon = createRecordingLibraryIcon()
+const baseIcons: Icon[] = createBaseSidebarIcons()
 const iconArr = ref<Icon[]>([...baseIcons])
-const coreIconNameSet = new Set([
-  'FilterLibrary',
-  'CuratedLibrary',
-  'SetLibrary',
-  'MixtapeLibrary',
-  'RecycleBin',
-  'NeteaseLibrary',
-  'QqMusicLibrary'
-])
+const coreIconNameSet = CORE_SIDEBAR_ICON_NAMES
 const runtime = useRuntimeStore()
 const coreIconArr = computed(() =>
   iconArr.value.filter((item) => {
@@ -384,13 +295,17 @@ const resolveRefDom = (el: Element | ComponentPublicInstance | null) => {
   }
   return dom
 }
-const setIconRef = (name: string, el: Element | ComponentPublicInstance | null) => {
+const setEntryRef = (name: string, el: Element | ComponentPublicInstance | null) => {
   const dom = resolveRefDom(el)
+  scrollItemRefMap[name] = dom
   iconRefMap[name] = dom
 }
 const setScrollItemRef = (name: string, el: Element | ComponentPublicInstance | null) => {
-  const dom = resolveRefDom(el)
-  scrollItemRefMap[name] = dom
+  scrollItemRefMap[name] = resolveRefDom(el)
+}
+const handleLibraryEntryClick = (item: Icon) => {
+  libraryHandleClick(item)
+  clickIcon(item)
 }
 const iconMouseover = (item: HoverableIcon) => {
   if (selectedIcon.value != item) {
@@ -602,39 +517,17 @@ const libraryHandleClick = (item: Icon) => {
 }
 
 const recycleBinDropHover = ref(false)
-// 拖拽时的库切换逻辑
-const iconDragEnter = (event: DragEvent, item: Icon) => {
-  if (event.dataTransfer?.types.includes(qqDragMime)) {
-    qqDropTarget.value = isQqTarget(item.name) ? item.name : ''
-    return
+// 拖拽时的库切换逻辑（含 320ms 驻留延迟与网易云异步竞态守卫）
+const { iconDragEnter, iconDragOver, iconDragLeave, iconDrop } = useSidebarDragSwitch<Icon>({
+  selectedIcon,
+  songDragCartOnly: () => runtime.songDragCartOnly,
+  recycleBinDropHover,
+  selectLibraryIcon,
+  activateIcon: (item) => {
+    clickIcon(item)
+    libraryHandleClick(item)
   }
-  if (item.name === 'QqMusicLibrary' || item.name === 'RecycleBin') return
-  const cartDrag = isSongCartDrag()
-  const isSongDrag = cartDrag || event.dataTransfer?.types?.includes('application/x-song-drag')
-  if (!isSongDrag || item.name === selectedIcon.value.name) return
-  if (!cartDrag && runtime.songDragCartOnly) return
-  // 网易云未登录不要弹扫码窗，也先不切过去。
-  if (item.name === 'NeteaseLibrary') {
-    void getNeteaseStatus().then((status) => {
-      if (!status.loggedIn) return
-      selectLibraryIcon(item)
-    })
-    return
-  }
-  clickIcon(item)
-  libraryHandleClick(item)
-}
-const iconDragOver = (event: DragEvent, item: Icon) => {
-  if (item.name === 'RecycleBin') recycleBinDropHover.value = handleRecycleBinDragOver(event)
-}
-const iconDragLeave = (item: Icon) => {
-  if (item.name === 'RecycleBin') recycleBinDropHover.value = false
-}
-const iconDrop = (event: DragEvent, item: Icon) => {
-  if (item.name !== 'RecycleBin') return
-  recycleBinDropHover.value = false
-  void handleRecycleBinDrop(event)
-}
+})
 
 const syncRecordingLibraryIcon = async (
   explicitHasRecordings?: boolean,
@@ -813,7 +706,13 @@ watch(
 )
 </script>
 <template>
-  <div class="librarySelectArea unselectable" data-user-guide-target="library-rail">
+  <div
+    class="librarySelectArea unselectable"
+    data-user-guide-target="library-rail"
+    role="tablist"
+    aria-orientation="vertical"
+    @keydown="handleSidebarRailKeydown"
+  >
     <div class="librarySelectAreaScrollShell">
       <div
         v-show="railScrollState.canScroll && !railScrollState.atTop"
@@ -837,45 +736,48 @@ watch(
         defer
       >
         <div class="librarySelectAreaCore">
-          <div
-            v-for="item of coreIconArr"
-            :key="item.name"
-            :ref="(el) => setScrollItemRef(item.name, el)"
-            class="iconBox"
-            :class="{ 'iconBox--drop-hover': item.name === 'RecycleBin' && recycleBinDropHover }"
-            :data-user-guide-target="resolveLibraryUserGuideTarget(item.name)"
-            @click="clickIcon(item)"
-            @contextmenu.stop.prevent="handleIconContextmenu($event, item)"
-            @mouseover="iconMouseover(item)"
-            @mouseout="iconMouseout(item)"
-            @dragenter="iconDragEnter($event, item)"
-            @dragover="iconDragOver($event, item)"
-            @dragleave="iconDragLeave(item)"
-            @drop="iconDrop($event, item)"
-          >
-            <div
-              class="iconBoxAccent"
-              :style="{ backgroundColor: item.name == selectedIcon.name ? 'var(--accent)' : '' }"
-            ></div>
-            <div class="iconBoxContent" @click="libraryHandleClick(item)">
+          <template v-for="item of coreIconArr" :key="item.name">
+            <button
+              :ref="(el) => setEntryRef(item.name, el)"
+              type="button"
+              role="tab"
+              :aria-selected="item.name === selectedIcon.name"
+              :aria-label="getIconTooltipTitle(item)"
+              class="iconBox"
+              :class="{ 'iconBox--drop-hover': item.name === 'RecycleBin' && recycleBinDropHover }"
+              :data-user-guide-target="resolveLibraryUserGuideTarget(item.name)"
+              @click="handleLibraryEntryClick(item)"
+              @contextmenu.stop.prevent="handleIconContextmenu($event, item)"
+              @mouseenter="handleIconTooltipMouseEnter(item)"
+              @mouseover="iconMouseover(item)"
+              @mouseout="iconMouseout(item)"
+              @dragenter="iconDragEnter($event, item)"
+              @dragover="iconDragOver($event, item)"
+              @dragleave="iconDragLeave($event, item)"
+              @drop="iconDrop($event, item)"
+            >
               <span
-                :ref="(el) => setIconRef(item.name, el)"
-                :style="getIconMaskStyle(item)"
-                :class="[
-                  'sidebar-icon',
-                  {
-                    'is-active': item.name === selectedIcon.name,
-                    'is-playing': isPlayingLibraryIcon(item)
-                  }
-                ]"
-                @mouseenter="handleIconTooltipMouseEnter(item)"
+                class="iconBoxAccent"
+                :style="{ backgroundColor: item.name == selectedIcon.name ? 'var(--accent)' : '' }"
               ></span>
-              <bubbleBox
-                :dom="iconRefMap[item.name] || undefined"
-                :title="getIconTooltipTitle(item)"
-              />
-            </div>
-          </div>
+              <span class="iconBoxContent">
+                <span
+                  :style="getIconMaskStyle(item)"
+                  :class="[
+                    'sidebar-icon',
+                    {
+                      'is-active': item.name === selectedIcon.name,
+                      'is-playing': isPlayingLibraryIcon(item)
+                    }
+                  ]"
+                ></span>
+              </span>
+            </button>
+            <bubbleBox
+              :dom="iconRefMap[item.name] || undefined"
+              :title="getIconTooltipTitle(item)"
+            />
+          </template>
         </div>
         <div
           v-if="hasDynamicEntries"
@@ -885,44 +787,47 @@ watch(
             v-if="icloudEntryVisible"
             :ref="(el) => setScrollItemRef('icloud', el)"
           />
-          <div
-            v-for="item of dynamicIconArr"
-            :key="item.name"
-            :ref="(el) => setScrollItemRef(item.name, el)"
-            class="iconBox"
-            :class="{ 'iconBox--drop-hover': item.name === 'RecycleBin' && recycleBinDropHover }"
-            :data-user-guide-target="resolveLibraryUserGuideTarget(item.name)"
-            @click="clickIcon(item)"
-            @contextmenu.stop.prevent="handleIconContextmenu($event, item)"
-            @mouseover="iconMouseover(item)"
-            @mouseout="iconMouseout(item)"
-            @dragenter="iconDragEnter($event, item)"
-            @dragover="iconDragOver($event, item)"
-            @dragleave="iconDragLeave(item)"
-            @drop="iconDrop($event, item)"
-          >
-            <div
-              class="iconBoxAccent"
-              :style="{ backgroundColor: item.name == selectedIcon.name ? 'var(--accent)' : '' }"
-            ></div>
-            <div class="iconBoxContent" @click="libraryHandleClick(item)">
+          <template v-for="item of dynamicIconArr" :key="item.name">
+            <button
+              :ref="(el) => setEntryRef(item.name, el)"
+              type="button"
+              role="tab"
+              :aria-selected="item.name === selectedIcon.name"
+              :aria-label="getIconTooltipTitle(item)"
+              class="iconBox"
+              :class="{ 'iconBox--drop-hover': item.name === 'RecycleBin' && recycleBinDropHover }"
+              :data-user-guide-target="resolveLibraryUserGuideTarget(item.name)"
+              @click="handleLibraryEntryClick(item)"
+              @contextmenu.stop.prevent="handleIconContextmenu($event, item)"
+              @mouseover="iconMouseover(item)"
+              @mouseout="iconMouseout(item)"
+              @dragenter="iconDragEnter($event, item)"
+              @dragover="iconDragOver($event, item)"
+              @dragleave="iconDragLeave($event, item)"
+              @drop="iconDrop($event, item)"
+            >
               <span
-                :ref="(el) => setIconRef(item.name, el)"
-                :style="getIconMaskStyle(item)"
-                :class="[
-                  'sidebar-icon',
-                  {
-                    'is-active': item.name === selectedIcon.name,
-                    'is-playing': isPlayingLibraryIcon(item)
-                  }
-                ]"
+                class="iconBoxAccent"
+                :style="{ backgroundColor: item.name == selectedIcon.name ? 'var(--accent)' : '' }"
               ></span>
-              <bubbleBox
-                :dom="iconRefMap[item.name] || undefined"
-                :title="getIconTooltipTitle(item)"
-              />
-            </div>
-          </div>
+              <span class="iconBoxContent">
+                <span
+                  :style="getIconMaskStyle(item)"
+                  :class="[
+                    'sidebar-icon',
+                    {
+                      'is-active': item.name === selectedIcon.name,
+                      'is-playing': isPlayingLibraryIcon(item)
+                    }
+                  ]"
+                ></span>
+              </span>
+            </button>
+            <bubbleBox
+              :dom="iconRefMap[item.name] || undefined"
+              :title="getIconTooltipTitle(item)"
+            />
+          </template>
           <div
             v-if="desktopLibraryIcon || desktopRuntimeMissing || externalDjSourceIcons.length"
             class="deviceGroup deviceGroup--desktop"
@@ -944,82 +849,91 @@ watch(
                 :hint="t('optionalComponents.rekordboxMissingHint')"
                 @download="downloadDesktopRuntime"
               />
-              <div
-                v-if="desktopLibraryIcon"
-                :ref="(el) => setScrollItemRef(desktopLibraryIcon?.key || '', el)"
-                class="iconBox iconBox--device iconBox--device-group"
-                data-user-guide-target="rekordbox-library"
-                :class="{ 'is-importing': isImportingDesktopLibraryIcon }"
-                @click="clickDesktopLibraryIcon()"
-                @contextmenu.stop.prevent="handleDesktopLibraryContextmenu($event)"
-                @mouseover="iconMouseover(desktopLibraryIcon)"
-                @mouseout="iconMouseout(desktopLibraryIcon)"
-              >
-                <div
-                  class="iconBoxAccent"
-                  :style="{ backgroundColor: isSelectedDesktopLibraryIcon ? 'var(--accent)' : '' }"
-                ></div>
-                <div class="iconBoxContent">
+              <template v-if="desktopLibraryIcon">
+                <button
+                  :ref="(el) => setEntryRef(desktopLibraryIcon?.key || '', el)"
+                  type="button"
+                  role="tab"
+                  :aria-selected="isSelectedDesktopLibraryIcon"
+                  :aria-label="desktopLibraryIcon?.tooltip || ''"
+                  class="iconBox iconBox--device iconBox--device-group"
+                  data-user-guide-target="rekordbox-library"
+                  :class="{ 'is-importing': isImportingDesktopLibraryIcon }"
+                  @click="clickDesktopLibraryIcon()"
+                  @contextmenu.stop.prevent="handleDesktopLibraryContextmenu($event)"
+                  @mouseover="iconMouseover(desktopLibraryIcon)"
+                  @mouseout="iconMouseout(desktopLibraryIcon)"
+                >
                   <span
-                    :ref="(el) => setIconRef(desktopLibraryIcon?.key || '', el)"
-                    :style="getIconMaskStyle(desktopLibraryIcon)"
-                    :class="[
-                      'sidebar-icon',
-                      {
-                        'is-active': isSelectedDesktopLibraryIcon,
-                        'is-importing': isImportingDesktopLibraryIcon
-                      }
-                    ]"
-                  ></span>
-                  <bubbleBox
-                    :dom="iconRefMap[desktopLibraryIcon?.key || ''] || undefined"
-                    :title="
-                      isImportingDesktopLibraryIcon
-                        ? t('pioneer.importArtistsSourceBusyTooltip')
-                        : desktopLibraryIcon?.tooltip || ''
-                    "
-                    :max-width="320"
-                  />
-                </div>
-              </div>
-              <div
-                v-for="item of externalDjSourceIcons"
-                :key="item.key"
-                :ref="(el) => setScrollItemRef(item.key, el)"
-                class="iconBox iconBox--device iconBox--device-group"
-                @click="clickExternalDjSourceIcon(item)"
-                :class="{ 'is-importing': isImportingExternalLibraryIcon(item) }"
-                @contextmenu.stop.prevent="handleDesktopLibraryContextmenu($event, item)"
-                @mouseover="iconMouseover(item)"
-                @mouseout="iconMouseout(item)"
-              >
-                <div
-                  class="iconBoxAccent"
-                  :style="{
-                    backgroundColor: isSelectedExternalDjSourceIcon(item) ? 'var(--accent)' : ''
-                  }"
-                ></div>
-                <div class="iconBoxContent">
-                  <span
-                    :ref="(el) => setIconRef(item.key, el)"
-                    :style="getIconMaskStyle(item)"
-                    class="sidebar-icon sidebar-icon--dj-brand"
-                    :class="{
-                      'is-active': isSelectedExternalDjSourceIcon(item),
-                      'is-importing': isImportingExternalLibraryIcon(item)
+                    class="iconBoxAccent"
+                    :style="{
+                      backgroundColor: isSelectedDesktopLibraryIcon ? 'var(--accent)' : ''
                     }"
                   ></span>
-                  <bubbleBox
-                    :dom="iconRefMap[item.key] || undefined"
-                    :title="
-                      isImportingExternalLibraryIcon(item)
-                        ? t('pioneer.importArtistsSourceBusyTooltip')
-                        : item.tooltip
-                    "
-                    :max-width="320"
-                  />
-                </div>
-              </div>
+                  <span class="iconBoxContent">
+                    <span
+                      :style="getIconMaskStyle(desktopLibraryIcon)"
+                      :class="[
+                        'sidebar-icon',
+                        {
+                          'is-active': isSelectedDesktopLibraryIcon,
+                          'is-importing': isImportingDesktopLibraryIcon
+                        }
+                      ]"
+                    ></span>
+                  </span>
+                </button>
+                <bubbleBox
+                  :dom="iconRefMap[desktopLibraryIcon?.key || ''] || undefined"
+                  :title="
+                    isImportingDesktopLibraryIcon
+                      ? t('pioneer.importArtistsSourceBusyTooltip')
+                      : desktopLibraryIcon?.tooltip || ''
+                  "
+                  :max-width="320"
+                />
+              </template>
+              <template v-for="item of externalDjSourceIcons" :key="item.key">
+                <button
+                  :ref="(el) => setEntryRef(item.key, el)"
+                  type="button"
+                  role="tab"
+                  :aria-selected="isSelectedExternalDjSourceIcon(item)"
+                  :aria-label="item.tooltip"
+                  class="iconBox iconBox--device iconBox--device-group"
+                  :class="{ 'is-importing': isImportingExternalLibraryIcon(item) }"
+                  @click="clickExternalDjSourceIcon(item)"
+                  @contextmenu.stop.prevent="handleDesktopLibraryContextmenu($event, item)"
+                  @mouseover="iconMouseover(item)"
+                  @mouseout="iconMouseout(item)"
+                >
+                  <span
+                    class="iconBoxAccent"
+                    :style="{
+                      backgroundColor: isSelectedExternalDjSourceIcon(item) ? 'var(--accent)' : ''
+                    }"
+                  ></span>
+                  <span class="iconBoxContent">
+                    <span
+                      :style="getIconMaskStyle(item)"
+                      class="sidebar-icon sidebar-icon--dj-brand"
+                      :class="{
+                        'is-active': isSelectedExternalDjSourceIcon(item),
+                        'is-importing': isImportingExternalLibraryIcon(item)
+                      }"
+                    ></span>
+                  </span>
+                </button>
+                <bubbleBox
+                  :dom="iconRefMap[item.key] || undefined"
+                  :title="
+                    isImportingExternalLibraryIcon(item)
+                      ? t('pioneer.importArtistsSourceBusyTooltip')
+                      : item.tooltip
+                  "
+                  :max-width="320"
+                />
+              </template>
             </div>
           </div>
           <div
@@ -1033,8 +947,12 @@ watch(
           >
             <div class="deviceGroupInner">
               <template v-for="item of group.icons" :key="item.key">
-                <div
-                  :ref="(el) => setScrollItemRef(item.key, el)"
+                <button
+                  :ref="(el) => setEntryRef(item.key, el)"
+                  type="button"
+                  role="tab"
+                  :aria-selected="isSelectedPioneerDriveIcon(item)"
+                  :aria-label="item.tooltip"
                   class="iconBox iconBox--device iconBox--device-group"
                   :data-user-guide-target="
                     item.libraryType === 'engineLibrary' ? undefined : 'usb-library'
@@ -1048,15 +966,14 @@ watch(
                   @mouseover="iconMouseover(item)"
                   @mouseout="iconMouseout(item)"
                 >
-                  <div
+                  <span
                     class="iconBoxAccent"
                     :style="{
                       backgroundColor: isSelectedPioneerDriveIcon(item) ? 'var(--accent)' : ''
                     }"
-                  ></div>
-                  <div class="iconBoxContent">
+                  ></span>
+                  <span class="iconBoxContent">
                     <span
-                      :ref="(el) => setIconRef(item.key, el)"
                       :style="getIconMaskStyle(item)"
                       :class="[
                         'sidebar-icon',
@@ -1067,19 +984,19 @@ watch(
                         }
                       ]"
                     ></span>
-                    <bubbleBox
-                      :dom="iconRefMap[item.key] || undefined"
-                      :title="
-                        isEjectingPioneerDriveIcon(item)
-                          ? t('library.ejectUsbDriveProgress')
-                          : isImportingPioneerDriveIcon(item)
-                            ? t('pioneer.importArtistsSourceBusyTooltip')
-                            : item.tooltip
-                      "
-                      :max-width="320"
-                    />
-                  </div>
-                </div>
+                  </span>
+                </button>
+                <bubbleBox
+                  :dom="iconRefMap[item.key] || undefined"
+                  :title="
+                    isEjectingPioneerDriveIcon(item)
+                      ? t('library.ejectUsbDriveProgress')
+                      : isImportingPioneerDriveIcon(item)
+                        ? t('pioneer.importArtistsSourceBusyTooltip')
+                        : item.tooltip
+                  "
+                  :max-width="320"
+                />
               </template>
             </div>
           </div>

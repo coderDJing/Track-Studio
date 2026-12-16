@@ -50,6 +50,9 @@
     "unreadable": "{n} files could not be read. Show paths",
     "applyImport": "Import tags",
     "importDone": "Applied the selected tags to {n} tracks.",
-    "rescan": "Read again"
+    "rescan": "Read again",
+    "shortcutAdded": "Added tag “{name}” to {n} tracks",
+    "shortcutRemoved": "Removed tag “{name}” from {n} tracks",
+    "partialCountHint": "{matched} of {total} selected tracks have this tag"
   }
 }

@@ -153,12 +153,7 @@ const handleOverlayClick = (e: MouseEvent) => {
 }
 const handleEmptyOverlayClick = () => {
   if (imports.subset.value) return
-  if (
-    savedFilterActive.value ||
-    songsAreaState.searchQuery.trim() ||
-    compatibleKeyFilterActive.value
-  )
-    return
+  if (savedFilterActive.value || hasClearableFilter.value) return
   if (
     songsAreaState.songListUUID === RECYCLE_BIN_UUID ||
     songsAreaState.songListUUID === RECORDING_LIBRARY_UUID
@@ -372,6 +367,7 @@ const {
   contextmenuEvent,
   handleToggleColumnVisibility,
   handleColumnsUpdate,
+  clearAllActiveFilters,
   colMenuClick,
   applyFiltersAndSorting,
   shouldApplyFiltersAndSortingForSongChange,
@@ -484,6 +480,7 @@ const { songClick, cancelPendingRepeatSingleClickDeselect, cancelPendingShiftSel
     runtime,
     songsAreaState,
     externalViewportHeight,
+    scrollToIndex: (index) => scrollToIndexIfNeeded(index),
     scheduleSweepCovers
   })
 
@@ -853,13 +850,14 @@ async function onMoveSongsDialogConfirmed(targetSongListUuid: string) {
   await handleMoveSongsConfirm(targetSongListUuid)
 }
 
-const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmptyState({
-  isRequesting,
-  songsAreaState,
-  columnData,
-  compatibleKeyFilterActive,
-  hasSavedFilter: savedFilterActive
-})
+const { hasClearableFilter, shouldShowEmptyState, emptyTitleText, emptyHintText } =
+  useSongsAreaEmptyState({
+    isRequesting,
+    songsAreaState,
+    columnData,
+    compatibleKeyFilterActive,
+    hasSavedFilter: savedFilterActive
+  })
 </script>
 <template>
   <div
@@ -995,7 +993,14 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
           data-user-guide-target="songs-source"
           @click.stop="handleEmptyOverlayClick"
         >
-          <template v-if="savedFilterLoadError || savedFilterSourceMissing" #actions>
+          <template
+            v-if="
+              savedFilterLoadError ||
+              savedFilterSourceMissing ||
+              (shouldShowEmptyState && hasClearableFilter)
+            "
+            #actions
+          >
             <button
               v-if="savedFilterLoadError"
               type="button"
@@ -1011,6 +1016,14 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
               @click.stop="repairSavedFilterScope"
             >
               {{ t('savedFilters.editScope') }}
+            </button>
+            <button
+              v-if="shouldShowEmptyState && hasClearableFilter"
+              type="button"
+              class="button"
+              @click.stop="clearAllActiveFilters"
+            >
+              {{ t('filters.clearAllFilters') }}
             </button>
           </template>
         </SongListState>

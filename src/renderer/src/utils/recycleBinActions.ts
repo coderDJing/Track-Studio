@@ -124,7 +124,8 @@ export async function emptyRecycleBin(runtime: ReturnType<typeof useRuntimeStore
     title: t('recycleBin.confirmEmpty'),
     confirmText: t('recycleBin.emptyRecycleBin'),
     content: [t('tracks.deleteHint')],
-    confirmOnEnter: false
+    confirmOnEnter: false,
+    destructive: true
   })
   if (res !== 'confirm') return
 

@@ -25,13 +25,13 @@ export function useSongsAreaEmptyState({
   compatibleKeyFilterActive: Ref<boolean>
   hasSavedFilter?: Ref<boolean>
 }) {
-  const hasActiveFilter = computed(
+  const hasClearableFilter = computed(
     () =>
-      hasSavedFilter?.value ||
       compatibleKeyFilterActive.value ||
-      !!songsAreaState.searchQuery?.trim() ||
-      columnData.value.some((c) => !!c.filterActive)
+      Boolean(songsAreaState.searchQuery?.trim()) ||
+      columnData.value.some((c) => Boolean(c.filterActive))
   )
+  const hasActiveFilter = computed(() => Boolean(hasSavedFilter?.value) || hasClearableFilter.value)
   const isRecycleBinView = computed(() => songsAreaState.songListUUID === RECYCLE_BIN_UUID)
   const isRecordingLibraryView = computed(
     () => songsAreaState.songListUUID === RECORDING_LIBRARY_UUID
@@ -57,6 +57,7 @@ export function useSongsAreaEmptyState({
   })
 
   return {
+    hasClearableFilter,
     shouldShowEmptyState,
     emptyTitleText,
     emptyHintText

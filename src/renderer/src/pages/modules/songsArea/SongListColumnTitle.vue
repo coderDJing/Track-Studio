@@ -41,7 +41,6 @@ watchPostEffect((onCleanup) => {
       class="column-title"
       :title="fullTitle"
       :only-when-overflow="!showShortTitle"
-      @click.stop="emit('activate')"
     >
       {{ showShortTitle ? shortTitle : fullTitle }}
     </bubbleBoxTrigger>

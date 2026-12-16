@@ -118,4 +118,36 @@ describe('pickSearchFocusInput', () => {
       )
     ).toBe('second')
   })
+
+  it('无弹窗时歌单本地搜索框优先级高于侧栏，且不会压过可见弹窗', () => {
+    const candidates = [
+      {
+        scope: 'windowGlobal',
+        priority: SEARCH_FOCUS_PRIORITY.sidebar,
+        input: 'sidebar',
+        visible: true
+      },
+      {
+        scope: 'windowGlobal',
+        priority: SEARCH_FOCUS_PRIORITY.songsPane,
+        input: 'songs-pane',
+        visible: true
+      },
+      {
+        scope: 'dialog-scope',
+        priority: SEARCH_FOCUS_PRIORITY.dialog,
+        input: 'dialog',
+        visible: true
+      }
+    ]
+    expect(
+      selectSearchFocusCandidate(candidates, { currentScope: 'windowGlobal', topDialog: null })
+    ).toBe('songs-pane')
+    expect(
+      selectSearchFocusCandidate(candidates, {
+        currentScope: 'dialog-scope',
+        topDialog: { contains: (input: string) => input === 'dialog' }
+      })
+    ).toBe('dialog')
+  })
 })

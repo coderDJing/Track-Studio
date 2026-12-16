@@ -74,6 +74,37 @@ function reset() {
   const focusTarget = amountRange.value ?? panel.value
   focusTarget?.focus({ preventScroll: true })
 }
+function stepAmount(delta: number) {
+  if (state.value.disabled.value || delta === 0) return
+  const next = Math.max(
+    -MAX_PITCH_SEMITONES,
+    Math.min(MAX_PITCH_SEMITONES, state.value.amount.value + delta)
+  )
+  if (next !== state.value.amount.value) {
+    state.value.setAmount(next)
+  }
+}
+function handlePanelKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+  if (state.value.disabled.value) return
+  if (event.key === '0' || event.code === 'Digit0' || event.code === 'Numpad0') {
+    event.preventDefault()
+    if (state.value.amount.value !== 0) reset()
+    return
+  }
+  if (event.target === amountRange.value) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    stepAmount(-1)
+  } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    stepAmount(1)
+  }
+}
+function handleRangeWheel(event: WheelEvent) {
+  if (state.value.disabled.value || event.deltaY === 0) return
+  stepAmount(event.deltaY < 0 ? 1 : -1)
+}
 function escape(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -169,11 +200,12 @@ onBeforeUnmount(() => state.value.hold(false))
       ref="panel"
       class="pitch-panel"
       data-native-space-activation
+      data-horizontal-browse-popover
       role="dialog"
       tabindex="-1"
       :aria-label="t('horizontalBrowse.pitch')"
       :style="position"
-      @keydown.stop
+      @keydown.stop="handlePanelKeydown"
       @keyup.stop
       @pointerdown.stop
       @click.stop
@@ -246,6 +278,8 @@ onBeforeUnmount(() => state.value.hold(false))
             :aria-label="t('horizontalBrowse.pitchRange')"
             :aria-valuetext="pitchAmountLabel"
             @input="changeRange"
+            @dblclick.prevent="reset"
+            @wheel.prevent.stop="handleRangeWheel"
           />
           <div class="pitch-scale-labels" aria-hidden="true">
             <span>{{ formatPitchOffset(-MAX_PITCH_SEMITONES) }}</span>

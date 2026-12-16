@@ -103,4 +103,40 @@ describe('next-track trigger vs open popover hotkey isolation', () => {
       }
     }
   })
+
+  it('isolates the teleported pitch popover from deck hotkeys and protects tempo nudge Space activation', () => {
+    const pitchSource = readFileSync(
+      resolve(__dirname, '../../components/HorizontalBrowsePitchControl.vue'),
+      'utf8'
+    )
+    expect(pitchSource).not.toMatch(/class="pitch-anchor"[^>]*data-horizontal-browse-popover/)
+    expect(pitchSource).toMatch(/class="pitch-panel"[\s\S]*?data-horizontal-browse-popover/)
+
+    const toolbarSource = readFileSync(
+      resolve(__dirname, '../../components/HorizontalBrowseDeckToolbarRow.vue'),
+      'utf8'
+    )
+    expect(toolbarSource).toMatch(
+      /class="overview__toolbar-group overview__tempo-nudge-control"[\s\S]*?data-native-space-activation/
+    )
+
+    class FakeElement {}
+    const hadHtmlElement = 'HTMLElement' in globalThis
+    const previousHtmlElement = globalThis.HTMLElement
+    Object.assign(globalThis, { HTMLElement: FakeElement })
+    try {
+      const pitchPanelChild = Object.assign(new FakeElement(), {
+        isContentEditable: false,
+        closest: (selector: string) =>
+          selector.includes('[data-horizontal-browse-popover]') ? {} : null
+      })
+      expect(isHorizontalBrowseEditableTarget(pitchPanelChild as unknown as EventTarget)).toBe(true)
+    } finally {
+      if (hadHtmlElement) {
+        Object.assign(globalThis, { HTMLElement: previousHtmlElement })
+      } else {
+        delete (globalThis as { HTMLElement?: unknown }).HTMLElement
+      }
+    }
+  })
 })

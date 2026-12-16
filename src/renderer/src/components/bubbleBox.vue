@@ -1,9 +1,18 @@
+<script lang="ts">
+let nextFloatingTooltipId = 0
+</script>
+
 <script setup lang="ts">
-import { onUnmounted, ref, watch, nextTick, computed } from 'vue'
+import { onUnmounted, ref, watch, nextTick, computed, useSlots } from 'vue'
 import type { PropType } from 'vue'
+import { MINI_PLAYER_CHANNELS, type MiniPlayerTooltipPayload } from '@shared/miniPlayerWindow'
 import shortcutIconAsset from '@renderer/assets/shortcutIcon.svg?asset'
 import { isOverlayAnchorVisible, OVERLAY_GAP } from '@renderer/utils/overlayLayout'
 const shortcutIcon = shortcutIconAsset
+
+type FloatingTooltipWindow = Window & {
+  __FRKB_MINI_PLAYER_FLOATING_TOOLTIP__?: boolean
+}
 
 type BoundaryType = 'window' | 'element'
 
@@ -75,9 +84,15 @@ const props = defineProps({
   onlyWhenOverflow: {
     type: Boolean,
     default: false
+  },
+  // 强制保持可见（例如旋钮拖拽/滚轮实时数值反馈），跳过延时并不被 pointerdown 立即隐藏
+  forceVisible: {
+    type: Boolean,
+    default: false
   }
 })
 
+const slots = useSlots()
 const visible = ref(false)
 const bubbleEl = ref<HTMLDivElement | null>(null)
 const topPx = ref(0)
@@ -89,8 +104,48 @@ const mouseY = ref<number | null>(null)
 const resizeListenerOptions: AddEventListenerOptions = { passive: true }
 
 const effectiveInteractive = computed(() => props.interactive)
+const useFloatingTooltip = computed(
+  () =>
+    typeof window !== 'undefined' &&
+    Boolean((window as FloatingTooltipWindow).__FRKB_MINI_PLAYER_FLOATING_TOOLTIP__) &&
+    !props.interactive &&
+    !slots.default
+)
 let anchorObserver: IntersectionObserver | undefined
 let keyboardHint = false
+let activeFloatingId = 0
+
+function hideFloatingTooltip() {
+  if (!activeFloatingId) return
+  const id = activeFloatingId
+  activeFloatingId = 0
+  window.electron?.ipcRenderer?.send(MINI_PLAYER_CHANNELS.hideTooltip, { id })
+}
+
+function syncFloatingTooltip() {
+  if (!useFloatingTooltip.value || !visible.value) return
+  const anchor = props.dom
+  if (!anchor || !isOverlayAnchorVisible(anchor) || (!props.title && !props.shortcut)) {
+    hideImmediately()
+    return
+  }
+  const rect = anchor.getBoundingClientRect()
+  const id = activeFloatingId || ++nextFloatingTooltipId
+  activeFloatingId = id
+  const payload: MiniPlayerTooltipPayload = {
+    id,
+    title: props.title,
+    shortcut: props.shortcut,
+    maxWidth: props.maxWidth,
+    anchor: {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.max(1, Math.round(rect.width)),
+      height: Math.max(1, Math.round(rect.height))
+    }
+  }
+  void window.electron?.ipcRenderer?.invoke(MINI_PLAYER_CHANNELS.showTooltip, payload)
+}
 
 function clearTimers() {
   if (hoverTimer.value) {
@@ -107,7 +162,7 @@ function isAnchorOverflow(anchor: HTMLElement) {
   return anchor.scrollWidth > anchor.clientWidth || anchor.scrollHeight > anchor.clientHeight
 }
 
-function queueShowForAnchor(anchor: HTMLElement | null) {
+function queueShowForAnchor(anchor: HTMLElement | null, immediate = false) {
   if (!anchor) return
   if (hideTimer.value) {
     clearTimeout(hideTimer.value)
@@ -117,14 +172,24 @@ function queueShowForAnchor(anchor: HTMLElement | null) {
     clearTimeout(hoverTimer.value)
     hoverTimer.value = null
   }
-  if (visible.value) return
-  hoverTimer.value = setTimeout(async () => {
-    hoverTimer.value = null
+  const showNow = async () => {
     if (props.dom !== anchor || !isOverlayAnchorVisible(anchor)) return
-    if (props.onlyWhenOverflow && !isAnchorOverflow(anchor)) return
+    if (!immediate && props.onlyWhenOverflow && !isAnchorOverflow(anchor)) return
     visible.value = true
     await nextTick()
     updatePosition()
+  }
+  if (visible.value) {
+    if (immediate) updatePosition()
+    return
+  }
+  if (immediate || props.showDelay <= 0) {
+    void showNow()
+    return
+  }
+  hoverTimer.value = setTimeout(() => {
+    hoverTimer.value = null
+    void showNow()
   }, props.showDelay)
 }
 
@@ -136,7 +201,7 @@ function onAnchorMouseEnter(e: MouseEvent) {
 }
 
 function onAnchorMouseLeave(e: MouseEvent) {
-  if (keyboardHint) return
+  if (keyboardHint || props.forceVisible) return
   if (hoverTimer.value) {
     clearTimeout(hoverTimer.value)
     hoverTimer.value = null
@@ -201,6 +266,7 @@ function hideImmediately() {
   clearTimers()
   keyboardHint = false
   visible.value = false
+  hideFloatingTooltip()
 }
 
 function showAtAnchor() {
@@ -220,7 +286,7 @@ const isInside = (target: EventTarget | null, element: HTMLElement | null) =>
   target instanceof Node && !!element?.contains(target)
 
 function onWindowPointerMove(event: PointerEvent) {
-  if (!visible.value) return
+  if (!visible.value || props.forceVisible) return
   // 锚点被重建或窗口边界切换时，浏览器不一定会补发 mouseleave。
   // 用下一次指针事件校正状态，避免气泡脱离锚点后永久残留。
   if (keyboardHint || props.dom?.matches(':hover') || isInside(event.target, bubbleEl.value)) return
@@ -240,7 +306,7 @@ function onDocumentVisibilityChange() {
 }
 
 function onWindowPointerDown(event: PointerEvent) {
-  if (isInside(event.target, bubbleEl.value)) {
+  if (props.forceVisible || isInside(event.target, bubbleEl.value)) {
     return
   }
   hideImmediately()
@@ -293,8 +359,13 @@ function clamp(n: number, min: number, max: number) {
 }
 
 function updatePosition() {
+  if (!visible.value) return
+  if (useFloatingTooltip.value) {
+    syncFloatingTooltip()
+    return
+  }
   const el = bubbleEl.value
-  if (!visible.value || !el) return
+  if (!el) return
   if (!props.dom || !isOverlayAnchorVisible(props.dom)) {
     hideImmediately()
     return
@@ -417,8 +488,37 @@ const unbindDragHideListeners = () => {
   document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
 }
 
+watch(
+  () => props.forceVisible,
+  (forced) => {
+    if (forced) {
+      mouseX.value = null
+      mouseY.value = null
+      queueShowForAnchor(props.dom, true)
+      return
+    }
+    if (!keyboardHint && !props.dom?.matches(':hover')) {
+      hideImmediately()
+    }
+  },
+  { immediate: true }
+)
+
+watch(
+  () => [props.title, props.shortcut, props.maxWidth] as const,
+  () => {
+    if (!visible.value) return
+    if (!slots.default && !props.title && !props.shortcut) {
+      hideImmediately()
+      return
+    }
+    void nextTick().then(() => updatePosition())
+  }
+)
+
 watch(visible, (isVisible) => {
   if (!isVisible) {
+    hideFloatingTooltip()
     anchorObserver?.disconnect()
     anchorObserver = undefined
     unbindDragHideListeners()
@@ -437,6 +537,7 @@ watch(visible, (isVisible) => {
 })
 
 onUnmounted(() => {
+  hideFloatingTooltip()
   anchorObserver?.disconnect()
   unbindDragHideListeners()
   removeAnchorListeners(props.dom)
@@ -445,7 +546,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <teleport :to="dom?.closest('dialog') ?? 'body'">
+  <teleport v-if="!useFloatingTooltip" :to="dom?.closest('dialog') ?? 'body'">
     <transition name="fade">
       <div
         v-if="visible"

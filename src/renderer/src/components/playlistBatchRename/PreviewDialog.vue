@@ -8,6 +8,7 @@ import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import ChoiceDialog from '@renderer/components/choiceDialog.vue'
 import confirm from '@renderer/components/confirmDialog'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import PlaylistSearchClearButton from '@renderer/components/PlaylistSearchClearButton.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import emitter from '@renderer/utils/mitt'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -168,6 +169,23 @@ const canExecute = computed(
   () =>
     !executing.value && !runtime.isProgressing && renameCount.value > 0 && blockingCount.value === 0
 )
+
+const actionDisabledHint = computed(() => {
+  if (executing.value) return t('batchRename.progressExecuting')
+  if (runtime.isProgressing) return t('import.waitForTask')
+  if (blockingCount.value > 0) {
+    return blockedBySelection.value.size
+      ? t('batchRename.renameDependencyHint')
+      : t('batchRename.needUncheckInvalidSelection')
+  }
+  if (renameCount.value === 0) return t('batchRename.selectAtLeastOneValid')
+  return ''
+})
+
+const clearPreviewSearch = () => {
+  previewSearch.value = ''
+  previewSearchInputRef.value?.focus({ preventScroll: true })
+}
 
 const filterTabs = computed(() => {
   const items = matchingItems.value
@@ -333,6 +351,10 @@ const handleEscape = (event: KeyboardEvent) => {
   if (event.isComposing || event.keyCode === 229 || event.repeat) return
   event.preventDefault()
   event.stopPropagation()
+  if (document.activeElement === previewSearchInputRef.value && previewSearch.value) {
+    previewSearch.value = ''
+    return
+  }
   handleClose()
 }
 
@@ -392,12 +414,20 @@ const selectCloseAction = async (action: string) => {
         <div class="control-panel">
           <label class="control-row control-row-search">
             <span class="control-label">{{ t('batchRename.searchSectionTitle') }}</span>
-            <input
-              ref="previewSearchInputRef"
-              v-model="previewSearch"
-              class="search-input"
-              :placeholder="t('batchRename.searchPlaceholder')"
-            />
+            <div class="search-input-wrap">
+              <input
+                ref="previewSearchInputRef"
+                v-model="previewSearch"
+                class="search-input"
+                :class="{ 'has-clear': !!previewSearch }"
+                :placeholder="t('batchRename.searchPlaceholder')"
+              />
+              <PlaylistSearchClearButton
+                v-if="previewSearch"
+                :disabled="executing"
+                @clear="clearPreviewSearch"
+              />
+            </div>
           </label>
 
           <div class="control-row">
@@ -406,6 +436,7 @@ const selectCloseAction = async (action: string) => {
               <button
                 v-for="tab in filterTabs"
                 :key="tab.key"
+                type="button"
                 class="filter-tab"
                 :class="{ active: previewFilter === tab.key }"
                 :aria-pressed="previewFilter === tab.key"
@@ -425,6 +456,7 @@ const selectCloseAction = async (action: string) => {
             </span>
             <div class="action-list">
               <button
+                type="button"
                 class="action-button"
                 :disabled="executing || !sortedPreviewItems.length"
                 @click="applyBulkSelection('all')"
@@ -432,6 +464,7 @@ const selectCloseAction = async (action: string) => {
                 {{ t('batchRename.selectAll') }}
               </button>
               <button
+                type="button"
                 class="action-button"
                 :disabled="executing || !sortedPreviewItems.length"
                 @click="applyBulkSelection('none')"
@@ -439,6 +472,7 @@ const selectCloseAction = async (action: string) => {
                 {{ t('batchRename.selectNone') }}
               </button>
               <button
+                type="button"
                 class="action-button"
                 :disabled="executing || !sortedPreviewItems.length"
                 @click="applyBulkSelection('valid')"
@@ -446,6 +480,7 @@ const selectCloseAction = async (action: string) => {
                 {{ t('batchRename.selectValidOnly') }}
               </button>
               <button
+                type="button"
                 class="action-button"
                 :disabled="executing || !sortedPreviewItems.length"
                 @click="applyBulkSelection('invert')"
@@ -544,11 +579,15 @@ const selectCloseAction = async (action: string) => {
       <p v-if="cancelError" class="cancel-error danger-text" role="alert">{{ cancelError }}</p>
       <DialogActionFooter
         ref="footer"
-        :action-label="t('batchRename.renameTrackCount', { count: renameCount })"
+        :action-label="
+          executing
+            ? t('batchRename.progressExecuting')
+            : t('batchRename.renameTrackCount', { count: renameCount })
+        "
         hide-shortcuts
         :cancel-label="t('common.close')"
         :action-disabled="!canExecute"
-        :action-disabled-hint="!executing && runtime.isProgressing ? t('import.waitForTask') : ''"
+        :action-disabled-hint="actionDisabledHint"
         @confirm="executeRename"
         @cancel="handleClose"
       />
@@ -630,6 +669,11 @@ const selectCloseAction = async (action: string) => {
   line-height: 30px;
 }
 
+.search-input-wrap {
+  position: relative;
+  min-width: 0;
+}
+
 .search-input {
   height: 30px;
   width: 100%;
@@ -642,6 +686,10 @@ const selectCloseAction = async (action: string) => {
   border-radius: 6px;
   padding: 0 10px;
   outline: none;
+}
+
+.search-input.has-clear {
+  padding-right: 30px;
 }
 
 .search-input:focus {
@@ -712,6 +760,12 @@ const selectCloseAction = async (action: string) => {
 .action-button:enabled:hover {
   border-color: var(--accent);
   background: var(--hover);
+}
+
+.filter-tab:focus-visible,
+.action-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .preview-table {

@@ -12,7 +12,7 @@
     >
       <span class="color-picker__trigger-fill" :style="{ backgroundColor: normalizedValue }" />
     </button>
-    <Teleport to="body">
+    <Teleport :to="rootRef?.closest('dialog') ?? 'body'">
       <transition name="color-picker-fade">
         <div
           v-if="isOpen"
@@ -21,7 +21,7 @@
           :style="panelStyle"
           @click.stop
           @keydown.esc.stop.prevent="dismissPanel"
-          @keydown.tab.stop.prevent="hexInput?.focus()"
+          @keydown.tab="closePanel"
         >
           <div
             ref="svRef"
@@ -41,13 +41,15 @@
             <input
               ref="hexInput"
               class="color-picker__hex"
+              :class="{ 'is-invalid': hexInvalid }"
               :value="hexDraft"
+              :aria-invalid="hexInvalid ? 'true' : undefined"
               spellcheck="false"
               maxlength="7"
               @input="onHexInput"
               @focus="hexFocused = true"
               @blur="onHexBlur"
-              @keydown.enter.prevent="commitHex"
+              @keydown.enter.prevent="commitHex(true)"
             />
           </div>
         </div>
@@ -243,13 +245,19 @@ const onHuePointerDown = (event: PointerEvent) => {
 }
 
 let hexEdited = false
+let initialColor = DEFAULT_ACCENT_COLOR
+const hexInvalid = ref(false)
 
 const onHexInput = (event: Event) => {
   const raw = (event.target as HTMLInputElement).value.trim()
   hexEdited = true
   hexDraft.value = raw
   const color = normalizeAccentColor(raw.startsWith('#') ? raw : `#${raw}`)
-  if (!color) return
+  if (!color) {
+    hexInvalid.value = raw.length > 0
+    return
+  }
+  hexInvalid.value = false
   const next = hexToHsv(color)
   hsv.h = next.h
   hsv.s = next.s
@@ -257,12 +265,13 @@ const onHexInput = (event: Event) => {
   emit('update:modelValue', color)
 }
 
-const commitHex = () => {
+const commitHex = (keepInvalidOnEnter = false) => {
   if (!hexEdited) return
-  hexEdited = false
   const raw = hexDraft.value.trim()
   const color = normalizeAccentColor(raw.startsWith('#') ? raw : `#${raw}`)
   if (color) {
+    hexEdited = false
+    hexInvalid.value = false
     const next = hexToHsv(color)
     hsv.h = next.h
     hsv.s = next.s
@@ -270,22 +279,29 @@ const commitHex = () => {
     hexDraft.value = color
     emit('update:modelValue', color)
     emit('change', color)
+  } else if (keepInvalidOnEnter) {
+    hexInvalid.value = true
   } else {
+    hexEdited = false
+    hexInvalid.value = false
     hexDraft.value = normalizedValue.value
   }
 }
 
 const onHexBlur = () => {
   hexFocused.value = false
-  commitHex()
+  commitHex(false)
 }
 
 const openPanel = () => {
-  const next = hexToHsv(normalizedValue.value)
+  initialColor = normalizedValue.value
+  hexEdited = false
+  hexInvalid.value = false
+  const next = hexToHsv(initialColor)
   hsv.h = next.h
   hsv.s = next.s
   hsv.v = next.v
-  hexDraft.value = normalizedValue.value
+  hexDraft.value = initialColor
   isOpen.value = true
 }
 
@@ -302,6 +318,7 @@ watch(
 
 const closePanel = () => {
   if (!isOpen.value) return
+  hexInvalid.value = false
   isOpen.value = false
 }
 watch(
@@ -313,8 +330,16 @@ watch(
 )
 
 const dismissPanel = () => {
-  triggerRef.value?.focus({ preventScroll: true })
+  hexEdited = false
+  hexInvalid.value = false
+  const revert = hexToHsv(initialColor)
+  hsv.h = revert.h
+  hsv.s = revert.s
+  hsv.v = revert.v
+  hexDraft.value = initialColor
+  emit('update:modelValue', initialColor)
   closePanel()
+  triggerRef.value?.focus({ preventScroll: true })
 }
 
 const togglePanel = () => {
@@ -325,7 +350,7 @@ const togglePanel = () => {
   }
 }
 
-const handleClickOutside = (event: MouseEvent) => {
+const handleInteractionOutside = (event: Event) => {
   if (!isOpen.value || !rootRef.value) return
   const target = event.target as Node | null
   if (target && (rootRef.value.contains(target) || panelRef.value?.contains(target))) return
@@ -333,11 +358,11 @@ const handleClickOutside = (event: MouseEvent) => {
 }
 
 onMounted(() => {
-  document.addEventListener('click', handleClickOutside)
+  document.addEventListener('pointerdown', handleInteractionOutside, true)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('click', handleClickOutside)
+  document.removeEventListener('pointerdown', handleInteractionOutside, true)
   finishDrag?.(false)
 })
 </script>
@@ -497,6 +522,11 @@ onBeforeUnmount(() => {
   &:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+
+  &.is-invalid {
+    border-color: var(--danger-text, #f48771);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger-text, #f48771) 25%, transparent);
   }
 }
 

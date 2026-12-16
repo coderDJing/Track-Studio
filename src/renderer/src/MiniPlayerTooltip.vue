@@ -91,13 +91,13 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: max-content;
   max-width: 100%;
 }
 
 .frkb-bubble-row > span {
   flex: 0 1 auto;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .frkb-bubble-shortcut {

@@ -6,6 +6,8 @@ import {
 } from '@renderer/composables/mixtape/timelineTransportPlayableSource'
 import type { TransportPlaybackSequence } from '@renderer/composables/mixtape/timelineTransportPlaybackSequence'
 import { buildAudioEditPlaybackSequence, type AudioEditClip } from '@shared/audioEditTimeline'
+import { createAudioSinkRouter, type AudioSink } from '@renderer/utils/audioSinkRouting'
+import { clampVolumeValue } from '@renderer/utils/windowVolume'
 
 type UseHorizontalBrowseAudioEditPlaybackParams = {
   filePath: Ref<string>
@@ -13,6 +15,8 @@ type UseHorizontalBrowseAudioEditPlaybackParams = {
   pitchSemitones: Readonly<Ref<number>>
   clips: Ref<AudioEditClip[]>
   enabled: Ref<boolean>
+  volume?: Readonly<Ref<number>>
+  outputDeviceId?: Readonly<Ref<string>>
 }
 
 const fillAudioBufferFromInterleavedPcm = (
@@ -67,6 +71,12 @@ export const useHorizontalBrowseAudioEditPlayback = (
   const playheadSec = ref(0)
   const sourceBuffer = ref<AudioBuffer | null>(null)
   let audioCtx: AudioContext | null = null
+  let masterGain: GainNode | null = null
+  const resolveVolume = () => clampVolumeValue(params.volume?.value ?? 1)
+  const sinkRouter = createAudioSinkRouter(() =>
+    audioCtx && audioCtx.state !== 'closed' ? (audioCtx as unknown as AudioSink) : null
+  )
+  sinkRouter.select(String(params.outputDeviceId?.value || ''))
   let playable:
     | (TransportPlayableSource & {
         setPitchScale?: (scale: number) => void
@@ -99,6 +109,7 @@ export const useHorizontalBrowseAudioEditPlayback = (
     if (!ctx || !buffer || !ready.value || playRequested || durationSec <= 0) return
     try {
       if (ctx.state === 'suspended') await ctx.resume()
+      await sinkRouter.sync()?.catch(() => {})
       if (generation !== previewGeneration) return
       const { segments } = buildAudioEditPlaybackSequence(params.clips.value)
       const rate = buffer.sampleRate
@@ -134,7 +145,7 @@ export const useHorizontalBrowseAudioEditPlayback = (
         return
       }
       cuePreview = node
-      node.connect(ctx.destination)
+      node.connect(masterGain ?? ctx.destination)
       node.onended = () => {
         if (cuePreview === node) cuePreview = null
         node.disconnect()
@@ -149,9 +160,26 @@ export const useHorizontalBrowseAudioEditPlayback = (
     }
   }
 
+  const applyMasterVolume = (smooth = true) => {
+    if (!audioCtx || audioCtx.state === 'closed' || !masterGain) return
+    const target = resolveVolume()
+    const now = audioCtx.currentTime
+    if (smooth && typeof masterGain.gain.setTargetAtTime === 'function') {
+      masterGain.gain.cancelScheduledValues(now)
+      masterGain.gain.setTargetAtTime(target, now, 0.015)
+      return
+    }
+    masterGain.gain.value = target
+  }
+
   const ensureContext = (sampleRate?: number) => {
     if (audioCtx && audioCtx.state !== 'closed') return audioCtx
     audioCtx = new AudioContext(sampleRate ? { sampleRate } : undefined)
+    masterGain = audioCtx.createGain()
+    masterGain.gain.value = resolveVolume()
+    masterGain.connect(audioCtx.destination)
+    sinkRouter.select(String(params.outputDeviceId?.value || ''))
+    void sinkRouter.sync()?.catch(() => {})
     return audioCtx
   }
 
@@ -252,6 +280,7 @@ export const useHorizontalBrowseAudioEditPlayback = (
     let next: typeof playable = null
     try {
       if (ctx.state === 'suspended') await ctx.resume()
+      await sinkRouter.sync()?.catch(() => {})
       if (request !== playRequest) return false
       const sequence = buildSequence(params.clips.value)
       if (sequence.totalPlanSec <= 0) {
@@ -310,7 +339,7 @@ export const useHorizontalBrowseAudioEditPlayback = (
       playable = next
       playableGain = gain
       next.connect(gain)
-      gain.connect(ctx.destination)
+      gain.connect(masterGain ?? ctx.destination)
       next.onended = () => {
         if (playable !== next) return
         playRequested = false
@@ -403,9 +432,28 @@ export const useHorizontalBrowseAudioEditPlayback = (
     { deep: true }
   )
 
+  watch(
+    () => params.volume?.value,
+    () => {
+      applyMasterVolume(true)
+    }
+  )
+
+  watch(
+    () => params.outputDeviceId?.value,
+    (deviceId) => {
+      sinkRouter.select(String(deviceId || ''))
+      void sinkRouter.sync()?.catch(() => {})
+    }
+  )
+
   onUnmounted(() => {
     prepareToken += 1
     void stopPlayback(false)
+    try {
+      masterGain?.disconnect()
+    } catch {}
+    masterGain = null
     if (audioCtx && audioCtx.state !== 'closed') void audioCtx.close()
     audioCtx = null
   })

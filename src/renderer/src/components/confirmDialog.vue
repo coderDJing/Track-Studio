@@ -9,6 +9,7 @@ import utils from '../utils/utils'
 import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 
 const uuid = uuidV4()
 useConfirmDialogPresence()
@@ -55,6 +56,14 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
+  destructive: {
+    type: Boolean,
+    default: false
+  },
+  confirmDisabledHint: {
+    type: String,
+    default: ''
+  },
   canCopyText: {
     type: Boolean,
     default: false
@@ -90,6 +99,10 @@ const innerStyle = computed(() => {
       : 'max-height:70vh;'
   return `${heightPart}width:${props.innerWidth}px;`
 })
+
+const allowQuickConfirm = computed(
+  () => props.confirmShow && props.confirmOnEnter && !props.destructive
+)
 
 const confirmLabel = computed(() =>
   props.confirmText && props.confirmText.trim() !== '' ? props.confirmText : t('common.confirm')
@@ -127,10 +140,10 @@ function updateScrollFocus(instance: OverlayScrollbars) {
 function handleActionShortcut(event: KeyboardEvent) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   if (event.key === 'Enter' && event.target === shell.value) {
-    runDialogShortcut(event, props.confirmShow && props.confirmOnEnter ? confirm : cancel)
+    runDialogShortcut(event, allowQuickConfirm.value ? confirm : cancel)
   } else if (
     event.key.toLowerCase() === 'e' &&
-    props.confirmShow &&
+    allowQuickConfirm.value &&
     event.target instanceof HTMLElement &&
     !event.target.closest(
       'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
@@ -147,10 +160,7 @@ onMounted(() => {
       element.matches('input:not([type="checkbox"], [type="radio"], [type="hidden"])')
     )
   const initial =
-    field ||
-    (!props.confirmShow || !props.confirmOnEnter || props.confirmDisabled
-      ? cancelButton.value
-      : shell.value)
+    field || (!allowQuickConfirm.value || props.confirmDisabled ? cancelButton.value : shell.value)
   initial?.focus({ preventScroll: true })
   utils.setHotkeysScpoe(uuid)
 })
@@ -204,24 +214,34 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
           type="button"
           class="button"
           ref="cancelButton"
-          :class="{ 'button--primary': !confirmShow || !confirmOnEnter }"
+          :class="{ 'button--primary': !confirmShow || !allowQuickConfirm }"
           @keydown.enter.stop="runDialogShortcut($event, cancel)"
           @click="cancel"
         >
           {{ confirmShow ? cancelLabel : t('common.close') }}
           <kbd aria-hidden="true">Esc</kbd>
         </button>
-        <button
+        <bubbleBoxTrigger
           v-if="confirmShow"
-          type="button"
-          class="button"
-          :class="{ 'button--primary': confirmOnEnter }"
-          :disabled="confirmDisabled"
-          @keydown.enter.stop="runDialogShortcut($event, confirm)"
-          @click="confirm"
+          tag="span"
+          class="confirm-dialog__action-anchor"
+          :class="{ 'has-hint': confirmDisabled && confirmDisabledHint }"
+          :title="confirmDisabled ? confirmDisabledHint : ''"
         >
-          {{ confirmLabel }} <kbd aria-hidden="true">E</kbd>
-        </button>
+          <button
+            type="button"
+            class="button"
+            :class="{
+              'button--danger': destructive,
+              'button--primary': !destructive && allowQuickConfirm
+            }"
+            :disabled="confirmDisabled"
+            @keydown.enter.stop="runDialogShortcut($event, confirm)"
+            @click="confirm"
+          >
+            {{ confirmLabel }} <kbd v-if="allowQuickConfirm" aria-hidden="true">E</kbd>
+          </button>
+        </bubbleBoxTrigger>
       </div>
     </div>
   </div>
@@ -242,5 +262,14 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
 
 .confirm-dialog__scroll-line + .confirm-dialog__scroll-line {
   margin-top: 6px;
+}
+
+.confirm-dialog__action-anchor {
+  display: contents;
+}
+
+.confirm-dialog__action-anchor.has-hint {
+  display: inline-flex;
+  max-width: 100%;
 }
 </style>

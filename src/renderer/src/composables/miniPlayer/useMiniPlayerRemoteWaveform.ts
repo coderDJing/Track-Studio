@@ -212,6 +212,9 @@ export function useMiniPlayerRemoteWaveform(params: {
       commit: params.onSeekPercent,
       preview: (ratio) => {
         seekPreviewRatio.value = ratio
+      },
+      onDragStateChange: (dragging) => {
+        container.classList.toggle('is-seeking', dragging)
       }
     })
     resizeObserver = new ResizeObserver(() => drawWaveform())

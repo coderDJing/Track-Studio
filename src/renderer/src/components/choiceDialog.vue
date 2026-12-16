@@ -1,12 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import type { OverlayScrollbars } from 'overlayscrollbars'
 import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import utils from '../utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+
+export interface ChoiceDialogOption {
+  key: string
+  label: string
+  shortcut?: string
+  destructive?: boolean
+}
 
 const shell = useTemplateRef<HTMLElement>('shell')
 const { keepTabInDialog } = useDialogFocus(shell)
@@ -16,38 +25,70 @@ const emit = defineEmits<{ select: [key: string] }>()
 const props = defineProps<{
   title?: string
   content?: string[]
-  options: { key: string; label: string }[]
+  options: ChoiceDialogOption[]
   innerHeight?: number
   innerWidth?: number
 }>()
 
-const shortcuts = new Map([
+const footerKeys = new Set(['cancel', 'reset', 'enter'])
+const defaultShortcuts = new Map([
   ['enter', 'Q'],
-  ['reset', 'E'],
   ['cancel', 'Esc']
 ])
-const listOptions = computed(() => props.options.filter((option) => !shortcuts.has(option.key)))
+
+function isDestructiveOption(option: ChoiceDialogOption): boolean {
+  return Boolean(option.destructive)
+}
+
+function resolveOptionShortcut(option: ChoiceDialogOption): string {
+  if (isDestructiveOption(option) || option.key === 'reset') return ''
+  if (typeof option.shortcut === 'string') return option.shortcut.trim()
+  return defaultShortcuts.get(option.key) || ''
+}
+
+const listOptions = computed(() => props.options.filter((option) => !footerKeys.has(option.key)))
 const actions = computed(() =>
   ['cancel', 'reset', 'enter'].flatMap((key) =>
     props.options.filter((option) => option.key === key)
   )
 )
+const hasCancelAction = computed(() => actions.value.some((option) => option.key === 'cancel'))
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const select = (key: string) => closeWithAnimation(() => emit('select', key))
 
+function updateScrollFocus(instance: OverlayScrollbars) {
+  const { viewport } = instance.elements()
+  const scrollable = instance.state().overflowAmount.y > 0
+  viewport.tabIndex = scrollable ? 0 : -1
+  if (scrollable) {
+    viewport.setAttribute('role', 'region')
+    viewport.setAttribute('aria-labelledby', uuid)
+  } else {
+    viewport.removeAttribute('role')
+    viewport.removeAttribute('aria-labelledby')
+  }
+}
+
+function handleEsc(event: KeyboardEvent) {
+  if (!hasCancelAction.value) return
+  runDialogShortcut(event, () => select('cancel'))
+}
+
 onMounted(() => {
   shell.value?.focus({ preventScroll: true })
-  for (const [key, shortcut] of shortcuts) {
+  for (const action of actions.value) {
+    const shortcut = resolveOptionShortcut(action)
+    if (!shortcut) continue
     hotkeys(shortcut, uuid, (event) => {
       if (
-        !actions.value.some((option) => option.key === key) ||
+        !actions.value.some((option) => option.key === action.key) ||
         event.repeat ||
         event.isComposing ||
         event.keyCode === 229
       )
         return
       event.preventDefault()
-      select(key)
+      select(action.key)
     })
   }
   utils.setHotkeysScpoe(uuid)
@@ -63,6 +104,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
       ref="shell"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc.stop="handleEsc"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="uuid"
@@ -76,6 +118,8 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
           scrollbars: { autoHide: 'leave', clickScroll: true },
           overflow: { x: 'hidden', y: 'scroll' }
         }"
+        @os-initialized="updateScrollFocus"
+        @os-updated="updateScrollFocus"
       >
         <div class="choice-content">
           <p v-for="(line, index) in content" :key="index">{{ line }}</p>
@@ -85,6 +129,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
               :key="option.key"
               type="button"
               class="button"
+              :class="{ 'button--danger': isDestructiveOption(option) }"
               @click="select(option.key)"
             >
               {{ option.label }}
@@ -98,10 +143,16 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
           :key="action.key"
           type="button"
           class="button"
-          :class="{ 'button--primary': action.key === 'enter' }"
+          :class="{
+            'button--primary': action.key === 'enter' && !isDestructiveOption(action),
+            'button--danger': isDestructiveOption(action)
+          }"
           @click="select(action.key)"
         >
-          {{ action.label }} <kbd aria-hidden="true">{{ shortcuts.get(action.key) }}</kbd>
+          {{ action.label }}
+          <kbd v-if="resolveOptionShortcut(action)" aria-hidden="true">{{
+            resolveOptionShortcut(action)
+          }}</kbd>
         </button>
       </div>
     </div>

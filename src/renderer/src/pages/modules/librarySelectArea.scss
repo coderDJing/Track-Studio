@@ -68,10 +68,21 @@
   .iconBox {
     width: 45px;
     height: 45px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
     display: flex;
     justify-content: center;
     align-items: center;
     position: relative;
+
+    &:focus-visible {
+      outline: 1px solid var(--accent);
+      outline-offset: -2px;
+    }
 
     .iconBoxAccent {
       width: 2px;

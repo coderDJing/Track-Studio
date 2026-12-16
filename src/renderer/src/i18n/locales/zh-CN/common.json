@@ -38,6 +38,10 @@
     "required": "必选",
     "loading": "加载中",
     "unknownError": "发生未知错误",
-    "labelColon": "{label}："
+    "labelColon": "{label}：",
+    "enterKeywordToConfirm": "请输入 {keyword} 以启用确认",
+    "keywordMismatch": "输入内容不匹配，请输入 {keyword}",
+    "resetToDefault": "恢复默认",
+    "clear": "清空"
   }
 }

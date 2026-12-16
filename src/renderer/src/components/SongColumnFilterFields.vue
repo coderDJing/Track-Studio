@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
@@ -103,6 +103,8 @@ const polarityLabels = computed(() => {
   }
 })
 
+let selfLiveEmit = false
+
 watch(
   () => [
     props.initText,
@@ -119,7 +121,13 @@ watch(
     props.initCuratedOnly,
     props.type
   ],
-  () => {
+  (next, prev) => {
+    const typeChanged = prev && next[next.length - 1] !== prev[prev.length - 1]
+    if (props.live && selfLiveEmit && !typeChanged) {
+      selfLiveEmit = false
+      return
+    }
+    selfLiveEmit = false
     text.value = resolveInitialText()
     op.value = props.initOp || 'gte'
     duration.value = initialDuration()
@@ -318,7 +326,12 @@ const handleConfirm = (event: KeyboardEvent) => {
 watch(
   () => (props.live ? getPayload() : undefined),
   (payload) => {
-    if (payload) emit('change', payload)
+    if (!payload) return
+    selfLiveEmit = true
+    emit('change', payload)
+    void nextTick(() => {
+      selfLiveEmit = false
+    })
   },
   { flush: 'sync' }
 )
@@ -500,14 +513,14 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
         <div v-if="op === 'between'" class="filter-range">
           <div class="filter-field">
             <div class="filter-label">{{ t('filters.rangeFrom') }}</div>
-            <DateTimePicker v-model="dateValue" />
+            <DateTimePicker v-model="dateValue" clearable />
           </div>
           <div class="filter-field">
             <div class="filter-label">{{ t('filters.rangeTo') }}</div>
-            <DateTimePicker v-model="dateValueTo" />
+            <DateTimePicker v-model="dateValueTo" clearable />
           </div>
         </div>
-        <DateTimePicker v-else v-model="dateValue" />
+        <DateTimePicker v-else v-model="dateValue" clearable />
       </template>
     </template>
     <template v-else>

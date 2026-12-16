@@ -132,8 +132,8 @@ const handleKeydown = (event: KeyboardEvent) => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   if (event.key === 'Escape') runDialogShortcut(event, cancel)
   else if (
-    event.key.toLowerCase() === 'e' ||
-    (event.key === 'Enter' && event.target === shell.value)
+    !willDeleteSource.value &&
+    (event.key.toLowerCase() === 'e' || (event.key === 'Enter' && event.target === shell.value))
   ) {
     runDialogShortcut(event, () => void confirm())
   }
@@ -205,6 +205,7 @@ onUnmounted(() => {
       </div>
       <DialogActionFooter
         :action-label="t(willDeleteSource ? 'tracks.exportAndDeleteSource' : 'common.export')"
+        :action-shortcut="willDeleteSource ? '' : 'E'"
         :destructive="willDeleteSource"
         :action-disabled="!folderPathVal || choosing || checking"
         :action-disabled-hint="!folderPathVal ? t('library.selectFolder') : ''"

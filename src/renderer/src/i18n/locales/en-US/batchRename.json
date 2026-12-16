@@ -97,6 +97,7 @@
     "backToDialog": "Back",
     "renameDependencyHint": "A target name is still in use. Select the tracks that need to move together, or deselect the conflicting tracks.",
     "needUncheckInvalidSelection": "Some selected rows are invalid. Uncheck them before starting.",
+    "selectAtLeastOneValid": "Select at least one track that can be renamed.",
     "scanIncomplete": "Could not read {failed} playlist(s). The preview includes {count} tracks from the completed scan.",
     "scanningTitle": "Scanning Tracks",
     "scanningDescription": "Scanning playlist {now} / {total}",

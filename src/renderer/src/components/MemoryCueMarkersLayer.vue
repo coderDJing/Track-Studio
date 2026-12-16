@@ -17,7 +17,22 @@ const props = defineProps<{
   anchor?: 'top' | 'bottom'
   offsetPx?: number
   size?: 'default' | 'compact' | 'tiny'
+  clickable?: boolean
 }>()
+
+const emit = defineEmits<{
+  (event: 'marker-click', payload: { sec: number }): void
+}>()
+
+const handleMarkerPointerDown = (event: PointerEvent) => {
+  if (props.clickable) event.stopPropagation()
+}
+
+const handleMarkerClick = (event: MouseEvent, sec: number) => {
+  if (!props.clickable) return
+  event.stopPropagation()
+  emit('marker-click', { sec })
+}
 
 const buildLoopStyle = (
   rangeStartSec: number,
@@ -102,12 +117,15 @@ const visibleMarkers = computed(() => {
       }"
     ></div>
     <bubbleBoxTrigger
-      tag="div"
+      :tag="props.clickable ? 'button' : 'div'"
+      :type="props.clickable ? 'button' : undefined"
+      :aria-label="props.clickable ? marker.title : undefined"
       class="memorycue-marker"
       :class="[
         props.anchor === 'bottom' ? 'memorycue-marker--bottom' : 'memorycue-marker--top',
         props.size === 'tiny' ? 'is-tiny' : props.size === 'compact' ? 'is-compact' : '',
-        marker.source === 'rekordbox' ? 'is-rekordbox' : ''
+        marker.source === 'rekordbox' ? 'is-rekordbox' : '',
+        { 'is-clickable': props.clickable }
       ]"
       :style="{
         left: marker.left,
@@ -115,6 +133,8 @@ const visibleMarkers = computed(() => {
         '--memorycue-marker-offset': `${Number(props.offsetPx) || 0}px`
       }"
       :title="marker.title"
+      @pointerdown="handleMarkerPointerDown"
+      @click="handleMarkerClick($event, marker.sec)"
     />
   </template>
 </template>
@@ -124,10 +144,22 @@ const visibleMarkers = computed(() => {
   position: absolute;
   width: 10px;
   height: 7px;
+  padding: 0;
+  border: 0;
   transform: translateX(-50%);
   background: var(--memorycue-marker-color, #df4d4d);
-  pointer-events: none;
+  pointer-events: auto;
   z-index: 3;
+
+  &:hover,
+  &:focus-visible {
+    z-index: 6;
+    filter: brightness(1.15);
+  }
+
+  &.is-clickable {
+    cursor: pointer;
+  }
 }
 
 .memorycue-marker--top {

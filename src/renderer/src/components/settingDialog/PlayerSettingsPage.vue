@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, reactive } from 'vue'
+import { computed, inject, onBeforeUnmount, reactive } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -22,7 +22,7 @@ import BooleanSettingRow from './BooleanSettingRow.vue'
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
 
-const { runtime, setSetting } = ctx
+const { runtime, setSetting, registerBeforeLeaveGuard } = ctx
 
 type SeekTimeKey = 'fastForwardTime' | 'fastBackwardTime'
 const seekTimeDraft = reactive<Record<SeekTimeKey, number | string>>({
@@ -40,6 +40,20 @@ function commitSeekTime(key: SeekTimeKey) {
   runtime.setting[key] = value
   void setSetting(key)
 }
+
+const flushSeekTimes = () => {
+  commitSeekTime('fastForwardTime')
+  commitSeekTime('fastBackwardTime')
+}
+
+const unregisterLeaveGuard = registerBeforeLeaveGuard(() => {
+  flushSeekTimes()
+  return true
+})
+onBeforeUnmount(() => {
+  unregisterLeaveGuard()
+  flushSeekTimes()
+})
 
 const {
   audioOutputError,
@@ -182,6 +196,8 @@ const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], check
             type="number"
             min="1"
             step="1"
+            @change="commitSeekTime('fastForwardTime')"
+            @keydown.enter.prevent="commitSeekTime('fastForwardTime')"
             @blur="commitSeekTime('fastForwardTime')"
           />
           <span class="settings-unit">{{ t('player.seconds') }}</span>
@@ -197,6 +213,8 @@ const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], check
             type="number"
             max="-1"
             step="1"
+            @change="commitSeekTime('fastBackwardTime')"
+            @keydown.enter.prevent="commitSeekTime('fastBackwardTime')"
             @blur="commitSeekTime('fastBackwardTime')"
           />
           <span class="settings-unit">{{ t('player.seconds') }}</span>

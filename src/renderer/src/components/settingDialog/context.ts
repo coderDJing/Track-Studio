@@ -26,6 +26,8 @@ export type SettingPersist = (
   changes?: Partial<ISettingConfig>
 ) => Promise<void>
 
+export type SettingBeforeLeaveGuard = () => Promise<boolean> | boolean
+
 export type SettingDialogContext = {
   dialogVisible: Ref<boolean>
   runtime: SettingDialogRuntimeStore
@@ -36,6 +38,7 @@ export type SettingDialogContext = {
   searchQuery: Ref<string>
   openPage: (page: SettingsPageId) => void
   navigateToSetting: (id: SettingId) => void
+  registerBeforeLeaveGuard: (guard: SettingBeforeLeaveGuard) => () => void
   highlightedSettingId: Ref<SettingId | ''>
   recentSettingIds: Ref<SettingId[]>
   isSettingVisible: (id: SettingId) => boolean

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, ref } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -19,7 +19,7 @@ import BooleanSettingRow from './BooleanSettingRow.vue'
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
 
-const { runtime, setSetting, isSettingVisible, isWindowsPlatform } = ctx
+const { runtime, setSetting, isSettingVisible, isWindowsPlatform, registerBeforeLeaveGuard } = ctx
 
 const {
   neteaseQualityOptions,
@@ -40,6 +40,8 @@ const {
   acoustIdKeyDraft,
   acoustIdKeyValidating,
   acoustIdKeyErrorText,
+  acoustIdKeySaved,
+  acoustIdKeyDirty,
   acoustIdHasAppKey,
   openAcoustIdSite,
   handleAcoustIdKeyBlur
@@ -49,10 +51,19 @@ const {
   discogsTokenDraft,
   discogsTokenValidating,
   discogsTokenErrorText,
+  discogsTokenSaved,
+  discogsTokenDirty,
   openDiscogsDeveloperSettings,
   handleDiscogsTokenBlur
 } = useDiscogsToken(runtime, setSetting)
 const discogsStepsOpen = ref(false)
+
+const unregisterLeaveGuard = registerBeforeLeaveGuard(async () => {
+  const acoustIdOk = await handleAcoustIdKeyBlur()
+  const discogsOk = await handleDiscogsTokenBlur()
+  return acoustIdOk && discogsOk
+})
+onBeforeUnmount(unregisterLeaveGuard)
 
 const { chooseDirectory, choosing, errors: directoryErrors } = useDjStorageDirs(runtime, setSetting)
 
@@ -277,8 +288,18 @@ const enableExplorerContextMenuModel = computed<boolean>({
             :class="{ 'settings-text-input--invalid': acoustIdKeyErrorText }"
             :placeholder="t('metadata.acoustidSettingPlaceholder')"
             :disabled="acoustIdKeyValidating"
+            @keydown.enter.prevent="handleAcoustIdKeyBlur"
             @blur="handleAcoustIdKeyBlur"
           />
+          <button
+            type="button"
+            class="settings-inline-button"
+            :disabled="acoustIdKeyValidating || !acoustIdKeyDirty"
+            @mousedown.prevent
+            @click="handleAcoustIdKeyBlur"
+          >
+            {{ t('metadata.verifyAndSave') }}
+          </button>
         </div>
         <div v-if="acoustIdKeyValidating" class="settings-hint">
           {{ t('metadata.acoustidKeyValidating') }}
@@ -290,6 +311,9 @@ const enableExplorerContextMenuModel = computed<boolean>({
           role="alert"
         >
           {{ acoustIdKeyErrorText }}
+        </div>
+        <div v-else-if="acoustIdKeySaved" class="settings-hint" role="status">
+          {{ t('metadata.credentialSaved') }}
         </div>
         <div v-if="!acoustIdHasAppKey" class="settings-hint">
           {{ t('metadata.acoustidAppKeyMissing') }}
@@ -336,8 +360,18 @@ const enableExplorerContextMenuModel = computed<boolean>({
             :class="{ 'settings-text-input--invalid': discogsTokenErrorText }"
             :placeholder="t('metadata.discogsSettingPlaceholder')"
             :disabled="discogsTokenValidating"
+            @keydown.enter.prevent="handleDiscogsTokenBlur"
             @blur="handleDiscogsTokenBlur"
           />
+          <button
+            type="button"
+            class="settings-inline-button"
+            :disabled="discogsTokenValidating || !discogsTokenDirty"
+            @mousedown.prevent
+            @click="handleDiscogsTokenBlur"
+          >
+            {{ t('metadata.verifyAndSave') }}
+          </button>
         </div>
         <div v-if="discogsTokenValidating" class="settings-hint">
           {{ t('metadata.discogsTokenValidating') }}
@@ -349,6 +383,9 @@ const enableExplorerContextMenuModel = computed<boolean>({
           role="alert"
         >
           {{ discogsTokenErrorText }}
+        </div>
+        <div v-else-if="discogsTokenSaved" class="settings-hint" role="status">
+          {{ t('metadata.credentialSaved') }}
         </div>
         <div class="settings-hint">{{ t('metadata.discogsSettingRateHint') }}</div>
       </SettingRow>

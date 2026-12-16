@@ -1,11 +1,13 @@
 {
   "player": {
     "previous": "Previous",
+    "alreadyFirstTrack": "Already at first track",
     "fastBackward": "Rewind",
     "play": "Play",
     "pause": "Pause",
     "fastForward": "Forward",
     "next": "Next",
+    "alreadyLastTrack": "Already at last track",
     "playPause": "Play/Pause",
     "previousNext": "Prev/Next",
     "fastBackwardForward": "Rew/Fwd",

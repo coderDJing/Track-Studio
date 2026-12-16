@@ -16,6 +16,7 @@ type ShortcutDialogOptions = {
   onCancel: () => void
   capture: (event: KeyboardEvent) => void
   beforeTab?: (event: KeyboardEvent) => void
+  canConfirm?: () => boolean
   modifierMode?: boolean
 }
 
@@ -65,7 +66,7 @@ export function useShortcutDialogControls(options: ShortcutDialogOptions) {
   }
 
   async function confirm() {
-    if (locked.value) return
+    if (locked.value || options.canConfirm?.() === false) return
     saving.value = true
     focusDialog()
     try {

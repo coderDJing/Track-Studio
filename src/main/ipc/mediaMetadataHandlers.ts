@@ -34,7 +34,8 @@ import {
 import { findSimilarTracksBatch, cancelSimilarTracksBatch } from '../services/similarTracks'
 import {
   getSimilarTrackBlockedRecommendationKeys,
-  blockSimilarTrackRecommendation
+  blockSimilarTrackRecommendation,
+  unblockSimilarTrackRecommendation
 } from '../services/similarTrackBlockStore'
 import {
   IMusicBrainzSearchPayload,
@@ -280,6 +281,13 @@ export function registerMediaMetadataHandlers() {
     'similarTracks:blockRecommendation',
     async (_e, payload: ISimilarTrackBlockTarget) => {
       return await blockSimilarTrackRecommendation(payload)
+    }
+  )
+
+  ipcMain.handle(
+    'similarTracks:unblockRecommendation',
+    async (_e, payload: ISimilarTrackBlockTarget & { keys?: string[] }) => {
+      return await unblockSimilarTrackRecommendation(payload)
     }
   )
 

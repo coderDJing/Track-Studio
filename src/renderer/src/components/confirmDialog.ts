@@ -11,6 +11,8 @@ type DialogOptions = {
   canCopyText?: boolean
   cancelText?: string
   confirmOnEnter?: boolean
+  destructive?: boolean
+  confirmDisabledHint?: string
 } & ({ confirmShow: false; confirmText?: string } | { confirmShow?: boolean; confirmText: string })
 
 export default (options: DialogOptions) => {

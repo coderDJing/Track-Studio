@@ -55,6 +55,7 @@ interface UseKeyboardSelectionParams {
   runtime: ReturnType<typeof useRuntimeStore>
   songsAreaState: ISongsAreaPaneRuntimeState
   externalViewportHeight: { value: number }
+  scrollToIndex?: (index: number) => void
   scheduleSweepCovers?: () => void
   readOnly?: boolean
   onDeleteSelection?: () => Promise<void>
@@ -65,7 +66,8 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
   const isSeparateLibraryActive = () =>
     isCloudListActive() || isQqPlaylistUuid(runtime.songsArea.songListUUID)
   const readOnly = params.readOnly ?? false
-  let pendingShiftSelectTimer: ReturnType<typeof setTimeout> | null = null
+  let selectionAnchorKey: string | null = null
+  let selectionFocusKey: string | null = null
   const CUT_POLL_INTERVAL_MS = 1500
   const CUT_POLL_TIMEOUT_MS = 2 * 60 * 1000
   let cutPollTimer: ReturnType<typeof setInterval> | null = null
@@ -138,11 +140,58 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     return true
   }
 
-  const cancelPendingShiftSelect = () => {
-    if (pendingShiftSelectTimer) {
-      clearTimeout(pendingShiftSelectTimer)
-      pendingShiftSelectTimer = null
+  const cancelPendingShiftSelect = () => {}
+
+  const findRowIndexByKey = (state: ISongsAreaPaneRuntimeState, key: string | null | undefined) => {
+    if (!key) return -1
+    return state.songInfoArr.findIndex((item) => getRowKeyForState(state, item) === key)
+  }
+
+  const resolveAnchorIndex = (fallbackIndex?: number): number => {
+    const list = songsAreaState.songInfoArr
+    if (!list || list.length === 0) return -1
+    const anchorIdx = findRowIndexByKey(songsAreaState, selectionAnchorKey)
+    if (anchorIdx >= 0) return anchorIdx
+    const firstSelected = songsAreaState.selectedSongFilePath[0]
+    const firstIdx = findRowIndexByKey(songsAreaState, firstSelected)
+    if (firstIdx >= 0) {
+      selectionAnchorKey = firstSelected
+      return firstIdx
     }
+    if (typeof fallbackIndex === 'number' && fallbackIndex >= 0 && fallbackIndex < list.length) {
+      selectionAnchorKey = getRowKeyForState(songsAreaState, list[fallbackIndex])
+      return fallbackIndex
+    }
+    if (runtime.playingData.playingSong) {
+      const playingKey = getRowKeyForState(songsAreaState, runtime.playingData.playingSong)
+      const playingIdx = findRowIndexByKey(songsAreaState, playingKey)
+      if (playingIdx >= 0) {
+        selectionAnchorKey = playingKey
+        return playingIdx
+      }
+    }
+    selectionAnchorKey = getRowKeyForState(songsAreaState, list[0])
+    return 0
+  }
+
+  const replaceRangeSelection = (anchorIndex: number, targetIndex: number) => {
+    const list = songsAreaState.songInfoArr
+    if (!list || list.length === 0) return
+    const clampedAnchor = Math.max(0, Math.min(list.length - 1, anchorIndex))
+    const clampedTarget = Math.max(0, Math.min(list.length - 1, targetIndex))
+    const from = Math.min(clampedAnchor, clampedTarget)
+    const to = Math.max(clampedAnchor, clampedTarget)
+    const nextKeys: string[] = []
+    for (let i = from; i <= to; i++) {
+      nextKeys.push(getRowKeyForState(songsAreaState, list[i]))
+    }
+    songsAreaState.selectedSongFilePath.splice(
+      0,
+      songsAreaState.selectedSongFilePath.length,
+      ...nextKeys
+    )
+    selectionAnchorKey = getRowKeyForState(songsAreaState, list[clampedAnchor])
+    selectionFocusKey = getRowKeyForState(songsAreaState, list[clampedTarget])
   }
 
   const songClick = (event: MouseEvent, song: ISongInfo) => {
@@ -158,45 +207,23 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     const rowKey = getRowKey(song)
     if (event.ctrlKey || event.metaKey) {
       cancelPendingRepeatSingleClickDeselect()
-      cancelPendingShiftSelect()
       const index = getSelectedKeys().indexOf(rowKey)
       if (index !== -1) {
         songsAreaState.selectedSongFilePath.splice(index, 1)
       } else {
         songsAreaState.selectedSongFilePath.push(rowKey)
       }
+      selectionAnchorKey = rowKey
+      selectionFocusKey = rowKey
     } else if (event.shiftKey) {
       cancelPendingRepeatSingleClickDeselect()
-      cancelPendingShiftSelect()
-      // 延迟 200ms 执行 Shift 多选逻辑，避免 Shift+双击时同时触发多选和双击
-      pendingShiftSelectTimer = setTimeout(() => {
-        pendingShiftSelectTimer = null
-        let lastClickSongFilePath: string | null = null
-        if (getSelectedKeys().length) {
-          lastClickSongFilePath = getSelectedKeys()[getSelectedKeys().length - 1]
-        }
-        let lastClickSongIndex = 0
-        if (lastClickSongFilePath) {
-          lastClickSongIndex = songsAreaState.songInfoArr.findIndex(
-            (item) => getRowKey(item) === lastClickSongFilePath
-          )
-        }
-
-        const clickSongIndex = songsAreaState.songInfoArr.findIndex(
-          (item) => getRowKey(item) === rowKey
-        )
-        const sliceArr = songsAreaState.songInfoArr.slice(
-          Math.min(lastClickSongIndex, clickSongIndex),
-          Math.max(lastClickSongIndex, clickSongIndex) + 1
-        )
-        for (const item of sliceArr) {
-          const key = getRowKey(item)
-          if (getSelectedKeys().indexOf(key) === -1) {
-            songsAreaState.selectedSongFilePath.push(key)
-          }
-        }
-      }, 200)
+      const clickSongIndex = findRowIndexByKey(songsAreaState, rowKey)
+      if (clickSongIndex < 0) return
+      const anchorIndex = resolveAnchorIndex(clickSongIndex)
+      replaceRangeSelection(anchorIndex, clickSongIndex)
     } else {
+      selectionAnchorKey = rowKey
+      selectionFocusKey = rowKey
       handlePlainRowClickSelection(event, rowKey)
     }
   }
@@ -528,12 +555,33 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
         return false
       }
 
-      activeSongsAreaState.selectedSongFilePath.length = 0
+      const removedNormalizedSet = new Set(removedPathsForEvent.map((item) => normalizePath(item)))
+      const firstRemovedIndex = optimisticRestoreItems.reduce(
+        (min, item) => Math.min(min, item.index),
+        Number.POSITIVE_INFINITY
+      )
+      const remainingAfterDelete = selectedSnapshot.filter(
+        (song) => !removedNormalizedSet.has(normalizePath(song.filePath))
+      )
       if (removedPathsForEvent.length > 0) {
         emitter.emit('songsRemoved', {
           listUUID: activeSongsAreaState.songListUUID,
           paths: removedPathsForEvent
         })
+      }
+      activeSongsAreaState.selectedSongFilePath.length = 0
+      if (Number.isFinite(firstRemovedIndex) && remainingAfterDelete.length > 0) {
+        const nextSong =
+          remainingAfterDelete[Math.min(firstRemovedIndex, remainingAfterDelete.length - 1)]
+        if (nextSong) {
+          const nextKey = getRowKeyForState(activeSongsAreaState, nextSong)
+          activeSongsAreaState.selectedSongFilePath.push(nextKey)
+          selectionAnchorKey = nextKey
+          selectionFocusKey = nextKey
+        }
+      } else {
+        selectionAnchorKey = null
+        selectionFocusKey = null
       }
       // 兜底：通知库区刷新当前歌单（包含回收站内删除与普通歌单删除）
       try {
@@ -545,78 +593,49 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     return false
   }
 
-  function getAnchorIndex(): number {
-    const activeSongsAreaState = songsAreaState
-    const list = activeSongsAreaState.songInfoArr
-    if (!list || list.length === 0) return -1
-
-    let anchorKey: string | null = null
-    if (activeSongsAreaState.selectedSongFilePath.length > 0) {
-      anchorKey =
-        activeSongsAreaState.selectedSongFilePath[
-          activeSongsAreaState.selectedSongFilePath.length - 1
-        ]
-    } else if (
-      runtime.playingData.playingSong &&
-      list.some(
-        (s) =>
-          getRowKeyForState(activeSongsAreaState, s) ===
-          getRowKeyForState(activeSongsAreaState, runtime.playingData.playingSong!)
-      )
-    ) {
-      anchorKey = getRowKeyForState(activeSongsAreaState, runtime.playingData.playingSong!)
-    } else {
-      anchorKey = getRowKeyForState(activeSongsAreaState, list[0])
-    }
-
-    return list.findIndex((s) => getRowKeyForState(activeSongsAreaState, s) === anchorKey)
-  }
-
-  function addRangeSelection(startIndex: number, endIndex: number) {
-    const activeSongsAreaState = songsAreaState
-    const list = activeSongsAreaState.songInfoArr
-    if (!list || list.length === 0) return
-    const from = Math.max(0, Math.min(startIndex, endIndex))
-    const to = Math.min(list.length - 1, Math.max(startIndex, endIndex))
-    for (let i = from; i <= to; i++) {
-      const key = getRowKeyForState(activeSongsAreaState, list[i])
-      if (!activeSongsAreaState.selectedSongFilePath.includes(key)) {
-        activeSongsAreaState.selectedSongFilePath.push(key)
-      }
-    }
+  function getFocusIndex(anchorIndex: number): number {
+    const focusIdx = findRowIndexByKey(songsAreaState, selectionFocusKey)
+    return focusIdx >= 0 ? focusIdx : anchorIndex
   }
 
   function handleShiftHome() {
-    const anchor = getAnchorIndex()
+    const anchor = resolveAnchorIndex()
     if (anchor < 0) return false
-    addRangeSelection(0, anchor)
+    replaceRangeSelection(anchor, 0)
+    params.scrollToIndex?.(0)
     return false
   }
 
   function handleShiftEnd() {
-    const anchor = getAnchorIndex()
+    const anchor = resolveAnchorIndex()
     if (anchor < 0) return false
-    addRangeSelection(anchor, songsAreaState.songInfoArr.length - 1)
+    const target = songsAreaState.songInfoArr.length - 1
+    replaceRangeSelection(anchor, target)
+    params.scrollToIndex?.(target)
     return false
   }
 
   function handleShiftPageUp() {
-    const anchor = getAnchorIndex()
+    const anchor = resolveAnchorIndex()
     if (anchor < 0) return false
+    const focus = getFocusIndex(anchor)
     const ROW_HEIGHT = 30
     const page = Math.max(1, Math.floor((externalViewportHeight.value || 0) / ROW_HEIGHT) - 1)
-    const target = Math.max(0, anchor - page)
-    addRangeSelection(target, anchor)
+    const target = Math.max(0, focus - page)
+    replaceRangeSelection(anchor, target)
+    params.scrollToIndex?.(target)
     return false
   }
 
   function handleShiftPageDown() {
-    const anchor = getAnchorIndex()
+    const anchor = resolveAnchorIndex()
     if (anchor < 0) return false
+    const focus = getFocusIndex(anchor)
     const ROW_HEIGHT = 30
     const page = Math.max(1, Math.floor((externalViewportHeight.value || 0) / ROW_HEIGHT) - 1)
-    const target = Math.min(songsAreaState.songInfoArr.length - 1, anchor + page)
-    addRangeSelection(anchor, target)
+    const target = Math.min(songsAreaState.songInfoArr.length - 1, focus + page)
+    replaceRangeSelection(anchor, target)
+    params.scrollToIndex?.(target)
     return false
   }
 
@@ -673,7 +692,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     }
     if (!readOnly) {
       bindHotkey('delete', 'windowGlobal', () => {
-        if (windowPreviewHotkeysLocked) return false
+        if (windowPreviewHotkeysLocked || runtime.focusArea !== 'songsArea') return false
         handleDeleteKey()
         return false
       })
@@ -718,22 +737,22 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       bindHotkey('ctrl+x, command+x', 'windowGlobal', clipboardShortcut('cut'))
     }
     bindHotkey('shift+home', 'windowGlobal', () => {
-      if (windowPreviewHotkeysLocked) return false
+      if (windowPreviewHotkeysLocked || runtime.focusArea !== 'songsArea') return false
       handleShiftHome()
       return false
     })
     bindHotkey('shift+end', 'windowGlobal', () => {
-      if (windowPreviewHotkeysLocked) return false
+      if (windowPreviewHotkeysLocked || runtime.focusArea !== 'songsArea') return false
       handleShiftEnd()
       return false
     })
     bindHotkey('shift+pageup', 'windowGlobal', () => {
-      if (windowPreviewHotkeysLocked) return false
+      if (windowPreviewHotkeysLocked || runtime.focusArea !== 'songsArea') return false
       handleShiftPageUp()
       return false
     })
     bindHotkey('shift+pagedown', 'windowGlobal', () => {
-      if (windowPreviewHotkeysLocked) return false
+      if (windowPreviewHotkeysLocked || runtime.focusArea !== 'songsArea') return false
       handleShiftPageDown()
       return false
     })

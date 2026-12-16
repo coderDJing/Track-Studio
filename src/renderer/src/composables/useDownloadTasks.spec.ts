@@ -185,12 +185,19 @@ describe('下载任务卡片聚合', () => {
     expect(task.actions.map((action) => action.id)).toEqual(['retry', 'dismiss'])
   })
 
-  it('组件失败行提供重试，进行中行只显示百分比', () => {
+  it('组件失败行提供重试与稍后，且支持隐藏，进行中行只显示百分比', () => {
     const [failed] = compose({
       componentStates: [buildComponent({ status: 'failed', error: 'disk full' })]
     })
     expect(failed.error).toBe('disk full')
-    expect(failed.actions.map((action) => action.id)).toEqual(['retry'])
+    expect(failed.actions.map((action) => action.id)).toEqual(['retry', 'dismiss'])
+
+    expect(
+      compose({
+        componentStates: [buildComponent({ status: 'failed', error: 'disk full' })],
+        dismissed: ['component:rekordbox-desktop-runtime']
+      })
+    ).toEqual([])
 
     const [running] = compose({ componentStates: [buildComponent({ percent: 12.34 })] })
     expect(running.percent).toBe(12.3)

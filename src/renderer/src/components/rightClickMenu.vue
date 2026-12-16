@@ -105,6 +105,59 @@ const itemText = (item: IMenu) => {
   return item.labelPrefixKey ? `${menuText(item.labelPrefixKey)} · ${name}` : name
 }
 let leaveTimer: ReturnType<typeof setTimeout> | undefined
+let submenuIntentTimer: ReturnType<typeof setTimeout> | undefined
+let prevPointer: { x: number; y: number } | null = null
+let currPointer: { x: number; y: number } | null = null
+
+const isPointInTriangle = (
+  p: { x: number; y: number },
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  c: { x: number; y: number }
+) => {
+  const sign = (
+    p1: { x: number; y: number },
+    p2: { x: number; y: number },
+    p3: { x: number; y: number }
+  ) => (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y)
+  const d1 = sign(p, a, b)
+  const d2 = sign(p, b, c)
+  const d3 = sign(p, c, a)
+  const hasNeg = d1 < 0 || d2 < 0 || d3 < 0
+  const hasPos = d1 > 0 || d2 > 0 || d3 > 0
+  return !(hasNeg && hasPos)
+}
+
+const isMovingTowardSubmenu = () => {
+  if (
+    !submenuParent.value ||
+    submenuStacked.value ||
+    !submenuRef.value ||
+    !prevPointer ||
+    !currPointer
+  )
+    return false
+  const rect = submenuRef.value.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return false
+  const menuRect = menuRef.value?.getBoundingClientRect()
+  const openLeft = menuRect ? rect.right <= menuRect.left + 2 : rect.left < prevPointer.x
+  const edgeX = openLeft ? rect.right : rect.left
+  if (openLeft ? currPointer.x > prevPointer.x : currPointer.x < prevPointer.x) return false
+  const topCorner = { x: edgeX, y: rect.top - 12 }
+  const bottomCorner = { x: edgeX, y: rect.bottom + 12 }
+  return isPointInTriangle(currPointer, prevPointer, topCorner, bottomCorner)
+}
+
+const recordMainPointer = (event: MouseEvent) => {
+  if (typeof event.clientX !== 'number' || typeof event.clientY !== 'number') return
+  prevPointer = currPointer
+  currPointer = { x: event.clientX, y: event.clientY }
+}
+
+const cancelSubmenuIntent = () => {
+  clearTimeout(submenuIntentTimer)
+  submenuIntentTimer = undefined
+}
 
 positionTop.value = -9999
 positionLeft.value = -9999
@@ -164,7 +217,9 @@ const resolveTrailingText = (item: IMenu) => {
   return item.children?.length ? '›' : item.shortcutKey
 }
 const isMenuItemOver = (item: IMenu) =>
-  item === hoverItem.value || (hoverItem.value !== null && item.children?.includes(hoverItem.value))
+  !item.disabled &&
+  (item === hoverItem.value ||
+    (hoverItem.value !== null && item.children?.includes(hoverItem.value)))
 const isMenuItemEnabled = (item: IMenu) => !item.disabled
 const menuButtonClick = (item: IMenu) => {
   if (item.disabled) return
@@ -179,9 +234,30 @@ const menuButtonClick = (item: IMenu) => {
 }
 const cancelMenuLeave = () => {
   clearTimeout(leaveTimer)
+  cancelSubmenuIntent()
 }
 const mouseover = (item: IMenu) => {
-  cancelMenuLeave()
+  clearTimeout(leaveTimer)
+  if (item.disabled) return
+  const currentParent = submenuParent.value
+  const staysInCurrentSubmenu =
+    currentParent && (item === currentParent || currentParent.children?.includes(item))
+  if (staysInCurrentSubmenu) {
+    cancelSubmenuIntent()
+    collapsedParent.value = null
+    hoverItem.value = item
+    return
+  }
+  if (currentParent && isMovingTowardSubmenu()) {
+    cancelSubmenuIntent()
+    submenuIntentTimer = setTimeout(() => {
+      submenuIntentTimer = undefined
+      collapsedParent.value = null
+      hoverItem.value = item
+    }, 180)
+    return
+  }
+  cancelSubmenuIntent()
   collapsedParent.value = null
   hoverItem.value = item
 }
@@ -290,40 +366,52 @@ onMounted(() => {
   void updateMenuPosition()
   window.addEventListener('resize', updateMenuPosition)
 
-  const getNavigableItems = () =>
-    props.menuArr
-      .flat(1)
-      .filter(isMenuItemEnabled)
-      .flatMap((item) =>
-        item === collapsedParent.value
-          ? [item]
-          : [item, ...(item.children || []).filter(isMenuItemEnabled)]
-      )
+  const getMainNavigableItems = () => props.menuArr.flat(1).filter(isMenuItemEnabled)
+  const getActiveSubmenuItems = () => {
+    const hovered = hoverItem.value
+    const parent = submenuParent.value
+    if (!hovered || !parent || hovered === parent) return null
+    const children = (parent.children || []).filter(isMenuItemEnabled)
+    return children.length > 0 ? children : null
+  }
+  const navigateVertical = (direction: -1 | 1) => {
+    const submenuItems = getActiveSubmenuItems()
+    if (submenuItems) {
+      const currentIndex = hoverItem.value === null ? -1 : submenuItems.indexOf(hoverItem.value)
+      const nextIndex =
+        direction === -1
+          ? currentIndex <= 0
+            ? submenuItems.length - 1
+            : currentIndex - 1
+          : currentIndex < 0 || currentIndex >= submenuItems.length - 1
+            ? 0
+            : currentIndex + 1
+      hoverItem.value = submenuItems[nextIndex]
+      void revealKeyboardItem()
+      return false
+    }
+    const mainItems = getMainNavigableItems()
+    if (mainItems.length === 0) return false
+    const currentRoot = submenuParent.value || hoverItem.value
+    const currentIndex = currentRoot === null ? -1 : mainItems.indexOf(currentRoot)
+    const nextIndex =
+      direction === -1
+        ? currentIndex <= 0
+          ? mainItems.length - 1
+          : currentIndex - 1
+        : currentIndex < 0 || currentIndex >= mainItems.length - 1
+          ? 0
+          : currentIndex + 1
+    const nextItem = mainItems[nextIndex]
+    collapsedParent.value = nextItem.children?.length ? nextItem : null
+    explicitParent.value = null
+    hoverItem.value = nextItem
+    void revealKeyboardItem()
+    return false
+  }
 
-  hotkeys('w,up', uuid, () => {
-    let menuArr = getNavigableItems()
-    if (menuArr.length === 0) return false
-    const currentIndex = hoverItem.value === null ? -1 : menuArr.indexOf(hoverItem.value)
-    if (currentIndex <= 0) {
-      hoverItem.value = menuArr[menuArr.length - 1]
-    } else {
-      hoverItem.value = menuArr[currentIndex - 1]
-    }
-    void revealKeyboardItem()
-    return false
-  })
-  hotkeys('s,down', uuid, () => {
-    let menuArr = getNavigableItems()
-    if (menuArr.length === 0) return false
-    const currentIndex = hoverItem.value === null ? -1 : menuArr.indexOf(hoverItem.value)
-    if (currentIndex < 0 || currentIndex >= menuArr.length - 1) {
-      hoverItem.value = menuArr[0]
-    } else {
-      hoverItem.value = menuArr[currentIndex + 1]
-    }
-    void revealKeyboardItem()
-    return false
-  })
+  hotkeys('w,up', uuid, () => navigateVertical(-1))
+  hotkeys('s,down', uuid, () => navigateVertical(1))
   const enterSubmenu = (item: IMenu) => {
     const child = item.children?.find(isMenuItemEnabled)
     if (!child) return
@@ -343,9 +431,9 @@ onMounted(() => {
   hotkeys('E,Enter', uuid, (event) => {
     if (event.repeat || isClosing.value) return false
     if (hoverItem.value === null) {
-      const flattened = getNavigableItems()
-      if (flattened.length === 0) return false
-      hoverItem.value = flattened[0]
+      const mainItems = getMainNavigableItems()
+      if (mainItems.length === 0) return false
+      hoverItem.value = mainItems[0]
     }
     const item = hoverItem.value
     if (item && isMenuItemEnabled(item)) {
@@ -389,8 +477,8 @@ onUnmounted(() => {
       }"
       @click.stop="() => {}"
       @mouseenter="cancelMenuLeave"
+      @mousemove.passive="recordMainPointer"
       @mouseleave.stop="mouseleave"
-      @wheel.passive="hoverItem = null"
       @scroll.passive="updateSubmenuPosition"
     >
       <div v-for="item of props.menuArr" :key="item[0]?.menuName" class="menuGroup">
@@ -462,7 +550,7 @@ onUnmounted(() => {
         role="menuitem"
         :id="menuItemId(child)"
         :class="{
-          menuButtonOver: hoverItem === child,
+          menuButtonOver: !child.disabled && hoverItem === child,
           submenuButtonDisabled: child.disabled
         }"
         :data-permanent="child.menuName.startsWith('recycleBin.permanentlyDelete') || undefined"
@@ -558,21 +646,21 @@ onUnmounted(() => {
   color: var(--text-weak);
   font-size: 12px;
 }
-.menuButtonOver,
-.menuButton:hover,
-.submenuButton:hover,
+.menuButtonOver:not(.menuButtonDisabled):not(.submenuButtonDisabled),
+.menuButton:not(.menuButtonDisabled):hover,
+.submenuButton:not(.submenuButtonDisabled):hover,
 .back:hover {
   background: var(--accent);
   color: #ffffff;
 }
-.menuButtonOver > span:last-of-type,
-.menuButton:hover > span:last-of-type,
-.submenuButton:hover > span:last-of-type {
+.menuButtonOver:not(.menuButtonDisabled):not(.submenuButtonDisabled) > span:last-of-type,
+.menuButton:not(.menuButtonDisabled):hover > span:last-of-type,
+.submenuButton:not(.submenuButtonDisabled):hover > span:last-of-type {
   color: rgba(255, 255, 255, 0.85);
 }
-.menuButtonOver .menuIcon,
-.menuButton:hover .menuIcon,
-.submenuButton:hover .menuIcon {
+.menuButtonOver:not(.menuButtonDisabled):not(.submenuButtonDisabled) .menuIcon,
+.menuButton:not(.menuButtonDisabled):hover .menuIcon,
+.submenuButton:not(.submenuButtonDisabled):hover .menuIcon {
   color: #ffffff;
 }
 [data-permanent],
@@ -583,10 +671,12 @@ onUnmounted(() => {
 .submenuButtonDisabled {
   color: var(--text-weak);
   opacity: 0.7;
+  cursor: default;
 }
 .menuButtonDisabled:hover,
 .submenuButtonDisabled:hover {
   background: transparent;
+  color: var(--text-weak);
 }
 .back {
   width: 100%;

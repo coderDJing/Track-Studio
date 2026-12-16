@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { watch, ref, PropType, onMounted, onUnmounted } from 'vue'
+import { watch, ref, PropType, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import hotkeys from 'hotkeys-js'
 import utils from '../utils/utils'
+import { OVERLAY_GAP } from '@renderer/utils/overlayLayout'
 const uuid = uuidV4()
 const runtime = useRuntimeStore()
 
@@ -37,89 +38,140 @@ const props = defineProps({
   },
   menuName: {
     type: String
+  },
+  triggerEl: {
+    type: Object as PropType<HTMLElement | null>,
+    default: null
   }
 })
 const menuRef = ref<HTMLDivElement | null>(null)
+const menuOffsetLeft = ref<number | null>(null)
+const menuMaxHeight = ref<number | null>(null)
+
+const updateMenuLayout = async () => {
+  if (!props.modelValue) return
+  await nextTick()
+  const el = menuRef.value
+  if (!el) return
+  const triggerRect = props.triggerEl?.getBoundingClientRect()
+  const parentRect = el.offsetParent?.getBoundingClientRect()
+  const topAnchor = triggerRect ? triggerRect.bottom : el.getBoundingClientRect().top
+  menuMaxHeight.value = Math.max(120, Math.floor(window.innerHeight - topAnchor - OVERLAY_GAP))
+  if (triggerRect && parentRect) {
+    const desiredViewportLeft = Math.max(
+      OVERLAY_GAP,
+      Math.min(triggerRect.left, window.innerWidth - el.offsetWidth - OVERLAY_GAP)
+    )
+    menuOffsetLeft.value = Math.round(desiredViewportLeft - parentRect.left)
+  } else {
+    menuOffsetLeft.value = null
+  }
+}
+
+let hotkeyScopeActive = false
+const releaseHotkeyScope = () => {
+  if (!hotkeyScopeActive) return
+  hotkeyScopeActive = false
+  utils.delHotkeysScope(uuid)
+}
+
 watch(
   () => props.modelValue,
   () => {
     if (props.modelValue == true) {
       selectedMenuButton.value = ''
       utils.setHotkeysScpoe(uuid)
+      hotkeyScopeActive = true
       runtime.activeMenuUUID = uuid
-      hotkeys('w', uuid, () => {
-        let menuArr = props.menuArr.flat(1)
+      void updateMenuLayout()
+      hotkeys('w,up', uuid, () => {
+        const menuArr = props.menuArr.flat(1)
+        if (menuArr.length === 0) return false
         if (selectedMenuButton.value === '') {
           selectedMenuButton.value = getButtonKey(menuArr[menuArr.length - 1])
-          return
+          return false
         }
-        let index = menuArr.findIndex((item) => getButtonKey(item) === selectedMenuButton.value)
-        if (index === 0) {
+        const index = menuArr.findIndex((item) => getButtonKey(item) === selectedMenuButton.value)
+        if (index <= 0) {
           selectedMenuButton.value = getButtonKey(menuArr[menuArr.length - 1])
         } else {
           selectedMenuButton.value = getButtonKey(menuArr[index - 1])
         }
+        return false
       })
-      hotkeys('s', uuid, () => {
-        let menuArr = props.menuArr.flat(1)
+      hotkeys('s,down', uuid, () => {
+        const menuArr = props.menuArr.flat(1)
+        if (menuArr.length === 0) return false
         if (selectedMenuButton.value === '') {
           selectedMenuButton.value = getButtonKey(menuArr[0])
-          return
+          return false
         }
-        let index = menuArr.findIndex((item) => getButtonKey(item) === selectedMenuButton.value)
-        if (index === menuArr.length - 1) {
+        const index = menuArr.findIndex((item) => getButtonKey(item) === selectedMenuButton.value)
+        if (index < 0 || index >= menuArr.length - 1) {
           selectedMenuButton.value = getButtonKey(menuArr[0])
         } else {
           selectedMenuButton.value = getButtonKey(menuArr[index + 1])
         }
+        return false
       })
       hotkeys('e,enter', uuid, () => {
         if (selectedMenuButton.value === '') {
-          return
+          return false
         }
-        let menuArr = props.menuArr.flat(1)
-        for (let button of menuArr) {
+        const menuArr = props.menuArr.flat(1)
+        for (const button of menuArr) {
           if (getButtonKey(button) === selectedMenuButton.value) {
             menuButtonClick(button)
             break
           }
         }
+        return false
       })
-      hotkeys('q', uuid, () => {
-        emits('update:modelValue', false)
+      hotkeys('q,esc', uuid, () => {
+        closeMenu()
+        return false
       })
-      hotkeys('d', uuid, () => {
+      hotkeys('d,right', uuid, () => {
         emits('switchMenu', 'next', props.menuName)
+        return false
       })
-      hotkeys('a', uuid, () => {
+      hotkeys('a,left', uuid, () => {
         emits('switchMenu', 'prev', props.menuName)
+        return false
       })
     } else {
       selectedMenuButton.value = ''
-      utils.delHotkeysScope(uuid)
+      releaseHotkeyScope()
     }
   }
 )
 
 const closeMenu = () => {
   if (!props.modelValue) return
-  runtime.activeMenuUUID = ''
+  if (runtime.activeMenuUUID === uuid) runtime.activeMenuUUID = ''
   emits('update:modelValue', false)
 }
 
 const handleGlobalPointerDown = (event: MouseEvent) => {
   if (!props.modelValue) return
   const target = event.target as Node | null
-  if (!menuRef.value || (target && menuRef.value.contains(target))) return
+  if (
+    !menuRef.value ||
+    (target && (menuRef.value.contains(target) || props.triggerEl?.contains(target)))
+  )
+    return
   closeMenu()
 }
 
 onMounted(() => {
   window.addEventListener('pointerdown', handleGlobalPointerDown, true)
+  window.addEventListener('resize', updateMenuLayout, { passive: true })
 })
 
 onUnmounted(() => {
   window.removeEventListener('pointerdown', handleGlobalPointerDown, true)
+  window.removeEventListener('resize', updateMenuLayout)
+  releaseHotkeyScope()
 })
 
 const menuButtonClick = (item: {
@@ -147,7 +199,17 @@ function getButtonKey(button: {
 }
 </script>
 <template>
-  <div v-if="props.modelValue" ref="menuRef" class="menu" @click.stop="() => {}">
+  <div
+    v-if="props.modelValue"
+    ref="menuRef"
+    class="menu"
+    role="menu"
+    :style="{
+      left: menuOffsetLeft !== null ? `${menuOffsetLeft}px` : undefined,
+      maxHeight: menuMaxHeight !== null ? `${menuMaxHeight}px` : undefined
+    }"
+    @click.stop="() => {}"
+  >
     <div
       v-for="item of props.menuArr"
       class="menuGroup"
@@ -198,6 +260,8 @@ function getButtonKey(button: {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
   font-size: 13px;
   width: 310px;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
   border-radius: 6px;
 
   .menuGroup {

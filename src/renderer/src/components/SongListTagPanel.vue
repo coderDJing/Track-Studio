@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
+import emitter from '@renderer/utils/mitt'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { getSavedFilterTrackKey } from '@renderer/stores/savedSongFilters'
 import SongListViewport from '@renderer/pages/modules/songsArea/SongListViewport.vue'
@@ -96,7 +97,6 @@ watch(
     onCleanup(() => {
       current = false
     })
-    selection.value = undefined
     error.value = ''
     loading.value = expanded
     if (!expanded && (!files.length || playerTagCatalog.value.length)) return
@@ -108,7 +108,10 @@ watch(
       const view = await readTagSelection(files)
       if (current) displaySelection(view, files)
     } catch (e) {
-      if (current) error.value = String(e)
+      if (current) {
+        selection.value = undefined
+        error.value = String(e)
+      }
     } finally {
       if (current) loading.value = false
     }
@@ -124,7 +127,7 @@ function createLocalTag() {
     newTagName.value = ''
   }, newTagError)
 }
-async function apply(id: string, enabled?: boolean) {
+async function apply(id: string, enabled?: boolean, fromShortcut = false) {
   const files = paths.value
   if (!files.length) return
   const targets =
@@ -136,6 +139,24 @@ async function apply(id: string, enabled?: boolean) {
   try {
     const result = await setTagSelection(targets, id, enabled)
     if (files === paths.value && open.value) displaySelection(result, files)
+    if (fromShortcut && !open.value) {
+      const tag =
+        result.tags.find((item) => item.id === id) ||
+        playerTagCatalog.value.find((item) => item.id === id)
+      const matchedCount = result.tracks.filter((track) => track.selected.includes(id)).length
+      const applied =
+        enabled !== undefined
+          ? enabled
+          : result.tracks.length > 0 && matchedCount === result.tracks.length
+      if (tag) {
+        emitter.emit('songsArea/clipboardHint', {
+          message: t(applied ? 'myTags.shortcutAdded' : 'myTags.shortcutRemoved', {
+            n: targets.length,
+            name: tag.name
+          })
+        })
+      }
+    }
   } catch (e) {
     if (!open.value) {
       showTagPanel(true)
@@ -172,7 +193,7 @@ function onKey(e: KeyboardEvent) {
   if (!tag || document.querySelector('.dialog-visible')) return
   e.preventDefault()
   e.stopImmediatePropagation()
-  void apply(tag.id)
+  void apply(tag.id, undefined, true)
 }
 onMounted(() => window.addEventListener('keydown', onKey, true))
 onUnmounted(() => window.removeEventListener('keydown', onKey, true))
@@ -208,15 +229,21 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
           </button>
           <p v-if="newTagError" role="alert">{{ newTagError }}</p>
         </form>
-        <p v-if="loading" class="empty" role="status">{{ t('common.loading') }}</p>
-        <p v-else-if="!groups.size && !error" class="empty">{{ t('myTags.noPinned') }}</p>
+        <p v-if="loading && !selection" class="empty" role="status">{{ t('common.loading') }}</p>
+        <p v-else-if="!loading && !groups.size && !error" class="empty">
+          {{ t('myTags.noPinned') }}
+        </p>
         <div v-if="error" class="tag-error">
           <p role="alert">{{ error }}</p>
           <button v-if="!selection" type="button" class="button button--compact" @click="reload++">
             {{ t('common.retry') }}
           </button>
         </div>
-        <section v-for="[category, tags] in groups" :key="category">
+        <section
+          v-for="[category, tags] in groups"
+          :key="category"
+          :class="{ 'is-refreshing': loading && !!selection }"
+        >
           <h4 class="section-title">{{ category }}</h4>
           <div class="tag-list">
             <SingleCheckbox
@@ -225,13 +252,28 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
               class="tag-row"
               :model-value="checked(tag.id)"
               :indeterminate="counts.has(tag.id) && !checked(tag.id)"
-              :disabled="!selection?.tracks.length || writes > 0"
+              :disabled="
+                !selection?.tracks.length || writes > 0 || (loading && loadedPaths !== paths)
+              "
               :aria-label="tag.name"
               @change="apply(tag.id, !checked(tag.id))"
             >
               <bubbleBoxTrigger tag="span" class="name" :title="tag.name" only-when-overflow>{{
                 tag.name
               }}</bubbleBoxTrigger>
+              <bubbleBoxTrigger
+                v-if="(selection?.tracks.length ?? 0) > 1 && counts.has(tag.id) && !checked(tag.id)"
+                tag="span"
+                class="tag-partial-count"
+                :title="
+                  t('myTags.partialCountHint', {
+                    matched: counts.get(tag.id) ?? 0,
+                    total: selection?.tracks.length ?? 0
+                  })
+                "
+              >
+                {{ counts.get(tag.id) }}/{{ selection?.tracks.length }}
+              </bubbleBoxTrigger>
               <kbd v-if="tag.key">{{ tag.key }}</kbd>
             </SingleCheckbox>
           </div>
@@ -355,6 +397,20 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.tag-partial-count {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-elev);
+  color: var(--text-weak);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+section.is-refreshing {
+  opacity: 0.72;
+  transition: opacity 0.12s ease;
 }
 kbd {
   flex: none;

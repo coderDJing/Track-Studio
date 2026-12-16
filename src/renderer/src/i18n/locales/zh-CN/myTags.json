@@ -50,6 +50,9 @@
     "unreadable": "{n} 个文件未能读取，查看路径",
     "applyImport": "导入标签",
     "importDone": "已为 {n} 首曲目应用所选标签。",
-    "rescan": "重新读取"
+    "rescan": "重新读取",
+    "shortcutAdded": "已为 {n} 首曲目添加标签「{name}」",
+    "shortcutRemoved": "已从 {n} 首曲目移除标签「{name}」",
+    "partialCountHint": "{matched} / {total} 首已选曲目包含此标签"
   }
 }

@@ -38,37 +38,55 @@ export function useLibraryItemEditing({
     })
   }
 
-  const myInputHandleInput = (event: Event) => {
-    if (event instanceof InputEvent && event.isComposing) return
-    const newName = operationInputValue.value
-    const nameError = libraryNodeNameError(newName, runtime.setting.platform || runtime.platform)
-    let hintShouldShow = false
-    let hintText = ''
+  const getPlatform = () => runtime.setting.platform || runtime.platform
+  const isCaseInsensitivePlatform = () => {
+    const p = String(getPlatform() || '').toLowerCase()
+    return p === 'win32' || p === 'darwin'
+  }
 
+  const validateNodeName = (
+    rawName: string,
+    options?: { ignoreUuid?: string }
+  ): { valid: boolean; normalizedName: string; hintText: string } => {
+    const trimmed = rawName.trim()
+    const nameError = libraryNodeNameError(trimmed, getPlatform())
     if (nameError) {
-      hintText = t(nameError)
-      hintShouldShow = true
-    } else {
-      const fatherDirData = getFatherDirData()
-      const exists = fatherDirData?.children?.some((obj) => obj.dirName === newName)
-      if (exists) {
-        hintText = t('library.nameAlreadyExists', { name: newName })
-        hintShouldShow = true
+      return { valid: false, normalizedName: trimmed, hintText: t(nameError) }
+    }
+    const fatherDirData = getFatherDirData()
+    const caseInsensitive = isCaseInsensitivePlatform()
+    const targetCompare = caseInsensitive ? trimmed.toLocaleLowerCase() : trimmed
+    const exists = fatherDirData?.children?.some((obj) => {
+      if (options?.ignoreUuid && obj.uuid === options.ignoreUuid) return false
+      const siblingName = String(obj.dirName || '').trim()
+      if (!siblingName) return false
+      return (caseInsensitive ? siblingName.toLocaleLowerCase() : siblingName) === targetCompare
+    })
+    if (exists) {
+      return {
+        valid: false,
+        normalizedName: trimmed,
+        hintText: t('library.nameAlreadyExists', { name: trimmed })
       }
     }
+    return { valid: true, normalizedName: trimmed, hintText: '' }
+  }
 
-    inputHintText.value = hintText
-    inputHintShow.value = hintShouldShow
+  const syncCreateValidation = () => {
+    const result = validateNodeName(operationInputValue.value)
+    inputHintText.value = result.hintText
+    inputHintShow.value = !result.valid
+    return result
+  }
+
+  const myInputHandleInput = (event?: Event) => {
+    if (event instanceof InputEvent && event.isComposing) return
+    syncCreateValidation()
   }
 
   const inputKeyDownEnter = () => {
-    if (inputHintShow.value || operationInputValue.value === '') {
-      if (!inputHintShow.value) {
-        inputHintText.value = t('library.nameRequired')
-        inputHintShow.value = true
-      }
-      return
-    }
+    const result = syncCreateValidation()
+    if (!result.valid) return
     myInput.value?.blur()
   }
 
@@ -95,7 +113,8 @@ export function useLibraryItemEditing({
     if (!Array.isArray(fatherDirData.children)) {
       throw new Error(`fatherDirData.children error: ${JSON.stringify(fatherDirData.children)}`)
     }
-    if (inputHintShow.value || operationInputValue.value === '') {
+    const validation = syncCreateValidation()
+    if (!validation.valid) {
       resetDraftNode()
       return
     }
@@ -108,7 +127,7 @@ export function useLibraryItemEditing({
         item.order++
       }
     }
-    dirData.dirName = operationInputValue.value
+    dirData.dirName = validation.normalizedName
     dirData.order = 1
     dirData.children = []
     operationInputValue.value = ''
@@ -128,6 +147,13 @@ export function useLibraryItemEditing({
   const renameInputHintShow = ref(false)
   const renameInputHintText = ref('')
 
+  const syncRenameValidation = () => {
+    const result = validateNodeName(renameDivValue.value, { ignoreUuid: props.uuid })
+    renameInputHintText.value = result.hintText
+    renameInputHintShow.value = !result.valid
+    return result
+  }
+
   const renameInputBlurHandle = async () => {
     const dirData = getDirData()
     if (!dirData) {
@@ -135,20 +161,19 @@ export function useLibraryItemEditing({
       renameDivShow.value = false
       return
     }
-    if (
-      renameInputHintShow.value ||
-      renameDivValue.value === '' ||
-      renameDivValue.value === dirData.dirName
-    ) {
+    const validation = syncRenameValidation()
+    if (!validation.valid || validation.normalizedName === dirData.dirName) {
       renameDivValue.value = ''
+      renameInputHintShow.value = false
       renameDivShow.value = false
       return
     }
     const renamedUuid = dirData.uuid
     const wasCurrentSongList = renamedUuid === runtime.songsArea.songListUUID
     const wasPlayingSongList = renamedUuid === runtime.playingData.playingSongListUUID
-    dirData.dirName = renameDivValue.value
+    dirData.dirName = validation.normalizedName
     renameDivValue.value = ''
+    renameInputHintShow.value = false
     renameDivShow.value = false
     const success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
     if (!success) return
@@ -165,46 +190,21 @@ export function useLibraryItemEditing({
   }
 
   const renameInputKeyDownEnter = () => {
-    if (renameDivValue.value === '') {
-      renameInputHintText.value = t('library.nameRequired')
-      renameInputHintShow.value = true
-      return
-    }
-    if (renameInputHintShow.value) {
-      return
-    }
+    const result = syncRenameValidation()
+    if (!result.valid) return
     myRenameInput.value?.blur()
   }
 
   const renameInputKeyDownEsc = () => {
     renameDivValue.value = ''
-    renameInputBlurHandle()
+    renameInputHintShow.value = false
+    renameDivShow.value = false
   }
 
-  const renameMyInputHandleInput = (event: Event) => {
+  const renameMyInputHandleInput = (event?: Event) => {
     if (event instanceof InputEvent && event.isComposing) return
-    const fatherDirData = getFatherDirData()
-    if (!fatherDirData) return
-    const newName = renameDivValue.value
-    const nameError = libraryNodeNameError(newName, runtime.setting.platform || runtime.platform)
-    let hintShouldShow = false
-    let hintText = ''
-
-    if (nameError) {
-      hintText = t(nameError)
-      hintShouldShow = true
-    } else {
-      const exists = fatherDirData.children?.some(
-        (obj) => obj.dirName === newName && obj.uuid !== props.uuid
-      )
-      if (exists) {
-        hintText = t('library.nameAlreadyExists', { name: newName })
-        hintShouldShow = true
-      }
-    }
-
-    renameInputHintText.value = hintText
-    renameInputHintShow.value = hintShouldShow
+    if (!getFatherDirData()) return
+    syncRenameValidation()
   }
 
   const startRename = async () => {
@@ -216,6 +216,7 @@ export function useLibraryItemEditing({
     renameDivValue.value = dirData.dirName
     await nextTick()
     myRenameInput.value?.focus()
+    myRenameInput.value?.select()
   }
 
   const handleTriggerRename = async (targetUuid: unknown) => {

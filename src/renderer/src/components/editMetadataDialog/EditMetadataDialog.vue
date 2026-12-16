@@ -53,11 +53,10 @@ const {
   isRemoveDisabled,
   showRestoreButton,
   isRestoreDisabled,
-  musicBrainzDialogOpening,
+  subDialogOpening,
   onFileNameInput,
   onOpenMusicBrainzDialog,
   onOpenDiscogsDialog,
-  discogsDialogOpening,
   loadMetadata,
   onFileButtonClick,
   onConfirm,
@@ -81,13 +80,30 @@ watch(
   { flush: 'post' }
 )
 function handleKeydown(event: KeyboardEvent) {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   const target = event.target
   if (
-    (event.key === 'Enter' && target === shell.value) ||
-    (event.key.toLowerCase() === 'e' &&
-      target instanceof HTMLElement &&
-      !target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
+    event.key === 'Enter' &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey
+  ) {
+    runDialogShortcut(event, onConfirm)
+    return
+  }
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (
+    event.key === 'Enter' &&
+    (target === shell.value ||
+      (target instanceof HTMLInputElement &&
+        target.type !== 'button' &&
+        target.type !== 'submit' &&
+        target.type !== 'file'))
+  ) {
+    runDialogShortcut(event, onConfirm)
+  } else if (
+    event.key.toLowerCase() === 'e' &&
+    target instanceof HTMLElement &&
+    !target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
   ) {
     runDialogShortcut(event, onConfirm)
   }
@@ -115,6 +131,7 @@ function updateScrollFocus(instance: OverlayScrollbars) {
       class="inner"
       role="dialog"
       aria-modal="true"
+      :inert="subDialogOpening"
       :aria-labelledby="`${formId}-heading`"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
@@ -200,7 +217,7 @@ function updateScrollFocus(instance: OverlayScrollbars) {
                     <button
                       type="button"
                       class="button"
-                      :disabled="!canEdit && !musicBrainzDialogOpening"
+                      :disabled="!canEdit && !subDialogOpening"
                       :aria-disabled="!canEdit"
                       @keydown.enter.stop="runDialogShortcut($event, onOpenMusicBrainzDialog)"
                       @click="onOpenMusicBrainzDialog"
@@ -210,7 +227,8 @@ function updateScrollFocus(instance: OverlayScrollbars) {
                     <button
                       type="button"
                       class="button"
-                      :disabled="!canEdit || musicBrainzDialogOpening || discogsDialogOpening"
+                      :disabled="!canEdit && !subDialogOpening"
+                      :aria-disabled="!canEdit"
                       @keydown.enter.stop="runDialogShortcut($event, onOpenDiscogsDialog)"
                       @click="onOpenDiscogsDialog"
                     >

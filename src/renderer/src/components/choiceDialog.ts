@@ -5,6 +5,8 @@ import { attachAppContext } from '@renderer/utils/appContext'
 interface ChoiceOption {
   key: string
   label: string
+  shortcut?: string
+  destructive?: boolean
 }
 
 export default (options: {

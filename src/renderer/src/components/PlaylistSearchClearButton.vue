@@ -12,7 +12,7 @@ const emit = defineEmits<{ clear: [] }>()
       type="button"
       class="clear-button"
       :aria-label="t('settings.shell.clearSearch')"
-      :disabled="disabled"
+      v-bind="disabled ? { disabled: true } : {}"
       @keydown.enter.stop
       @click.stop="emit('clear')"
     >

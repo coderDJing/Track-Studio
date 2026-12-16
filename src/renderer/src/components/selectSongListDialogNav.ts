@@ -87,7 +87,8 @@ export function handlePlaylistSearchKey(
   >,
   move: (direction: 1 | -1) => void,
   accept: () => void,
-  cancel: () => void
+  cancel: () => void,
+  clearSearchIfNonEmpty?: () => boolean
 ) {
   if (!['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(event.key)) return
   event.stopPropagation()
@@ -97,7 +98,7 @@ export function handlePlaylistSearchKey(
   else if (event.key === 'ArrowDown') move(1)
   else if (!event.repeat) {
     if (event.key === 'Enter') accept()
-    else cancel()
+    else if (!clearSearchIfNonEmpty?.()) cancel()
   }
 }
 

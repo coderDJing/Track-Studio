@@ -46,6 +46,8 @@ type UseHorizontalBrowseAudioEditControllerParams = {
   onPlayheadSeek?: (seconds: number) => void
   resolveCuePointSec?: () => number | null
   resolveLoopRange?: () => AudioEditLoopRange | null
+  volume?: Readonly<Ref<number>>
+  outputDeviceId?: Readonly<Ref<string>>
 }
 
 type PendingLeaveAction = () => unknown | Promise<unknown>
@@ -195,7 +197,9 @@ export const useHorizontalBrowseAudioEditController = (
     decodeFilePath: computed(() => sourceSnapshot.value?.path || filePath.value),
     pitchSemitones: computed(() => (auditionOriginalKey.value ? 0 : session.pitchSemitones.value)),
     clips: session.clips,
-    enabled
+    enabled,
+    volume: params.volume,
+    outputDeviceId: params.outputDeviceId
   })
 
   watch(

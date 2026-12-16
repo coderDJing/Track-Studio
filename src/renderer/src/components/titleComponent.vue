@@ -306,6 +306,11 @@ if (props.enableMenuHotkeys) {
     })()
   })
 }
+const menuTriggerRefs = ref<Record<string, HTMLElement | null>>({})
+const setMenuTriggerRef = (name: string, el: unknown) => {
+  menuTriggerRefs.value[name] = el instanceof HTMLElement ? el : null
+}
+
 const menuClick = (item: Menu) => {
   if (item.disabled) return
   if (item.directAction) {
@@ -315,7 +320,11 @@ const menuClick = (item: Menu) => {
     emit('openDialog', item.directAction)
     return
   }
-  item.show = true
+  const nextShow = !item.show
+  menuArr.value.forEach((menuItem) => {
+    menuItem.show = false
+  })
+  item.show = nextShow
 }
 const menuButtonClick = async (item: MenuItem) => {
   if (
@@ -438,23 +447,29 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
     </div>
     <template v-if="runtime.platform !== 'Mac'">
       <div v-for="item in menuArr" :key="item.name" style="z-index: 1; padding-left: 5px">
-        <div
+        <button
+          :ref="(el) => setMenuTriggerRef(item.name, el)"
+          type="button"
+          role="menuitem"
           class="functionButton"
           :class="{
             functionButtonHover: item.show,
             functionButtonDisabled: item.disabled
           }"
-          :aria-disabled="item.disabled ? 'true' : 'false'"
+          :disabled="item.disabled"
+          :aria-expanded="!item.directAction && item.subMenu.length > 0 ? item.show : undefined"
+          :aria-haspopup="!item.directAction && item.subMenu.length > 0 ? 'menu' : undefined"
           @click.stop="menuClick(item)"
           @mouseenter="titleMenuButtonMouseEnter(item)"
         >
           {{ t(item.name) }}
-        </div>
+        </button>
         <menuComponent
           v-if="!item.directAction && item.subMenu.length > 0"
           v-model="item.show"
           :menu-arr="item.subMenu"
           :menu-name="item.name"
+          :trigger-el="menuTriggerRefs[item.name] || null"
           @menu-button-click="menuButtonClick"
           @switch-menu="switchMenu"
         ></menuComponent>
@@ -525,9 +540,18 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
   height: 22px;
   line-height: 22px;
   padding: 0 5px;
-
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
   font-size: 12px;
   border-radius: 5px;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
 }
 
 .functionButton:hover {

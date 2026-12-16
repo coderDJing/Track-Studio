@@ -589,6 +589,13 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       }))
     )
 
+    const firstMovedIndex = songsAreaState.songInfoArr.findIndex((song) =>
+      movedSourcePathSet.has(normalizePath(song.filePath))
+    )
+    const remainingAfterMove = songsAreaState.songInfoArr.filter(
+      (song) => !movedSourcePathSet.has(normalizePath(song.filePath))
+    )
+
     // 不在此处直接修改 original 或 runtime.songsArea.songInfoArr，
     // 统一通过全局事件在 songsArea.vue 中处理，避免与排序/筛选链路竞态。
     clearSelection() // 清空选择
@@ -600,6 +607,22 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       preservePlaybackForRemovedPaths: options.preservePlaybackForRemovedPaths,
       resumeMainPlayerAfterPreviewStop: options.resumeMainPlayerAfterPreviewStop
     })
+
+    if (
+      songsAreaState.songListUUID === sourceSongListUUID &&
+      firstMovedIndex >= 0 &&
+      remainingAfterMove.length > 0
+    ) {
+      const nextSong = remainingAfterMove[Math.min(firstMovedIndex, remainingAfterMove.length - 1)]
+      const nextKey = nextSong?.setItemId || nextSong?.filePath
+      if (nextKey) {
+        songsAreaState.selectedSongFilePath.splice(
+          0,
+          songsAreaState.selectedSongFilePath.length,
+          nextKey
+        )
+      }
+    }
 
     // 同步通知源/目标歌单数量刷新
     try {

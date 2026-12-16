@@ -3,11 +3,14 @@ import {
   DEFAULT_PLAYER_GLOBAL_SHORTCUTS,
   SEEK_PERCENT_KEY_BINDINGS,
   buildSeekPercentAccelerators,
+  findGlobalShortcutConflict,
   formatSeekPercentModifierSettingValue,
+  getDefaultGlobalCallShortcut,
   normalizePlayerGlobalShortcutPayload,
   normalizeSeekPercentModifier,
   parseSeekPercentModifierInput,
-  sanitizePlayerGlobalShortcuts
+  sanitizePlayerGlobalShortcuts,
+  validateGlobalAccelerator
 } from './playerGlobalShortcuts'
 
 describe('normalizeSeekPercentModifier', () => {
@@ -124,5 +127,72 @@ describe('normalizePlayerGlobalShortcutPayload', () => {
     })
     expect(normalizePlayerGlobalShortcutPayload({ action: 'seekPercent' })).toBeNull()
     expect(normalizePlayerGlobalShortcutPayload('seekPercent')).toBeNull()
+  })
+})
+
+describe('validateGlobalAccelerator', () => {
+  it('允许带主修饰键的组合或独立 F1-F12 功能键', () => {
+    expect(validateGlobalAccelerator('Ctrl+Alt+F')).toEqual({ ok: true })
+    expect(validateGlobalAccelerator('Shift+Alt+Space')).toEqual({ ok: true })
+    expect(validateGlobalAccelerator('Command+Option+K')).toEqual({ ok: true })
+    expect(validateGlobalAccelerator('F9')).toEqual({ ok: true })
+    expect(validateGlobalAccelerator('Shift+F12')).toEqual({ ok: true })
+  })
+
+  it('拒绝无修饰键的普通键和仅 Shift 加普通键', () => {
+    expect(validateGlobalAccelerator('')).toEqual({ ok: false, reason: 'empty' })
+    expect(validateGlobalAccelerator('A')).toEqual({ ok: false, reason: 'missingModifier' })
+    expect(validateGlobalAccelerator('Space')).toEqual({ ok: false, reason: 'missingModifier' })
+    expect(validateGlobalAccelerator('Shift+A')).toEqual({ ok: false, reason: 'shiftOnly' })
+    expect(validateGlobalAccelerator('Ctrl')).toEqual({ ok: false, reason: 'invalidKey' })
+  })
+})
+
+describe('findGlobalShortcutConflict', () => {
+  it('检测与其他动作快捷键及快速定位展开键的冲突，但忽略当前正在编辑的槽位', () => {
+    expect(
+      findGlobalShortcutConflict({
+        candidate: 'Shift+Alt+Space',
+        platform: 'win32',
+        currentSlot: 'globalCallShortcut',
+        globalCallShortcut: 'Ctrl+Alt+F',
+        playerGlobalShortcuts: DEFAULT_PLAYER_GLOBAL_SHORTCUTS
+      })
+    ).toBe('togglePlayPause')
+
+    expect(
+      findGlobalShortcutConflict({
+        candidate: 'Shift+Alt+Space',
+        platform: 'win32',
+        currentSlot: 'togglePlayPause',
+        globalCallShortcut: 'Ctrl+Alt+F',
+        playerGlobalShortcuts: DEFAULT_PLAYER_GLOBAL_SHORTCUTS
+      })
+    ).toBeNull()
+
+    expect(
+      findGlobalShortcutConflict({
+        candidate: 'Shift+Alt+3',
+        platform: 'win32',
+        currentSlot: 'globalCallShortcut',
+        globalCallShortcut: 'Ctrl+Alt+F',
+        playerGlobalShortcuts: DEFAULT_PLAYER_GLOBAL_SHORTCUTS
+      })
+    ).toBe('seekPercentModifier')
+
+    expect(
+      findGlobalShortcutConflict({
+        candidate: 'Ctrl+Alt',
+        platform: 'win32',
+        currentSlot: 'seekPercentModifier',
+        globalCallShortcut: 'Ctrl+Alt+1',
+        playerGlobalShortcuts: DEFAULT_PLAYER_GLOBAL_SHORTCUTS
+      })
+    ).toBe('globalCallShortcut')
+  })
+
+  it('按平台提供窗口呼出默认快捷键', () => {
+    expect(getDefaultGlobalCallShortcut('win32')).toBe('Ctrl+Alt+F')
+    expect(getDefaultGlobalCallShortcut('darwin')).toBe('Command+Option+F')
   })
 })

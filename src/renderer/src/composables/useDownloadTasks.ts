@@ -198,10 +198,14 @@ const startUpdateDownload = async () => {
 }
 
 const installUpdate = async () => {
+  if (retryingIds.has('update')) return
+  retryingIds.add('update')
   try {
     applyAppUpdateState(await invoke('app-update:install'))
   } catch {
     // 同上。
+  } finally {
+    retryingIds.delete('update')
   }
 }
 
@@ -220,12 +224,14 @@ const startModelDownload = async () => {
 }
 
 const retryComponent = async (id: OptionalComponentId) => {
-  if (retryingIds.has(id)) return
-  retryingIds.add(id)
+  const taskId = componentTaskId(id)
+  if (retryingIds.has(taskId)) return
+  dismissedIds.delete(taskId)
+  retryingIds.add(taskId)
   try {
     await downloadOptionalComponent(id)
   } finally {
-    retryingIds.delete(id)
+    retryingIds.delete(taskId)
   }
 }
 
@@ -529,45 +535,53 @@ const buildModelTask = (
   ]
 }
 
-const buildComponentTasks = (components: OptionalComponentDownloadState[]): DownloadTaskView[] =>
-  components.map((state) => {
-    const id = componentTaskId(state.id)
-    const label = t(OPTIONAL_COMPONENT_LABEL_KEYS[state.id])
-    const percent = clampPercent(state.percent)
-    const status: DownloadTaskStatus =
-      state.status === 'installing'
-        ? 'installing'
-        : state.status === 'ready'
-          ? 'ready'
-          : state.status === 'failed'
-            ? 'failed'
-            : 'downloading'
-    const statusText =
-      state.status === 'downloading'
-        ? t('downloadTasks.statusDownloading', { percent: Math.round(percent) })
-        : state.status === 'installing'
-          ? t('downloadTasks.statusInstalling')
+const buildComponentTasks = (
+  components: OptionalComponentDownloadState[],
+  dismissed: ReadonlySet<string>
+): DownloadTaskView[] =>
+  components
+    .filter((state) => !dismissed.has(componentTaskId(state.id)))
+    .map((state) => {
+      const id = componentTaskId(state.id)
+      const label = t(OPTIONAL_COMPONENT_LABEL_KEYS[state.id])
+      const percent = clampPercent(state.percent)
+      const status: DownloadTaskStatus =
+        state.status === 'installing'
+          ? 'installing'
           : state.status === 'ready'
-            ? t('downloadTasks.statusReady')
-            : t('downloadTasks.statusFailed')
-    return {
-      id,
-      kind: 'component' as const,
-      label,
-      status,
-      statusText,
-      percent: state.status === 'downloading' ? percent : state.status === 'ready' ? 100 : null,
-      detail:
+            ? 'ready'
+            : state.status === 'failed'
+              ? 'failed'
+              : 'downloading'
+      const statusText =
         state.status === 'downloading'
-          ? formatBytesPair(state.downloadedBytes, state.totalBytes)
-          : '',
-      error: state.status === 'failed' ? state.error : '',
-      actions:
-        state.status === 'failed'
-          ? [{ id: 'retry' as const, label: t('downloadTasks.retry'), primary: true }]
-          : []
-    }
-  })
+          ? t('downloadTasks.statusDownloading', { percent: Math.round(percent) })
+          : state.status === 'installing'
+            ? t('downloadTasks.statusInstalling')
+            : state.status === 'ready'
+              ? t('downloadTasks.statusReady')
+              : t('downloadTasks.statusFailed')
+      return {
+        id,
+        kind: 'component' as const,
+        label,
+        status,
+        statusText,
+        percent: state.status === 'downloading' ? percent : state.status === 'ready' ? 100 : null,
+        detail:
+          state.status === 'downloading'
+            ? formatBytesPair(state.downloadedBytes, state.totalBytes)
+            : '',
+        error: state.status === 'failed' ? state.error : '',
+        actions:
+          state.status === 'failed'
+            ? [
+                { id: 'retry' as const, label: t('downloadTasks.retry'), primary: true },
+                { id: 'dismiss' as const, label: t('downloadTasks.later') }
+              ]
+            : []
+      }
+    })
 
 /** 纯函数版聚合器：输入四类下载源，输出卡片行；便于单测直接覆盖。 */
 export const composeDownloadTasks = (params: {
@@ -580,7 +594,7 @@ export const composeDownloadTasks = (params: {
   ...buildUpdateTask(params.appUpdate, params.dismissed),
   ...buildRuntimeTask(params.runtimeState),
   ...buildModelTask(params.model, params.dismissed),
-  ...buildComponentTasks(params.components)
+  ...buildComponentTasks(params.components, params.dismissed)
 ]
 
 export function useDownloadTasks() {
@@ -588,6 +602,18 @@ export function useDownloadTasks() {
   const componentDownloads = useOptionalComponentDownloads()
 
   void syncAppUpdateState()
+
+  watch(
+    () => componentDownloads.entries.value.map((entry) => ({ id: entry.id, status: entry.status })),
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.status === 'downloading' || entry.status === 'installing') {
+          dismissedIds.delete(componentTaskId(entry.id))
+        }
+      }
+    },
+    { immediate: true }
+  )
 
   const tasks = computed<DownloadTaskView[]>(() =>
     composeDownloadTasks({
@@ -622,6 +648,7 @@ export function useDownloadTasks() {
     () => tasks.value.filter((task) => task.status !== 'ready' && task.status !== 'latest').length
   )
   const hasTasks = computed(() => tasks.value.length > 0)
+  const hasFailed = computed(() => tasks.value.some((task) => task.status === 'failed'))
   /** 真的有字节在动时才转圈；下载完成等待安装、失败等待重试都算静止。 */
   const isBusy = computed(() =>
     tasks.value.some(
@@ -680,6 +707,7 @@ export function useDownloadTasks() {
   return {
     tasks,
     hasTasks,
+    hasFailed,
     activeCount,
     isBusy,
     collapsed,

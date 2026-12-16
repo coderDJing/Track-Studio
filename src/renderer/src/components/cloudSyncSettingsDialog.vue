@@ -2,10 +2,10 @@
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
-import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import hintIconAsset from '@renderer/assets/hint.svg?asset'
 import { CONTACT_EMAIL } from '../constants/app'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
@@ -25,20 +25,25 @@ import {
 
 const hintIcon = hintIconAsset
 const emits = defineEmits(['cancel'])
-const uuid = uuidV4()
 const runtime = useRuntimeStore()
+const shell = useTemplateRef<HTMLElement>('shell')
 const curatedSettingsRef = useTemplateRef<{ refreshOverview: () => Promise<void> }>(
   'curatedSettingsRef'
 )
 
 const userKey = ref('')
+const loadingConfig = ref(true)
 const testing = ref(false)
 const saving = ref(false)
 const resettingCloudLibrary = ref(false)
+const copyEmailStatus = ref<'idle' | 'copied' | 'failed'>('idle')
+let copyEmailTimer: ReturnType<typeof setTimeout> | null = null
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const cancel = () => {
+  if (saving.value || resettingCloudLibrary.value) return
   closeWithAnimation(() => emits('cancel'))
 }
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
 
 const dialogScrollOptions = {
   scrollbars: {
@@ -114,7 +119,7 @@ const notifyConnectivity = async (res: {
 }
 
 const clickTest = async () => {
-  if (testing.value) return
+  if (testing.value || loadingConfig.value) return
   testing.value = true
   try {
     const res = await window.electron.ipcRenderer.invoke('cloudSync/testConnectivity', {
@@ -129,7 +134,7 @@ const clickTest = async () => {
 }
 
 const clickSave = async () => {
-  if (saving.value) return
+  if (saving.value || loadingConfig.value) return
   saving.value = true
   try {
     const res = await window.electron.ipcRenderer.invoke('cloudSync/config/save', {
@@ -153,7 +158,20 @@ const clickSave = async () => {
 }
 
 const clickCopyEmail = async () => {
-  await navigator.clipboard.writeText(CONTACT_EMAIL)
+  if (copyEmailTimer) {
+    clearTimeout(copyEmailTimer)
+    copyEmailTimer = null
+  }
+  try {
+    await navigator.clipboard.writeText(CONTACT_EMAIL)
+    copyEmailStatus.value = 'copied'
+  } catch {
+    copyEmailStatus.value = 'failed'
+  }
+  copyEmailTimer = setTimeout(() => {
+    copyEmailStatus.value = 'idle'
+    copyEmailTimer = null
+  }, 1500)
 }
 
 const resetCloudCuratedLibrary = async () => {
@@ -216,28 +234,55 @@ const resetCloudCuratedLibrary = async () => {
 const emailHintIconRef = useTemplateRef<HTMLImageElement>('emailHintIconRef')
 
 onMounted(async () => {
-  const cfg = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
-  userKey.value = cfg?.userKey || ''
-  runtime.setting.cloudSyncUserKey = userKey.value
-  hotkeys('E,Enter', uuid, () => {
+  hotkeys('E,Enter', titleId, (event) => {
+    if (event.repeat || event.isComposing || event.keyCode === 229) return
     void clickSave()
+    return false
   })
-  hotkeys('T', uuid, () => {
+  hotkeys('T', titleId, (event) => {
+    if (event.repeat || event.isComposing || event.keyCode === 229) return
     void clickTest()
+    return false
   })
-  hotkeys('Esc', uuid, () => {
+  hotkeys('Esc', titleId, (event) => {
+    if (event.repeat || event.isComposing || event.keyCode === 229) return
     cancel()
     return false
   })
-  utils.setHotkeysScpoe(uuid)
+  try {
+    const cfg = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
+    userKey.value = cfg?.userKey || ''
+    runtime.setting.cloudSyncUserKey = userKey.value
+  } catch (error) {
+    console.error('[cloudSyncSettings] load config failed', error)
+  } finally {
+    loadingConfig.value = false
+  }
 })
-onUnmounted(() => utils.delHotkeysScope(uuid))
+onUnmounted(() => {
+  if (copyEmailTimer) {
+    clearTimeout(copyEmailTimer)
+    copyEmailTimer = null
+  }
+})
 </script>
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="title dialog-title dialog-header">{{ t('cloudSync.settings') }}</div>
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="title dialog-title dialog-header">
+        {{ t('cloudSync.settings') }}
+      </div>
       <OverlayScrollbarsComponent
         :options="dialogScrollOptions"
         element="div"
@@ -249,13 +294,33 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
             <div class="section-title">{{ t('cloudSync.sectionAccount') }}</div>
             <div class="setting-block">{{ t('cloudSync.userKey') }}</div>
             <div class="setting-control">
-              <input v-model="userKey" class="input" placeholder="uuid-v4" />
+              <input
+                v-model="userKey"
+                class="input"
+                placeholder="uuid-v4"
+                :disabled="loadingConfig || saving"
+                @keydown.enter.stop="runDialogShortcut($event, () => void clickSave())"
+              />
             </div>
 
             <div class="setting-block email-row">{{ t('cloudSync.applyEmailHint') }}</div>
             <div class="setting-control email-value">
               <span>{{ CONTACT_EMAIL }}</span>
-              <span class="link" @click="clickCopyEmail">{{ t('cloudSync.copyEmail') }}</span>
+              <button
+                type="button"
+                class="link-button"
+                :class="{ 'is-failed': copyEmailStatus === 'failed' }"
+                @keydown.enter.stop
+                @click="clickCopyEmail"
+              >
+                {{
+                  copyEmailStatus === 'copied'
+                    ? t('cloudSync.emailCopied')
+                    : copyEmailStatus === 'failed'
+                      ? t('cloudSync.copyEmailFailed')
+                      : t('cloudSync.copyEmail')
+                }}
+              </button>
               <img
                 ref="emailHintIconRef"
                 :src="hintIcon"
@@ -312,13 +377,15 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
             <div class="setting-control">
               <div class="hint">{{ t('cloudSync.curatedLibrary.reset.hint') }}</div>
               <div class="action-row">
-                <div
+                <button
+                  type="button"
                   class="danger-button"
-                  :class="{ disabled: resettingCloudLibrary }"
-                  @click="resettingCloudLibrary ? undefined : void resetCloudCuratedLibrary()"
+                  :disabled="resettingCloudLibrary || loadingConfig"
+                  @keydown.enter.stop
+                  @click="void resetCloudCuratedLibrary()"
                 >
                   {{ t('cloudSync.curatedLibrary.reset.short') }}
-                </div>
+                </button>
               </div>
             </div>
           </section>
@@ -326,15 +393,17 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
       </OverlayScrollbarsComponent>
       <DialogActionFooter
         :action-label="saving ? t('cloudSync.saving') : t('common.save')"
-        :action-disabled="saving"
-        :aria-busy="saving"
+        :action-disabled="saving || loadingConfig"
+        :action-disabled-hint="loadingConfig ? t('common.loading') : ''"
+        :cancel-disabled="saving || resettingCloudLibrary"
+        :aria-busy="saving || loadingConfig"
         @confirm="clickSave"
         @cancel="cancel"
         ><template #secondary
           ><button
             type="button"
             class="button"
-            :disabled="testing"
+            :disabled="testing || loadingConfig"
             @keydown.enter.stop.prevent="clickTest"
             @click="clickTest"
           >
@@ -479,9 +548,27 @@ label.setting-block {
   height: 14px;
 }
 
-.link {
+.link-button {
+  padding: 0 2px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
   color: var(--accent);
+  font: inherit;
   cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  &.is-failed {
+    color: var(--danger-text);
+  }
 }
 
 .action-row {
@@ -489,10 +576,12 @@ label.setting-block {
 }
 
 .danger-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: fit-content;
   min-width: 110px;
-  height: 25px;
-  line-height: 25px;
+  min-height: 27px;
   padding: 0 10px;
   border-radius: 5px;
   text-align: center;
@@ -502,14 +591,19 @@ label.setting-block {
   color: var(--text);
   cursor: pointer;
 
-  &:hover {
+  &:hover:not(:disabled) {
     color: #ffffff;
     background-color: #e81123;
   }
-}
 
-.danger-button.disabled {
-  opacity: 0.5;
-  pointer-events: none;
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
 }
 </style>

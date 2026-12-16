@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, ref } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import ColorPicker from '@renderer/components/ColorPicker.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
@@ -22,7 +22,7 @@ import BooleanSettingRow from './BooleanSettingRow.vue'
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
 
-const { runtime, setSetting } = ctx
+const { runtime, setSetting, registerBeforeLeaveGuard } = ctx
 
 const accentColorPresets = [
   { color: '#0078d4', label: 'theme.accentPresets.blue' },
@@ -150,6 +150,15 @@ const updateRecentDialogCacheMaxCount = async () => {
   }
   await setSetting('recentDialogSelectedSongListMaxCount')
 }
+
+const unregisterLeaveGuard = registerBeforeLeaveGuard(async () => {
+  await updateRecentDialogCacheMaxCount()
+  return true
+})
+onBeforeUnmount(() => {
+  unregisterLeaveGuard()
+  void updateRecentDialogCacheMaxCount()
+})
 </script>
 
 <template>
@@ -225,6 +234,8 @@ const updateRecentDialogCacheMaxCount = async () => {
           type="number"
           min="0"
           step="1"
+          @change="updateRecentDialogCacheMaxCount()"
+          @keydown.enter.prevent="updateRecentDialogCacheMaxCount()"
           @blur="updateRecentDialogCacheMaxCount()"
         />
       </SettingRow>

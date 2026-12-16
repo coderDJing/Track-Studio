@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { v4 as uuidV4 } from 'uuid'
 import ConfirmDialog from './confirmDialog.vue'
 import { t } from '@renderer/utils/translate'
 
@@ -16,17 +17,36 @@ const props = withDefaults(
   { placeholder: 'DELETE', confirmKeyword: 'DELETE', innerWidth: 460 }
 )
 const emit = defineEmits<{ confirm: [payload: { text: string }]; cancel: [] }>()
+const errorId = `danger-confirm-error-${uuidV4()}`
 const inputText = ref('')
+const attemptedSubmit = ref(false)
 const valid = computed(
   () => inputText.value.trim().toLowerCase() === props.confirmKeyword.toLowerCase()
 )
+const showValidationError = computed(
+  () => !valid.value && (attemptedSubmit.value || inputText.value.trim().length > 0)
+)
+const confirmDisabledHint = computed(() =>
+  t('common.enterKeywordToConfirm', { keyword: props.confirmKeyword })
+)
+
+function handleInput() {
+  if (attemptedSubmit.value) attemptedSubmit.value = false
+}
 
 function handleKeywordKey(event: KeyboardEvent, confirm: () => void, cancel: () => void) {
   if (event.isComposing || event.keyCode === 229 || event.repeat) return
   if (event.key === 'Enter' || event.key === 'Escape') {
     event.preventDefault()
-    if (event.key === 'Enter') confirm()
-    else cancel()
+    if (event.key === 'Enter') {
+      if (valid.value) {
+        confirm()
+      } else {
+        attemptedSubmit.value = true
+      }
+    } else {
+      cancel()
+    }
   }
 }
 </script>
@@ -38,6 +58,9 @@ function handleKeywordKey(event: KeyboardEvent, confirm: () => void, cancel: () 
     :content="[description]"
     :confirm-text="confirmText"
     :confirm-disabled="!valid"
+    :confirm-disabled-hint="confirmDisabledHint"
+    :confirm-on-enter="false"
+    destructive
     :inner-height="innerHeight"
     :inner-width="innerWidth"
     @confirm="emit('confirm', { text: inputText })"
@@ -50,10 +73,16 @@ function handleKeywordKey(event: KeyboardEvent, confirm: () => void, cancel: () 
       <input
         v-model="inputText"
         :placeholder="placeholder"
+        :aria-invalid="showValidationError"
+        :aria-describedby="showValidationError ? errorId : undefined"
         autocomplete="off"
         spellcheck="false"
+        @input="handleInput"
         @keydown.stop="handleKeywordKey($event, confirm, cancel)"
       />
+      <span v-if="showValidationError" :id="errorId" class="keyword-error" role="alert">
+        {{ t('common.keywordMismatch', { keyword: confirmKeyword }) }}
+      </span>
     </label>
   </ConfirmDialog>
 </template>
@@ -80,5 +109,16 @@ function handleKeywordKey(event: KeyboardEvent, confirm: () => void, cancel: () 
 
 .keyword input:focus-visible {
   border-color: var(--accent);
+  outline: none;
+}
+
+.keyword input[aria-invalid='true'] {
+  border-color: var(--danger-text);
+}
+
+.keyword-error {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--danger-text);
 }
 </style>

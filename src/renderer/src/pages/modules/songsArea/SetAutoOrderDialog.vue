@@ -6,8 +6,10 @@ const undoByPlaylist = new Map<string, SetAutoOrderUndo>()
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
+import hotkeys from 'hotkeys-js'
 import { useFixedVirtualList } from '@renderer/components/customFileSelector/useFixedVirtualList'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import confirm from '@renderer/components/confirmDialog'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import utils from '@renderer/utils/utils'
@@ -57,6 +59,7 @@ const suppressRowClickUntil = ref(0)
 const plans = shallowRef<SetAutoOrderPlans>()
 const loading = ref(true)
 const busy = ref(false)
+const confirmingDiscard = ref(false)
 const notice = ref('')
 const previewError = ref<'retry' | 'restart' | null>(null)
 const panel = useTemplateRef<HTMLElement>('panel')
@@ -171,6 +174,12 @@ const bottomSpacer = computed(
 const changed = computed(
   () => blocksDirty.value || preview.value.some(({ index }, position) => index !== position)
 )
+const hasUnsavedManualEdits = computed(() => blocksDirty.value || previewOrderIds.value !== null)
+const applyDisabledHint = computed(() => {
+  if (loading.value || busy.value) return t('common.loading')
+  if (!changed.value) return t('playlist.setAutoOrderUnchanged')
+  return ''
+})
 const previewNotice = computed(() => {
   if (previewError.value || loading.value) return ''
   if (notice.value || !preview.value.length) return notice.value
@@ -290,7 +299,46 @@ function finish(view?: SetAutoOrderView, locateKey?: string) {
   closeWithAnimation(() => (locateKey ? emit('locate', locateKey) : emit('close')))
 }
 
-const close = () => finish(captureView())
+async function confirmDiscardIfNeeded(reason: 'leave' | 'switchMode'): Promise<boolean> {
+  if (reason === 'leave' && !hasUnsavedManualEdits.value) return true
+  if (reason === 'switchMode' && previewOrderIds.value === null) return true
+  if (confirmingDiscard.value) return false
+  confirmingDiscard.value = true
+  try {
+    const result = await confirm({
+      title: t('playlist.setAutoOrderDiscardTitle'),
+      content: [
+        t(
+          reason === 'switchMode'
+            ? 'playlist.setAutoOrderDiscardModeContent'
+            : 'playlist.setAutoOrderDiscardLeaveContent'
+        )
+      ],
+      confirmText: t('playlist.setAutoOrderDiscardConfirm'),
+      cancelText: t('playlist.setAutoOrderContinueEdit'),
+      confirmOnEnter: false,
+      destructive: true
+    })
+    return result === 'confirm'
+  } finally {
+    confirmingDiscard.value = false
+    await nextTick()
+    if (!busy.value) panel.value?.focus({ preventScroll: true })
+  }
+}
+
+const close = async () => {
+  if (busy.value || !dialogVisible.value || confirmingDiscard.value) return
+  if (!(await confirmDiscardIfNeeded('leave'))) return
+  finish(captureView())
+}
+
+const handleEscape = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  event.stopPropagation()
+  void close()
+}
 
 async function restorePreviewPosition(view: SetAutoOrderView) {
   const host = viewport.value
@@ -314,9 +362,12 @@ async function restorePreviewPosition(view: SetAutoOrderView) {
   table.querySelector<HTMLButtonElement>(selector + ' button')?.focus({ preventScroll: true })
 }
 
-function locate(song: SetAutoOrderSong, event: MouseEvent) {
+async function locate(song: SetAutoOrderSong, event: MouseEvent) {
   const row = event.currentTarget instanceof HTMLElement ? event.currentTarget.closest('tr') : null
-  if (row) finish(captureView(row), song.setItemId)
+  if (!row || busy.value || confirmingDiscard.value) return
+  const view = captureView(row)
+  if (!(await confirmDiscardIfNeeded('leave'))) return
+  finish(view, song.setItemId)
 }
 
 function auxiliaryScore(song: SetAutoOrderSong, field: 'highEnergyCoverageScore' | 'drivingScore') {
@@ -541,8 +592,9 @@ function onRowDragEnd() {
   suppressRowClickUntil.value = Date.now() + 400
 }
 
-function chooseMode(next: SetAutoOrderMode) {
-  if (next === mode.value || busy.value || loading.value) return
+async function chooseMode(next: SetAutoOrderMode) {
+  if (next === mode.value || busy.value || loading.value || confirmingDiscard.value) return
+  if (!(await confirmDiscardIfNeeded('switchMode'))) return
   const keepBlocks = blocks.value
   mode.value = next
   if (blocksDirty.value || previewOrderIds.value) {
@@ -675,6 +727,20 @@ function keepTabWithinDialog(event: KeyboardEvent) {
 
 onMounted(() => {
   utils.setHotkeysScpoe(scope)
+  hotkeys('esc', scope, (event) => {
+    if (
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.repeat ||
+      busy.value ||
+      confirmingDiscard.value
+    ) {
+      return false
+    }
+    event.preventDefault()
+    void close()
+    return false
+  })
   panel.value?.focus()
   void loadPreview()
 })
@@ -685,16 +751,21 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @mousedown.self="panel?.focus({ preventScroll: true })"
+  >
     <section
       ref="panel"
       v-dialog-drag="'.dialog-title'"
       class="inner set-auto-order-dialog"
       role="dialog"
       aria-modal="true"
+      :inert="confirmingDiscard"
       aria-labelledby="set-auto-order-title"
       tabindex="-1"
-      @keydown.esc.stop.prevent="close"
+      @keydown.esc="handleEscape"
       @keydown.tab="keepTabWithinDialog"
     >
       <header id="set-auto-order-title" class="dialog-title dialog-header">
@@ -975,15 +1046,20 @@ onUnmounted(() => {
         >
           {{ t('common.retry') }}
         </button>
-        <button
+        <bubbleBoxTrigger
           v-else-if="!previewError"
-          type="button"
-          class="button button--primary"
-          :disabled="loading || busy || !changed"
-          @click="apply"
+          tag="span"
+          :title="loading || busy || !changed ? applyDisabledHint : ''"
         >
-          {{ t('playlist.setAutoOrderApply') }}
-        </button>
+          <button
+            type="button"
+            class="button button--primary"
+            :disabled="loading || busy || !changed"
+            @click="apply"
+          >
+            {{ t('playlist.setAutoOrderApply') }}
+          </button>
+        </bubbleBoxTrigger>
         <button type="button" class="button" :disabled="busy" @click="close">
           {{ t('common.cancel') }} <kbd aria-hidden="true">Esc</kbd>
         </button>

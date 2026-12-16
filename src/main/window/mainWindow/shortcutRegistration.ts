@@ -1,4 +1,7 @@
-import type { ShortcutRegistrationFailure } from '../../../shared/playerGlobalShortcuts'
+import {
+  normalizeAcceleratorIdentity,
+  type ShortcutRegistrationFailure
+} from '../../../shared/playerGlobalShortcuts'
 
 type NativeShortcuts = {
   register(accelerator: string, onPress: () => void): boolean
@@ -13,28 +16,6 @@ export type ShortcutBinding = {
 }
 
 type RegisteredBinding = ShortcutBinding & { enabled: boolean }
-
-const aliases: Readonly<Record<string, string>> = {
-  control: 'ctrl',
-  option: 'alt',
-  cmd: 'command',
-  meta: 'super'
-}
-
-function identity(accelerator: string, platform: string) {
-  const tokens = accelerator.trim().toLowerCase().split('+')
-  const key = tokens.pop()?.trim()
-  const modifiers = tokens.map((raw) => {
-    const token = raw.trim()
-    let modifier = Object.hasOwn(aliases, token) ? aliases[token] : token
-    if (modifier === 'commandorcontrol' || modifier === 'cmdorctrl') {
-      modifier = platform === 'darwin' ? 'command' : 'ctrl'
-    }
-    if (modifier === 'super' && platform === 'darwin') modifier = 'command'
-    return modifier
-  })
-  return [...modifiers.sort(), key].join('+')
-}
 
 export function createShortcutRegistration(native: NativeShortcuts, platform: string) {
   let active = new Map<string, RegisteredBinding>()
@@ -61,7 +42,7 @@ export function createShortcutRegistration(native: NativeShortcuts, platform: st
     }
 
     for (const choice of desired) {
-      const key = identity(choice.accelerator, platform)
+      const key = normalizeAcceleratorIdentity(choice.accelerator, platform)
       const previous = active.get(key)
       if (previous && native.isRegistered(previous.accelerator)) {
         next.set(key, previous)

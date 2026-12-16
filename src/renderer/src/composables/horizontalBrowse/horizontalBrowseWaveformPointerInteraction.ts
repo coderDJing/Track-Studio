@@ -262,7 +262,8 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
   const handleWheel = (event: WheelEvent) => {
     const wrap = options.wrapRef.value
     const duration = options.resolvePreviewDurationSec()
-    if (!wrap || !duration) return
+    if (!wrap || !duration || !options.hasSong() || options.dragging.value) return
+    if (event.deltaY === 0 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
 
     event.preventDefault()
     const rect = wrap.getBoundingClientRect()

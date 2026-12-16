@@ -47,7 +47,7 @@ const visibleMarkers = computed(() => {
   const visibleDurationSec = Number(props.visibleDurationSec)
   if (!Number.isFinite(visibleDurationSec) || visibleDurationSec <= 0) return []
   const rangeEndSec = startSec + visibleDurationSec
-  return normalizeSongHotCues(props.hotCues)
+  const mapped = normalizeSongHotCues(props.hotCues)
     .filter((item) => {
       const loopEndSec = Number(item.loopEndSec)
       const hasVisibleLoop =
@@ -64,6 +64,7 @@ const visibleMarkers = computed(() => {
         Boolean(item.isLoop) && Number.isFinite(loopEndSec) && loopEndSec > item.sec + 0.0001
       const label = resolveSongHotCueDisplayLabel(item)
       const color = resolveSongHotCueDisplayColor(item)
+      const leftPercent = ((item.sec - startSec) / visibleDurationSec) * 100
       const titleParts = [`Hot Cue ${label}`, formatSongHotCueTime(item.sec)]
       if (isLoop) {
         titleParts.push(`Loop ${formatSongHotCueTime(loopEndSec)}`)
@@ -73,7 +74,9 @@ const visibleMarkers = computed(() => {
       }
       return {
         ...item,
-        left: `${((item.sec - startSec) / visibleDurationSec) * 100}%`,
+        leftPercent,
+        left: `${leftPercent}%`,
+        staggerRow: 0,
         label,
         color,
         title: titleParts.join(' · '),
@@ -83,7 +86,32 @@ const visibleMarkers = computed(() => {
             : null
       }
     })
+  const sortedByPosition = [...mapped].sort((a, b) => a.leftPercent - b.leftPercent)
+  const rowLastPercent = [-Infinity, -Infinity]
+  for (const marker of sortedByPosition) {
+    if (marker.leftPercent - rowLastPercent[0] >= 3.2) {
+      marker.staggerRow = 0
+      rowLastPercent[0] = marker.leftPercent
+    } else if (marker.leftPercent - rowLastPercent[1] >= 3.2) {
+      marker.staggerRow = 1
+      rowLastPercent[1] = marker.leftPercent
+    } else {
+      marker.staggerRow = rowLastPercent[0] <= rowLastPercent[1] ? 0 : 1
+      rowLastPercent[marker.staggerRow] = marker.leftPercent
+    }
+  }
+  return mapped
 })
+
+const handleLabelPointerDown = (event: PointerEvent) => {
+  if (props.clickable) event.stopPropagation()
+}
+
+const handleLabelClick = (event: MouseEvent, marker: { slot: number; sec: number }) => {
+  if (!props.clickable) return
+  event.stopPropagation()
+  emit('marker-click', { slot: marker.slot, sec: marker.sec })
+}
 </script>
 
 <template>
@@ -102,36 +130,33 @@ const visibleMarkers = computed(() => {
         '--hotcue-marker-offset': `${Number(props.offsetPx) || 0}px`
       }"
     ></div>
-    <bubbleBoxTrigger
-      tag="div"
+    <div
       class="hotcue-marker"
       :class="[
         props.anchor === 'bottom' ? 'hotcue-marker--bottom' : 'hotcue-marker--top',
         props.size === 'tiny' ? 'is-tiny' : props.size === 'compact' ? 'is-compact' : '',
         marker.source === 'rekordbox' ? 'is-rekordbox' : '',
-        { 'is-clickable': props.clickable }
+        { 'is-clickable': props.clickable, 'is-staggered': marker.staggerRow === 1 }
       ]"
       :style="{
         left: marker.left,
         '--hotcue-marker-color': marker.color,
         '--hotcue-marker-offset': `${Number(props.offsetPx) || 0}px`
       }"
-      :title="marker.title"
     >
-      <component
-        :is="props.clickable ? 'button' : 'span'"
+      <bubbleBoxTrigger
+        :tag="props.clickable ? 'button' : 'span'"
         class="hotcue-marker__label"
         :class="{ 'is-clickable': props.clickable, 'is-loop': marker.isLoop }"
         :type="props.clickable ? 'button' : undefined"
         :aria-label="props.clickable ? marker.title : undefined"
-        @pointerdown.stop
-        @click.stop="
-          props.clickable && emit('marker-click', { slot: marker.slot, sec: marker.sec })
-        "
+        :title="marker.title"
+        @pointerdown="handleLabelPointerDown"
+        @click="handleLabelClick($event, marker)"
       >
         {{ marker.label }}
-      </component>
-    </bubbleBoxTrigger>
+      </bubbleBoxTrigger>
+    </div>
   </template>
 </template>
 
@@ -148,6 +173,11 @@ const visibleMarkers = computed(() => {
 
 .hotcue-marker.is-clickable {
   z-index: var(--waveform-hotcue-button-layer, 4);
+}
+
+.hotcue-marker:hover,
+.hotcue-marker:focus-within {
+  z-index: calc(var(--waveform-hotcue-button-layer, 4) + 2);
 }
 
 .hotcue-marker__label {
@@ -170,7 +200,12 @@ const visibleMarkers = computed(() => {
     0 0 0 1px color-mix(in srgb, var(--hotcue-marker-color, var(--accent)) 32%, transparent),
     0 1px 2px rgba(0, 0, 0, 0.24);
   appearance: none;
-  pointer-events: none;
+  pointer-events: auto;
+}
+
+.hotcue-marker__label:focus-visible {
+  outline: 1px solid #ffffff;
+  outline-offset: 1px;
 }
 
 .hotcue-marker.is-rekordbox .hotcue-marker__label {
@@ -196,8 +231,16 @@ const visibleMarkers = computed(() => {
   top: var(--hotcue-marker-offset, 0px);
 }
 
+.hotcue-marker--top.is-staggered .hotcue-marker__label {
+  top: calc(var(--hotcue-marker-offset, 0px) + 12px);
+}
+
 .hotcue-marker--bottom .hotcue-marker__label {
   bottom: var(--hotcue-marker-offset, 0px);
+}
+
+.hotcue-marker--bottom.is-staggered .hotcue-marker__label {
+  bottom: calc(var(--hotcue-marker-offset, 0px) + 12px);
 }
 
 .hotcue-marker.is-compact .hotcue-marker__label {

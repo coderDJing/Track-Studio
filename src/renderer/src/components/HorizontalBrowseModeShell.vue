@@ -521,6 +521,30 @@ const {
   sharedDetailZoomState,
   editDetailZoomState
 })
+const audioOutputDeviceId = computed(() => String(runtime.setting.audioOutputDeviceId || ''))
+let editPlaybackBridge: {
+  active: () => boolean
+  playing: () => boolean
+  currentSeconds: () => number
+  durationSeconds: () => number
+  togglePlayPause: (deck: DeckKey) => void
+} | null = null
+const resolveEffectiveDeckPlaying = (deck: DeckKey) =>
+  deck === 'top' && editPlaybackBridge?.active()
+    ? editPlaybackBridge.playing()
+    : resolveDeckPlaying(deck)
+const resolveEffectiveDeckCurrentSeconds = (deck: DeckKey) =>
+  deck === 'top' && editPlaybackBridge?.active()
+    ? editPlaybackBridge.currentSeconds()
+    : resolveDeckCurrentSeconds(deck)
+const resolveEffectiveDeckRenderCurrentSeconds = (deck: DeckKey) =>
+  deck === 'top' && editPlaybackBridge?.active()
+    ? editPlaybackBridge.currentSeconds()
+    : resolveDeckRenderCurrentSeconds(deck)
+const resolveEffectiveDeckDurationSeconds = (deck: DeckKey) =>
+  deck === 'top' && editPlaybackBridge?.active()
+    ? editPlaybackBridge.durationSeconds()
+    : resolveDeckDurationSeconds(deck)
 const {
   editBeatStep,
   canPreviousEditSong,
@@ -531,8 +555,11 @@ const {
   topDeckSong,
   assignSongToDeck,
   handleDeckBeatJump: nativeHandleDeckBeatJump,
-  resolveDeckPlaying,
-  handleDeckPlayPauseToggle: nativeHandleDeckPlayPauseToggle
+  resolveDeckPlaying: resolveEffectiveDeckPlaying,
+  handleDeckPlayPauseToggle: (deck) =>
+    editPlaybackBridge
+      ? editPlaybackBridge.togglePlayPause(deck)
+      : nativeHandleDeckPlayPauseToggle(deck)
 })
 const {
   audioEdit,
@@ -570,8 +597,17 @@ const {
   nativeRawWaveformScrubPreview: previewNativeRawWaveformDrag,
   nativeRawWaveformDragEnd: endNativeRawWaveformDrag,
   resolveCuePointSec: () => topDeckCuePointSeconds.value,
-  resolveLoopRange: () => resolveDeckLoopRange('top')
+  resolveLoopRange: () => resolveDeckLoopRange('top'),
+  volume: mainWindowVolume,
+  outputDeviceId: audioOutputDeviceId
 })
+editPlaybackBridge = {
+  active: () => isEditMode.value && audioEdit.enabled.value && audioEdit.playback.ready.value,
+  playing: () => topDeckVisiblePlaying.value,
+  currentSeconds: () => topDeckVisibleCurrentSeconds.value,
+  durationSeconds: () => topDeckVisibleDurationSeconds.value,
+  togglePlayPause: handleDeckPlayPauseToggle
+}
 provideHorizontalBrowsePitch({
   edit: audioEdit,
   editMode: isEditMode,
@@ -782,10 +818,10 @@ const {
   deactivateDualTransportSync,
   nativeTransport,
   resolveDeckSong,
-  resolveDeckPlaying,
-  resolveDeckCurrentSeconds,
-  resolveDeckRenderCurrentSeconds,
-  resolveDeckDurationSeconds,
+  resolveDeckPlaying: resolveEffectiveDeckPlaying,
+  resolveDeckCurrentSeconds: resolveEffectiveDeckCurrentSeconds,
+  resolveDeckRenderCurrentSeconds: resolveEffectiveDeckRenderCurrentSeconds,
+  resolveDeckDurationSeconds: resolveEffectiveDeckDurationSeconds,
   resolveTransportDeckSnapshot,
   setDeckSong,
   assignSongToDeck,

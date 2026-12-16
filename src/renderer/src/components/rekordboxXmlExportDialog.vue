@@ -6,6 +6,7 @@ import { v4 as uuidV4 } from 'uuid'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { t, tLabel } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
 import type { RekordboxXmlExportMode } from '@shared/rekordboxXmlExport'
@@ -92,18 +93,20 @@ const previousMode = mode.value
 if (props.lockMode) mode.value = props.lockMode
 
 const choosingDir = ref(false)
-const directoryError = ref(false)
+const checkingDir = ref(false)
+const directoryError = ref('')
 const chooseDirectory = async () => {
-  if (choosingDir.value || !dialogVisible.value) return
+  if (choosingDir.value || checkingDir.value || !dialogVisible.value) return
   choosingDir.value = true
-  directoryError.value = false
+  directoryError.value = ''
   try {
     const folderPath = await window.electron.ipcRenderer.invoke('select-folder', false)
     if (dialogVisible.value && Array.isArray(folderPath) && typeof folderPath[0] === 'string') {
       targetRootDir.value = folderPath[0].trim()
+      directoryError.value = ''
     }
   } catch {
-    if (dialogVisible.value) directoryError.value = true
+    if (dialogVisible.value) directoryError.value = t('rekordboxXmlExport.directoryPickerFailed')
   } finally {
     choosingDir.value = false
   }
@@ -124,14 +127,38 @@ const actionLabel = computed(() => {
   )
 })
 
-const confirm = () => {
-  if (choosingDir.value || !dialogVisible.value) return
+const confirm = async () => {
+  if (choosingDir.value || checkingDir.value || !dialogVisible.value) return
+  directoryError.value = ''
   for (const field of Object.keys(requiredFields) as RequiredField[]) {
     if (!requiredFields[field].value.trim()) {
       reportedField.value = field
       document.getElementById(uuid + field)?.focus()
       return
     }
+  }
+
+  checkingDir.value = true
+  try {
+    const exists = await window.electron.ipcRenderer.invoke(
+      'check-path-exists',
+      targetRootDir.value.trim(),
+      'directory'
+    )
+    if (!dialogVisible.value) return
+    if (!exists) {
+      directoryError.value = t('tracks.exportPathNotDirectory')
+      document.getElementById(uuid + 'targetRootDir')?.focus()
+      return
+    }
+  } catch (e) {
+    if (dialogVisible.value) {
+      directoryError.value =
+        e instanceof Error ? e.message : t('rekordboxXmlExport.directoryPickerFailed')
+    }
+    return
+  } finally {
+    checkingDir.value = false
   }
 
   try {
@@ -151,16 +178,27 @@ const confirm = () => {
 }
 
 const cancel = () => {
+  if (checkingDir.value) return
   closeWithAnimation(() => {
     props.cancelCallback()
   })
+}
+
+const handleEscape = (event: KeyboardEvent) => {
+  runDialogShortcut(event, cancel)
+}
+
+const handleInputEnter = (event: KeyboardEvent) => {
+  if (mode.value === 'move') return
+  runDialogShortcut(event, () => void confirm())
 }
 
 onMounted(() => {
   shell.value?.focus({ preventScroll: true })
   hotkeys('E,Enter', uuid, (event) => {
     if (event.repeat || event.isComposing || event.keyCode === 229) return
-    confirm()
+    if (mode.value === 'move') return
+    void confirm()
     return false
   })
   hotkeys('Esc', uuid, (event) => {
@@ -187,6 +225,7 @@ onUnmounted(() => {
       aria-modal="true"
       :aria-labelledby="uuid"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc.stop="handleEscape"
     >
       <div :id="uuid" class="dialog-title dialog-header">
         <span>{{ props.dialogTitle }}</span>
@@ -202,8 +241,8 @@ onUnmounted(() => {
               :id="uuid + 'targetRootDir'"
               type="button"
               @keydown.enter.stop
-              :disabled="choosingDir"
-              :aria-busy="choosingDir"
+              :disabled="choosingDir || checkingDir"
+              :aria-busy="choosingDir || checkingDir"
               :aria-label="
                 [t('rekordboxXmlExport.selectExportRootDir'), targetRootDir]
                   .filter(Boolean)
@@ -211,7 +250,7 @@ onUnmounted(() => {
               "
               class="choose-dir"
               :title="targetRootDir"
-              :aria-invalid="invalidField === 'targetRootDir'"
+              :aria-invalid="invalidField === 'targetRootDir' || !!directoryError"
               :aria-describedby="
                 invalidField === 'targetRootDir' || directoryError ? uuid + '-error' : undefined
               "
@@ -225,13 +264,7 @@ onUnmounted(() => {
               class="field-error"
               role="alert"
             >
-              {{
-                t(
-                  directoryError
-                    ? 'rekordboxXmlExport.directoryPickerFailed'
-                    : 'rekordboxXmlExport.directoryRequired'
-                )
-              }}
+              {{ directoryError || t('rekordboxXmlExport.directoryRequired') }}
             </p>
           </div>
         </div>
@@ -270,6 +303,7 @@ onUnmounted(() => {
               :aria-invalid="invalidField === 'exportDirName'"
               :aria-describedby="invalidField === 'exportDirName' ? uuid + '-error' : undefined"
               type="text"
+              @keydown.enter.stop="handleInputEnter"
             />
             <p
               v-if="invalidField === 'exportDirName'"
@@ -294,6 +328,7 @@ onUnmounted(() => {
               :aria-invalid="invalidField === 'xmlFileName'"
               :aria-describedby="invalidField === 'xmlFileName' ? uuid + '-error' : undefined"
               type="text"
+              @keydown.enter.stop="handleInputEnter"
             />
             <p
               v-if="invalidField === 'xmlFileName'"
@@ -318,6 +353,7 @@ onUnmounted(() => {
               :aria-invalid="invalidField === 'xmlPlaylistName'"
               :aria-describedby="invalidField === 'xmlPlaylistName' ? uuid + '-error' : undefined"
               type="text"
+              @keydown.enter.stop="handleInputEnter"
             />
             <p
               v-if="invalidField === 'xmlPlaylistName'"
@@ -332,8 +368,10 @@ onUnmounted(() => {
       </div>
       <DialogActionFooter
         :action-label="actionLabel"
+        :action-shortcut="mode === 'move' ? '' : 'E'"
         :destructive="mode === 'move'"
-        :action-disabled="choosingDir"
+        :action-disabled="choosingDir || checkingDir"
+        :cancel-disabled="checkingDir"
         @confirm="confirm"
         @cancel="cancel"
       />

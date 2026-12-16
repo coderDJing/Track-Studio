@@ -167,7 +167,12 @@ const { dragApproach, dragstart, dragover, dragenter, dragleave, drop } = useLib
   deleteDir,
   props,
   handleDropToSongList,
-  emitter
+  emitter,
+  isFolderCollapsed: () => dirDataRef.value?.type === 'dir' && !dirChildShow.value,
+  expandFolder: () => {
+    dirChildRendered.value = true
+    dirChildShow.value = true
+  }
 })
 
 const { shouldShow } = useLibraryFilter({
@@ -522,12 +527,12 @@ onUnmounted(() => {
               'nameText--with-mixtape-action': dirData.type === 'mixtapeList'
             }
           ]"
-          @mouseenter="isPlaylist && (nameTextHovered = true)"
+          @mouseenter="nameTextHovered = true"
           @mouseleave="nameTextHovered = false"
           >{{ nameForDisplay }}</span
         >
         <bubbleBox
-          v-if="isPlaylist && nameTextHovered && nameForDisplay"
+          v-if="nameTextHovered && nameForDisplay"
           :dom="nameTextRef || undefined"
           :title="nameForDisplay"
           :only-when-overflow="onlyShowBubbleWhenOverflow"
@@ -573,6 +578,7 @@ onUnmounted(() => {
           @click.stop="() => {}"
           @contextmenu.stop="() => {}"
           @input="myInputHandleInput"
+          @compositionend="myInputHandleInput"
         />
         <div v-show="inputHintShow" class="myInputHint">
           <div>{{ inputHintText }}</div>
@@ -589,6 +595,7 @@ onUnmounted(() => {
           @click.stop="() => {}"
           @contextmenu.stop="() => {}"
           @input="renameMyInputHandleInput"
+          @compositionend="renameMyInputHandleInput"
         />
         <div v-show="renameInputHintShow" class="myInputHint">
           <div>{{ renameInputHintText }}</div>
@@ -812,7 +819,7 @@ onUnmounted(() => {
 }
 
 .myInputRedBorder {
-  border: 1px solid #be1100;
+  border: 1px solid var(--danger-text);
 }
 
 .myInputHint {
@@ -820,11 +827,11 @@ onUnmounted(() => {
     width: calc(100% - 7px);
     min-height: 25px;
     line-height: 25px;
-    background-color: #5a1d1d;
-    border-right: 1px solid #be1100;
-    border-left: 1px solid #be1100;
-    border-bottom: 1px solid #be1100;
-    color: #ffffff;
+    background-color: color-mix(in srgb, var(--danger-text) 16%, var(--bg-elev));
+    border-right: 1px solid var(--danger-text);
+    border-left: 1px solid var(--danger-text);
+    border-bottom: 1px solid var(--danger-text);
+    color: var(--danger-text);
     font-size: 12px;
     padding-left: 5px;
     position: relative;

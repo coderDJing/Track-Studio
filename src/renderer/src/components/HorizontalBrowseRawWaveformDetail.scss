@@ -46,6 +46,14 @@
   margin-bottom: auto;
 }
 
+.raw-detail-waveform.has-song:not(.is-interaction-disabled) {
+  cursor: grab;
+}
+
+.raw-detail-waveform.is-dragging {
+  cursor: grabbing;
+}
+
 .raw-detail-waveform.is-interaction-disabled {
   cursor: wait;
 }

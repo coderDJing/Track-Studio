@@ -1,4 +1,8 @@
 import { onUnmounted } from 'vue'
+
+const REPEAT_DELAY_MS = 350
+const REPEAT_INTERVAL_MS = 160
+
 export function usePlayerTransportButtons(
   emits: (
     event: 'pause' | 'play' | 'fastForward' | 'fastBackward' | 'nextSong' | 'previousSong'
@@ -12,30 +16,73 @@ export function usePlayerTransportButtons(
     emits('play')
   }
 
-  let fastForwardInterval: NodeJS.Timeout
-  const handleFastForwardMouseup = () => {
-    clearInterval(fastForwardInterval)
-    document.removeEventListener('mouseup', handleFastForwardMouseup)
-  }
-  const handleFastForward = () => {
-    emits('fastForward')
-    fastForwardInterval = setInterval(() => {
-      emits('fastForward')
-    }, 200)
-    document.addEventListener('mouseup', handleFastForwardMouseup)
+  let repeatDelayTimer: ReturnType<typeof setTimeout> | null = null
+  let repeatIntervalTimer: ReturnType<typeof setInterval> | null = null
+  let activePointerId: number | null = null
+  let activeCaptureEl: HTMLElement | null = null
+
+  const stopTransportRepeat = () => {
+    if (repeatDelayTimer) {
+      clearTimeout(repeatDelayTimer)
+      repeatDelayTimer = null
+    }
+    if (repeatIntervalTimer) {
+      clearInterval(repeatIntervalTimer)
+      repeatIntervalTimer = null
+    }
+    if (activeCaptureEl && activePointerId !== null) {
+      try {
+        if (activeCaptureEl.hasPointerCapture?.(activePointerId)) {
+          activeCaptureEl.releasePointerCapture(activePointerId)
+        }
+      } catch {}
+    }
+    activePointerId = null
+    activeCaptureEl = null
+    window.removeEventListener('pointerup', handlePointerEnd)
+    window.removeEventListener('pointercancel', handlePointerEnd)
+    window.removeEventListener('blur', stopTransportRepeat)
   }
 
-  let fastBackwardInterval: NodeJS.Timeout
-  const handleFastBackwardMouseup = () => {
-    clearInterval(fastBackwardInterval)
-    document.removeEventListener('mouseup', handleFastBackwardMouseup)
+  const handlePointerEnd = (event: PointerEvent) => {
+    if (activePointerId !== null && event.pointerId !== activePointerId) return
+    stopTransportRepeat()
   }
-  const handleFastBackward = () => {
-    emits('fastBackward')
-    fastBackwardInterval = setInterval(() => {
-      emits('fastBackward')
-    }, 200)
-    document.addEventListener('mouseup', handleFastBackwardMouseup)
+
+  const startTransportRepeat = (
+    event: PointerEvent | undefined,
+    action: 'fastForward' | 'fastBackward'
+  ) => {
+    if (event && (!event.isPrimary || event.button !== 0)) return
+    stopTransportRepeat()
+    emits(action)
+    if (event) {
+      activePointerId = event.pointerId
+      const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+      if (target) {
+        activeCaptureEl = target
+        try {
+          target.setPointerCapture?.(event.pointerId)
+        } catch {}
+      }
+    }
+    repeatDelayTimer = setTimeout(() => {
+      repeatDelayTimer = null
+      repeatIntervalTimer = setInterval(() => {
+        emits(action)
+      }, REPEAT_INTERVAL_MS)
+    }, REPEAT_DELAY_MS)
+    window.addEventListener('pointerup', handlePointerEnd)
+    window.addEventListener('pointercancel', handlePointerEnd)
+    window.addEventListener('blur', stopTransportRepeat)
+  }
+
+  const handleFastForward = (event?: PointerEvent) => {
+    startTransportRepeat(event, 'fastForward')
+  }
+
+  const handleFastBackward = (event?: PointerEvent) => {
+    startTransportRepeat(event, 'fastBackward')
   }
 
   const handleNextSong = () => {
@@ -46,18 +93,14 @@ export function usePlayerTransportButtons(
     emits('previousSong')
   }
 
-  onUnmounted(() => {
-    clearInterval(fastForwardInterval)
-    clearInterval(fastBackwardInterval)
-    document.removeEventListener('mouseup', handleFastForwardMouseup)
-    document.removeEventListener('mouseup', handleFastBackwardMouseup)
-  })
+  onUnmounted(stopTransportRepeat)
 
   return {
     handlePause,
     handlePlay,
     handleFastForward,
     handleFastBackward,
+    stopTransportRepeat,
     handleNextSong,
     handlePreviousSong
   }

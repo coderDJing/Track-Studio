@@ -60,10 +60,16 @@ export function usePlayerQueueNavigation({
   }
 
   const fastBackward = () => {
+    if (runtime.isSwitchingSong || !runtime.playerReady) return
     audioPlayer.value?.skip(runtime.setting.fastBackwardTime, true)
   }
 
-  const findAdjacentSong = (direction: 1 | -1) => adjacentPlayableSong(runtime.playingData.playingSongListData, runtime.playingData.playingSong, direction)
+  const findAdjacentSong = (direction: 1 | -1) =>
+    adjacentPlayableSong(
+      runtime.playingData.playingSongListData,
+      runtime.playingData.playingSong,
+      direction
+    )
 
   let pendingStreamingStep = false
   let transitionEpoch = 0

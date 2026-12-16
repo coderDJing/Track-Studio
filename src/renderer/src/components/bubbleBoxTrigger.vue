@@ -70,6 +70,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  forceVisible: {
+    type: Boolean,
+    default: false
+  },
   wrapperTag: {
     type: String,
     default: ''
@@ -147,5 +151,6 @@ const resolvedWrapperStyle = computed(() => {
     :show-when-mouse-idle="showWhenMouseIdle"
     :z-index="zIndex"
     :only-when-overflow="onlyWhenOverflow"
+    :force-visible="forceVisible"
   />
 </template>

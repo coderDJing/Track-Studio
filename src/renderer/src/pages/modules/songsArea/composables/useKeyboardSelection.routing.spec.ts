@@ -128,3 +128,83 @@ it('Delete in the external pane removes only the selected queue entry', () => {
     app.unmount()
   }
 })
+
+it('gates Delete/Shift-range by songsArea focus and supports fixed-anchor Shift selection and Shift+PageUp scrolling', () => {
+  const runtime = useRuntimeStore()
+  const pane = runtime.songsArea
+  const songs = Array.from(
+    { length: 12 },
+    (_, idx) => ({ filePath: `track-${idx}.mp3` }) as ISongInfo
+  )
+  pane.songListUUID = EXTERNAL_PLAYLIST_UUID
+  runtime.externalPlaylist.songs = [...songs]
+  pane.songInfoArr = [...songs]
+  pane.selectedSongFilePath = [songs[5].filePath]
+  const scrolled: number[] = []
+  let api!: ReturnType<typeof useKeyboardSelection>
+  const app = renderer.createApp(
+    defineComponent({
+      setup() {
+        api = useKeyboardSelection({
+          runtime,
+          songsAreaState: pane,
+          externalViewportHeight: ref(120),
+          scrollToIndex: (index) => scrolled.push(index)
+        })
+        return () => null
+      }
+    })
+  )
+  app.mount({})
+  try {
+    runtime.focusArea = 'library'
+    press('delete')
+    expect(runtime.externalPlaylist.songs).toHaveLength(12)
+
+    runtime.focusArea = 'songsArea'
+    const mouse = (opts: Partial<MouseEvent> = {}) =>
+      ({
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        ...opts
+      }) as unknown as MouseEvent
+
+    api.songClick(mouse(), songs[5])
+    api.songClick(mouse({ shiftKey: true }), songs[8])
+    expect(pane.selectedSongFilePath).toEqual([
+      'track-5.mp3',
+      'track-6.mp3',
+      'track-7.mp3',
+      'track-8.mp3'
+    ])
+    // Shift 回点应收缩选区到固定锚点 5..6
+    api.songClick(mouse({ shiftKey: true }), songs[6])
+    expect(pane.selectedSongFilePath).toEqual(['track-5.mp3', 'track-6.mp3'])
+
+    // 连续 Shift+PageUp 应按页持续向上扩展并滚动视口
+    api.songClick(mouse(), songs[10])
+    press('shift+pageup')
+    expect(pane.selectedSongFilePath).toEqual([
+      'track-7.mp3',
+      'track-8.mp3',
+      'track-9.mp3',
+      'track-10.mp3'
+    ])
+    press('shift+pageup')
+    expect(pane.selectedSongFilePath).toEqual([
+      'track-4.mp3',
+      'track-5.mp3',
+      'track-6.mp3',
+      'track-7.mp3',
+      'track-8.mp3',
+      'track-9.mp3',
+      'track-10.mp3'
+    ])
+    expect(scrolled).toEqual([7, 4])
+  } finally {
+    app.unmount()
+  }
+})

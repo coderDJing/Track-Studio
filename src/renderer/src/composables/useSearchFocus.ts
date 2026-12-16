@@ -1,9 +1,10 @@
 import { computed, onUnmounted, shallowReactive } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 
-/** 侧栏搜索和浮层搜索叠在一起时，浮层优先。 */
+/** 侧栏搜索、歌单窗格搜索和浮层搜索叠在一起时的优先级。 */
 export const SEARCH_FOCUS_PRIORITY = {
   sidebar: 0,
+  songsPane: 5,
   dialog: 10
 } as const
 
@@ -29,7 +30,7 @@ type SearchFocusTarget = {
   getInput: () => HTMLInputElement | null | undefined
   /** 该搜索框所属的 hotkeys scope。只有它处于当前层时才响应 Ctrl/Cmd+F。 */
   scope: string | (() => string)
-  priority: number
+  priority: number | (() => number)
 }
 
 const WINDOW_GLOBAL_SCOPE = 'windowGlobal'
@@ -96,7 +97,7 @@ export function selectSearchFocusCandidate<T>(
     if (candidate.scope !== currentScope || !candidate.visible || candidate.input == null) continue
     if (topDialog) {
       if (!topDialog.contains(candidate.input)) continue
-    } else if (candidate.priority !== SEARCH_FOCUS_PRIORITY.sidebar) {
+    } else if (candidate.priority >= SEARCH_FOCUS_PRIORITY.dialog) {
       continue
     }
     eligible.push(candidate)
@@ -147,9 +148,10 @@ function pickFrontmostSearchInput() {
   for (const target of targets) {
     const input = target.getInput() ?? null
     if (!isSearchInputVisible(input) || !input) continue
+    const priority = typeof target.priority === 'function' ? target.priority() : target.priority
     candidates.push({
       scope: resolveSearchFocusScope(target.scope),
-      priority: target.priority,
+      priority,
       input,
       visible: true
     })

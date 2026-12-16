@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, nextTick, ref, shallowRef, useTemplateRef } from 'vue'
 import {
   isCurrentRendererWindowsPathPlatform,
   normalizeFilePathForComparison
@@ -8,6 +8,7 @@ import bubbleBox from './bubbleBox.vue'
 import MetadataVersionReview from './MetadataVersionReview.vue'
 import MetadataFillConfirmQueue from './MetadataFillConfirmQueue.vue'
 import MetadataFillDiffList from './MetadataFillDiffList.vue'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import type { ISongInfo } from 'src/types/globals'
 import { t } from '@renderer/utils/translate'
 import type { IMetadataAutoFillSummary, IMetadataAutoFillItemResult } from 'src/types/globals'
@@ -17,6 +18,9 @@ const props = defineProps<{
   summary: IMetadataAutoFillSummary | null
 }>()
 const emits = defineEmits(['close'])
+const shell = useTemplateRef<HTMLElement>('shell')
+const versionReviewRef = useTemplateRef<{ isBusy: () => boolean }>('versionReviewRef')
+const confirmQueueRef = useTemplateRef<{ isBusy: () => boolean }>('confirmQueueRef')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const close = () => closeWithAnimation(() => emits('close'))
 
@@ -24,6 +28,24 @@ const queue = ref<IMetadataAutoFillItemResult[]>([])
 const cursor = ref(0)
 const confirming = ref(false)
 const current = computed(() => queue.value[cursor.value])
+
+const handleLayeredClose = () => {
+  if (current.value && current.value.review) {
+    if (versionReviewRef.value?.isBusy()) return
+    queue.value = []
+    void nextTick(() => shell.value?.focus({ preventScroll: true }))
+    return
+  }
+  if (confirming.value) {
+    if (confirmQueueRef.value?.isBusy()) return
+    confirming.value = false
+    void nextTick(() => shell.value?.focus({ preventScroll: true }))
+    return
+  }
+  close()
+}
+
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, handleLayeredClose)
 const reviews = computed(() => props.summary?.items.filter((item) => item.review) ?? [])
 const pending = computed(() => reviews.value.filter((item) => item.status === 'review'))
 const confirmItems = computed(
@@ -250,12 +272,23 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
 
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="titleId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="titleId" class="dialog-title dialog-header">
         {{ t('metadata.autoFillSummaryTitle') }}
       </div>
       <MetadataVersionReview
         v-if="current && current.review"
+        ref="versionReviewRef"
         :key="current.filePath"
         :item="current"
         :review="current.review"
@@ -268,6 +301,7 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
       />
       <MetadataFillConfirmQueue
         v-else-if="confirming && summary"
+        ref="confirmQueueRef"
         :items="summary.items"
         :summary="summary"
         @back="confirming = false"
@@ -287,7 +321,12 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
               {{ t('metadata.review.unchanged') }}
             </div>
           </div>
-          <button v-if="pending.length" class="button button--primary" @click="startReview">
+          <button
+            v-if="pending.length"
+            type="button"
+            class="button button--primary"
+            @click="startReview"
+          >
             {{ t(visited ? 'metadata.review.resume' : 'metadata.review.start') }}
           </button>
         </div>
@@ -296,7 +335,7 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
             <strong>{{ t('metadata.confirm.pending', { count: confirmItems.length }) }}</strong>
             <div class="review-caption">{{ t('metadata.confirm.hint') }}</div>
           </div>
-          <button class="button button--primary" @click="confirming = true">
+          <button type="button" class="button button--primary" @click="confirming = true">
             {{ t('metadata.confirm.start') }}
           </button>
         </div>
@@ -394,7 +433,9 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
         :title="hoveredFile.path"
       />
       <div v-if="!current && !confirming" class="dialog-footer">
-        <button class="button" @click="close">{{ t('common.close') }}</button>
+        <button type="button" class="button" @click="close">
+          {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
+        </button>
       </div>
     </div>
   </div>

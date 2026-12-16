@@ -51,6 +51,7 @@ import { usePioneerSongDrag } from './pioneerSongsArea/usePioneerSongDrag'
 import { usePioneerSongContextMenu } from './pioneerSongsArea/usePioneerSongContextMenu'
 import { usePioneerSongsPlaceholder } from './pioneerSongsArea/usePioneerSongsPlaceholder'
 import { usePioneerSongsProjection } from './pioneerSongsArea/usePioneerSongsProjection'
+import { usePioneerColumnControls } from './pioneerSongsArea/usePioneerColumnControls'
 import { useDjSavedFilter } from './pioneerSongsArea/useDjSavedFilter'
 import {
   readSavedUsbTrackRuntime,
@@ -61,7 +62,7 @@ import {
   usePioneerTrackCopyDialog,
   type PioneerTransferTarget
 } from './pioneerSongsArea/usePioneerTrackCopyDialog'
-import type { IPioneerPlaylistTrack, ISongInfo, ISongsAreaColumn } from '../../../../types/globals'
+import type { IPioneerPlaylistTrack, ISongInfo } from '../../../../types/globals'
 
 type OverlayScrollbarsComponentRef = InstanceType<typeof OverlayScrollbarsComponent> | null
 
@@ -129,6 +130,7 @@ const { songClick, cancelPendingRepeatSingleClickDeselect, cancelPendingShiftSel
     runtime,
     songsAreaState: pioneerSongsAreaState,
     externalViewportHeight,
+    scrollToIndex: (index) => scrollToIndex(index),
     readOnly: true,
     onDeleteSelection: async () => {
       if (canEditUsbPlaylist.value && !playlistMutationPending.value)
@@ -374,12 +376,28 @@ const canRemoveTracksFromDesktopPlaylist = computed(
     !selectedPlaylistNode.value?.isAllTracks &&
     !selectedPlaylistNode.value?.isSmartPlaylist
 )
-const hasActiveTrackFilters = computed(
-  () =>
-    Boolean(pioneerSongsAreaState.searchQuery.trim() || pioneerSongsAreaState.compatibleKeyOnly) ||
-    columnData.value.some((col) => Boolean(col.filterActive))
-)
-const sortedTrackColumn = computed(() => columnData.value.find((col) => Boolean(col.order)) || null)
+const {
+  hasActiveTrackFilters,
+  hasClearableTrackFilters,
+  sortedTrackColumn,
+  colRightClickMenuShow,
+  triggeringColContextEvent,
+  contextmenuEvent,
+  handleColumnsUpdate,
+  clearAllActiveFilters,
+  handleToggleColumnVisibility,
+  handleColumnClick
+} = usePioneerColumnControls({
+  runtime,
+  pioneerSongsAreaState,
+  columnData,
+  persistColumnData,
+  historySelected,
+  historySort,
+  selectedRowKeys,
+  applyFiltersAndSorting,
+  resolveTrackKey
+})
 const canReorderDesktopTracks = computed(
   () =>
     (canRemoveTracksFromDesktopPlaylist.value || canEditUsbPlaylist.value) &&
@@ -494,19 +512,6 @@ const {
   getOriginPath
 })
 
-const handleColumnsUpdate = (nextColumns: ISongsAreaColumn[]) => {
-  const previousSort = columnData.value.find((col) => col.order)
-  columnData.value = historySelected.value
-    ? nextColumns.map((col) => ({
-        ...col,
-        order: col.key === previousSort?.key ? previousSort.order : undefined
-      }))
-    : nextColumns
-  persistColumnData()
-  applyFiltersAndSorting('columns-updated')
-  selectedRowKeys.value = []
-}
-
 watch(columnData, () => persistColumnData(), { deep: true })
 watch(
   [
@@ -524,46 +529,6 @@ watch(originalTracks, (tracks) => {
     pioneerSongsAreaState.totalSongCount = tracks.length
   }
 })
-
-// --- 列头右键菜单 ---
-const colRightClickMenuShow = ref(false)
-const triggeringColContextEvent = ref<MouseEvent | null>(null)
-const contextmenuEvent = (event: MouseEvent) => {
-  triggeringColContextEvent.value = event
-  colRightClickMenuShow.value = true
-}
-
-const handleToggleColumnVisibility = (columnKey: string) => {
-  const columnIndex = columnData.value.findIndex((col) => col.key === columnKey)
-  if (columnIndex !== -1) {
-    columnData.value = columnData.value.map((col, index) => {
-      if (index === columnIndex) {
-        return { ...col, show: !col.show }
-      }
-      return col
-    })
-  }
-}
-
-const handleColumnClick = (column: ISongsAreaColumn) => {
-  if (column.key === 'cover' || column.key === 'waveformPreview' || column.key === 'myTags') return
-  if (historySelected.value) {
-    historySort.value = {
-      key: column.key,
-      order:
-        historySort.value.key === column.key && historySort.value.order === 'asc' ? 'desc' : 'asc'
-    }
-    void applyFiltersAndSorting('history-column-sort-click')
-    return
-  }
-  columnData.value = columnData.value.map((item) => {
-    if (item.key !== column.key) return { ...item, order: undefined }
-    const nextOrder = item.order === 'asc' ? 'desc' : item.order === 'desc' ? 'asc' : 'asc'
-    return { ...item, order: nextOrder as 'asc' | 'desc' }
-  })
-  persistColumnData()
-  applyFiltersAndSorting('column-sort-click')
-}
 
 const isCurrentPlaylistLoadTarget = (sourceCacheKey: string, playlistId: number) =>
   !disposed &&
@@ -1001,7 +966,15 @@ onUnmounted(() => {
         v-if="!visibleSongs.length && (!savedFilter || !savedView.notice.value)"
         class="songsAreaPlaceholder songsAreaPlaceholder--filtered"
       >
-        {{ t('filters.noResults') }}
+        <span>{{ t('filters.noResults') }}</span>
+        <button
+          v-if="hasClearableTrackFilters"
+          type="button"
+          class="button button--compact"
+          @click.stop="clearAllActiveFilters"
+        >
+          {{ t('filters.clearAllFilters') }}
+        </button>
       </div>
     </OverlayScrollbarsComponent>
     <SongListState
@@ -1072,6 +1045,8 @@ onUnmounted(() => {
 }
 
 .songsAreaPlaceholder--filtered {
+  flex-direction: column;
+  gap: 10px;
   min-height: 100px;
 }
 

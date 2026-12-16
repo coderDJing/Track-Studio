@@ -28,6 +28,7 @@ import emitter from '../utils/mitt'
 import type { IDir, IMenu } from 'src/types/globals'
 import { handleLibraryAreaEmptySpaceDrop } from '../utils/dragUtils'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import { useLibraryTreeSortUi } from '@renderer/composables/useLibraryTreeSortUi'
@@ -53,6 +54,8 @@ import {
   type LibraryTransferTarget
 } from '@renderer/utils/libraryTransfer'
 const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
 const props = defineProps({
   libraryName: {
     type: String,
@@ -515,6 +518,9 @@ onMounted(() => {
     cancel()
   })
   utils.setHotkeysScpoe(uuid)
+  void nextTick(() => {
+    searchInputRef.value?.focus({ preventScroll: true })
+  })
 })
 onUnmounted(() => {
   closing = true
@@ -621,6 +627,11 @@ const clearSearch = () => {
   playlistSearch.value = ''
   searchInputRef.value?.focus()
 }
+const clearSearchIfNonEmpty = () => {
+  if (!playlistSearch.value) return false
+  clearSearch()
+  return true
+}
 
 const handleSearchEnter = () => {
   if (!searchKeyword.value) {
@@ -698,8 +709,22 @@ watch(
 </script>
 <template>
   <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="content inner" @contextmenu.stop="contextmenuEvent">
-      <div v-if="libraryData" class="unselectable libraryTitle dialog-title dialog-header">
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="content inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @contextmenu.stop="contextmenuEvent"
+    >
+      <div
+        v-if="libraryData"
+        :id="uuid"
+        class="unselectable libraryTitle dialog-title dialog-header"
+      >
         <div class="collapseButtonPlaceholder"></div>
         <span>{{ dialogTitleText }}</span>
         <div class="collapseButtonWrapper">
@@ -716,7 +741,15 @@ watch(
                 v-model="playlistSearch"
                 class="searchInput"
                 :placeholder="t('playlist.searchPlaylists')"
-                @keydown="handlePlaylistSearchKey($event, moveSelection, handleSearchEnter, cancel)"
+                @keydown="
+                  handlePlaylistSearchKey(
+                    $event,
+                    moveSelection,
+                    handleSearchEnter,
+                    cancel,
+                    clearSearchIfNonEmpty
+                  )
+                "
               />
               <PlaylistSearchClearButton v-if="playlistSearch" @clear="clearSearch" />
             </div>
@@ -753,7 +786,10 @@ watch(
             defer
           >
             <div class="sectionStack">
-              <div v-if="recentSongListArr.length > 0" class="sectionCard sectionCard--recent">
+              <div
+                v-if="filteredRecentSongListArr.length > 0"
+                class="sectionCard sectionCard--recent"
+              >
                 <div class="sectionHeader">
                   <div class="sectionTitle">
                     <span class="sectionAccent sectionAccent--recent"></span>

@@ -34,6 +34,7 @@
     "keywordPlaceholder": "Enter a keyword",
     "excludeKeywordPlaceholder": "Enter keywords to exclude (comma/semicolon/pipe separated)",
     "clearThisColumn": "Clear column",
+    "clearAllFilters": "Clear all filters",
     "durationPlaceholder": "MM:SS",
     "datePlaceholder": "YYYY-MM-DD HH:mm:ss",
     "dateTimeNow": "Now",

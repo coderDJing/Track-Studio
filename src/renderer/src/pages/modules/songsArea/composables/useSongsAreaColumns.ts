@@ -7,7 +7,7 @@ import {
 import { useTagFilterMembership } from '@renderer/composables/useTagFilterMembership'
 import { sortSongColumns } from '@renderer/utils/songListColumnSort'
 import { filterSongColumns, filterSongsBySavedFilter } from '@renderer/utils/songListColumnFilters'
-import { clearColumnFilter } from '@renderer/utils/songColumnFilterEdit'
+import { clearColumnFilter, isLayoutOnlyColumnUpdate } from '@renderer/utils/songColumnFilterEdit'
 import { computed, ref, toRaw, watch, type ComputedRef, type ShallowRef } from 'vue'
 import type { ISongInfo, ISongsAreaColumn } from '../../../../../../types/globals'
 import type {
@@ -347,12 +347,23 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
 
   // --- 列更新 ---
   const handleColumnsUpdate = (newColumns: ISongsAreaColumn[]) => {
+    const layoutOnly = isLayoutOnlyColumnUpdate(columnData.value, newColumns)
     columnData.value = newColumns
     persistColumnData()
-    applyFiltersAndSorting()
-    songsAreaState.selectedSongFilePath.length = 0
+    if (layoutOnly) return
+    applyChangedSettings()
+  }
 
-    syncPlayingQueueToColumns()
+  const clearAllActiveFilters = () => {
+    if (songsAreaState.searchQuery) {
+      songsAreaState.searchQuery = ''
+    }
+    if (songsAreaState.compatibleKeyOnly) {
+      songsAreaState.compatibleKeyOnly = false
+    }
+    if (columnData.value.some((col) => col.filterActive)) {
+      handleColumnsUpdate(columnData.value.map((col) => clearColumnFilter({ ...col })))
+    }
   }
 
   watch(
@@ -465,6 +476,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     contextmenuEvent,
     handleToggleColumnVisibility,
     handleColumnsUpdate,
+    clearAllActiveFilters,
     colMenuClick,
     applyFiltersAndSorting,
     shouldApplyFiltersAndSortingForSongChange,

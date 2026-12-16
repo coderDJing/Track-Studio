@@ -18,6 +18,7 @@
         'raw-detail-waveform',
         `raw-detail-waveform--${props.direction}`,
         {
+          'has-song': Boolean(props.song),
           'has-phrase-rail': hasDetailPhrases,
           'is-dragging': dragging,
           'is-loading': previewLoading,

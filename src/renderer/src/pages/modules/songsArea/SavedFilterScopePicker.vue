@@ -177,7 +177,13 @@ function toggleTarget(option: SavedFilterScopeOption) {
     return
   }
   const { uuid, kind, label } = option
-  model.value = { scope: 'selection', targets: [...model.value.targets, { uuid, kind, label }] }
+  const remaining =
+    kind === 'folder'
+      ? model.value.targets.filter(
+          (target) => !optionsByUuid.value.get(target.uuid)?.ancestorUuids.includes(uuid)
+        )
+      : model.value.targets
+  model.value = { scope: 'selection', targets: [...remaining, { uuid, kind, label }] }
 }
 </script>
 

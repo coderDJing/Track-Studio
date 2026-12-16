@@ -69,6 +69,7 @@
                 role="option"
                 :aria-disabled="!!option.disabled"
                 :aria-selected="option.value === modelValue"
+                @pointermove="!option.disabled && (highlightIndex = index)"
                 @click.stop="selectOption(option)"
               >
                 <slot name="option" :option="option">
@@ -324,25 +325,53 @@ const selectByIndex = (index: number) => {
   selectOption(option)
 }
 
+let typeAheadBuffer = ''
+let typeAheadTimer: ReturnType<typeof setTimeout> | null = null
+
+const clearTypeAhead = () => {
+  typeAheadBuffer = ''
+  if (typeAheadTimer) {
+    clearTimeout(typeAheadTimer)
+    typeAheadTimer = null
+  }
+}
+
+const findTypeAheadIndex = (query: string) => {
+  const options = normalizedOptions.value
+  const total = options.length
+  if (!total || !query) return -1
+  const lower = query.toLowerCase()
+  const start = highlightIndex.value >= 0 ? (highlightIndex.value + 1) % total : 0
+  for (let step = 0; step < total; step += 1) {
+    const idx = (start + step) % total
+    const opt = options[idx]
+    if (!opt.disabled && opt.label.toLowerCase().startsWith(lower)) return idx
+  }
+  return -1
+}
+
 const handleKeydown = (event: KeyboardEvent) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
     if (isOpen.value) closeDropdown()
     return
   }
   if (event.key === 'Escape' && !isOpen.value) return
-  event.stopPropagation()
   if (event.key === 'Escape') {
     event.preventDefault()
+    event.stopPropagation()
+    clearTypeAhead()
     closeDropdown()
     triggerRef.value?.focus()
     return
   }
   if (props.disabled || !normalizedOptions.value.length) {
+    if (isOpen.value) event.stopPropagation()
     return
   }
 
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
+    event.stopPropagation()
     const direction = event.key === 'ArrowDown' ? 1 : -1
     if (!isOpen.value) openDropdown(direction)
     else highlightIndex.value = findSelectableIndex(highlightIndex.value, direction)
@@ -351,6 +380,7 @@ const handleKeydown = (event: KeyboardEvent) => {
 
   if (event.key === 'Home' || event.key === 'End') {
     event.preventDefault()
+    event.stopPropagation()
     if (!isOpen.value) openDropdown()
     highlightIndex.value = edgeIndex(event.key === 'Home' ? 1 : -1)
     return
@@ -358,6 +388,7 @@ const handleKeydown = (event: KeyboardEvent) => {
 
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
+    event.stopPropagation()
     if (event.repeat || event.isComposing || event.keyCode === 229) return
     if (!isOpen.value) openDropdown()
     else selectByIndex(highlightIndex.value)
@@ -365,8 +396,37 @@ const handleKeydown = (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Tab') {
+    clearTypeAhead()
     closeDropdown()
+    return
   }
+
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.isComposing &&
+    event.key.length === 1 &&
+    event.key.trim().length === 1
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    typeAheadBuffer += event.key
+    if (typeAheadTimer) clearTimeout(typeAheadTimer)
+    typeAheadTimer = setTimeout(clearTypeAhead, 500)
+    let matched = findTypeAheadIndex(typeAheadBuffer)
+    if (matched === -1 && typeAheadBuffer.length > 1) {
+      typeAheadBuffer = event.key
+      matched = findTypeAheadIndex(typeAheadBuffer)
+    }
+    if (matched !== -1) {
+      if (!isOpen.value) openDropdown()
+      highlightIndex.value = matched
+    }
+    return
+  }
+
+  if (isOpen.value) event.stopPropagation()
 }
 
 const handleInteractionOutside = (event: Event) => {
@@ -389,6 +449,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearTypeAhead()
   document.removeEventListener('pointerdown', handleInteractionOutside, true)
   document.removeEventListener('focusin', handleInteractionOutside)
 })
@@ -532,11 +593,6 @@ onBeforeUnmount(() => {
   &.is-disabled {
     color: var(--text-weak);
     cursor: not-allowed;
-  }
-
-  &:not(.is-disabled):hover {
-    background-color: var(--accent);
-    color: #ffffff;
   }
 }
 

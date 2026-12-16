@@ -67,6 +67,25 @@ export async function getSimilarTrackBlockedRecommendationKeys(): Promise<string
   return [...new Set(Object.values((await loadStore()).items).flatMap(keysOf))]
 }
 
+async function persistStore(next: BlockStore): Promise<void> {
+  const file = await getStorePath()
+  const staged = `${file}.${randomUUID()}.tmp`
+  const handle = await fs.open(staged, 'wx')
+  try {
+    try {
+      await handle.writeFile(JSON.stringify(next, null, 2) + '\n', 'utf8')
+    } finally {
+      await handle.close()
+    }
+    await fs.rename(staged, file)
+    storePromise = Promise.resolve(next)
+  } finally {
+    await fs.rm(staged, { force: true }).catch((error) => {
+      log.error('[similar-tracks] block store temporary file cleanup failed', error)
+    })
+  }
+}
+
 export function blockSimilarTrackRecommendation(
   target: ISimilarTrackBlockTarget
 ): Promise<ISimilarTrackBlockResult> {
@@ -97,23 +116,42 @@ export function blockSimilarTrackRecommendation(
     }
 
     const next: BlockStore = { version: 1, items }
-    const file = await getStorePath()
-    const staged = `${file}.${randomUUID()}.tmp`
-    const handle = await fs.open(staged, 'wx')
-    try {
-      try {
-        await handle.writeFile(JSON.stringify(next, null, 2) + '\n', 'utf8')
-      } finally {
-        await handle.close()
+    await persistStore(next)
+    return { keys: nextKeys, blockedAt }
+  })
+  writes = run.then(
+    () => undefined,
+    () => undefined
+  )
+  return run
+}
+
+export function unblockSimilarTrackRecommendation(
+  target: ISimilarTrackBlockTarget & { keys?: string[] }
+): Promise<{ removedKeys: string[] }> {
+  const run = writes.then(async () => {
+    const explicitKeys = Array.isArray(target?.keys)
+      ? target.keys.filter((key): key is string => typeof key === 'string' && key.length > 0)
+      : []
+    const derivedKeys = similarTrackBlockKeys(target ?? {})
+    const targetKeys = new Set([...explicitKeys, ...derivedKeys])
+    if (targetKeys.size === 0) return { removedKeys: [] }
+
+    const current = await loadStore()
+    const items = { ...current.items }
+    const removedKeys = new Set<string>()
+    let changed = false
+    for (const [entryKey, item] of Object.entries(items)) {
+      const itemKeys = keysOf(item)
+      if (itemKeys.some((key) => targetKeys.has(key)) || targetKeys.has(entryKey)) {
+        delete items[entryKey]
+        changed = true
+        for (const key of itemKeys) removedKeys.add(key)
       }
-      await fs.rename(staged, file)
-      storePromise = Promise.resolve(next)
-      return { keys: nextKeys, blockedAt }
-    } finally {
-      await fs.rm(staged, { force: true }).catch((error) => {
-        log.error('[similar-tracks] block store temporary file cleanup failed', error)
-      })
     }
+    if (!changed) return { removedKeys: [] }
+    await persistStore({ version: 1, items })
+    return { removedKeys: [...removedKeys] }
   })
   writes = run.then(
     () => undefined,

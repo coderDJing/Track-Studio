@@ -226,3 +226,36 @@ export function describeColumnFilter(column: ISongsAreaColumn, style: 'Classic' 
   if (column.filterCuratedOnly) parts.push(t('filters.onlyCuratedArtists'))
   return prefix + parts.filter(Boolean).join(' ')
 }
+
+const columnDataSignature = (col: ISongsAreaColumn) =>
+  JSON.stringify([
+    col.key,
+    Boolean(col.show),
+    col.order ?? '',
+    Boolean(col.filterActive),
+    col.filterValue ?? '',
+    col.filterExcludeValue ?? '',
+    col.filterOp ?? '',
+    col.filterDuration ?? '',
+    col.filterDurationTo ?? '',
+    col.filterNumber ?? '',
+    col.filterNumberTo ?? '',
+    col.filterDate ?? '',
+    col.filterDateTo ?? '',
+    col.filterDateRelativeDays ?? '',
+    Boolean(col.filterCuratedOnly),
+    Boolean(col.filterNegated)
+  ])
+
+export function isLayoutOnlyColumnUpdate(
+  previous: ISongsAreaColumn[],
+  next: ISongsAreaColumn[]
+): boolean {
+  if (previous.length !== next.length) return false
+  const prevMap = new Map(previous.map((col) => [col.key, columnDataSignature(col)]))
+  if (prevMap.size !== next.length) return false
+  for (const col of next) {
+    if (prevMap.get(col.key) !== columnDataSignature(col)) return false
+  }
+  return true
+}

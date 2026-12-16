@@ -483,6 +483,7 @@ onUnmounted(() => {
                   <button
                     v-for="token in TOKEN_ORDER"
                     :key="token"
+                    type="button"
                     class="token-button"
                     @click="handleTokenInsert(token)"
                   >
@@ -687,6 +688,7 @@ onUnmounted(() => {
   word-break: break-word;
   overflow-wrap: anywhere;
   cursor: text;
+  user-select: text;
 }
 
 .template-editor:focus {

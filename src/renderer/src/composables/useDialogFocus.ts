@@ -4,7 +4,7 @@ import utils from '@renderer/utils/utils'
 
 export function getDialogTabStops(shell: HTMLElement): HTMLElement[] {
   const elements = shell.querySelectorAll<HTMLElement>(
-    'button, input, select, textarea, a[href], [tabindex]'
+    'button, input, select, textarea, a[href], [tabindex], [contenteditable="true"], [contenteditable=""]'
   )
   return Array.from(elements)
     .filter(

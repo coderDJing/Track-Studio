@@ -1,12 +1,9 @@
-import { normalizeCamelotKey, parseSelectedKeyFilter } from '@shared/keyDisplay'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import { watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { useTagFilterMembership } from '@renderer/composables/useTagFilterMembership'
-import { normalizeBpmDisplayScaled } from '@renderer/utils/bpm'
-import { getKeyDisplayText, getKeySortText, isHarmonicMixCompatible } from '@shared/keyDisplay'
+import { getKeySortText, isHarmonicMixCompatible } from '@shared/keyDisplay'
 import { filterSongsByPlaylistSearch } from '@renderer/utils/playlistSongSearch'
-import { normalizeAddedAtMs, matchTimestampByDateFilter } from '@shared/songAddedAt'
-import { matchComparableByFilter } from '@shared/filterCompare'
+import { normalizeAddedAtMs } from '@shared/songAddedAt'
 import { planSongListMerge } from '@shared/playlistViewMerge'
 import { createSongListItemComparator } from '@shared/songListItemCompare'
 import { isWindowsPathPlatform } from '@shared/filePathComparison'
@@ -108,50 +105,6 @@ const sortArrayByProperty = <T extends object>(
       ? zhCnNumericCollator.compare(valueA, valueB)
       : zhCnNumericCollator.compare(valueB, valueA)
   })
-}
-
-const parseDurationToSeconds = (mmss: string): number => {
-  if (!mmss || typeof mmss !== 'string') return NaN
-  const parts = mmss.split(':')
-  if (parts.length !== 2) return NaN
-  const minutes = Number(parts[0])
-  const seconds = Number(parts[1])
-  if (Number.isNaN(minutes) || Number.isNaN(seconds)) return NaN
-  return minutes * 60 + seconds
-}
-
-const parseNumberInput = (input: unknown): number => {
-  if (input === null || input === undefined) return NaN
-  if (typeof input === 'number') return Number.isFinite(input) ? input : NaN
-  const raw = String(input || '').trim()
-  if (!raw) return NaN
-  const cleaned = raw.replace(/[^0-9.]/g, '')
-  if (!cleaned) return NaN
-  const parts = cleaned.split('.')
-  const normalized = parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('')}` : parts[0]
-  const value = Number(normalized)
-  return Number.isFinite(value) ? value : NaN
-}
-
-const parseComparableBpm = (input: unknown): number | null => {
-  const numeric = parseNumberInput(input)
-  if (Number.isNaN(numeric)) return null
-  return normalizeBpmDisplayScaled(numeric)
-}
-
-const parseComparableNumber = (input: unknown): number | null => {
-  const numeric = parseNumberInput(input)
-  return Number.isNaN(numeric) ? null : numeric
-}
-
-const parseExcludeKeywords = (input: unknown): string[] => {
-  if (input === null || input === undefined) return []
-  const raw = String(input)
-  if (!raw.trim()) return []
-  return raw
-    .split(/[,\n;\r，；、|]+/g)
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean)
 }
 
 export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParams) => {
@@ -331,106 +284,11 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
         isHarmonicMixCompatible(compatibleKey, String(song.key || ''))
       )
     }
-    if (firstLayer) {
-      filtered = filterSongColumns(filtered, params.columnData.value, {
-        keyStyle: params.getKeyDisplayStyle() === 'Camelot' ? 'Camelot' : 'Classic',
-        tagMembership: tagMembership.value,
-        curatedArtists: runtime.curatedArtistFavorites
-      })
-    }
-    for (const col of firstLayer ? [] : params.columnData.value) {
-      if (!col.filterActive) continue
-      if (col.filterType === 'tags') {
-        filtered = filterSongColumns(filtered, [col], { tagMembership: tagMembership.value })
-        continue
-      }
-      const selectedKeys = col.key === 'key' ? parseSelectedKeyFilter(col.filterValue || '') : null
-      if (selectedKeys !== null) {
-        const selected = new Set(selectedKeys)
-        filtered = filtered.filter((song) =>
-          selected.has(normalizeCamelotKey(String(song.key || '')))
-        )
-        continue
-      }
-      if (col.filterType === 'text' && col.key) {
-        const keyword = String(col.filterValue || '').toLowerCase()
-        const excludeKeywords = parseExcludeKeywords(col.filterExcludeValue)
-        const hasInclude = keyword.trim().length > 0
-        const hasExclude = excludeKeywords.length > 0
-        if (!hasInclude && !hasExclude) continue
-        const isKeyColumn = col.key === 'key'
-        const keyStyle = params.getKeyDisplayStyle() === 'Camelot' ? 'Camelot' : 'Classic'
-        filtered = filtered.filter((song) => {
-          const rawValue = String(getSongField(song, col.key) ?? '')
-          const displayValue = isKeyColumn ? getKeyDisplayText(rawValue, keyStyle) : rawValue
-          const value = displayValue.toLowerCase()
-          if (hasInclude && !value.includes(keyword)) return false
-          if (hasExclude && excludeKeywords.some((item) => value.includes(item))) return false
-          return true
-        })
-      } else if (
-        col.filterType === 'duration' &&
-        col.filterOp &&
-        (col.filterOp === 'between'
-          ? Boolean(col.filterDuration || col.filterDurationTo)
-          : Boolean(col.filterDuration))
-      ) {
-        const target = col.filterDuration ? parseDurationToSeconds(col.filterDuration) : null
-        const targetTo =
-          col.filterOp === 'between' && col.filterDurationTo
-            ? parseDurationToSeconds(col.filterDurationTo)
-            : null
-        filtered = filtered.filter((song) => {
-          const duration = parseDurationToSeconds(String(song.duration ?? ''))
-          if (Number.isNaN(duration)) return false
-          return matchComparableByFilter(
-            duration,
-            col.filterOp,
-            target !== null && Number.isNaN(target) ? null : target,
-            targetTo !== null && Number.isNaN(targetTo) ? null : targetTo
-          )
-        })
-      } else if (
-        col.filterType === 'bpm' &&
-        col.filterOp &&
-        (col.filterOp === 'between'
-          ? Boolean(col.filterNumber || col.filterNumberTo)
-          : Boolean(col.filterNumber))
-      ) {
-        const target = parseComparableBpm(col.filterNumber)
-        const targetTo = col.filterOp === 'between' ? parseComparableBpm(col.filterNumberTo) : null
-        filtered = filtered.filter((song) => {
-          const bpm = parseComparableBpm(song.bpm)
-          if (bpm === null) return false
-          return matchComparableByFilter(bpm, col.filterOp, target, targetTo)
-        })
-      } else if (
-        col.filterType === 'number' &&
-        col.filterOp &&
-        (col.filterOp === 'between'
-          ? Boolean(col.filterNumber || col.filterNumberTo)
-          : Boolean(col.filterNumber))
-      ) {
-        const target = parseComparableNumber(col.filterNumber)
-        const targetTo =
-          col.filterOp === 'between' ? parseComparableNumber(col.filterNumberTo) : null
-        filtered = filtered.filter((song) => {
-          const value = parseComparableNumber(getSongField(song, col.key))
-          if (value === null) return false
-          return matchComparableByFilter(value, col.filterOp, target, targetTo)
-        })
-      } else if (
-        col.filterType === 'date' &&
-        col.filterOp &&
-        (col.filterOp === 'between'
-          ? Boolean(col.filterDate || col.filterDateTo)
-          : Boolean(col.filterDate))
-      ) {
-        filtered = filtered.filter((song) =>
-          matchTimestampByDateFilter(song.addedAtMs, col.filterOp, col.filterDate, col.filterDateTo)
-        )
-      }
-    }
+    filtered = filterSongColumns(filtered, params.columnData.value, {
+      keyStyle: params.getKeyDisplayStyle() === 'Camelot' ? 'Camelot' : 'Classic',
+      tagMembership: tagMembership.value,
+      curatedArtists: runtime.curatedArtistFavorites
+    })
 
     const sortedCol = params.columnData.value.find((col) => col.order)
     if (sortedCol?.order) {

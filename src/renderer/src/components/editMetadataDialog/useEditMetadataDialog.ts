@@ -14,7 +14,8 @@ import {
   applyFilenamePrefill,
   buildMetadataChanges,
   createMetadataDraft,
-  type FilenamePrefillSeed
+  type FilenamePrefillSeed,
+  type MetadataDraft
 } from './metadataEditDraft'
 import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
@@ -88,6 +89,7 @@ export function useEditMetadataDialog(props: DialogProps) {
   const coverDataUrl = ref<string | null>(null)
   const originalCoverDataUrl = ref<string | null>(null)
   const form = reactive(createMetadataDraft())
+  const initialDraft = ref<MetadataDraft | null>(null)
 
   const isWavFile = computed(() => fileExtension.value.toLowerCase() === '.wav')
 
@@ -104,7 +106,11 @@ export function useEditMetadataDialog(props: DialogProps) {
   const fileNameInput = useTemplateRef<HTMLInputElement>('fileNameInput')
   const musicBrainzDialogOpening = ref(false)
   const discogsDialogOpening = ref(false)
+  const confirmDiscardOpen = ref(false)
   const appliedMusicBrainzData = ref(false)
+  const subDialogOpening = computed(
+    () => musicBrainzDialogOpening.value || discogsDialogOpening.value || confirmDiscardOpen.value
+  )
 
   const canEdit = computed(
     () =>
@@ -112,11 +118,21 @@ export function useEditMetadataDialog(props: DialogProps) {
       !closing.value &&
       !loading.value &&
       !submitting.value &&
-      !musicBrainzDialogOpening.value &&
+      !subDialogOpening.value &&
       !loadError.value &&
       !needsReload.value &&
       !!metadataDetail.value
   )
+
+  const hasUserDraftEdits = computed(() => {
+    if (!metadataDetail.value || !initialDraft.value) return false
+    if (appliedMusicBrainzData.value) return true
+    if (fileName.value !== originalFileName.value) return true
+    if (!isWavFile.value && coverDataUrl.value !== originalCoverDataUrl.value) return true
+    return (Object.keys(initialDraft.value) as Array<keyof MetadataDraft>).some(
+      (key) => form[key] !== initialDraft.value?.[key]
+    )
+  })
 
   const changes = computed(() => {
     const detail = metadataDetail.value
@@ -269,8 +285,16 @@ export function useEditMetadataDialog(props: DialogProps) {
     }
   }
 
+  async function restoreTriggerFocus(trigger: Element | null) {
+    await nextTick()
+    if (active && !closing.value && trigger instanceof HTMLElement && trigger.isConnected) {
+      trigger.focus({ preventScroll: true })
+    }
+  }
+
   async function onOpenMusicBrainzDialog() {
     if (!canEdit.value) return
+    const trigger = document.activeElement
     musicBrainzDialogOpening.value = true
     try {
       const result = await showMusicBrainzDialog({
@@ -282,6 +306,7 @@ export function useEditMetadataDialog(props: DialogProps) {
       if (active && !closing.value) errorMessage.value = t('metadata.musicbrainzUnavailable')
     } finally {
       musicBrainzDialogOpening.value = false
+      await restoreTriggerFocus(trigger)
     }
   }
 
@@ -299,6 +324,7 @@ export function useEditMetadataDialog(props: DialogProps) {
 
   async function onOpenDiscogsDialog() {
     if (!canEdit.value) return
+    const trigger = document.activeElement
     discogsDialogOpening.value = true
     try {
       const result = await showDiscogsDialog({
@@ -310,6 +336,7 @@ export function useEditMetadataDialog(props: DialogProps) {
       if (active && !closing.value) errorMessage.value = t('metadata.discogsUnavailable')
     } finally {
       discogsDialogOpening.value = false
+      await restoreTriggerFocus(trigger)
     }
   }
 
@@ -337,6 +364,7 @@ export function useEditMetadataDialog(props: DialogProps) {
       const prefill = applyFilenamePrefill(detail)
       filenameSeed.value = prefill.seed
       Object.assign(form, prefill.draft)
+      initialDraft.value = { ...prefill.draft }
       updateFileNameState(detail.filePath, detail.fileName, detail.fileExtension)
       coverDataUrl.value = cover
       originalCoverDataUrl.value = cover
@@ -451,8 +479,26 @@ export function useEditMetadataDialog(props: DialogProps) {
     }
   }
 
-  function onCancel() {
-    if (!active || closing.value || submitting.value || musicBrainzDialogOpening.value) return
+  async function onCancel() {
+    if (!active || closing.value || submitting.value || subDialogOpening.value) return
+    if (hasUserDraftEdits.value) {
+      const trigger = document.activeElement
+      confirmDiscardOpen.value = true
+      try {
+        const result = await confirm({
+          title: t('metadata.discardChangesTitle'),
+          content: [t('metadata.discardChangesContent')],
+          confirmText: t('metadata.discardChangesConfirm'),
+          cancelText: t('metadata.keepEditing'),
+          confirmOnEnter: false,
+          destructive: true
+        })
+        if (result !== 'confirm' || !active || closing.value) return
+      } finally {
+        confirmDiscardOpen.value = false
+        if (!closing.value) await restoreTriggerFocus(trigger)
+      }
+    }
     closing.value = true
     cancelCoverRead()
     props.cancelCallback()
@@ -548,6 +594,7 @@ export function useEditMetadataDialog(props: DialogProps) {
     showRestoreButton,
     isRestoreDisabled,
     musicBrainzDialogOpening,
+    subDialogOpening,
     onFileNameInput,
     onOpenMusicBrainzDialog,
     onOpenDiscogsDialog,

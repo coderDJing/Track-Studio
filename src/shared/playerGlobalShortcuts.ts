@@ -9,6 +9,12 @@ export const DEFAULT_PLAYER_GLOBAL_SHORTCUTS: IPlayerGlobalShortcuts = {
   seekPercentModifier: 'Shift+Alt'
 }
 
+export function getDefaultGlobalCallShortcut(platform: string): string {
+  if (platform === 'win32') return 'Ctrl+Alt+F'
+  if (platform === 'darwin') return 'Command+Option+F'
+  return ''
+}
+
 export const PLAYER_GLOBAL_SHORTCUT_ACTIONS: PlayerGlobalShortcutAction[] = [
   'togglePlayPause',
   'fastForward',
@@ -175,6 +181,123 @@ export function normalizePlayerGlobalShortcutPayload(
   }
   if (isPlayerGlobalShortcutAction(action)) {
     return { action }
+  }
+  return null
+}
+
+const ACCELERATOR_MODIFIER_ALIASES: Readonly<Record<string, string>> = {
+  control: 'ctrl',
+  option: 'alt',
+  cmd: 'command',
+  meta: 'super'
+}
+
+const PRIMARY_ACCELERATOR_MODIFIERS = new Set(['ctrl', 'alt', 'command', 'super'])
+const ALL_ACCELERATOR_MODIFIERS = new Set(['ctrl', 'alt', 'command', 'super', 'shift'])
+const FUNCTION_KEY_REGEX = /^f(?:[1-9]|1[0-2])$/i
+
+function normalizeAcceleratorModifierToken(raw: string, platform: string): string {
+  const token = raw.trim().toLowerCase()
+  let modifier = Object.hasOwn(ACCELERATOR_MODIFIER_ALIASES, token)
+    ? ACCELERATOR_MODIFIER_ALIASES[token]
+    : token
+  if (modifier === 'commandorcontrol' || modifier === 'cmdorctrl') {
+    modifier = platform === 'darwin' ? 'command' : 'ctrl'
+  }
+  if (modifier === 'super' && platform === 'darwin') modifier = 'command'
+  return modifier
+}
+
+export function normalizeAcceleratorIdentity(accelerator: string, platform: string): string {
+  const tokens = accelerator
+    .trim()
+    .toLowerCase()
+    .split('+')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  const key = tokens.pop() || ''
+  const modifiers = tokens.map((raw) => normalizeAcceleratorModifierToken(raw, platform))
+  return [...modifiers.sort(), key].join('+')
+}
+
+export type GlobalAcceleratorValidationResult =
+  { ok: true } | { ok: false; reason: 'empty' | 'missingModifier' | 'shiftOnly' | 'invalidKey' }
+
+export function validateGlobalAccelerator(accelerator: string): GlobalAcceleratorValidationResult {
+  const tokens = accelerator
+    .trim()
+    .split('+')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  if (tokens.length === 0) return { ok: false, reason: 'empty' }
+  const mainKey = tokens[tokens.length - 1]
+  const mainKeyNormalized = normalizeAcceleratorModifierToken(mainKey, 'win32')
+  if (!mainKey || ALL_ACCELERATOR_MODIFIERS.has(mainKeyNormalized)) {
+    return { ok: false, reason: 'invalidKey' }
+  }
+  const modifierTokens = tokens
+    .slice(0, -1)
+    .map((raw) => normalizeAcceleratorModifierToken(raw, 'win32'))
+  if (modifierTokens.some((token) => !ALL_ACCELERATOR_MODIFIERS.has(token))) {
+    return { ok: false, reason: 'invalidKey' }
+  }
+  if (FUNCTION_KEY_REGEX.test(mainKey)) {
+    return { ok: true }
+  }
+  const hasPrimaryModifier = modifierTokens.some((token) =>
+    PRIMARY_ACCELERATOR_MODIFIERS.has(token)
+  )
+  if (hasPrimaryModifier) {
+    return { ok: true }
+  }
+  if (modifierTokens.includes('shift')) {
+    return { ok: false, reason: 'shiftOnly' }
+  }
+  return { ok: false, reason: 'missingModifier' }
+}
+
+export type GlobalShortcutSlot =
+  'globalCallShortcut' | PlayerGlobalShortcutAction | 'seekPercentModifier'
+
+export function findGlobalShortcutConflict(params: {
+  candidate: string
+  platform: string
+  currentSlot: GlobalShortcutSlot
+  globalCallShortcut: string
+  playerGlobalShortcuts: Partial<IPlayerGlobalShortcuts> | undefined | null
+}): GlobalShortcutSlot | null {
+  const { candidate, platform, currentSlot } = params
+  const trimmed = candidate.trim()
+  if (!trimmed) return null
+  const sanitized = sanitizePlayerGlobalShortcuts(params.playerGlobalShortcuts)
+  const otherEntries: Array<{ slot: GlobalShortcutSlot; accelerator: string }> = []
+
+  if (currentSlot !== 'globalCallShortcut' && params.globalCallShortcut.trim()) {
+    otherEntries.push({ slot: 'globalCallShortcut', accelerator: params.globalCallShortcut })
+  }
+  for (const action of PLAYER_GLOBAL_SHORTCUT_ACTIONS) {
+    if (currentSlot !== action && sanitized[action].trim()) {
+      otherEntries.push({ slot: action, accelerator: sanitized[action] })
+    }
+  }
+  if (currentSlot !== 'seekPercentModifier' && sanitized.seekPercentModifier) {
+    for (const binding of buildSeekPercentAccelerators(sanitized.seekPercentModifier)) {
+      otherEntries.push({ slot: 'seekPercentModifier', accelerator: binding.accelerator })
+    }
+  }
+
+  const candidateIdentities = new Set(
+    currentSlot === 'seekPercentModifier'
+      ? buildSeekPercentAccelerators(trimmed).map((binding) =>
+          normalizeAcceleratorIdentity(binding.accelerator, platform)
+        )
+      : [normalizeAcceleratorIdentity(trimmed, platform)]
+  )
+  if (candidateIdentities.size === 0) return null
+
+  for (const entry of otherEntries) {
+    const id = normalizeAcceleratorIdentity(entry.accelerator, platform)
+    if (candidateIdentities.has(id)) return entry.slot
   }
   return null
 }

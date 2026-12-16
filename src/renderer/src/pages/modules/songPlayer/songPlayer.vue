@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import PlayerSurface from './PlayerSurface.vue'
 import { adjacentPlayableSong } from '@renderer/utils/playbackQueue'
-import { formatPlayerTime } from '@shared/playerTime'
+import {
+  formatPlayerTime,
+  parseDurationToSeconds,
+  resolvePositiveSeconds
+} from '@shared/playerTime'
 import { bindBrowserPlayerEvents } from './bindBrowserPlayerEvents'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
@@ -332,7 +336,20 @@ const handleReplayRequest = (action?: unknown) => {
   }
 }
 
-useWaveform({ waveformEl: waveform, audioPlayer, runtime, updateParentWaveformWidth })
+const waveformSeekPreviewSec = ref<number | null>(null)
+const isWaveformSeeking = ref(false)
+useWaveform({
+  waveformEl: waveform,
+  audioPlayer,
+  runtime,
+  updateParentWaveformWidth,
+  onSeekPreview: (timeSec) => {
+    waveformSeekPreviewSec.value = timeSec
+  },
+  onSeekDraggingChange: (dragging) => {
+    isWaveformSeeking.value = dragging
+  }
+})
 
 // 初始化 WebAudioPlayer 和波形
 onMounted(() => {
@@ -509,23 +526,6 @@ watch(
   },
   { immediate: true }
 )
-const parseDurationToSeconds = (input: unknown) => {
-  const raw = String(input || '').trim()
-  if (!raw) return 0
-  if (/^\d+(\.\d+)?$/.test(raw)) return Math.max(0, Number(raw) || 0)
-  const parts = raw
-    .split(':')
-    .map((part) => Number(part))
-    .filter((part) => Number.isFinite(part))
-  if (!parts.length) return 0
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
-  if (parts.length === 2) return parts[0] * 60 + parts[1]
-  return parts[0]
-}
-const resolvePositiveSeconds = (input: unknown) => {
-  const value = Number(input)
-  return Number.isFinite(value) && value > 0 ? value : 0
-}
 const playerWaveformDurationSec = computed(() => {
   void playerWaveformRenderRevision.value
   const compactDuration = resolvePositiveSeconds(
@@ -541,7 +541,13 @@ const playerWaveformDurationSec = computed(() => {
   return parseDurationToSeconds(runtime.playingData.playingSong?.duration)
 })
 
-const timeText = computed(() => formatPlayerTime(playerCurrentSeconds.value))
+const timeText = computed(() =>
+  formatPlayerTime(
+    waveformSeekPreviewSec.value !== null
+      ? waveformSeekPreviewSec.value
+      : playerCurrentSeconds.value
+  )
+)
 const durationText = computed(() => {
   void playerWaveformRenderRevision.value
   return formatPlayerTime(audioPlayer.value?.getDuration() || playerWaveformDurationSec.value)
@@ -863,8 +869,10 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
       </div>
 
       <div v-show="analyzedWaveformAvailable" class="main-player-waveform-slot unselectable">
-        <div id="waveform" ref="waveform">
-          <div id="time">{{ timeText }}</div>
+        <div id="waveform" ref="waveform" :class="{ 'is-seeking': isWaveformSeeking }">
+          <div id="time" :class="{ 'is-preview': waveformSeekPreviewSec !== null }">
+            {{ timeText }}
+          </div>
           <div id="duration">{{ durationText }}</div>
           <div id="hover"></div>
           <MemoryCueMarkersLayer
@@ -1000,12 +1008,19 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
   width: 0;
   mix-blend-mode: overlay;
   background: rgba(255, 255, 255, 0.5);
+  border-right: 1px solid rgba(255, 255, 255, 0.9);
   opacity: 0;
-  transition: opacity 0.2s ease;
+  transition: opacity 0.16s ease;
 }
 
-#waveform:hover #hover {
+#waveform:hover #hover.is-active,
+#waveform.is-seeking #hover.is-active {
   opacity: 1;
+}
+
+#time.is-preview {
+  color: #ffffff;
+  background: color-mix(in srgb, var(--accent) 88%, #000000 12%);
 }
 
 #time,

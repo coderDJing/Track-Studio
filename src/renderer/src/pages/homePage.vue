@@ -67,6 +67,10 @@ let startX = 0
 let startWidth = 0
 let savedWidth = 0
 let isResizing = false
+const DEFAULT_LIBRARY_AREA_WIDTH = 200
+const lastExpandedLibraryWidth = ref(
+  Math.max(150, runtime.layoutConfig.libraryAreaWidth || DEFAULT_LIBRARY_AREA_WIDTH)
+)
 const isHovered = ref(false)
 let hoverTimeout: NodeJS.Timeout
 const librarySwitching = ref(false)
@@ -110,7 +114,9 @@ function startResize(e: MouseEvent) {
   isHovered.value = true
   startX = e.clientX
   savedWidth = runtime.layoutConfig.libraryAreaWidth
+  if (savedWidth >= 150) lastExpandedLibraryWidth.value = savedWidth
   startWidth = Math.min(savedWidth, Math.max(0, mainContentRef.value.clientWidth - 100))
+  document.body.classList.add('is-sidebar-resizing')
   document.addEventListener('mousemove', resize)
   document.addEventListener('mouseup', handleResizeMouseUp)
   window.addEventListener('blur', stopResize)
@@ -129,8 +135,9 @@ function resize(e: MouseEvent) {
   }
   const requestedWidth = startWidth + deltaX
   const maxWidth = Math.max(0, mainContentRef.value.clientWidth - 100)
-  runtime.layoutConfig.libraryAreaWidth =
-    requestedWidth < 50 ? 0 : Math.min(maxWidth, Math.max(150, requestedWidth))
+  const nextWidth = requestedWidth < 50 ? 0 : Math.min(maxWidth, Math.max(150, requestedWidth))
+  if (nextWidth >= 150) lastExpandedLibraryWidth.value = nextWidth
+  runtime.layoutConfig.libraryAreaWidth = nextWidth
 }
 
 function handleResizeMouseUp(event: MouseEvent) {
@@ -142,10 +149,54 @@ function stopResize() {
   isResizing = false
   clearTimeout(hoverTimeout)
   isHovered.value = false
+  document.body.classList.remove('is-sidebar-resizing')
   document.removeEventListener('mousemove', resize)
   document.removeEventListener('mouseup', handleResizeMouseUp)
   window.removeEventListener('blur', stopResize)
   if (runtime.layoutConfig.libraryAreaWidth !== savedWidth) persistRuntimeLayoutConfig()
+}
+
+const toggleLibrarySidebarCollapsed = () => {
+  const maxWidth = mainContentRef.value
+    ? Math.max(150, mainContentRef.value.clientWidth - 100)
+    : 600
+  if (runtime.layoutConfig.libraryAreaWidth <= 0) {
+    runtime.layoutConfig.libraryAreaWidth = Math.min(
+      maxWidth,
+      Math.max(150, lastExpandedLibraryWidth.value || DEFAULT_LIBRARY_AREA_WIDTH)
+    )
+  } else {
+    lastExpandedLibraryWidth.value = Math.max(150, runtime.layoutConfig.libraryAreaWidth)
+    runtime.layoutConfig.libraryAreaWidth = 0
+  }
+  persistRuntimeLayoutConfig()
+}
+
+const handleLibraryDragBarKeydown = (event: KeyboardEvent) => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    toggleLibrarySidebarCollapsed()
+    return
+  }
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  const maxWidth = mainContentRef.value
+    ? Math.max(150, mainContentRef.value.clientWidth - 100)
+    : 600
+  const current = runtime.layoutConfig.libraryAreaWidth
+  if (event.key === 'ArrowRight') {
+    const next = current <= 0 ? Math.max(150, lastExpandedLibraryWidth.value) : current + 20
+    const clamped = Math.min(maxWidth, Math.max(150, next))
+    lastExpandedLibraryWidth.value = clamped
+    runtime.layoutConfig.libraryAreaWidth = clamped
+  } else {
+    const next = current - 20
+    runtime.layoutConfig.libraryAreaWidth = next < 150 ? 0 : next
+    if (runtime.layoutConfig.libraryAreaWidth >= 150) {
+      lastExpandedLibraryWidth.value = runtime.layoutConfig.libraryAreaWidth
+    }
+  }
+  persistRuntimeLayoutConfig()
 }
 
 const triggerLibrarySwitchAnimation = (shouldSkip = false) => {
@@ -336,7 +387,7 @@ const librarySelectedChange = (item: { name: string }) => {
   }
   librarySelected.value = item.name
 }
-let dragOverSongsArea = ref(false)
+const dragOverExternalPane = ref<SongsAreaPaneKey | null>(null)
 const isExternalPlaylistView = computed(() => runtime.libraryAreaSelected === 'ExternalPlaylist')
 const isRecycleBinView = computed(() => runtime.libraryAreaSelected === 'RecycleBin')
 const isRecordingLibraryView = computed(() => runtime.libraryAreaSelected === 'RecordingLibrary')
@@ -564,6 +615,66 @@ const isExternalFileDrag = (e: DragEvent) => {
   if (!items || items.length === 0) return false
   return Array.from(items).some((item) => item.kind === 'file')
 }
+const resolveExternalDropPane = (e: DragEvent): SongsAreaPaneKey => {
+  if (!isSongsAreaSplit.value) return 'single'
+  const paneAttr =
+    e.target instanceof Element
+      ? e.target.closest('[data-songs-pane]')?.getAttribute('data-songs-pane')
+      : null
+  if (paneAttr === 'left' || paneAttr === 'right') return paneAttr
+  return runtime.songsAreaPanels.activePane === 'right' ? 'right' : 'left'
+}
+
+const resolveLibraryNameForSongListUuid = (uuid: string): string => {
+  const roots = runtime.libraryTree.children || []
+  const containsUuid = (node: {
+    uuid?: string
+    children?: Array<{ uuid?: string; children?: unknown[] }>
+  }): boolean => {
+    if (node.uuid === uuid) return true
+    return (node.children || []).some((child) =>
+      containsUuid(
+        child as { uuid?: string; children?: Array<{ uuid?: string; children?: unknown[] }> }
+      )
+    )
+  }
+  for (const root of roots) {
+    if (
+      containsUuid(
+        root as { uuid?: string; children?: Array<{ uuid?: string; children?: unknown[] }> }
+      )
+    ) {
+      return root.dirName
+    }
+  }
+  return librarySelected.value
+}
+
+const resolveExternalDropTarget = (
+  pane: SongsAreaPaneKey
+): { kind: 'none' | 'external-playlist' | 'local-playlist'; songListUUID: string } => {
+  if (icloudOpen.value || runtime.dragItemData !== null || runtime.dragTableHeader) {
+    return { kind: 'none', songListUUID: '' }
+  }
+  const paneState = runtime.songsAreaPanels.panes[pane]
+  const uuid = paneState?.songListUUID || ''
+  if (!uuid || paneState?.djPlaylist) return { kind: 'none', songListUUID: '' }
+  if (uuid === EXTERNAL_PLAYLIST_UUID) return { kind: 'external-playlist', songListUUID: uuid }
+  if (
+    uuid === RECYCLE_BIN_UUID ||
+    uuid === RECORDING_LIBRARY_UUID ||
+    isSavedSongFilterUuid(uuid) ||
+    isNeteaseVirtualUuid(uuid) ||
+    isQqPlaylistUuid(uuid) ||
+    isMixtapeLibraryView.value
+  ) {
+    return { kind: 'none', songListUUID: '' }
+  }
+  const node = libraryUtils.getLibraryTreeByUUID(uuid)
+  if (!node || node.type === 'mixtapeList') return { kind: 'none', songListUUID: '' }
+  return { kind: 'local-playlist', songListUUID: uuid }
+}
+
 const dragover = (e: DragEvent) => {
   if (e.dataTransfer === null) {
     throw new Error(`e.dataTransfer error: ${JSON.stringify(e.dataTransfer)}`)
@@ -574,43 +685,20 @@ const dragover = (e: DragEvent) => {
     return
   }
   if (!isExternalFileDrag(e)) {
-    dragOverSongsArea.value = false
+    dragOverExternalPane.value = null
     e.dataTransfer.dropEffect = 'none'
     return
   }
 
-  if (isRecycleBinView.value || isRecordingLibraryView.value || runtime.songsArea.djPlaylist) {
+  const pane = resolveExternalDropPane(e)
+  const target = resolveExternalDropTarget(pane)
+  if (target.kind === 'none') {
     e.dataTransfer.dropEffect = 'none'
-    dragOverSongsArea.value = false
+    dragOverExternalPane.value = null
     return
   }
-
-  if (isMixtapeLibraryView.value) {
-    e.dataTransfer.dropEffect = 'none'
-    dragOverSongsArea.value = false
-    return
-  }
-
-  if (isExternalPlaylistView.value) {
-    e.dataTransfer.dropEffect = 'copy'
-    dragOverSongsArea.value = true
-    return
-  }
-
-  if (
-    runtime.dragItemData !== null ||
-    !runtime.songsArea.songListUUID ||
-    isSavedSongFilterUuid(runtime.songsArea.songListUUID)
-  ) {
-    e.dataTransfer.dropEffect = 'none'
-    return
-  }
-  if (runtime.dragTableHeader) {
-    e.dataTransfer.dropEffect = 'none'
-    return
-  }
-  e.dataTransfer.dropEffect = 'move'
-  dragOverSongsArea.value = true
+  e.dataTransfer.dropEffect = 'copy'
+  dragOverExternalPane.value = pane
 }
 const dragleave = (e: DragEvent) => {
   if (e.dataTransfer === null) {
@@ -621,39 +709,12 @@ const dragleave = (e: DragEvent) => {
   if (isInternalSongDrag(e)) {
     return
   }
-  if (!isExternalFileDrag(e)) {
-    dragOverSongsArea.value = false
+  const current = e.currentTarget
+  const related = e.relatedTarget
+  if (current instanceof Node && related instanceof Node && current.contains(related)) {
     return
   }
-
-  if (isRecycleBinView.value || isRecordingLibraryView.value || runtime.songsArea.djPlaylist) {
-    dragOverSongsArea.value = false
-    return
-  }
-
-  if (isMixtapeLibraryView.value) {
-    dragOverSongsArea.value = false
-    return
-  }
-
-  if (isExternalPlaylistView.value) {
-    dragOverSongsArea.value = false
-    return
-  }
-
-  if (
-    runtime.dragItemData !== null ||
-    !runtime.songsArea.songListUUID ||
-    isSavedSongFilterUuid(runtime.songsArea.songListUUID)
-  ) {
-    e.dataTransfer.dropEffect = 'none'
-    return
-  }
-  if (runtime.dragTableHeader) {
-    e.dataTransfer.dropEffect = 'none'
-    return
-  }
-  dragOverSongsArea.value = false
+  dragOverExternalPane.value = null
 }
 
 const drop = async (e: DragEvent) => {
@@ -665,26 +726,22 @@ const drop = async (e: DragEvent) => {
   if (isInternalSongDrag(e)) {
     return
   }
+  dragOverExternalPane.value = null
   if (!isExternalFileDrag(e)) {
-    dragOverSongsArea.value = false
     e.dataTransfer.dropEffect = 'none'
     return
   }
 
-  if (isRecycleBinView.value || isRecordingLibraryView.value || runtime.songsArea.djPlaylist) {
-    dragOverSongsArea.value = false
+  const pane = resolveExternalDropPane(e)
+  const target = resolveExternalDropTarget(pane)
+  if (target.kind === 'none') {
+    e.dataTransfer.dropEffect = 'none'
     return
   }
 
-  if (isMixtapeLibraryView.value) {
-    dragOverSongsArea.value = false
-    return
-  }
-
-  if (isExternalPlaylistView.value) {
-    dragOverSongsArea.value = false
+  if (target.kind === 'external-playlist') {
     const filePaths: string[] = []
-    for (let item of Array.from(e.dataTransfer.files)) {
+    for (const item of Array.from(e.dataTransfer.files)) {
       const resolved = window.api.showFilesPath(item)
       if (resolved) {
         filePaths.push(resolved)
@@ -700,72 +757,48 @@ const drop = async (e: DragEvent) => {
     return
   }
 
-  if (
-    runtime.dragItemData !== null ||
-    !runtime.songsArea.songListUUID ||
-    isSavedSongFilterUuid(runtime.songsArea.songListUUID)
-  ) {
-    e.dataTransfer.dropEffect = 'none'
-    return
-  }
-  if (runtime.dragTableHeader) {
-    e.dataTransfer.dropEffect = 'none'
-    return
-  }
-  dragOverSongsArea.value = false
-  const filePaths = []
-  for (let item of Array.from(e.dataTransfer.files)) {
+  const targetSongListUUID = target.songListUUID
+  const filePaths: string[] = []
+  for (const item of Array.from(e.dataTransfer.files)) {
     filePaths.push(window.api.showFilesPath(item))
   }
 
-  // 网易云歌单没有磁盘目录，不能把本地文件当普通导入丢进去，更不能因此把虚拟节点删掉。
-  if (isNeteaseVirtualUuid(runtime.songsArea.songListUUID)) {
-    return
-  }
-
-  let songListPath = libraryUtils.findDirPathByUuid(runtime.songsArea.songListUUID)
-  let isSongListPathExist = await window.electron.ipcRenderer.invoke('dirPathExists', songListPath)
+  const songListPath = libraryUtils.findDirPathByUuid(targetSongListUUID)
+  const isSongListPathExist = await window.electron.ipcRenderer.invoke(
+    'dirPathExists',
+    songListPath
+  )
   if (!isSongListPathExist) {
     await confirm({
       title: t('common.error'),
       content: [t('library.notExistOnDisk')],
       confirmShow: false
     })
-    let libraryTree = libraryUtils.getLibraryTreeByUUID(runtime.songsArea.songListUUID)
-    if (libraryTree === null) {
-      throw new Error(`libraryTree error: ${JSON.stringify(libraryTree)}`)
-    }
-    let fatherDirData = libraryUtils.getFatherLibraryTreeByUUID(runtime.songsArea.songListUUID)
-    if (fatherDirData === null) {
-      throw new Error(`fatherDirData error: ${JSON.stringify(fatherDirData)}`)
-    }
-    let songListItem = libraryUtils.getLibraryTreeByUUID(runtime.songsArea.songListUUID)
-    if (songListItem === null) {
-      throw new Error(`songListItem error: ${JSON.stringify(songListItem)}`)
-    }
-    libraryUtils.updatePlayingState(songListItem)
-    let deleteIndex
-    if (fatherDirData.children === undefined) {
-      throw new Error(`fatherDirData.children error: ${JSON.stringify(fatherDirData.children)}`)
-    }
-    for (let index in fatherDirData.children) {
-      if (fatherDirData.children[index] == libraryTree) {
-        deleteIndex = index
-        continue
-      }
-      if (fatherDirData.children[index].order && libraryTree.order) {
-        if (fatherDirData.children[index].order > libraryTree.order) {
-          fatherDirData.children[index].order--
+    const libraryTree = libraryUtils.getLibraryTreeByUUID(targetSongListUUID)
+    if (libraryTree === null) return
+    const fatherDirData = libraryUtils.getFatherLibraryTreeByUUID(targetSongListUUID)
+    if (fatherDirData === null || fatherDirData.children === undefined) return
+    libraryUtils.updatePlayingState(libraryTree)
+    const deleteIndex = fatherDirData.children.findIndex((child) => child === libraryTree)
+    if (deleteIndex >= 0) {
+      for (const child of fatherDirData.children) {
+        if (
+          child !== libraryTree &&
+          child.order &&
+          libraryTree.order &&
+          child.order > libraryTree.order
+        ) {
+          child.order--
         }
       }
+      fatherDirData.children.splice(deleteIndex, 1)
+      libraryUtils.diffLibraryTreeExecuteFileOperation()
     }
-    fatherDirData.children.splice(Number(deleteIndex), 1)
-    libraryUtils.diffLibraryTreeExecuteFileOperation()
     return
   }
-  let result = await dropIntoDialog({
-    songListUuid: runtime.songsArea.songListUUID,
-    libraryName: librarySelected.value
+  const result = await dropIntoDialog({
+    songListUuid: targetSongListUUID,
+    libraryName: resolveLibraryNameForSongListUuid(targetSongListUUID)
   })
   if (result === 'cancel') {
     return
@@ -852,8 +885,17 @@ const drop = async (e: DragEvent) => {
         <div
           v-show="!isLibraryPanelHidden"
           class="dragBar"
-          :class="{ dragBarHovered: isHovered }"
+          :class="{
+            dragBarHovered: isHovered,
+            dragBarCollapsed: runtime.layoutConfig.libraryAreaWidth <= 0
+          }"
+          role="separator"
+          aria-orientation="vertical"
+          tabindex="0"
+          :aria-valuenow="runtime.layoutConfig.libraryAreaWidth"
           @mousedown="startResize"
+          @dblclick.stop.prevent="toggleLibrarySidebarCollapsed"
+          @keydown="handleLibraryDragBarKeydown"
           @mouseenter="handleMouseEnter"
           @mouseleave="handleMouseLeave"
         ></div>
@@ -866,7 +908,9 @@ const drop = async (e: DragEvent) => {
             min-width: 0;
             overflow: hidden;
           "
-          :class="{ songsAreaDragHoverBorder: dragOverSongsArea }"
+          :class="{
+            songsAreaDragHoverBorder: !isSongsAreaSplit && dragOverExternalPane === 'single'
+          }"
           @dragover.stop.prevent="dragover"
           @dragleave.stop="dragleave"
           @drop.stop.prevent="drop"
@@ -882,12 +926,16 @@ const drop = async (e: DragEvent) => {
             <div
               v-for="{ pane, viewId } in visiblePaneViews"
               :key="viewId"
+              :data-songs-pane="pane"
               :class="
                 isSongsAreaSplit
                   ? [
                       'splitSongsAreaPane',
                       `splitSongsAreaPane--${pane}`,
-                      { 'is-active': isSplitPaneActive(pane) }
+                      {
+                        'is-active': isSplitPaneActive(pane),
+                        songsAreaDragHoverBorder: dragOverExternalPane === pane
+                      }
                     ]
                   : 'singleSongsAreaShell'
               "

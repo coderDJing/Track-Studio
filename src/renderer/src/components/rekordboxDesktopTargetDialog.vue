@@ -16,6 +16,7 @@ import hotkeys from 'hotkeys-js'
 import listIconAsset from '@renderer/assets/listIcon.svg?asset'
 import RekordboxDesktopTargetTreeItem from '@renderer/components/rekordboxDesktopTargetTreeItem.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import {
@@ -70,6 +71,8 @@ type PseudoSongList = IDir
 const RECENT_LIBRARY_KEY = 'RekordboxDesktopLibrary'
 const uuid = uuidV4()
 const runtime = useRuntimeStore()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { keepTabInDialog } = useDialogFocus(shell)
 
 const props = defineProps<{
   dialogTitle: string
@@ -517,6 +520,12 @@ watch(
   { immediate: true }
 )
 
+const clearSearchIfNonEmpty = () => {
+  if (!playlistSearch.value) return false
+  clearSearch()
+  return true
+}
+
 onMounted(() => {
   hotkeys('s', uuid, () => {
     handleMoveDown()
@@ -539,6 +548,9 @@ onMounted(() => {
     return false
   })
   utils.setHotkeysScpoe(uuid)
+  void nextTick(() => {
+    searchInputRef.value?.focus({ preventScroll: true })
+  })
   void loadTree()
 })
 
@@ -555,11 +567,17 @@ onUnmounted(() => {
     :class="{ 'dialog-visible': dialogVisible }"
   >
     <div
+      ref="shell"
       v-dialog-drag="'.dialog-title'"
       class="content inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
       @contextmenu.stop.prevent="contextmenuEvent($event, 0, defaultPlaylistName)"
     >
-      <div class="unselectable libraryTitle dialog-title dialog-header">
+      <div :id="uuid" class="unselectable libraryTitle dialog-title dialog-header">
         <div class="collapseButtonPlaceholder"></div>
         <span>{{ props.dialogTitle }}</span>
         <div class="collapseButtonWrapper">
@@ -577,7 +595,15 @@ onUnmounted(() => {
                 class="searchInput"
                 :placeholder="t('playlist.searchPlaylists')"
                 :disabled="dialogWriting"
-                @keydown="handlePlaylistSearchKey($event, moveSelection, handleSearchEnter, cancel)"
+                @keydown="
+                  handlePlaylistSearchKey(
+                    $event,
+                    moveSelection,
+                    handleSearchEnter,
+                    cancel,
+                    clearSearchIfNonEmpty
+                  )
+                "
               />
               <PlaylistSearchClearButton
                 v-if="playlistSearch"
@@ -600,7 +626,12 @@ onUnmounted(() => {
         </div>
 
         <div
-          v-if="allSongListArr.length > 0 || visibleTreeNodes.length > 0 || loading"
+          v-if="
+            allSongListArr.length > 0 ||
+            visibleTreeNodes.length > 0 ||
+            loading ||
+            Boolean(loadError)
+          "
           class="unselectable libraryArea flashing-border"
           :class="{ 'is-flashing': flashArea === 'selectSongList' }"
         >
@@ -621,7 +652,10 @@ onUnmounted(() => {
             defer
           >
             <div class="sectionStack">
-              <div v-if="recentPlaylistArr.length > 0" class="sectionCard sectionCard--recent">
+              <div
+                v-if="filteredRecentPlaylistArr.length > 0"
+                class="sectionCard sectionCard--recent"
+              >
                 <div class="sectionHeader">
                   <div class="sectionTitle">
                     <span class="sectionAccent sectionAccent--recent"></span>
@@ -701,7 +735,18 @@ onUnmounted(() => {
                     class="libraryEmptyHint"
                   >
                     <span v-if="loading">{{ t('rekordboxDesktop.loadingPlaylistTree') }}</span>
-                    <span v-else-if="loadError">{{ loadError }}</span>
+                    <template v-else-if="loadError">
+                      <span>{{ loadError }}</span>
+                      <button
+                        type="button"
+                        class="button button--compact"
+                        style="margin-top: 8px"
+                        :disabled="dialogWriting"
+                        @click="void loadTree()"
+                      >
+                        {{ t('common.retry') }}
+                      </button>
+                    </template>
                     <span v-else>{{ t('rekordboxDesktop.emptyPlaylistTree') }}</span>
                   </div>
                   <div

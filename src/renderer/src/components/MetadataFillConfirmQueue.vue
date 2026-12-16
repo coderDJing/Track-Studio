@@ -28,6 +28,12 @@ const pending = computed(() =>
   props.items.filter((item) => item.status === 'confirm' && item.pendingUpdate)
 )
 const ids = computed(() => pending.value.map((item) => item.filePath))
+const failedPaths = ref(new Set<string>())
+const failedItems = computed(() =>
+  props.items.filter(
+    (item) => item.status === 'error' && item.pendingUpdate && failedPaths.value.has(item.filePath)
+  )
+)
 const selection = ref<MetadataFillSelection>(emptyMetadataFillSelection())
 const busy = ref(false)
 const error = ref('')
@@ -56,7 +62,13 @@ watch(ids, (next) => {
 })
 
 watch([ids, busy], () => {
-  if (!ids.value.length && !busy.value) emit('back')
+  if (!ids.value.length && !busy.value && !error.value && !failedItems.value.length) {
+    emit('back')
+  }
+})
+
+defineExpose({
+  isBusy: () => busy.value
 })
 
 onMounted(() => {
@@ -163,57 +175,72 @@ type MetadataUpdateResponse = {
   message?: string
 }
 
-async function acceptSelected() {
-  const targets = selectedItems()
-  if (!targets.length) {
-    error.value = t('metadata.confirm.noSelection')
-    return
-  }
+async function writeItems(targets: IMetadataAutoFillItemResult[], isRetry = false) {
   const summary = props.summary
-  if (!summary) return
+  if (!summary || !targets.length) return
   busy.value = true
   error.value = ''
   let failed = 0
+  const nextFailedPaths = new Set(failedPaths.value)
   for (const item of targets) {
     const payload = item.pendingUpdate
     if (!payload) continue
+    const wasError = item.status === 'error'
     try {
       const response = (await window.electron.ipcRenderer.invoke(
         'audio:metadata:update',
         payload
       )) as MetadataUpdateResponse
       if (response?.success && response.songInfo) {
+        if (wasError && summary.errors > 0) summary.errors--
         item.status = 'applied'
         item.updatedSongInfo = response.songInfo
         item.oldFilePath = response.renamedFrom
         item.messageCode = 'SUCCESS'
+        item.messageDetail = ''
         item.pendingUpdate = undefined
+        nextFailedPaths.delete(item.filePath)
         summary.applied++
         if (item.method === 'fingerprint') summary.fingerprintApplied++
         else summary.searchApplied++
       } else {
         failed++
         item.status = 'error'
-        item.pendingUpdate = undefined
         item.messageCode = 'UPDATE_FAILED'
         item.messageDetail =
           response?.errorCode === 'METADATA_FILE_CHANGED'
             ? t('metadata.review.stale')
             : response?.errorDetail || response?.message || ''
-        summary.errors++
+        nextFailedPaths.add(item.filePath)
+        if (!wasError) summary.errors++
       }
     } catch (reason) {
       failed++
       item.status = 'error'
-      item.pendingUpdate = undefined
       item.messageCode = 'UPDATE_FAILED'
       item.messageDetail = reason instanceof Error ? reason.message : String(reason)
-      summary.errors++
+      nextFailedPaths.add(item.filePath)
+      if (!wasError) summary.errors++
     }
   }
-  selection.value = emptyMetadataFillSelection()
+  failedPaths.value = nextFailedPaths
+  if (!isRetry) selection.value = emptyMetadataFillSelection()
   busy.value = false
   if (failed) error.value = t('metadata.confirm.writeFailed', { count: failed })
+}
+
+async function acceptSelected() {
+  const targets = selectedItems()
+  if (!targets.length) {
+    error.value = t('metadata.confirm.noSelection')
+    return
+  }
+  await writeItems(targets, false)
+}
+
+async function retryFailed() {
+  if (busy.value || !failedItems.value.length) return
+  await writeItems([...failedItems.value], true)
 }
 
 function showFilePath(event: MouseEvent, item: IMetadataAutoFillItemResult) {
@@ -311,7 +338,20 @@ function sourceLabel(item: IMetadataAutoFillItemResult) {
           <div v-else class="caption">{{ t('metadata.confirm.unchanged') }}</div>
         </div>
       </div>
-      <div v-if="!pending.length" class="empty">{{ t('metadata.confirm.empty') }}</div>
+      <div v-if="!pending.length && !failedItems.length" class="empty">
+        {{ t('metadata.confirm.empty') }}
+      </div>
+      <div v-if="failedItems.length" class="failed-section">
+        <div class="failed-section__title">
+          {{ t('metadata.confirm.failedSectionTitle', { count: failedItems.length }) }}
+        </div>
+        <div v-for="item in failedItems" :key="`failed-${item.filePath}`" class="failed-row">
+          <div class="name selectable">{{ item.displayName || item.filePath }}</div>
+          <div class="failed-detail">
+            {{ item.messageDetail || t('metadata.autoFillReason.UPDATE_FAILED') }}
+          </div>
+        </div>
+      </div>
     </div>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <bubbleBox v-if="hoveredFile" :dom="hoveredFile.anchor" :title="hoveredFile.path" />
@@ -319,6 +359,15 @@ function sourceLabel(item: IMetadataAutoFillItemResult) {
   <div class="dialog-footer">
     <button class="button back" type="button" :disabled="busy" @click="emit('back')">
       {{ t('metadata.confirm.back') }}
+    </button>
+    <button
+      v-if="failedItems.length"
+      class="button"
+      type="button"
+      :disabled="busy"
+      @click="retryFailed"
+    >
+      {{ t('metadata.confirm.retryFailed', { count: failedItems.length }) }}
     </button>
     <button class="button" type="button" :disabled="busy || !selectedCount" @click="skipSelected">
       {{ t('metadata.confirm.skip') }}
@@ -460,6 +509,32 @@ function sourceLabel(item: IMetadataAutoFillItemResult) {
 }
 .back {
   margin-right: auto;
+}
+.failed-section {
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--danger-text) 6%, var(--bg));
+}
+.failed-section__title {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--danger-text);
+  border-bottom: 1px solid var(--border);
+}
+.failed-row {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.failed-row:last-child {
+  border-bottom: none;
+}
+.failed-detail {
+  font-size: 12px;
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 760px) {

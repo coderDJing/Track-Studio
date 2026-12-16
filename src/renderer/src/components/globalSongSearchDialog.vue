@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
@@ -9,6 +10,7 @@ import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import BubbleBoxTrigger from './bubbleBoxTrigger.vue'
+import PlaylistSearchClearButton from './PlaylistSearchClearButton.vue'
 import PlaylistSearchText from '@renderer/pages/modules/songsArea/SongListRows/PlaylistSearchText.vue'
 import { scrollIntoContainerView } from '@renderer/utils/scrollIntoContainerView'
 
@@ -55,6 +57,8 @@ const closing = ref(false)
 const retryCount = ref(0)
 const results = ref<GlobalSongSearchDialogItem[]>([])
 const selectedIndex = ref(0)
+let selectionSource: 'keyboard' | 'pointer' = 'keyboard'
+let lastPointerPos: { x: number; y: number } | null = null
 const inputRef = ref<HTMLInputElement | null>(null)
 useSearchFocusTarget({
   getInput: () => inputRef.value,
@@ -148,6 +152,20 @@ const focusInput = () => {
   })
 }
 
+const clearKeyword = () => {
+  keyword.value = ''
+  inputRef.value?.focus({ preventScroll: true })
+}
+
+const keepFocusInDialog = () => {
+  if (props.embedded) return
+  nextTick(() => {
+    if (!shell.value?.contains(document.activeElement)) {
+      ;(inputRef.value ?? shell.value)?.focus({ preventScroll: true })
+    }
+  })
+}
+
 const keepSelectionVisible = () => {
   nextTick(() => {
     const host = resultListRef.value?.osInstance()?.elements().viewport
@@ -207,7 +225,7 @@ watch(
 watch(
   () => selectedIndex.value,
   () => {
-    keepSelectionVisible()
+    if (selectionSource === 'keyboard') keepSelectionVisible()
   }
 )
 
@@ -215,12 +233,14 @@ watch(
   () => results.value.length,
   (size) => {
     if (!size) return
+    selectionSource = 'keyboard'
     keepSelectionVisible()
   }
 )
 
 const moveSelection = (delta: number) => {
   if (!results.value.length) return
+  selectionSource = 'keyboard'
   const max = results.value.length - 1
   if (selectedIndex.value < 0 || selectedIndex.value > max) {
     selectedIndex.value = 0
@@ -284,8 +304,19 @@ const playSelected = () => activateResult(selectedItem.value, 'play')
 const locateByMouse = (item: GlobalSongSearchDialogItem) => activateResult(item, 'locate')
 const playResult = (item: GlobalSongSearchDialogItem) => activateResult(item, 'play')
 
-const selectHoveredRow = (index: number) => {
+const selectHoveredRow = (index: number, event?: MouseEvent) => {
   if (resultRows.value?.contains(document.activeElement)) return
+  if (event) {
+    if (
+      lastPointerPos &&
+      lastPointerPos.x === event.clientX &&
+      lastPointerPos.y === event.clientY
+    ) {
+      return
+    }
+    lastPointerPos = { x: event.clientX, y: event.clientY }
+  }
+  selectionSource = 'pointer'
   selectedIndex.value = index
 }
 
@@ -293,16 +324,19 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'ArrowUp') {
     event.preventDefault()
+    event.stopPropagation?.()
     moveSelection(-1)
     return
   }
   if (event.key === 'ArrowDown') {
     event.preventDefault()
+    event.stopPropagation?.()
     moveSelection(1)
     return
   }
   if (event.key === 'Enter') {
     event.preventDefault()
+    event.stopPropagation?.()
     if (event.repeat) return
     if (event.ctrlKey || event.metaKey) {
       playSelected()
@@ -313,8 +347,41 @@ const handleInputKeydown = (event: KeyboardEvent) => {
   }
 }
 
+const handleShellKeydown = (event: KeyboardEvent) => {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    moveSelection(-1)
+    return
+  }
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    moveSelection(1)
+    return
+  }
+  if (event.key === 'Enter' && !event.repeat) {
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault()
+      playSelected()
+      return
+    }
+    if (event.target === shell.value) {
+      event.preventDefault()
+      locateSelected()
+    }
+  }
+}
+
 onMounted(() => {
   utils.setHotkeysScpoe(scope)
+  if (!props.embedded) {
+    hotkeys('esc', scope, (event) => {
+      if (event.isComposing || event.keyCode === 229 || event.repeat) return false
+      event.preventDefault()
+      closeDialog()
+      return false
+    })
+  }
   focusInput()
   void window.electron.ipcRenderer.invoke('song-search:warmup').catch(() => {})
 })
@@ -326,15 +393,21 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @mousedown.self="keepFocusInDialog"
+  >
     <div
       ref="shell"
       :inert="closing"
       v-dialog-drag="'.dialog-title'"
       class="inner"
       role="dialog"
+      tabindex="-1"
       @keydown.tab.capture="focusTrap?.keepTabInDialog($event)"
       @keydown.esc="handleDialogEscape"
+      @keydown="handleShellKeydown"
       :aria-modal="!embedded"
       :aria-labelledby="scope"
       style="width: 820px; height: 560px; display: flex; flex-direction: column"
@@ -343,16 +416,20 @@ onUnmounted(() => {
         <span :id="scope">{{ t('menu.globalSongSearch') }}</span>
       </div>
       <div class="search-bar">
-        <input
-          ref="inputRef"
-          v-model="keyword"
-          class="search-input"
-          type="search"
-          :aria-label="t('menu.globalSongSearch')"
-          :aria-controls="resultHeadingId"
-          :placeholder="t('search.globalSongPlaceholder')"
-          @keydown="handleInputKeydown"
-        />
+        <div class="search-input-wrap">
+          <input
+            ref="inputRef"
+            v-model="keyword"
+            class="search-input"
+            :class="{ 'has-clear': !!keyword }"
+            type="search"
+            :aria-label="t('menu.globalSongSearch')"
+            :aria-controls="resultHeadingId"
+            :placeholder="t('search.globalSongPlaceholder')"
+            @keydown="handleInputKeydown"
+          />
+          <PlaylistSearchClearButton v-if="keyword" @clear="clearKeyword" />
+        </div>
       </div>
       <p v-if="resultNotice" class="result-notice" role="alert">{{ resultNotice }}</p>
       <p v-else-if="checkingTarget" class="result-notice" role="status">
@@ -398,7 +475,7 @@ onUnmounted(() => {
               :key="item.id"
               class="result-item"
               :class="{ active: index === selectedIndex }"
-              @mousemove="selectHoveredRow(index)"
+              @mousemove="selectHoveredRow(index, $event)"
               @click="locateByMouse(item)"
             >
               <div class="main-line">
@@ -515,6 +592,12 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border);
 }
 
+.search-input-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
 .search-input {
   width: 100%;
   height: 34px;
@@ -525,6 +608,14 @@ onUnmounted(() => {
   box-sizing: border-box;
   padding: 0 10px;
   outline: none;
+
+  &.has-clear {
+    padding-right: 32px;
+  }
+
+  &::-webkit-search-cancel-button {
+    appearance: none;
+  }
 
   &:focus {
     border-color: var(--accent);

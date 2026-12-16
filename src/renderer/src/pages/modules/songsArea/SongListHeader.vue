@@ -6,7 +6,7 @@ import { UseDraggableOptions, vDraggable } from 'vue-draggable-plus'
 import { MIN_WIDTH_BY_KEY } from './minWidth'
 import filterDialog from '@renderer/components/filterDialog.vue'
 import KeyFilterDialog from '@renderer/components/KeyFilterDialog.vue'
-import { parseSelectedKeyFilter, KEY_FILTER_OPTIONS } from '@shared/keyDisplay'
+import { parseSelectedKeyFilter } from '@shared/keyDisplay'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -16,7 +16,6 @@ import {
   clearColumnFilter,
   getColumnFilterFields,
   describeColumnFilter,
-  parseExcludeKeywords,
   type ColumnFilterPayload
 } from '@renderer/utils/songColumnFilterEdit'
 const runtime = useRuntimeStore()
@@ -108,14 +107,20 @@ const setIndexActionButtonRef = (el: Element | null) => {
   indexActionButtonRef.value = (el as HTMLElement | null) || null
 }
 
-// 监听 props.columns 的变化，以更新 draggableVisibleColumns
+// 监听 props.columns 的变化，仅在可见列序列变化时重建 draggable 实例，避免排序/调宽销毁整棵表头 DOM
+let prevVisibleKeySignature = ''
 watch(
   () => props.columns,
   (newFullColumns) => {
-    draggableVisibleColumns.value = newFullColumns.filter((item) => item.show)
-    draggableInstanceKey.value++ // 关键：当可见列数据源可能改变实例时，更新 key
+    const visible = newFullColumns.filter((item) => item.show)
+    const nextSignature = visible.map((item) => item.key).join('\0')
+    draggableVisibleColumns.value = visible
+    if (prevVisibleKeySignature && nextSignature !== prevVisibleKeySignature) {
+      draggableInstanceKey.value++
+    }
+    prevVisibleKeySignature = nextSignature
   },
-  { immediate: true, deep: true } // immediate 确保初始加载，deep 监听 show 属性等变化
+  { immediate: true, deep: true }
 )
 
 // CSS 变量工具：将列宽与总宽写入同一滚动宿主，拖动中仅写 CSS 变量，结束再持久化
@@ -156,6 +161,27 @@ const isResizeClick = ref(false) // 用于防止调整大小时触发单击
 let resizeFrame = 0
 let resizedWidth = 0
 
+const finishResize = (commitWidth: boolean) => {
+  if (!resizingColumn) return
+  const { key } = resizingColumn
+  clearResize()
+  if (commitWidth) {
+    setColVar(key, resizedWidth)
+    setTotalVar(initTotalWidth + resizedWidth - initWidth)
+    if (resizedWidth !== initWidth) {
+      emit(
+        'update:columns',
+        props.columns.map((col) => (col.key === key ? { ...col, width: resizedWidth } : col))
+      )
+    }
+  }
+  setTimeout(() => {
+    isResizeClick.value = false
+  }, 0)
+}
+
+const handleResizeBlur = () => finishResize(true)
+
 const startResize = (e: MouseEvent, col: ISongsAreaColumn) => {
   // 封面列禁止调整宽度
   if (col.key === 'cover') return
@@ -168,14 +194,20 @@ const startResize = (e: MouseEvent, col: ISongsAreaColumn) => {
   resizedWidth = col.width
   // 初始总宽
   initTotalWidth = props.columns.filter((c) => c.show).reduce((sum, c) => sum + (c.width || 0), 0)
+  document.body.classList.add('is-col-resizing')
   document.addEventListener('mousemove', resize)
   document.addEventListener('mouseup', stopResize)
+  window.addEventListener('blur', handleResizeBlur)
 }
 
 const resize = (e: MouseEvent) => {
   e.stopPropagation()
   e.preventDefault()
   if (!resizingColumn) return
+  if (!(e.buttons & 1)) {
+    finishResize(true)
+    return
+  }
   const { key } = resizingColumn
   const minWidth = MIN_WIDTH_BY_KEY[key] ?? 50
   const width = Math.max(minWidth, initWidth + e.clientX - startX)
@@ -195,30 +227,50 @@ const clearResize = () => {
   resizingColumn = null
   cancelAnimationFrame(resizeFrame)
   resizeFrame = 0
+  document.body.classList.remove('is-col-resizing')
   document.removeEventListener('mousemove', resize)
   document.removeEventListener('mouseup', stopResize)
+  window.removeEventListener('blur', handleResizeBlur)
 }
 
 const stopResize = (e: MouseEvent) => {
   e.stopPropagation()
   e.preventDefault()
-  if (!resizingColumn) return
-  const { key } = resizingColumn
-  clearResize()
+  finishResize(true)
+}
 
-  // 松手可能早于下一帧，用最新的鼠标位置对应的列宽结束拖拽。
-  setColVar(key, resizedWidth)
-  setTotalVar(initTotalWidth + resizedWidth - initWidth)
-  if (resizedWidth !== initWidth) {
-    emit(
-      'update:columns',
-      props.columns.map((col) => (col.key === key ? { ...col, width: resizedWidth } : col))
-    )
+const autoFitColumnWidth = (col: ISongsAreaColumn) => {
+  if (col.key === 'cover') return
+  const host = getHostEl()
+  const minWidth = MIN_WIDTH_BY_KEY[col.key] ?? 50
+  const colIndex = draggableVisibleColumns.value.findIndex((item) => item.key === col.key)
+  let maxMeasured = minWidth
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  if (ctx && headerRoot.value) {
+    const headerFont = getComputedStyle(headerRoot.value).font || '13px sans-serif'
+    ctx.font = headerFont
+    const titleWidth = Math.ceil(ctx.measureText(props.t(col.columnName)).width) + 46
+    maxMeasured = Math.max(maxMeasured, titleWidth)
+    if (host && colIndex >= 0) {
+      const rows = host.querySelectorAll('.song-row, .songItem:not(.songListHeader)')
+      const limit = Math.min(rows.length, 60)
+      for (let i = 0; i < limit; i++) {
+        const cell = rows[i]?.children[colIndex] as HTMLElement | undefined
+        if (!cell) continue
+        const text = (cell.textContent || '').trim()
+        if (!text) continue
+        const measured = Math.ceil(ctx.measureText(text).width) + 26
+        if (measured > maxMeasured) maxMeasured = measured
+      }
+    }
   }
-
-  setTimeout(() => {
-    isResizeClick.value = false
-  }, 0)
+  const fittedWidth = Math.max(minWidth, Math.min(420, maxMeasured))
+  if (fittedWidth === col.width) return
+  emit(
+    'update:columns',
+    props.columns.map((item) => (item.key === col.key ? { ...item, width: fittedWidth } : item))
+  )
 }
 
 onBeforeUnmount(() => {
@@ -357,105 +409,24 @@ function updateFilter(column: ISongsAreaColumn, payload?: ColumnFilterPayload) {
   closeFilterDialog()
 }
 
-function formatBetweenTooltip(prefix: string, fromValue?: string, toValue?: string): string {
-  const from = String(fromValue || '').trim()
-  const to = String(toValue || '').trim()
-  if (from && to) {
-    return `${prefix}: ${props.t('filters.between')} ${from} ${props.t('filters.rangeAnd')} ${to}`
-  }
-  if (from) return `${prefix}: ${props.t('filters.greaterOrEqual')} ${from}`
-  if (to) return `${prefix}: ${props.t('filters.lessOrEqual')} ${to}`
-  return ''
+function getFilterPrefix(col: ISongsAreaColumn): string {
+  if (col.filterType === 'tags') return props.t('myTags.filterTitle')
+  if (col.key === 'key') return props.t('filters.filterByKey')
+  if (col.filterType === 'duration') return props.t('filters.filterByDuration')
+  if (col.filterType === 'bpm') return props.t('filters.filterByBpm')
+  if (col.filterType === 'date') return props.t('filters.filterByDate')
+  if (col.filterType === 'number') return props.t(`filters.filterBy.${col.key}`)
+  return props.t('filters.filterByText')
 }
 
 function getFilterTooltip(col: ISongsAreaColumn): string {
-  if (col.filterType === 'tags')
-    return col.filterActive ? describeColumnFilter(col, 'Classic') : props.t('myTags.filterTitle')
-  if (!col.filterActive) return ''
-  const keys = col.key === 'key' ? parseSelectedKeyFilter(col.filterValue || '') : null
-  if (keys !== null) {
-    const labels = keys.map((key) =>
-      runtime.setting.keyDisplayStyle === 'Camelot'
-        ? key
-        : KEY_FILTER_OPTIONS.find((option) => option.camelot === key)?.classic || key
-    )
-    return `${props.t('filters.filterByKey')}: ${labels.join(', ')}`
-  }
-  if (col.filterType === 'text') {
-    const includeText = (col.filterValue || '').trim()
-    const excludeKeywords = parseExcludeKeywords((col.filterExcludeValue || '').trim())
-    const parts = []
-    if (includeText) parts.push(`${props.t('filters.includeKeyword')}: "${includeText}"`)
-    if (excludeKeywords.length > 0) {
-      parts.push(`${props.t('filters.excludeKeyword')}: "${excludeKeywords.join(', ')}"`)
-    }
-    if (col.filterCuratedOnly) parts.push(props.t('filters.onlyCuratedArtists'))
-    if (parts.length === 0) return ''
-    const hasTextFilter = !!includeText || excludeKeywords.length > 0
-    const prefix = hasTextFilter ? props.t('filters.filterByText') : ''
-    return prefix ? `${prefix}: ${parts.join(' / ')}` : parts.join(' / ')
-  }
-  if (col.filterType === 'duration') {
-    if (col.filterOp === 'between') {
-      return formatBetweenTooltip(
-        props.t('filters.filterByDuration'),
-        col.filterDuration,
-        col.filterDurationTo
-      )
-    }
-    const op =
-      col.filterOp === 'eq'
-        ? props.t('filters.equals')
-        : col.filterOp === 'gte'
-          ? props.t('filters.greaterOrEqual')
-          : props.t('filters.lessOrEqual')
-    return `${props.t('filters.filterByDuration')}: ${op} ${col.filterDuration || ''}`
-  }
-  if (col.filterType === 'bpm') {
-    if (col.filterOp === 'between') {
-      return formatBetweenTooltip(
-        props.t('filters.filterByBpm'),
-        col.filterNumber,
-        col.filterNumberTo
-      )
-    }
-    const op =
-      col.filterOp === 'eq'
-        ? props.t('filters.equals')
-        : col.filterOp === 'gte'
-          ? props.t('filters.greaterOrEqual')
-          : props.t('filters.lessOrEqual')
-    return `${props.t('filters.filterByBpm')}: ${op} ${col.filterNumber || ''}`
-  }
-  if (col.filterType === 'number') {
-    if (col.filterOp === 'between') {
-      return formatBetweenTooltip(
-        props.t(`filters.filterBy.${col.key}`),
-        col.filterNumber,
-        col.filterNumberTo
-      )
-    }
-    const op =
-      col.filterOp === 'eq'
-        ? props.t('filters.equals')
-        : col.filterOp === 'gte'
-          ? props.t('filters.greaterOrEqual')
-          : props.t('filters.lessOrEqual')
-    return `${props.t(`filters.filterBy.${col.key}`)}: ${op} ${col.filterNumber || ''}`
-  }
-  if (col.filterType === 'date') {
-    if (col.filterOp === 'between') {
-      return formatBetweenTooltip(props.t('filters.filterByDate'), col.filterDate, col.filterDateTo)
-    }
-    const op =
-      col.filterOp === 'eq'
-        ? props.t('filters.equals')
-        : col.filterOp === 'gte'
-          ? props.t('filters.greaterOrEqual')
-          : props.t('filters.lessOrEqual')
-    return `${props.t('filters.filterByDate')}: ${op} ${col.filterDate || ''}`
-  }
-  return ''
+  const prefix = getFilterPrefix(col)
+  if (!col.filterActive) return prefix
+  const style = runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
+  const detail = describeColumnFilter(col, style).trim()
+  if (!detail) return prefix
+  if (col.filterType === 'tags') return detail
+  return `${prefix}: ${detail}`
 }
 
 // 处理表头区域的右键菜单事件
@@ -490,23 +461,23 @@ const handleIndexActionClick = () => {
       v-for="col of draggableVisibleColumns"
       :key="col.key"
       class="unselectable header-column lightBackground"
+      :class="{ 'is-sortable': !unsortableKeys.has(col.key) }"
       :data-user-guide-target="col.key === 'index' ? 'songs-index-col' : undefined"
       :style="{
         width: `var(--songs-col-${col.key}, ${col.width}px)`,
         color: col.order ? 'var(--accent)' : 'var(--text)'
       }"
+      @click="!unsortableKeys.has(col.key) && handleColumnClick(col)"
     >
       <SongListColumnTitle
         :full-title="t(col.columnName)"
         :short-title="getShortTitle(col.columnName)"
-        @activate="handleColumnClick(col)"
       />
       <span v-if="!unsortableKeys.has(col.key)" class="sort-slot" aria-hidden="true">
         <span
           v-if="col.order"
           class="mask-icon sort-icon"
           :style="iconMaskStyle(col.order === 'asc' ? ascendingOrder : descendingOrder)"
-          @click.stop="handleColumnClick(col)"
         ></span>
       </span>
       <div v-if="col.key === 'index' && props.showIndexAction" class="header-action">
@@ -583,6 +554,8 @@ const handleIndexActionClick = () => {
         v-if="col.key !== 'cover'"
         class="resize-handle"
         @mousedown.stop="startResize($event, col)"
+        @click.stop
+        @dblclick.stop.prevent="autoFitColumnWidth(col)"
       ></div>
     </div>
   </div>
@@ -596,6 +569,11 @@ const handleIndexActionClick = () => {
   font-size: 14px;
 }
 
+:global(body.is-col-resizing) {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
 .header-column {
   display: flex;
   align-items: center;
@@ -605,6 +583,10 @@ const handleIndexActionClick = () => {
   box-sizing: border-box;
   border-inline-end: 1px solid var(--border);
   line-height: 30px;
+
+  &.is-sortable {
+    cursor: pointer;
+  }
 }
 
 .lightBackground {

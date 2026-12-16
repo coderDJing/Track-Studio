@@ -15,6 +15,8 @@
     "applyEmailHint": "Contact email for requesting or recovering your userKey",
     "applyEmailInstruction": "Email (English or Chinese) for requesting or recovering your userKey",
     "copyEmail": "Copy email",
+    "emailCopied": "Copied",
+    "copyEmailFailed": "Copy failed",
     "connectivity": "Status",
     "testConnectivity": "Test",
     "notTested": "Not tested",

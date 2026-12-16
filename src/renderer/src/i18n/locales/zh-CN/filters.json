@@ -34,6 +34,7 @@
     "keywordPlaceholder": "请输入关键词",
     "excludeKeywordPlaceholder": "请输入需要排除的关键词（用逗号/分号/顿号/竖线分隔）",
     "clearThisColumn": "清空本列",
+    "clearAllFilters": "清空全部筛选",
     "durationPlaceholder": "MM:SS",
     "datePlaceholder": "YYYY-MM-DD HH:mm:ss",
     "dateTimeNow": "此刻",

@@ -145,13 +145,15 @@ describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kin
     return root
   }
 
-  it('skips the children of a disabled parent when navigating backwards', async () => {
+  it('navigates only top-level enabled items with up/down and skips disabled groups', async () => {
     const root = await mount()
     mocks.handlers.get('up')?.()
+    await nextTick()
+    expect(find(find(root, 'menuButtonOver')[0], 'label')[0]?.props.text).toBe('Last')
     mocks.handlers.get('up')?.()
     await nextTick()
-    const selected = find(body, 'menuButtonOver')[0]
-    expect(selected && find(selected, 'label')[0]?.props.text).toBe('Child 2')
+    expect(find(find(root, 'menuButtonOver')[0], 'label')[0]?.props.text).toBe('Parent')
+    expect(find(body, 'submenuButton')).toHaveLength(0)
     expect(find(root, 'menuButtonDisabled')).toHaveLength(1)
   })
 
@@ -238,17 +240,25 @@ describe.each(['plain', 'reactive'] as const)('context menu with %s items', (kin
     expect(find(body, 'submenu')).toHaveLength(0)
   })
 
-  it('advances into children, skips disabled items and reverses with W/S', async () => {
+  it('traverses submenu children only after entering with right/Enter and ignores disabled hover', async () => {
     const root = await mount()
+    const disabledRow = find(root, 'menuButton')[1]
+    const hoverDisabled = disabledRow.props.onMouseover as (event: {
+      stopPropagation: () => void
+    }) => void
+    hoverDisabled({ stopPropagation() {} })
+    await nextTick()
+    expect(find(root, 'menuButtonOver')).toHaveLength(0)
+
     mocks.handlers.get('s')?.()
     await nextTick()
-    expect(find(root, 'menuButtonOver')).toHaveLength(1)
-    for (const expected of ['Child 1', 'Child 2']) {
-      mocks.handlers.get('s')?.()
-      await nextTick()
-      const selected = find(body, 'menuButtonOver')[0]
-      expect(find(selected, 'label')[0]?.props.text).toBe(expected)
-    }
+    expect(find(find(root, 'menuButtonOver')[0], 'label')[0]?.props.text).toBe('Parent')
+    mocks.handlers.get('right')?.()
+    await nextTick()
+    expect(find(find(body, 'menuButtonOver')[0], 'label')[0]?.props.text).toBe('Child 1')
+    mocks.handlers.get('s')?.()
+    await nextTick()
+    expect(find(find(body, 'menuButtonOver')[0], 'label')[0]?.props.text).toBe('Child 2')
     mocks.handlers.get('w')?.()
     await nextTick()
     expect(find(find(body, 'menuButtonOver')[0], 'label')[0]?.props.text).toBe('Child 1')

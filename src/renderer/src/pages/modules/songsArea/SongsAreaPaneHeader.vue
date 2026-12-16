@@ -65,6 +65,7 @@ const emit = defineEmits<{
   <SongListPaneChrome
     v-model:query="searchQuery"
     :title="title"
+    :pane="pane"
     :class="{ 'songs-pane-header--set': playlistNode?.type === 'setList' }"
     @close="emit('close')"
   >

@@ -47,6 +47,8 @@ type UseHorizontalBrowseAudioEditShellParams = {
   nativeRawWaveformDragEnd: (deck: DeckKey, payload: HorizontalBrowseDragSessionEndPayload) => void
   resolveCuePointSec?: () => number | null
   resolveLoopRange?: () => { startSec: number; endSec: number } | null
+  volume?: Readonly<Ref<number>>
+  outputDeviceId?: Readonly<Ref<string>>
 }
 
 export const useHorizontalBrowseAudioEditShell = (
@@ -83,7 +85,9 @@ export const useHorizontalBrowseAudioEditShell = (
     },
     onPlayheadSeek: params.notifySeekIntent,
     resolveCuePointSec: params.resolveCuePointSec,
-    resolveLoopRange: params.resolveLoopRange
+    resolveLoopRange: params.resolveLoopRange,
+    volume: params.volume,
+    outputDeviceId: params.outputDeviceId
   })
 
   let audioDragWasPlaying = false

@@ -8,7 +8,7 @@ export interface FilenamePrefillSeed {
   trackNo: string
 }
 
-type MetadataDraft = Record<
+export type MetadataDraft = Record<
   (typeof metadataTextFields)[number] | (typeof metadataNumberFields)[number],
   string
 >

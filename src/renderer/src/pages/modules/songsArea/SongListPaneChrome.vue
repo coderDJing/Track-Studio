@@ -2,12 +2,25 @@
 import { computed, useTemplateRef } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
+import { useRuntimeStore, type SongsAreaPaneKey } from '@renderer/stores/runtime'
+import {
+  SEARCH_FOCUS_PRIORITY,
+  SEARCH_FOCUS_WINDOW_SCOPE,
+  useSearchFocusTarget
+} from '@renderer/composables/useSearchFocus'
 const props = withDefaults(
-  defineProps<{ title: string | string[]; closable?: boolean; placeholder?: string }>(),
+  defineProps<{
+    title: string | string[]
+    closable?: boolean
+    placeholder?: string
+    pane?: SongsAreaPaneKey
+  }>(),
   {
-    closable: true
+    closable: true,
+    pane: 'single'
   }
 )
+const runtime = useRuntimeStore()
 const titleSegments = computed(() => (Array.isArray(props.title) ? props.title : [props.title]))
 const parentPath = computed(() => titleSegments.value.slice(0, -1).join(' › '))
 const query = defineModel<string>('query', { required: true })
@@ -17,6 +30,32 @@ const clearSearch = () => {
   query.value = ''
   searchInput.value?.focus()
 }
+const handleSearchEscape = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (query.value) {
+    query.value = ''
+    searchInput.value?.focus()
+    return
+  }
+  searchInput.value?.blur()
+  runtime.focusArea = 'songsArea'
+}
+useSearchFocusTarget({
+  getInput: () => searchInput.value,
+  scope: SEARCH_FOCUS_WINDOW_SCOPE,
+  priority: () => {
+    if (runtime.focusArea !== 'songsArea') return -1
+    if (
+      !runtime.songsAreaPanels.splitEnabled ||
+      props.pane === runtime.songsAreaPanels.activePane
+    ) {
+      return SEARCH_FOCUS_PRIORITY.songsPane
+    }
+    return SEARCH_FOCUS_PRIORITY.sidebar - 1
+  }
+})
 </script>
 <template>
   <div class="songs-pane-header">
@@ -44,7 +83,7 @@ const clearSearch = () => {
         :aria-label="placeholder || t('tracks.playlistSearchPlaceholder')"
         autocomplete="off"
         spellcheck="false"
-        @keydown.esc.prevent="clearSearch"
+        @keydown.esc="handleSearchEscape"
       />
       <bubbleBoxTrigger
         v-if="query"

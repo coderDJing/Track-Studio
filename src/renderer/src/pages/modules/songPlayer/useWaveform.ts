@@ -29,8 +29,17 @@ export function useWaveform(params: {
   audioPlayer: Ref<WebAudioPlayer | null>
   runtime: ReturnType<typeof useRuntimeStore>
   updateParentWaveformWidth: () => void
+  onSeekPreview?: (timeSec: number | null) => void
+  onSeekDraggingChange?: (dragging: boolean) => void
 }) {
-  const { waveformEl, audioPlayer, runtime, updateParentWaveformWidth } = params
+  const {
+    waveformEl,
+    audioPlayer,
+    runtime,
+    updateParentWaveformWidth,
+    onSeekPreview,
+    onSeekDraggingChange
+  } = params
 
   const waveformHeight = 40
   const cursorWidth = 9
@@ -134,10 +143,14 @@ export function useWaveform(params: {
 
   const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 
-  const syncHoverOverlay = (percent: number) => {
+  const syncHoverOverlay = (ratio: number | null) => {
+    const percent = ratio ?? 0
     if (hoverEl) {
       hoverEl.style.width = `${percent * 100}%`
+      hoverEl.classList.toggle('is-active', ratio !== null)
     }
+    const target = ratio !== null ? resolveSeekTarget(ratio) : null
+    onSeekPreview?.(target ? target.timeSec : null)
   }
 
   const resolveSeekTarget = (percent: number) => {
@@ -179,7 +192,11 @@ export function useWaveform(params: {
             runtime.playingData.playingSong
           ),
     commit: commitSeekPercent,
-    preview: (ratio) => syncHoverOverlay(ratio ?? 0),
+    preview: (ratio) => syncHoverOverlay(ratio),
+    onDragStateChange: (dragging) => {
+      waveformEl.value?.classList.toggle('is-seeking', dragging)
+      onSeekDraggingChange?.(dragging)
+    },
     deferPreload: deferManualSeekPreloads
   })
 

@@ -54,6 +54,10 @@ const libraryData = computed(() => {
 
 const libraryName = computed(() => libraryData.value.dirName)
 const isRecycleBin = computed(() => runtime.libraryAreaSelected === 'RecycleBin')
+const isReadOnlyLocalTree = computed(
+  () =>
+    Boolean(props.virtualRoot) || isRecycleBin.value || libraryName.value === NETEASE_LIBRARY_NAME
+)
 const isNeteaseSyncing = computed(
   () => libraryName.value === NETEASE_LIBRARY_NAME && neteaseCatalogSyncing.value
 )
@@ -164,6 +168,16 @@ const clearPlaylistSearch = () => {
   playlistSearch.value = ''
   playlistSearchInputRef.value?.focus()
 }
+const handlePlaylistSearchEscape = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (playlistSearch.value) {
+    playlistSearch.value = ''
+  } else {
+    playlistSearchInputRef.value?.blur()
+  }
+}
 
 useSearchFocusTarget({
   getInput: () => playlistSearchInputRef.value,
@@ -206,11 +220,9 @@ const directNameConflictExists = computed(() => {
   )
 })
 const showCreateNow = computed(() => {
-  if (props.virtualRoot) return false
+  if (isReadOnlyLocalTree.value) return false
   const keyword = String(playlistSearch.value || '').trim()
   if (!keyword) return false
-  // 回收站中不显示立即创建
-  if (runtime.libraryAreaSelected === 'RecycleBin') return false
   return !exactMatchExists.value && !directNameConflictExists.value
 })
 const isMixtapeLibrary = computed(() => runtime.libraryAreaSelected === 'MixtapeLibrary')
@@ -231,6 +243,7 @@ const createPendingMixtapeList = () => {
   return newUuid
 }
 const createNow = async () => {
+  if (isReadOnlyLocalTree.value) return
   const name = String(playlistSearch.value || '').trim()
   if (!name) return
   const nameError = libraryNodeNameError(name, runtime.setting.platform || runtime.platform)
@@ -361,10 +374,11 @@ const sortButtonRef = useTemplateRef<HTMLButtonElement>('sortButtonRef')
 
 const dragApproach = ref('')
 const dragover = (e: DragEvent) => {
-  if (runtime.libraryAreaSelected === 'RecycleBin') {
+  if (isReadOnlyLocalTree.value) {
     if (e.dataTransfer) {
       e.dataTransfer.dropEffect = 'none'
     }
+    dragApproach.value = ''
     return
   }
   if (!isLibraryTreeManualSort(libraryName.value)) {
@@ -384,10 +398,11 @@ const dragover = (e: DragEvent) => {
   dragApproach.value = 'top'
 }
 const dragenter = (e: DragEvent) => {
-  if (runtime.libraryAreaSelected === 'RecycleBin') {
+  if (isReadOnlyLocalTree.value) {
     if (e.dataTransfer) {
       e.dataTransfer.dropEffect = 'none'
     }
+    dragApproach.value = ''
     return
   }
   if (!isLibraryTreeManualSort(libraryName.value)) {
@@ -407,7 +422,8 @@ const dragenter = (e: DragEvent) => {
   dragApproach.value = 'top'
 }
 const dragleave = (e: DragEvent) => {
-  if (runtime.libraryAreaSelected === 'RecycleBin') {
+  if (isReadOnlyLocalTree.value) {
+    dragApproach.value = ''
     return
   }
   if (
@@ -428,13 +444,8 @@ const dragleave = (e: DragEvent) => {
   dragApproach.value = ''
 }
 const drop = async (e: DragEvent) => {
-  if (runtime.libraryAreaSelected === 'RecycleBin') {
-    runtime.dragItemData = null
-    return
-  }
-  // 网易云歌单是服务器数据：往这个空白区拖歌单会顺手在 NeteaseLibrary 目录下建真目录，
-  // 而那份目录下次同步就被虚拟子树顶掉了，只剩一堆没人认领的垃圾。直接不收。
-  if (libraryData.value.dirName === NETEASE_LIBRARY_NAME) {
+  if (isReadOnlyLocalTree.value) {
+    dragApproach.value = ''
     runtime.dragItemData = null
     return
   }
@@ -509,6 +520,7 @@ const handleContentClick = () => {
             v-model="playlistSearch"
             class="searchInput"
             :placeholder="t('playlist.searchPlaylists')"
+            @keydown.esc="handlePlaylistSearchEscape"
           />
           <PlaylistSearchClearButton v-if="playlistSearch" @clear="clearPlaylistSearch" />
         </div>

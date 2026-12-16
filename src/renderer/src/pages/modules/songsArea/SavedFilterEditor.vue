@@ -94,6 +94,7 @@ const firstCondition = (() => {
   }
 })()
 const expanded = shallowRef<{ groupIndex: number; key: string } | undefined>(firstCondition)
+const keyNegationDraft = ref<Record<string, boolean>>({})
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const hotkeyScope = `saved-filter-editor:${crypto.randomUUID()}`
 
@@ -186,17 +187,36 @@ function changeCondition(groupIndex: number, key: string, payload: ColumnFilterP
   )
 }
 
+function draftKey(groupIndex: number, key: string) {
+  return `${groupIndex}:${key}`
+}
+
+function isKeyNegated(groupIndex: number, key: string) {
+  const column = getGroupColumns(groupIndex).find((item) => item.key === key)
+  if (column?.filterActive) return !!column.filterNegated
+  const saved = keyNegationDraft.value[draftKey(groupIndex, key)]
+  return saved !== undefined ? saved : !!column?.filterNegated
+}
+
 function changeKeyNegation(groupIndex: number, key: string, negated: boolean) {
   const column = getGroupColumns(groupIndex).find((item) => item.key === key)
   if (!column) return
+  keyNegationDraft.value = { ...keyNegationDraft.value, [draftKey(groupIndex, key)]: negated }
   const keys = parseSelectedKeyFilter(column.filterValue || '') || []
-  changeCondition(groupIndex, key, { type: 'keys', keys, negated })
+  if (keys.length > 0) {
+    changeCondition(groupIndex, key, { type: 'keys', keys, negated })
+  }
 }
 
 async function removeCondition(groupIndex: number, key: string) {
   const rows = rowsOf(groupIndex)
   const index = rows.findIndex((row) => row.key === key)
   expanded.value = undefined
+  if (Object.hasOwn(keyNegationDraft.value, draftKey(groupIndex, key))) {
+    const nextDraft = { ...keyNegationDraft.value }
+    delete nextDraft[draftKey(groupIndex, key)]
+    keyNegationDraft.value = nextDraft
+  }
   updateGroup(
     groupIndex,
     getGroupColumns(groupIndex).map((column) =>
@@ -227,6 +247,16 @@ function addGroup() {
 
 function removeGroup(groupIndex: number) {
   if (props.groupColumns.length <= 1) return
+  const nextDraft: Record<string, boolean> = {}
+  for (const [entryKey, negated] of Object.entries(keyNegationDraft.value)) {
+    const sep = entryKey.indexOf(':')
+    if (sep < 0) continue
+    const idx = Number(entryKey.slice(0, sep))
+    const colKey = entryKey.slice(sep + 1)
+    if (idx === groupIndex) continue
+    nextDraft[`${idx > groupIndex ? idx - 1 : idx}:${colKey}`] = negated
+  }
+  keyNegationDraft.value = nextDraft
   const next = props.groupColumns.filter((_, index) => index !== groupIndex)
   emit('groupsChange', next.length ? next : props.groupColumns)
   if (expanded.value?.groupIndex === groupIndex) expanded.value = undefined
@@ -364,7 +394,7 @@ watch(
                       <button
                         type="button"
                         class="tag"
-                        :aria-pressed="!expandedColumn(groupIndex)?.filterNegated"
+                        :aria-pressed="!isKeyNegated(groupIndex, condition.key)"
                         @keydown.enter.stop
                         @click="changeKeyNegation(groupIndex, condition.key, false)"
                       >
@@ -373,7 +403,7 @@ watch(
                       <button
                         type="button"
                         class="tag"
-                        :aria-pressed="!!expandedColumn(groupIndex)?.filterNegated"
+                        :aria-pressed="isKeyNegated(groupIndex, condition.key)"
                         @keydown.enter.stop
                         @click="changeKeyNegation(groupIndex, condition.key, true)"
                       >
@@ -388,7 +418,7 @@ watch(
                         changeCondition(groupIndex, condition.key, {
                           type: 'keys',
                           keys: $event,
-                          negated: !!expandedColumn(groupIndex)?.filterNegated
+                          negated: isKeyNegated(groupIndex, condition.key)
                         })
                       "
                     />

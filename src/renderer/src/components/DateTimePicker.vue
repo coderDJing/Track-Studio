@@ -12,6 +12,20 @@
       <div class="dtp-trigger__value" :class="{ 'is-placeholder': !hasCommittedValue }">
         {{ triggerDisplayValue }}
       </div>
+      <bubbleBoxTrigger
+        v-if="clearable && hasCommittedValue"
+        tag="button"
+        type="button"
+        class="dtp-trigger__clear"
+        :title="t('common.clear')"
+        :aria-label="t('common.clear')"
+        @pointerdown.stop
+        @keydown.enter.stop.prevent="clearValue"
+        @keydown.space.stop.prevent="clearValue"
+        @click.stop="clearValue"
+      >
+        ×
+      </bubbleBoxTrigger>
       <div class="dtp-trigger__arrow" aria-hidden="true">
         <svg viewBox="0 0 16 16" focusable="false">
           <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -20,7 +34,7 @@
     </div>
     <bubbleBox v-if="!isOpen" :dom="triggerRef || undefined" :title="triggerDisplayValue" />
 
-    <Teleport to="body">
+    <Teleport :to="triggerRef?.closest('dialog') ?? 'body'">
       <transition name="dtp-fade">
         <div
           v-if="isOpen"
@@ -34,39 +48,51 @@
             <div class="dtp-draft" :class="{ 'is-placeholder': !hasSelection }">
               {{ draftDisplayValue }}
             </div>
-            <div class="dtp-now" @click="setNow">{{ t('filters.dateTimeNow') }}</div>
+            <button type="button" class="dtp-now" @click="setNow">
+              {{ t('filters.dateTimeNow') }}
+            </button>
           </div>
 
           <div class="dtp-nav">
-            <div
+            <button
+              type="button"
               class="dtp-nav-btn"
-              :class="{ 'is-disabled': !canShiftYear(-1) }"
+              :disabled="!canShiftYear(-1)"
+              :aria-label="`${t('filters.dateTimeYear')} -1`"
               @click="shiftYear(-1)"
             >
               «
-            </div>
-            <div
+            </button>
+            <button
+              type="button"
               class="dtp-nav-btn"
-              :class="{ 'is-disabled': !canShiftMonth(-1) }"
+              :disabled="!canShiftMonth(-1)"
+              :aria-label="`${t('filters.dateTimeMonths.1')} -1`"
               @click="shiftMonth(-1)"
             >
               ‹
-            </div>
-            <div class="dtp-nav-title" @click="cycleViewMode">{{ yearMonthLabel }}</div>
-            <div
+            </button>
+            <button type="button" class="dtp-nav-title" @click="cycleViewMode">
+              {{ yearMonthLabel }}
+            </button>
+            <button
+              type="button"
               class="dtp-nav-btn"
-              :class="{ 'is-disabled': !canShiftMonth(1) }"
+              :disabled="!canShiftMonth(1)"
+              :aria-label="`${t('filters.dateTimeMonths.1')} +1`"
               @click="shiftMonth(1)"
             >
               ›
-            </div>
-            <div
+            </button>
+            <button
+              type="button"
               class="dtp-nav-btn"
-              :class="{ 'is-disabled': !canShiftYear(1) }"
+              :disabled="!canShiftYear(1)"
+              :aria-label="`${t('filters.dateTimeYear')} +1`"
               @click="shiftYear(1)"
             >
               »
-            </div>
+            </button>
           </div>
 
           <div
@@ -102,27 +128,29 @@
           </div>
 
           <div v-else-if="viewMode === 'month'" class="dtp-grid">
-            <div
+            <button
               v-for="month in 12"
               :key="`month-${month}`"
+              type="button"
               class="dtp-grid-item"
               :class="{ 'is-selected': month === viewMonth }"
               @click="selectMonth(month)"
             >
               {{ t(`filters.dateTimeMonths.${month}`) }}
-            </div>
+            </button>
           </div>
 
           <div v-else class="dtp-grid">
-            <div
+            <button
               v-for="year in yearPage"
               :key="`year-${year}`"
+              type="button"
               class="dtp-grid-item"
               :class="{ 'is-selected': year === viewYear }"
               @click="selectYear(year)"
             >
               {{ year }}
-            </div>
+            </button>
           </div>
 
           <div class="dtp-time">
@@ -137,8 +165,8 @@
                 aria-valuemin="0"
                 aria-valuemax="23"
                 :aria-valuenow="hour"
-                @keydown.up.stop.prevent="selectHour(Math.min(23, hour + 1))"
-                @keydown.down.stop.prevent="selectHour(Math.max(0, hour - 1))"
+                @keydown.up.stop.prevent="selectHour(Math.max(0, hour - 1))"
+                @keydown.down.stop.prevent="selectHour(Math.min(23, hour + 1))"
                 @wheel.stop
               >
                 <div
@@ -163,8 +191,8 @@
                 aria-valuemin="0"
                 aria-valuemax="59"
                 :aria-valuenow="minute"
-                @keydown.up.stop.prevent="selectMinute(Math.min(59, minute + 1))"
-                @keydown.down.stop.prevent="selectMinute(Math.max(0, minute - 1))"
+                @keydown.up.stop.prevent="selectMinute(Math.max(0, minute - 1))"
+                @keydown.down.stop.prevent="selectMinute(Math.min(59, minute + 1))"
                 @wheel.stop
               >
                 <div
@@ -189,8 +217,8 @@
                 aria-valuemin="0"
                 aria-valuemax="59"
                 :aria-valuenow="second"
-                @keydown.up.stop.prevent="selectSecond(Math.min(59, second + 1))"
-                @keydown.down.stop.prevent="selectSecond(Math.max(0, second - 1))"
+                @keydown.up.stop.prevent="selectSecond(Math.max(0, second - 1))"
+                @keydown.down.stop.prevent="selectSecond(Math.min(59, second + 1))"
                 @wheel.stop
               >
                 <div
@@ -206,6 +234,15 @@
             </div>
           </div>
           <div class="dtp-dropdown__footer">
+            <button
+              v-if="clearable && hasCommittedValue"
+              type="button"
+              class="button dtp-clear-btn"
+              @keydown.enter.stop.prevent="clearPanel"
+              @click.stop="clearPanel"
+            >
+              {{ t('common.clear') }}
+            </button>
             <button
               type="button"
               class="button"
@@ -234,6 +271,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { i18n } from '@renderer/i18n'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { useAnchoredPopover } from '@renderer/composables/useAnchoredPopover'
+import { OVERLAY_GAP, OVERLAY_TOP } from '@renderer/utils/overlayLayout'
 import {
   formatFilterDateTime,
   parseFilterDateTime,
@@ -254,6 +294,7 @@ type ViewMode = 'day' | 'month' | 'year'
 
 const props = defineProps<{
   modelValue?: string
+  clearable?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -268,7 +309,10 @@ const isOpen = ref(false)
 const triggerRef = ref<HTMLElement | null>(null)
 const calendarRef = ref<HTMLElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
-const dropdownStyle = ref<Record<string, string>>({})
+const dropdownStyle = useAnchoredPopover(isOpen, triggerRef, panelRef, {
+  width: (rect) => Math.max(rect.width, 360),
+  maxHeight: () => Math.max(200, window.innerHeight - OVERLAY_TOP - OVERLAY_GAP)
+})
 
 const viewMode = ref<ViewMode>('day')
 const viewYear = ref(new Date().getFullYear())
@@ -503,30 +547,6 @@ function syncTimeScroll() {
   })
 }
 
-function updateDropdownPosition() {
-  const trigger = triggerRef.value
-  if (!trigger) return
-  const rect = trigger.getBoundingClientRect()
-  const panel = panelRef.value
-  const width = Math.max(rect.width, 360)
-  const height = panel?.offsetHeight || 0
-  const gap = 4
-  const padding = 8
-  let top = rect.bottom + gap
-  let left = rect.left
-  if (height > 0 && top + height > window.innerHeight - padding) {
-    top = Math.max(padding, rect.top - gap - height)
-  }
-  if (left + width > window.innerWidth - padding) {
-    left = Math.max(padding, window.innerWidth - padding - width)
-  }
-  dropdownStyle.value = {
-    top: `${top}px`,
-    left: `${left}px`,
-    width: `${width}px`
-  }
-}
-
 function openPanel() {
   if (isOpen.value) return
   applyFromModel(props.modelValue)
@@ -545,6 +565,19 @@ function confirmPanel() {
   closePanel()
 }
 
+function clearValue() {
+  emit('update:modelValue', '')
+  applyFromModel('')
+  if (isOpen.value) closePanel()
+  else triggerRef.value?.focus({ preventScroll: true })
+}
+
+function clearPanel() {
+  emit('update:modelValue', '')
+  applyFromModel('')
+  closePanel()
+}
+
 function cancelPanel() {
   applyFromModel(props.modelValue)
   closePanel()
@@ -556,6 +589,7 @@ function toggleOpen() {
 }
 
 function handleTriggerKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
   if (['ArrowDown', ' ', 'Enter'].includes(event.key)) {
     event.stopPropagation()
     event.preventDefault()
@@ -577,7 +611,7 @@ function handlePanelFocusOut(event: FocusEvent) {
   }
 }
 
-function handleDocumentClick(event: MouseEvent) {
+function handleDocumentPointerDown(event: PointerEvent) {
   if (!isOpen.value) return
   const target = event.target as Node | null
   if (!target) return
@@ -587,6 +621,16 @@ function handleDocumentClick(event: MouseEvent) {
 
 function handleGlobalKeydown(event: KeyboardEvent) {
   if (!isOpen.value) return
+  if (
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey
+  ) {
+    return
+  }
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -596,9 +640,10 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   if (
     event.key === 'Enter' &&
     event.target instanceof HTMLButtonElement &&
-    event.target.closest('.dtp-dropdown__footer')
-  )
+    event.target.closest('.dtp-dropdown')
+  ) {
     return
+  }
   if (event.key === 'Enter' || event.key === 'e' || event.key === 'E') {
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -622,29 +667,18 @@ watch([hour, minute, second], () => {
 watch(isOpen, (open) => {
   if (!open) return
   nextTick(() => {
-    updateDropdownPosition()
     syncTimeScroll()
-    requestAnimationFrame(updateDropdownPosition)
   })
 })
 
-watch(viewMode, () => {
-  if (!isOpen.value) return
-  nextTick(updateDropdownPosition)
-})
-
 onMounted(() => {
-  document.addEventListener('click', handleDocumentClick)
+  document.addEventListener('pointerdown', handleDocumentPointerDown, true)
   window.addEventListener('keydown', handleGlobalKeydown, true)
-  window.addEventListener('resize', updateDropdownPosition)
-  window.addEventListener('scroll', updateDropdownPosition, true)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('click', handleDocumentClick)
+  document.removeEventListener('pointerdown', handleDocumentPointerDown, true)
   window.removeEventListener('keydown', handleGlobalKeydown, true)
-  window.removeEventListener('resize', updateDropdownPosition)
-  window.removeEventListener('scroll', updateDropdownPosition, true)
 })
 </script>
 
@@ -690,12 +724,39 @@ onBeforeUnmount(() => {
 
 .dtp-trigger__value {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 
   &.is-placeholder {
     color: var(--text-weak);
+  }
+}
+
+.dtp-trigger__clear {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-weak);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--accent);
   }
 }
 
@@ -732,6 +793,9 @@ onBeforeUnmount(() => {
   background-color: var(--bg-elev);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
   box-sizing: border-box;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 
 .dtp-dropdown__head {
@@ -798,9 +862,14 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
 
-  &:hover:not(.is-disabled) {
+  &:hover:not(:disabled) {
     background: var(--hover);
     border-color: var(--accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 }
 
@@ -808,8 +877,9 @@ onBeforeUnmount(() => {
   width: 28px;
   font-size: 14px;
   flex-shrink: 0;
+  padding: 0;
 
-  &.is-disabled {
+  &:disabled {
     cursor: default;
     color: var(--text-weak);
     opacity: 0.45;
@@ -953,6 +1023,8 @@ onBeforeUnmount(() => {
   }
 }
 
+.dtp-now:focus-visible,
+.dtp-grid-item:focus-visible,
 .dtp-cal:focus-visible,
 .dtp-time-list:focus-visible {
   outline: 2px solid var(--accent);
@@ -964,6 +1036,10 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: 8px;
   padding-top: 2px;
+}
+
+.dtp-clear-btn {
+  margin-right: auto;
 }
 
 .dtp-fade-enter-active,

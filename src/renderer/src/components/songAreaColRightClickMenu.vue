@@ -3,7 +3,10 @@ import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { computed, watch, ref, PropType, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { v4 as uuidV4 } from 'uuid'
+import hotkeys from 'hotkeys-js'
+import utils from '@renderer/utils/utils'
 import ContextMenuIcon from './ContextMenuIcon.vue'
+import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import type { ContextMenuAction } from './contextMenuIcons'
 import { t } from '@renderer/utils/translate'
 import { ISongsAreaColumn } from '../../../types/globals'
@@ -12,6 +15,9 @@ import { SONG_ENERGY_ANALYSIS_SCORE_KEYS } from '@shared/songEnergy'
 const uuid = uuidV4()
 const runtime = useRuntimeStore()
 const menuRef = ref<HTMLDivElement | null>(null)
+let scopeActive = false
+let opener: HTMLElement | null = null
+let pendingRestoreFocus = false
 
 const ENERGY_COLUMN_KEYS = new Set<string>(['energyScore', ...SONG_ENERGY_ANALYSIS_SCORE_KEYS])
 const COMMON_COLUMN_KEYS = new Set([
@@ -75,26 +81,85 @@ const groupedColumns = computed(() => {
 
 const visibleColumnCount = computed(() => props.columnData.filter((column) => column.show).length)
 
+const isLastVisible = (item: ISongsAreaColumn) => visibleColumnCount.value <= 1 && item.show
+
+const getColumnButtonTooltip = (item: ISongsAreaColumn) => {
+  if (isLastVisible(item)) {
+    return item.filterActive
+      ? `${t('columns.keepAtLeastOneColumn')} · ${t('columns.columnFilterActiveHint')}`
+      : t('columns.keepAtLeastOneColumn')
+  }
+  if (item.filterActive) {
+    return `${t(item.columnName)} · ${t(
+      item.show ? 'columns.columnFilterActiveHint' : 'columns.columnFilterActiveHiddenHint'
+    )}`
+  }
+  return ''
+}
+
+const activateMenuSession = () => {
+  if (scopeActive) return
+  const focused = document.activeElement
+  opener = focused instanceof HTMLElement ? focused : null
+  hotkeys('esc', uuid, () => {
+    closeMenu(true)
+    return false
+  })
+  utils.setHotkeysScpoe(uuid)
+  window.addEventListener('resize', updateMenuPosition)
+  scopeActive = true
+}
+
+const deactivateMenuSession = (restoreFocus = false) => {
+  if (scopeActive) {
+    hotkeys.unbind('esc', uuid)
+    utils.delHotkeysScope(uuid)
+    window.removeEventListener('resize', updateMenuPosition)
+    scopeActive = false
+  }
+  if (restoreFocus) {
+    const focused = document.activeElement
+    if (
+      (!focused || focused === document.body || menuRef.value?.contains(focused)) &&
+      opener?.isConnected
+    ) {
+      opener.focus({ preventScroll: true })
+    }
+  }
+  opener = null
+}
+
 watch(
   () => props.modelValue,
   (visible) => {
     if (visible) {
+      pendingRestoreFocus = false
       runtime.activeMenuUUID = uuid
       positionLeft.value = -9999
       positionTop.value = -9999
-      void updateMenuPosition()
+      activateMenuSession()
+      void updateMenuPosition().then(() => {
+        if (props.modelValue) {
+          menuRef.value?.focus({ preventScroll: true })
+        }
+      })
+    } else {
+      const shouldRestore = pendingRestoreFocus
+      pendingRestoreFocus = false
+      deactivateMenuSession(shouldRestore)
     }
   }
 )
 const menuButtonClick = (item: ISongsAreaColumn) => {
-  if (props.columnData.filter((col) => col.show).length == 1 && item.show) {
+  if (isLastVisible(item)) {
     return
   }
   emits('colMenuHandleClick', item)
 }
 
-const closeMenu = () => {
+const closeMenu = (restoreFocus = false) => {
   if (!props.modelValue) return
+  pendingRestoreFocus = restoreFocus
   if (runtime.activeMenuUUID === uuid) {
     runtime.activeMenuUUID = ''
   }
@@ -103,7 +168,7 @@ const closeMenu = () => {
 
 const resetToSharedSettings = () => {
   emits('reset-to-shared-settings')
-  closeMenu()
+  closeMenu(true)
 }
 
 let positionTop = ref(-9999)
@@ -141,7 +206,7 @@ const handleGlobalPointerDown = (event: PointerEvent) => {
   if (!props.modelValue) return
   const target = event.target as Node | null
   if (menuRef.value && target && menuRef.value.contains(target)) return
-  closeMenu()
+  closeMenu(false)
 }
 
 onMounted(() => {
@@ -149,6 +214,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  deactivateMenuSession(false)
   window.removeEventListener('pointerdown', handleGlobalPointerDown, true)
 })
 </script>
@@ -159,7 +225,11 @@ onUnmounted(() => {
       ref="menuRef"
       data-frkb-context-menu="true"
       class="menu unselectable"
+      role="menu"
+      tabindex="-1"
+      :aria-label="t('columns.columnMenuTitle')"
       :style="{ top: positionTop + 'px', left: positionLeft + 'px' }"
+      @keydown.esc.stop.prevent="closeMenu(true)"
       @click.stop="() => {}"
     >
       <div class="menuHeader">
@@ -194,10 +264,22 @@ onUnmounted(() => {
           <div class="menuSectionTitle">{{ t(group.label) }}</div>
           <div class="columnGrid">
             <div v-for="item of group.columns" :key="item.key" class="menuGroup">
-              <div
+              <bubbleBoxTrigger
+                tag="button"
+                wrapper-tag="div"
+                wrapper-class="menuButtonWrapper"
+                type="button"
                 class="menuButton"
+                role="menuitemcheckbox"
+                :aria-checked="item.show"
+                :aria-disabled="isLastVisible(item) ? 'true' : undefined"
+                :class="{
+                  'is-disabled': isLastVisible(item),
+                  'is-filtered': Boolean(item.filterActive)
+                }"
+                :title="getColumnButtonTooltip(item)"
                 @click="menuButtonClick(item)"
-                @contextmenu="menuButtonClick(item)"
+                @contextmenu.stop.prevent="menuButtonClick(item)"
               >
                 <svg
                   class="menuButtonIcon"
@@ -209,9 +291,22 @@ onUnmounted(() => {
                   <path v-if="item.show" d="m6 10 3 3 5-6" />
                 </svg>
                 <div class="menuButtonLabel">
-                  <span>{{ t(item.columnName) }}</span>
+                  <bubbleBoxTrigger
+                    tag="span"
+                    class="menuButtonLabelText"
+                    :title="!isLastVisible(item) && !item.filterActive ? t(item.columnName) : ''"
+                    only-when-overflow
+                  >
+                    {{ t(item.columnName) }}
+                  </bubbleBoxTrigger>
                 </div>
-              </div>
+                <span
+                  v-if="item.filterActive"
+                  class="menuButtonFilterDot"
+                  :class="{ 'is-hidden-column': !item.show }"
+                  aria-hidden="true"
+                />
+              </bubbleBoxTrigger>
             </div>
           </div>
         </section>
@@ -322,23 +417,49 @@ onUnmounted(() => {
     .menuGroup {
       min-width: 0;
 
+      .menuButtonWrapper {
+        display: block;
+        width: 100%;
+        min-width: 0;
+      }
+
       .menuButton {
         display: flex;
         align-items: center;
         gap: 8px;
+        width: 100%;
         min-width: 0;
         padding: 6px 8px;
+        border: 0;
         border-radius: 5px;
+        background: transparent;
+        font: inherit;
+        text-align: left;
         white-space: nowrap;
         color: var(--text);
+        cursor: pointer;
 
-        &:hover {
+        &:hover:not(.is-disabled) {
           background-color: var(--accent);
           color: #ffffff;
 
           .menuButtonIcon {
             color: inherit;
           }
+
+          .menuButtonFilterDot {
+            background-color: #ffffff;
+          }
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--accent);
+          outline-offset: -2px;
+        }
+
+        &.is-disabled {
+          opacity: 0.55;
+          cursor: not-allowed;
         }
       }
 
@@ -358,16 +479,29 @@ onUnmounted(() => {
       }
 
       .menuButtonLabel {
+        flex: 1 1 auto;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
       }
 
-      .menuButtonLabel span {
+      .menuButtonLabelText {
         display: block;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+
+      .menuButtonFilterDot {
+        flex: 0 0 auto;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background-color: var(--accent);
+
+        &.is-hidden-column {
+          box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+        }
       }
     }
   }

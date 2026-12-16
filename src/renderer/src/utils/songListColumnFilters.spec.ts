@@ -2,7 +2,7 @@ import { it, expect, vi } from 'vitest'
 import { filterSongColumns, filterSongsBySavedFilter } from './songListColumnFilters'
 import { sortSongColumns } from './songListColumnSort'
 import { normalizeIcloudColumns } from './icloudColumns'
-import { applyColumnFilter } from './songColumnFilterEdit'
+import { applyColumnFilter, isLayoutOnlyColumnUpdate } from './songColumnFilterEdit'
 import {
   captureColumnFilters,
   applySavedColumnFilters,
@@ -198,6 +198,29 @@ it('supports per-condition negation and relative added dates', () => {
     [{ filters: captureColumnFilters([relative]) }, { filters: captureColumnFilters([notSpecial]) }]
   )
   expect(groups).toHaveLength(2)
+})
+
+it('detects layout-only column updates (width/order) without flagging filter or sort changes', () => {
+  const base = buildSavedFilterConditionColumns('FilterLibrary')
+  const resized = base.map((col, idx) =>
+    idx === 0 ? { ...col, width: col.width + 40 } : { ...col }
+  )
+  const reordered = [...base.slice(1), base[0]]
+  expect(isLayoutOnlyColumnUpdate(base, resized)).toBe(true)
+  expect(isLayoutOnlyColumnUpdate(base, reordered)).toBe(true)
+
+  const sorted = base.map((col, idx) =>
+    idx === 0
+      ? { ...col, order: col.order === 'asc' ? ('desc' as const) : ('asc' as const) }
+      : { ...col }
+  )
+  const hidden = base.map((col, idx) => (idx === 0 ? { ...col, show: !col.show } : { ...col }))
+  const filtered = base.map((col) =>
+    col.key === 'title' ? { ...col, filterActive: true, filterValue: 'house' } : { ...col }
+  )
+  expect(isLayoutOnlyColumnUpdate(base, sorted)).toBe(false)
+  expect(isLayoutOnlyColumnUpdate(base, hidden)).toBe(false)
+  expect(isLayoutOnlyColumnUpdate(base, filtered)).toBe(false)
 })
 
 function viStubLocalStorage(storage: Record<string, string>) {

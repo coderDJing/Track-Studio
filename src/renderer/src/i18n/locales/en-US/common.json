@@ -38,6 +38,10 @@
     "required": "Required",
     "loading": "Loading",
     "unknownError": "Unknown error",
-    "labelColon": "{label}:"
+    "labelColon": "{label}:",
+    "enterKeywordToConfirm": "Enter {keyword} to enable confirmation",
+    "keywordMismatch": "Text does not match. Enter {keyword}",
+    "resetToDefault": "Reset to default",
+    "clear": "Clear"
   }
 }

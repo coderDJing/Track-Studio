@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { adjacentPlayableSong } from '@renderer/utils/playbackQueue'
+import { usePlayerMediaSession } from './usePlayerMediaSession'
 import { localPlayerActionsAllowed } from '@renderer/utils/activeSongListContext'
 import { usePlayerTransportButtons } from './usePlayerTransportButtons'
 
@@ -152,6 +152,7 @@ const {
   handlePlay,
   handleFastForward,
   handleFastBackward,
+  stopTransportRepeat,
   handleNextSong,
   handlePreviousSong
 } = usePlayerTransportButtons(emits)
@@ -617,138 +618,14 @@ const canDeleteAllAbove = computed(() => {
   })
 })
 
-// ---------------- 系统媒体会话（Media Session API）集成 ----------------
-// 目标：启用系统的 上一首/下一首/播放/暂停 按钮，并同步元数据和播放状态
-let artworkUrl: string = ''
-
-const hasPrev = computed(
-  () =>
-    !!adjacentPlayableSong(
-      runtime.playingData.playingSongListData,
-      runtime.playingData.playingSong,
-      -1
-    )
-)
-const hasNext = computed(
-  () =>
-    !!adjacentPlayableSong(
-      runtime.playingData.playingSongListData,
-      runtime.playingData.playingSong,
-      1
-    )
-)
-
-const revokeArtworkUrl = () => {
-  if (artworkUrl) {
-    try {
-      URL.revokeObjectURL(artworkUrl)
-    } catch (_) {
-      /* ignore */
-    }
-    artworkUrl = ''
-  }
-}
-
-const updateMediaSessionMetadata = () => {
-  // 有些平台不支持 Media Session
-  // @ts-ignore
-  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
-  const song = runtime.playingData.playingSong
-  // @ts-ignore
-  const mediaSession = navigator.mediaSession as MediaSession
-
-  revokeArtworkUrl()
-
-  let artwork: Array<{ src: string; sizes?: string; type?: string }> | undefined
-  try {
-    if (song?.cover?.data && song?.cover?.format) {
-      const blob = new Blob([Uint8Array.from(song.cover.data)], { type: song.cover.format })
-      artworkUrl = URL.createObjectURL(blob)
-      artwork = [
-        {
-          src: artworkUrl,
-          sizes: '512x512',
-          type: song.cover.format
-        }
-      ]
-    }
-  } catch (_) {
-    // 忽略封面生成异常
-  }
-
-  // @ts-ignore
-  mediaSession.metadata = new window.MediaMetadata({
-    title: song?.title || t('tracks.unknownTrack'),
-    artist: song?.artist || t('tracks.unknownArtist'),
-    album: song?.album || '',
-    artwork
-  })
-}
-
-const updatePlaybackState = () => {
-  // @ts-ignore
-  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
-  // @ts-ignore
-  navigator.mediaSession.playbackState = isPlaying.value ? 'playing' : 'paused'
-}
-
-const updateActionHandlers = () => {
-  // @ts-ignore
-  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
-  // @ts-ignore
-  const ms = navigator.mediaSession as MediaSession
-
-  ms.setActionHandler('play', () => {
-    if (!isPlaying.value) emits('play')
-  })
-  ms.setActionHandler('pause', () => {
-    if (isPlaying.value) emits('pause')
-  })
-
-  ms.setActionHandler('previoustrack', hasPrev.value ? () => emits('previousSong') : null)
-  ms.setActionHandler('nexttrack', hasNext.value ? () => emits('nextSong') : null)
-}
-
-onMounted(() => {
-  updateMediaSessionMetadata()
-  updatePlaybackState()
-  updateActionHandlers()
+const { hasPrev, hasNext } = usePlayerMediaSession({
+  runtime,
+  isPlaying,
+  onPlay: () => emits('play'),
+  onPause: () => emits('pause'),
+  onPreviousSong: () => emits('previousSong'),
+  onNextSong: () => emits('nextSong')
 })
-
-watch(
-  () => runtime.playingData.playingSong,
-  () => {
-    updateMediaSessionMetadata()
-    updateActionHandlers()
-  }
-)
-
-watch([hasPrev, hasNext], () => {
-  updateActionHandlers()
-})
-
-watch(isPlaying, () => {
-  updatePlaybackState()
-})
-
-onUnmounted(() => {
-  // @ts-ignore
-  if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-    // @ts-ignore
-    const ms = navigator.mediaSession as MediaSession
-    ms.setActionHandler('play', null)
-    ms.setActionHandler('pause', null)
-    ms.setActionHandler('previoustrack', null)
-    ms.setActionHandler('nexttrack', null)
-    // 清理元数据可选
-    // @ts-ignore
-    try {
-      navigator.mediaSession.metadata = null
-    } catch (_) {}
-  }
-  revokeArtworkUrl()
-})
-// ---------------- End 媒体会话集成 ----------------
 </script>
 <template>
   <div
@@ -757,42 +634,90 @@ onUnmounted(() => {
   >
     <div class="playerControls unselectable">
       <template v-if="!props.hidePlaybackControls">
-        <div ref="previousSongRef" class="buttonIcon" @click="handlePreviousSong()">
-          <img :src="previousSong" draggable="false" />
-        </div>
+        <span ref="previousSongRef" class="buttonIconAnchor">
+          <button
+            type="button"
+            class="buttonIcon"
+            :disabled="!hasPrev"
+            :aria-label="hasPrev ? t('player.previous') : t('player.alreadyFirstTrack')"
+            @click="handlePreviousSong()"
+          >
+            <img :src="previousSong" draggable="false" />
+          </button>
+        </span>
         <bubbleBox
           :dom="previousSongRef || undefined"
-          :title="t('player.previous')"
-          shortcut="W / ↑"
+          :title="hasPrev ? t('player.previous') : t('player.alreadyFirstTrack')"
+          :shortcut="hasPrev ? 'W / ↑' : ''"
         />
-        <div ref="fastBackwardRef" class="buttonIcon" @mousedown="handleFastBackward()">
+        <button
+          ref="fastBackwardRef"
+          type="button"
+          class="buttonIcon"
+          :aria-label="t('player.fastBackward')"
+          @pointerdown="handleFastBackward($event)"
+          @lostpointercapture="stopTransportRepeat()"
+        >
           <img :src="fastBackward" draggable="false" />
-        </div>
+        </button>
         <bubbleBox
           :dom="fastBackwardRef || undefined"
           :title="t('player.fastBackward')"
           shortcut="A / ←"
         />
-        <div v-show="!isPlaying" ref="playRef" class="buttonIcon" @click="handlePlay()">
+        <button
+          v-show="!isPlaying"
+          ref="playRef"
+          type="button"
+          class="buttonIcon"
+          :aria-label="t('player.play')"
+          @click="handlePlay()"
+        >
           <img :src="play" draggable="false" />
-        </div>
+        </button>
         <bubbleBox :dom="playRef || undefined" :title="t('player.play')" shortcut="Space" />
-        <div v-show="isPlaying" ref="pauseRef" class="buttonIcon" @click="handlePause()">
+        <button
+          v-show="isPlaying"
+          ref="pauseRef"
+          type="button"
+          class="buttonIcon"
+          :aria-label="t('player.pause')"
+          @click="handlePause()"
+        >
           <img :src="pause" draggable="false" />
-        </div>
+        </button>
         <bubbleBox :dom="pauseRef || undefined" :title="t('player.pause')" shortcut="Space" />
-        <div ref="fastForwardRef" class="buttonIcon" @mousedown="handleFastForward()">
+        <button
+          ref="fastForwardRef"
+          type="button"
+          class="buttonIcon"
+          :aria-label="t('player.fastForward')"
+          @pointerdown="handleFastForward($event)"
+          @lostpointercapture="stopTransportRepeat()"
+        >
           <img :src="fastForward" draggable="false" />
-        </div>
+        </button>
         <bubbleBox
           :dom="fastForwardRef || undefined"
           :title="t('player.fastForward')"
           shortcut="D / →"
         />
-        <div ref="nextSongRef" class="buttonIcon" @click="handleNextSong()">
-          <img :src="nextSong" draggable="false" />
-        </div>
-        <bubbleBox :dom="nextSongRef || undefined" :title="t('player.next')" shortcut="S / ↓" />
+        <span ref="nextSongRef" class="buttonIconAnchor">
+          <button
+            type="button"
+            class="buttonIcon"
+            :disabled="!hasNext"
+            :aria-label="hasNext ? t('player.next') : t('player.alreadyLastTrack')"
+            @click="handleNextSong()"
+          >
+            <img :src="nextSong" draggable="false" />
+          </button>
+        </span>
+        <bubbleBox
+          :dom="nextSongRef || undefined"
+          :title="hasNext ? t('player.next') : t('player.alreadyLastTrack')"
+          :shortcut="hasNext ? 'S / ↓' : ''"
+        />
       </template>
       <button
         v-if="localPlayerActionsAllowed(runtime.playingData.playingSong)"
