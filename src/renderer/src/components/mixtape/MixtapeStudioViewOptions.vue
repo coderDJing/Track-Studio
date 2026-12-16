@@ -67,6 +67,31 @@ function resetDisplayDefaults() {
   wheelZoom.value = false
   showTrackTime.value = false
 }
+const stemViewChoices = [1, 2, 4] as const
+function wheelCurveView(event: WheelEvent) {
+  if (!event.deltaY) return
+  const index = studioCurveViews.indexOf(view.value)
+  if (index < 0) return
+  const next = studioCurveViews[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next) view.value = next
+}
+function wheelStemView(event: WheelEvent) {
+  if (!event.deltaY) return
+  const index = stemViewChoices.indexOf(stemView.value)
+  if (index < 0) return
+  const next = stemViewChoices[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next) stemView.value = next
+}
+function wheelSampleCount(event: WheelEvent) {
+  if (!event.deltaY) return
+  const min = Math.max(1, display.requiredSampleLanes.value)
+  const current = Math.max(min, display.sampleLaneCount.value)
+  const next = Math.max(
+    min,
+    Math.min(STUDIO_SAMPLE_LANE_LIMIT, current + (event.deltaY > 0 ? 1 : -1))
+  )
+  if (next !== current) display.setSampleCount(next)
+}
 </script>
 <template>
   <BubbleBoxTrigger
@@ -96,7 +121,7 @@ function resetDisplayDefaults() {
     <strong>{{ t('mixtape.studio.workspace.display') }}</strong>
     <label class="curve-choice"
       >{{ t('mixtape.studio.curveView.label') }}
-      <select v-model="view">
+      <select v-model="view" @wheel.prevent="wheelCurveView">
         <option v-for="mode in studioCurveViews" :key="mode" :value="mode">
           {{ t('mixtape.studio.curveView.' + mode) }}
         </option>
@@ -104,7 +129,7 @@ function resetDisplayDefaults() {
     </label>
     <label v-if="stemMode" class="curve-choice">
       {{ t('mixtape.studio.stemViewLabel') }}
-      <select v-model="stemView" data-stem-view>
+      <select v-model="stemView" data-stem-view @wheel.prevent="wheelStemView">
         <option :value="1">{{ t('mixtape.studio.stemViewMerged') }}</option>
         <option :value="2">{{ t('mixtape.studio.stemViewPair') }}</option>
         <option :value="4">{{ t('mixtape.studio.stemViewFour') }}</option>
@@ -134,6 +159,7 @@ function resetDisplayDefaults() {
         class="sample-row-count"
         :value="Math.max(display.requiredSampleLanes.value, display.sampleLaneCount.value)"
         @change="display.setSampleCount(Number(($event.target as HTMLSelectElement).value))"
+        @wheel.prevent="wheelSampleCount"
       >
         <option
           v-for="n in STUDIO_SAMPLE_LANE_LIMIT"
