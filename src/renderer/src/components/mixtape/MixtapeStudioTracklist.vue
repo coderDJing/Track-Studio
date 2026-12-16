@@ -315,9 +315,18 @@ async function remove(item: Row) {
 }
 const selection = mix.arrangementSelection
 const anchor = ref('')
+const focusId = ref('')
 watch(mix.mixtapePlaylistId, () => {
   anchor.value = ''
+  focusId.value = ''
 })
+function scrollRowIntoView(id: string) {
+  void nextTick(() => {
+    table.value
+      ?.querySelector<HTMLElement>(`tr[data-track-row="${CSS.escape(id)}"]`)
+      ?.scrollIntoView({ block: 'nearest' })
+  })
+}
 function selectRow(event: MouseEvent, id: string) {
   const selected = new Set(selection.value)
   const ids = filtered.value.map((row) => row.track.id)
@@ -325,19 +334,23 @@ function selectRow(event: MouseEvent, id: string) {
     const a = ids.indexOf(anchor.value),
       b = ids.indexOf(id)
     selection.value = new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1))
+    focusId.value = id
   } else if (event.ctrlKey || event.metaKey) {
     if (selected.has(id)) selected.delete(id)
     else selected.add(id)
     selection.value = selected
     anchor.value = id
+    focusId.value = id
   } else {
     anchor.value = id
+    focusId.value = id
     emit('locate', id)
   }
 }
 function playFromRow(item: Row) {
   if (item.track.fileMissing || mix.outputRunning.value) return
   anchor.value = item.track.id
+  focusId.value = item.track.id
   emit('locate', item.track.id)
   mix.transitionAudio.seek(item.startSec)
   if (!mix.transportPlaying.value && !mix.transportDecoding.value) {
@@ -348,12 +361,11 @@ function onTableKeydown(event: KeyboardEvent) {
   if (
     event.defaultPrevented ||
     event.isComposing ||
-    event.shiftKey ||
     (event.target instanceof Element &&
       event.target.closest('input,select,textarea,button,[contenteditable=true]'))
   )
     return
-  if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+  if (event.altKey && !event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
     if (
       visibleSelection.value.size !== 1 ||
       search.value.trim() ||
@@ -369,10 +381,53 @@ function onTableKeydown(event: KeyboardEvent) {
     if (!nextGroup) return
     event.preventDefault()
     event.stopPropagation()
-    void order.move(row.group, nextGroup)
+    void order.move(row.group, nextGroup).then(() => scrollRowIntoView(selectedId))
     return
   }
   if (event.altKey) return
+  if (event.shiftKey && !event.ctrlKey && !event.metaKey) {
+    if (!filtered.value.length) return
+    const ids = filtered.value.map((item) => item.track.id)
+    if (
+      event.key === 'ArrowUp' ||
+      event.key === 'ArrowDown' ||
+      event.key === 'Home' ||
+      event.key === 'End'
+    ) {
+      const currentHead =
+        focusId.value && ids.includes(focusId.value)
+          ? focusId.value
+          : anchor.value && ids.includes(anchor.value)
+            ? anchor.value
+            : [...visibleSelection.value].at(-1) || ''
+      const currentIdx = ids.indexOf(currentHead)
+      const nextIdx =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? ids.length - 1
+            : currentIdx < 0
+              ? event.key === 'ArrowDown'
+                ? 0
+                : ids.length - 1
+              : Math.max(
+                  0,
+                  Math.min(ids.length - 1, currentIdx + (event.key === 'ArrowDown' ? 1 : -1))
+                )
+      const nextId = ids[nextIdx]
+      if (!nextId) return
+      event.preventDefault()
+      event.stopPropagation()
+      const baseAnchor = anchor.value && ids.includes(anchor.value) ? anchor.value : nextId
+      anchor.value = baseAnchor
+      focusId.value = nextId
+      const a = ids.indexOf(baseAnchor)
+      selection.value = new Set(ids.slice(Math.min(a, nextIdx), Math.max(a, nextIdx) + 1))
+      scrollRowIntoView(nextId)
+    }
+    return
+  }
+  if (event.shiftKey) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
     event.preventDefault()
     event.stopPropagation()
@@ -400,12 +455,19 @@ function onTableKeydown(event: KeyboardEvent) {
     event.stopPropagation()
     selection.value = new Set([targetRow.track.id])
     anchor.value = targetRow.track.id
+    focusId.value = targetRow.track.id
     emit('locate', targetRow.track.id)
+    scrollRowIntoView(targetRow.track.id)
     return
   }
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     if (!filtered.value.length) return
-    const currentId = visibleSelection.value.size === 1 ? [...visibleSelection.value][0] : ''
+    const currentId =
+      focusId.value && filtered.value.some((item) => item.track.id === focusId.value)
+        ? focusId.value
+        : visibleSelection.value.size === 1
+          ? [...visibleSelection.value][0]
+          : ''
     const idx = filtered.value.findIndex((item) => item.track.id === currentId)
     const nextIdx =
       idx < 0
@@ -422,7 +484,9 @@ function onTableKeydown(event: KeyboardEvent) {
     event.stopPropagation()
     selection.value = new Set([nextRow.track.id])
     anchor.value = nextRow.track.id
+    focusId.value = nextRow.track.id
     emit('locate', nextRow.track.id)
+    scrollRowIntoView(nextRow.track.id)
     return
   }
   if (event.key === 'Delete' || event.key === 'Backspace') {
