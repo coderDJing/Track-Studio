@@ -3,7 +3,7 @@ import {
   useStudioMixPreview,
   type StudioMixMonitor
 } from '../../composables/mixtape/useStudioMixPreview'
-import { computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import MixtapeMixPresets from './MixtapeMixPresets.vue'
 import { studioMixGraph } from '../../composables/mixtape/studioMixStyle'
 import { t } from '@renderer/utils/translate'
@@ -70,6 +70,59 @@ const lines = computed(() => [
   studioMixGraph(mix.value.style, 'incoming', mix.value.personal)
 ])
 const choices = (keys: readonly string[]) => keys.map((value) => ({ label: tr(value), value }))
+const previewList = ref<HTMLElement>()
+function onModeWheel(event: WheelEvent) {
+  if (props.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = mixPointModes.indexOf(mix.value.mode)
+  if (idx < 0) return
+  const next =
+    mixPointModes[Math.max(0, Math.min(mixPointModes.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== mix.value.mode) mix.value.mode = next
+}
+function onMixOutWheel(event: WheelEvent) {
+  if (props.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = mixOutTargets.indexOf(mix.value.mixOut)
+  if (idx < 0) return
+  const next =
+    mixOutTargets[Math.max(0, Math.min(mixOutTargets.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== mix.value.mixOut) mix.value.mixOut = next
+}
+function onMixInWheel(event: WheelEvent) {
+  if (props.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = mixInTargets.indexOf(mix.value.mixIn)
+  if (idx < 0) return
+  const next =
+    mixInTargets[Math.max(0, Math.min(mixInTargets.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== mix.value.mixIn) mix.value.mixIn = next
+}
+function onLengthWheel(event: WheelEvent) {
+  if (props.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const options: Array<'preset' | number> = presetBars.value
+    ? ['preset', ...mixLengths]
+    : [...mixLengths]
+  const current = usePreset.value ? 'preset' : mix.value.bars
+  const idx = options.indexOf(current)
+  if (idx < 0) return
+  const next = options[Math.max(0, Math.min(options.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next === undefined || next === current) return
+  if (next === 'preset') mix.value.useFxLength = true
+  else setBars(next)
+}
+function scrollPairIntoView(index: number) {
+  void nextTick(() => {
+    previewList.value
+      ?.querySelector<HTMLElement>(`[data-mix-pair="${index}"]`)
+      ?.scrollIntoView({ block: 'nearest' })
+  })
+}
 function onPreviewKeyDown(e: KeyboardEvent) {
   if (
     props.busy ||
@@ -87,7 +140,9 @@ function onPreviewKeyDown(e: KeyboardEvent) {
   if (!audibleIndices.length) return
   if (e.key === ' ') {
     e.preventDefault()
-    toggle(active.value !== null ? active.value : audibleIndices[0])
+    const targetIdx = active.value !== null ? active.value : audibleIndices[0]
+    toggle(targetIdx)
+    scrollPairIntoView(targetIdx)
   } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault()
     const currentPos = active.value === null ? -1 : audibleIndices.indexOf(active.value)
@@ -99,14 +154,16 @@ function onPreviewKeyDown(e: KeyboardEvent) {
         : currentPos <= 0
           ? audibleIndices.length - 1
           : currentPos - 1
-    toggle(audibleIndices[nextPos])
+    const targetIdx = audibleIndices[nextPos]
+    toggle(targetIdx)
+    scrollPairIntoView(targetIdx)
   }
 }
 </script>
 <template>
   <div data-auto-mix class="mix">
     <fieldset :disabled="busy">
-      <div class="strip modes">
+      <div class="strip modes" @wheel.prevent="onModeWheel">
         <button
           v-for="value in mixPointModes"
           :key="value"
@@ -121,7 +178,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
       <p v-if="mix.mode === 'overlap'" class="explain">{{ tr('hint') }}</p>
       <div v-else class="points">
         <template v-if="mix.mode === 'structure'">
-          <label
+          <label @wheel.prevent="onMixOutWheel"
             >{{ tr('out')
             }}<BaseSelect
               v-model="mix.mixOut"
@@ -132,7 +189,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
               :disabled="busy"
               width="100%"
           /></label>
-          <label
+          <label @wheel.prevent="onMixInWheel"
             >{{ tr('in')
             }}<BaseSelect
               v-model="mix.mixIn"
@@ -192,7 +249,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
       <MixtapeMixPresets v-model="mix" :busy="busy" />
       <div class="duration">
         <span>{{ tr('length') }}</span>
-        <div class="strip lengths" :class="{ preset: presetBars }">
+        <div class="strip lengths" :class="{ preset: presetBars }" @wheel.prevent="onLengthWheel">
           <button
             v-if="presetBars"
             data-mix-length="preset"
@@ -233,7 +290,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
         plan.valid || plan.unchanged ? formatCueOverlapTime(plan.durationSec) : '—'
       }}</strong>
     </div>
-    <div class="preview" tabindex="0" @keydown="onPreviewKeyDown">
+    <div ref="previewList" class="preview" tabindex="0" @keydown="onPreviewKeyDown">
       <div class="line heading">
         <span>#</span><span>{{ tr('out') }} · {{ tr('sourceTime') }}</span
         ><span>{{ tr('length') }}</span
@@ -245,8 +302,13 @@ function onPreviewKeyDown(e: KeyboardEvent) {
         :key="row.id"
         class="line"
         :data-mix-pair="i"
-        :class="{ invalid: row.error || before.error, playing: active === i }"
+        :class="{
+          invalid: row.error || before.error,
+          playing: active === i,
+          audible: !!(monitor && row.join && (plan.valid || plan.unchanged))
+        }"
         :style="active === i ? { '--preview-progress': progress * 100 + '%' } : undefined"
+        @dblclick="monitor && row.join && (plan.valid || plan.unchanged) && !busy && toggle(i)"
       >
         <div class="number">
           <span>{{ i + 1 }}</span>
@@ -471,6 +533,12 @@ em {
 }
 .blend {
   font-size: 11px;
+}
+.line.audible {
+  cursor: pointer;
+}
+.line.audible:hover:not(.playing) {
+  background: var(--hover);
 }
 .line.playing {
   background: color-mix(in srgb, var(--accent) 9%, transparent);

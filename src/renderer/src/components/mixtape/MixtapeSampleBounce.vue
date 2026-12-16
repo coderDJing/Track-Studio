@@ -14,6 +14,8 @@ import {
   type SampleBounceMode
 } from '../../composables/mixtape/sampleBounce'
 import type { useMixtape } from '../../composables/useMixtape'
+import { useMixtapeShortcutLabels } from '../../composables/mixtape/useMixtapeShortcutLabels'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 
 const props = defineProps<{
   mix: ReturnType<typeof useMixtape>
@@ -23,6 +25,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
+const { isMac, formatChord } = useMixtapeShortcutLabels()
 const { mix, clips } = props
 const project = mix.mixtapePlaylistId.value
 const originals = mix.sampleClips.rawClips.value.filter((c) =>
@@ -94,9 +97,46 @@ const waveform = computed(() => {
   }
   return path
 })
-async function perform(action: 'preview' | 'replace' | 'export') {
+const peakInfo = computed(() => {
+  const buffer = audio.value
+  if (!buffer) return null
+  let maxPeak = 0
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    const ch = buffer.getChannelData(c)
+    for (let i = 0; i < ch.length; i++) {
+      const abs = Math.abs(ch[i])
+      if (abs > maxPeak) maxPeak = abs
+    }
+  }
+  if (maxPeak <= 0.00001) return { text: '-∞ dBFS', clipped: false }
+  const db = 20 * Math.log10(maxPeak)
+  const clipped = maxPeak >= 0.999
+  return {
+    text: `${db > 0 ? '+' : ''}${db.toFixed(1)} dBFS${clipped ? ' !' : ''}`,
+    clipped
+  }
+})
+function onModesWheel(event: WheelEvent) {
+  if (busy.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = modes.findIndex((m) => m.id === mode.value)
+  if (idx < 0) return
+  const next = modes[Math.max(0, Math.min(modes.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next.id !== mode.value) mode.value = next.id
+}
+function onWaveClick(event: MouseEvent) {
+  if (busy.value) return
+  const el = event.currentTarget as HTMLElement | null
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  if (rect.width <= 0) return
+  const ratio = Math.max(0, Math.min(0.995, (event.clientX - rect.left) / rect.width))
+  void perform('preview', ratio)
+}
+async function perform(action: 'preview' | 'replace' | 'export', seekRatio?: number) {
   if (busy.value || stale()) return
-  if (action === 'preview' && playing.value) return stop()
+  if (action === 'preview' && playing.value && seekRatio === undefined) return stop()
   stop()
   error.value = ''
   busy.value = true
@@ -119,15 +159,23 @@ async function perform(action: 'preview' | 'replace' | 'export') {
       const { context, output } = mix.transitionAudio.output()
       if (context.state === 'suspended') await context.resume()
       if (stale()) return
+      const offsetSec =
+        seekRatio !== undefined && buffer.duration > 0
+          ? Math.max(0, Math.min(Math.max(0, buffer.duration - 0.02), seekRatio * buffer.duration))
+          : 0
       player = context.createBufferSource()
       player.buffer = buffer
       player.connect(output)
       const origin = context.currentTime
       player.onended = stop
-      player.start()
+      player.start(0, offsetSec)
       playing.value = true
+      progress.value = buffer.duration > 0 ? Math.min(1, offsetSec / buffer.duration) : 0
       function tick() {
-        progress.value = Math.min(1, (context.currentTime - origin) / buffer.duration)
+        progress.value =
+          buffer.duration > 0
+            ? Math.min(1, (offsetSec + context.currentTime - origin) / buffer.duration)
+            : 1
         frame = requestAnimationFrame(tick)
       }
       tick()
@@ -174,15 +222,34 @@ async function perform(action: 'preview' | 'replace' | 'export') {
 }
 function handleBounceKeyDown(event: KeyboardEvent) {
   event.stopPropagation()
-  if (
-    event.key === ' ' &&
-    !event.repeat &&
-    !(
-      event.target instanceof HTMLElement && event.target.closest('input, textarea, select, button')
-    )
-  ) {
+  if (event.isComposing || event.repeat) return
+  const command = isMac.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+  if (command && !event.altKey) {
+    if (event.key === 'Enter' && !busy.value && name.value.trim()) {
+      event.preventDefault()
+      void perform('replace')
+      return
+    }
+    if (event.code === 'KeyE' && !event.shiftKey && !busy.value && name.value.trim()) {
+      event.preventDefault()
+      void perform('export')
+      return
+    }
+  }
+  const inEditable =
+    event.target instanceof HTMLElement && !!event.target.closest('input, textarea, select, button')
+  if (inEditable || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.key === ' ') {
     event.preventDefault()
     void perform('preview')
+    return
+  }
+  if ((event.key === '1' || event.key === '2' || event.key === '3') && !busy.value) {
+    const target = modes[Number(event.key) - 1]
+    if (target) {
+      event.preventDefault()
+      mode.value = target.id
+    }
   }
 }
 </script>
@@ -206,31 +273,51 @@ function handleBounceKeyDown(event: KeyboardEvent) {
       <label
         >{{ t('mixtape.studio.bounceName') }}<input v-model="name" maxlength="96" :disabled="busy"
       /></label>
-      <div class="modes">
-        <button
-          v-for="m in modes"
+      <div class="modes" @wheel.prevent="onModesWheel">
+        <BubbleBoxTrigger
+          v-for="(m, idx) in modes"
           :key="m.id"
+          tag="button"
           type="button"
+          wrapper-tag="span"
+          class="mode-btn-wrap"
           :data-mode="m.id"
           :disabled="busy"
           :aria-pressed="mode === m.id"
+          :title="t('mixtape.studio.' + m.key + 'Hint')"
+          :shortcut="String(idx + 1)"
           @click="mode = m.id"
         >
           {{ t('mixtape.studio.' + m.key) }}
-        </button>
+        </BubbleBoxTrigger>
       </div>
       <p>{{ t('mixtape.studio.' + modes.find((m) => m.id === mode)?.key + 'Hint') }}</p>
       <div class="preview">
-        <button type="button" :disabled="busy" @click="perform('preview')">
+        <BubbleBoxTrigger
+          tag="button"
+          type="button"
+          wrapper-tag="span"
+          :disabled="busy"
+          :title="t(playing ? 'mixtape.studio.bounceStop' : 'mixtape.studio.bouncePreview')"
+          shortcut="Space"
+          @click="perform('preview')"
+        >
           {{ playing ? '■' : '▶' }}
           {{ t(playing ? 'mixtape.studio.bounceStop' : 'mixtape.studio.bouncePreview') }}
-        </button>
-        <div class="wave">
+        </BubbleBoxTrigger>
+        <div class="wave" :class="{ 'is-ready': !!audio }" @click="onWaveClick">
           <svg viewBox="0 0 400 40" preserveAspectRatio="none">
             <path :d="waveform" stroke="currentColor" />
           </svg>
-          <i v-if="playing" :style="{ left: progress * 100 + '%' }"></i>
+          <i v-if="playing || progress > 0" :style="{ left: progress * 100 + '%' }"></i>
         </div>
+        <span
+          v-if="peakInfo"
+          class="peak-badge"
+          :class="{ 'is-clip': peakInfo.clipped }"
+          data-bounce-peak
+          >{{ peakInfo.text }}</span
+        >
         <span>{{ audio ? formatPlayerTime(audio.duration) : '–:––' }}</span>
       </div>
       <p role="status" :class="{ error }">
@@ -238,25 +325,42 @@ function handleBounceKeyDown(event: KeyboardEvent) {
       </p>
     </section>
     <footer>
-      <button type="button" :disabled="replacing" @click="close">
-        {{ t('mixtape.studio.bounceCancel') }}
-      </button>
-      <button
+      <BubbleBoxTrigger
+        tag="button"
         type="button"
+        wrapper-tag="span"
+        class="cancel-wrap"
+        :disabled="replacing"
+        :title="t('mixtape.studio.bounceCancel')"
+        shortcut="Esc"
+        @click="close"
+      >
+        {{ t('mixtape.studio.bounceCancel') }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
+        type="button"
+        wrapper-tag="span"
         class="save"
         :disabled="busy || !name.trim()"
+        :title="t('mixtape.studio.bounceExport')"
+        :shortcut="formatChord('Mod+E')"
         @click="perform('export')"
       >
         {{ t('mixtape.studio.bounceExport') }}
-      </button>
-      <button
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
         type="button"
+        wrapper-tag="span"
         class="replace"
         :disabled="busy || !name.trim()"
+        :title="t('mixtape.studio.bounceReplace')"
+        :shortcut="formatChord('Mod+Enter')"
         @click="perform('replace')"
       >
         {{ t('mixtape.studio.bounceReplace') }}
-      </button>
+      </BubbleBoxTrigger>
     </footer>
   </dialog>
 </template>
@@ -308,7 +412,7 @@ section {
   display: grid;
   gap: 10px;
 }
-button,
+:deep(button),
 input {
   font: inherit;
   color: inherit;
@@ -321,16 +425,16 @@ input {
   min-width: 0;
   flex: 1;
 }
-button {
+:deep(button) {
   cursor: pointer;
 }
-button:hover:enabled,
-button[aria-pressed='true'],
-.replace {
+:deep(button:hover:enabled),
+:deep(button[aria-pressed='true']),
+:deep(.replace) {
   border-color: var(--studio-transition);
   background: color-mix(in srgb, var(--studio-transition) 16%, var(--bg));
 }
-button:disabled {
+:deep(button:disabled) {
   opacity: 0.55;
   cursor: default;
 }
@@ -338,8 +442,11 @@ button:disabled {
   outline: 1px solid var(--studio-transition);
   outline-offset: 1px;
 }
-.modes button {
+.modes > :deep(span) {
   flex: 1;
+}
+.modes :deep(button) {
+  width: 100%;
   padding-inline: 3px;
 }
 p {
@@ -354,6 +461,22 @@ p {
   height: 34px;
   background: var(--waveform-bg);
   color: var(--studio-sample);
+  cursor: pointer;
+  border-radius: 2px;
+}
+.peak-badge {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.peak-badge.is-clip {
+  border-color: var(--mixtape-error-soft);
+  color: var(--mixtape-error-soft);
 }
 svg {
   width: 100%;
@@ -375,7 +498,7 @@ i {
 footer {
   border-top: 1px solid var(--border);
 }
-footer button:first-child {
+footer > :deep(span:first-child) {
   margin-right: auto;
 }
 </style>

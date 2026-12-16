@@ -244,6 +244,65 @@ const wheelTail = (event: WheelEvent) => {
   )
 }
 
+function stepListValue<T>(list: readonly T[], current: T, event: WheelEvent): T | undefined {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta || list.length < 2) return undefined
+  const idx = list.indexOf(current)
+  const baseIdx = idx < 0 ? 0 : idx
+  const next = list[Math.max(0, Math.min(list.length - 1, baseIdx + (delta > 0 ? 1 : -1)))]
+  return next !== current ? next : undefined
+}
+
+const onExportPresetWheel = (event: WheelEvent) => {
+  const ids = exportPresets.map((p) => p.id)
+  const currentId = (activeExportPresetId.value || exportPresets[0].id) as (typeof ids)[number]
+  const nextId = stepListValue(ids, currentId, event)
+  const preset = nextId ? exportPresets.find((p) => p.id === nextId) : undefined
+  if (preset) applyExportPreset(preset)
+}
+
+const onExportSpanWheel = (event: WheelEvent) => {
+  const ids = ranges.value.map((r) => r.id)
+  const nextId = stepListValue(ids, selectedScope.value as (typeof ids)[number], event)
+  if (nextId) selectedScope.value = nextId
+}
+
+const onFormatWheel = (event: WheelEvent) => {
+  const values = formatOptions.value.map((opt) => opt.value as ExportFormatChoice)
+  const next = stepListValue(values, draftFormat.value, event)
+  if (next) draftFormat.value = next
+}
+
+const onSourceKindWheel = (event: WheelEvent) => {
+  const values = sourceOptions.value.map((opt) => opt.value as SampleKind)
+  const next = stepListValue(values, selectionKind.value, event)
+  if (next) selectionKind.value = next
+}
+
+const onTailModeWheel = (event: WheelEvent) => {
+  const next = stepListValue(['auto', 'fixed'] as const, fixedTail.value as 'auto' | 'fixed', event)
+  if (next) fixedTail.value = next
+}
+
+const onVideoAspectWheel = (event: WheelEvent) => {
+  const next = stepListValue(['16:9', '9:16'] as const, videoAspect.value, event)
+  if (next) videoAspect.value = next
+}
+
+const onVideoVisualizerWheel = (event: WheelEvent) => {
+  const next = stepListValue(
+    ['waveform', 'spectrum', 'minimal'] as const,
+    videoVisualizer.value,
+    event
+  )
+  if (next) videoVisualizer.value = next
+}
+
+const onVideoThemeWheel = (event: WheelEvent) => {
+  const next = stepListValue(MIXTAPE_VIDEO_THEME_IDS, videoTheme.value, event)
+  if (next) videoTheme.value = next
+}
+
 const handlePickOutputPath = async () => {
   const result = (await window.electron.ipcRenderer.invoke('select-folder', false)) as
     string[] | null
@@ -378,6 +437,7 @@ onUnmounted(() => {
               class="range-options"
               role="group"
               :aria-label="t('mixtape.studio.exportPreset.label')"
+              @wheel.prevent="onExportPresetWheel"
             >
               <bubbleBoxTrigger
                 v-for="preset in exportPresets"
@@ -403,6 +463,7 @@ onUnmounted(() => {
               class="range-options"
               role="group"
               :aria-label="t('mixtape.studio.exportSpan.label')"
+              @wheel.prevent="onExportSpanWheel"
             >
               <button
                 v-for="option in ranges"
@@ -425,7 +486,7 @@ onUnmounted(() => {
         </div>
         <div class="form-row">
           <div class="form-label">{{ tLabel('mixtape.outputFormat') }}</div>
-          <div class="form-control">
+          <div class="form-control" @wheel.prevent="onFormatWheel">
             <BaseSelect
               v-model="draftFormat"
               :options="formatOptions"
@@ -454,7 +515,7 @@ onUnmounted(() => {
         </div>
         <div v-if="sampleSourceKind" class="form-row">
           <div class="form-label">{{ tLabel('mixtape.exportSource') }}</div>
-          <div class="form-control">
+          <div class="form-control" @wheel.prevent="onSourceKindWheel">
             <BaseSelect
               v-model="selectionKind"
               :options="sourceOptions"
@@ -485,13 +546,15 @@ onUnmounted(() => {
                 @dblclick="masterGainDb = 0"
                 @keydown.home.prevent="masterGainDb = 0"
               />
-              <button
+              <bubbleBoxTrigger
+                tag="button"
                 type="button"
+                :title="t('mixtape.studio.resetExportGain')"
                 :aria-label="t('mixtape.studio.resetExportGain')"
                 @click="masterGainDb = 0"
               >
                 {{ masterGainDb > 0 ? '+' : '' }}{{ masterGainDb.toFixed(1) }} dB
-              </button>
+              </bubbleBoxTrigger>
             </div>
             <small class="tail-hint">{{ t('mixtape.studio.exportGainHint') }}</small>
           </div>
@@ -500,13 +563,15 @@ onUnmounted(() => {
           <div class="form-label">{{ tLabel('mixtape.exportTail') }}</div>
           <div class="form-control">
             <div class="tail-controls">
-              <BaseSelect
-                v-model="fixedTail"
-                :options="tailChoices"
-                :aria-label="t('mixtape.exportTail')"
-                width="100%"
-                :show-bubble="false"
-              />
+              <div class="tail-mode-wrap" @wheel.prevent="onTailModeWheel">
+                <BaseSelect
+                  v-model="fixedTail"
+                  :options="tailChoices"
+                  :aria-label="t('mixtape.exportTail')"
+                  width="100%"
+                  :show-bubble="false"
+                />
+              </div>
               <label v-if="fixedTail === 'fixed'" class="tail-seconds">
                 <input
                   v-model.number="tail"
@@ -564,7 +629,7 @@ onUnmounted(() => {
           <div class="form-row">
             <div class="form-label">{{ tLabel('mixtape.studio.videoAspect.label') }}</div>
             <div class="form-control">
-              <div class="range-options" role="group">
+              <div class="range-options" role="group" @wheel.prevent="onVideoAspectWheel">
                 <button
                   v-for="ratio in ['16:9', '9:16'] as const"
                   :key="ratio"
@@ -584,7 +649,7 @@ onUnmounted(() => {
           <div class="form-row">
             <div class="form-label">{{ tLabel('mixtape.studio.videoVisualizer.label') }}</div>
             <div class="form-control">
-              <div class="range-options" role="group">
+              <div class="range-options" role="group" @wheel.prevent="onVideoVisualizerWheel">
                 <button
                   v-for="vis in ['waveform', 'spectrum', 'minimal'] as const"
                   :key="vis"
@@ -602,7 +667,7 @@ onUnmounted(() => {
           <div class="form-row">
             <div class="form-label">{{ tLabel('mixtape.studio.videoTheme.label') }}</div>
             <div class="form-control">
-              <div class="range-options" role="group">
+              <div class="range-options" role="group" @wheel.prevent="onVideoThemeWheel">
                 <button
                   v-for="themeId in MIXTAPE_VIDEO_THEME_IDS"
                   :key="themeId"
@@ -686,6 +751,10 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.tail-mode-wrap {
+  flex: 1;
+  min-width: 0;
 }
 .tail-seconds {
   flex: none;

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { formatPlayerTime } from '@shared/playerTime'
 import type { ArrangementChanges } from '@shared/mixtapeSampleClips'
 import type { useMixtape } from '@renderer/composables/useMixtape'
 import type { useMixtapeTrackPitch } from '@renderer/composables/mixtape/useMixtapeTrackPitch'
+import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import {
   deleteStudioSamples,
   nudgeArrangementSelection
@@ -22,6 +24,7 @@ const props = defineProps<{
 const emit = defineEmits<{ clear: []; selectAll: [] }>()
 
 const { t } = useI18n()
+const { formatChord } = useMixtapeShortcutLabels()
 
 const selectedTrackIds = computed(() =>
   [...props.selection].filter((id) => !id.startsWith('sample:'))
@@ -29,16 +32,41 @@ const selectedTrackIds = computed(() =>
 const selectedSampleIds = computed(() =>
   [...props.selection].filter((id) => id.startsWith('sample:')).map((id) => id.slice(7))
 )
+const selectionSpanLabel = computed(() => {
+  let minStart = Infinity
+  let maxEnd = -Infinity
+  for (const id of selectedTrackIds.value) {
+    const track = props.mix.tracks.value.find((item) => item.id === id)
+    if (!track) continue
+    const start = Number(track.startSec) || 0
+    const dur = Math.max(0, Number(props.mix.resolveTrackDurationSeconds(track)) || 0)
+    if (dur <= 0) continue
+    if (start < minStart) minStart = start
+    if (start + dur > maxEnd) maxEnd = start + dur
+  }
+  if (selectedSampleIds.value.length > 0) {
+    const sampleSet = new Set(selectedSampleIds.value)
+    for (const clip of props.mix.sampleClips.clips.value) {
+      if (!sampleSet.has(clip.id)) continue
+      const dur = Math.max(0, clip.sourceEndSec - clip.sourceStartSec)
+      if (dur <= 0) continue
+      if (clip.startSec < minStart) minStart = clip.startSec
+      if (clip.startSec + dur > maxEnd) maxEnd = clip.startSec + dur
+    }
+  }
+  if (!Number.isFinite(minStart) || !(maxEnd > minStart)) return ''
+  return formatPlayerTime(Math.round(maxEnd - minStart))
+})
 const countLabel = computed(() => {
   const trackCount = selectedTrackIds.value.length
   const sampleCount = selectedSampleIds.value.length
-  if (trackCount > 0 && sampleCount === 0) {
-    return t('mixtape.selectionBarTracks', { count: trackCount })
-  }
-  if (sampleCount > 0 && trackCount === 0) {
-    return t('mixtape.selectionBarSamples', { count: sampleCount })
-  }
-  return t('mixtape.selectionBarMixed', { count: props.selection.size })
+  const base =
+    trackCount > 0 && sampleCount === 0
+      ? t('mixtape.selectionBarTracks', { count: trackCount })
+      : sampleCount > 0 && trackCount === 0
+        ? t('mixtape.selectionBarSamples', { count: sampleCount })
+        : t('mixtape.selectionBarMixed', { count: props.selection.size })
+  return selectionSpanLabel.value ? `${base} · ${selectionSpanLabel.value}` : base
 })
 
 const hasPitchableTrack = computed(() =>
@@ -66,10 +94,25 @@ const canSelectAllTracks = computed(
     selectedTrackIds.value.length < props.mix.tracks.value.length
 )
 
-function nudgeSelection(direction: -1 | 1, event: MouseEvent) {
+function nudgeSelection(direction: -1 | 1, event: { shiftKey?: boolean }) {
   if (props.busy) return
   const beats = event.shiftKey ? 4 * direction : direction
   nudgeArrangementSelection(props.mix, props.selection, beats, props.commit)
+}
+
+function onNudgeWheel(event: WheelEvent) {
+  if (props.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  nudgeSelection(delta > 0 ? 1 : -1, event)
+}
+
+function onPitchWheel(event: WheelEvent) {
+  if (props.busy || !props.trackPitch || props.trackPitch.busy.value || !hasPitchableTrack.value)
+    return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  batchPitch({ kind: 'delta', delta: delta < 0 ? 1 : -1 })
 }
 
 function toggleBatchKeyLock() {
@@ -105,58 +148,64 @@ function clearSelection() {
   >
     <span class="selection-bar__count">{{ countLabel }}</span>
     <span class="selection-bar__sep" aria-hidden="true" />
-    <BubbleBoxTrigger
-      tag="button"
-      type="button"
-      class="selection-bar__btn"
-      :disabled="busy"
-      :title="t('mixtape.selectionBarNudgeLeftHint')"
-      @click="nudgeSelection(-1, $event)"
-    >
-      {{ t('mixtape.selectionBarNudgeLeft') }}
-    </BubbleBoxTrigger>
-    <BubbleBoxTrigger
-      tag="button"
-      type="button"
-      class="selection-bar__btn"
-      :disabled="busy"
-      :title="t('mixtape.selectionBarNudgeRightHint')"
-      @click="nudgeSelection(1, $event)"
-    >
-      {{ t('mixtape.selectionBarNudgeRight') }}
-    </BubbleBoxTrigger>
+    <span class="selection-bar__group" @wheel.prevent="onNudgeWheel">
+      <BubbleBoxTrigger
+        tag="button"
+        type="button"
+        class="selection-bar__btn"
+        :disabled="busy"
+        :title="t('mixtape.selectionBarNudgeLeftHint')"
+        shortcut="←"
+        @click="nudgeSelection(-1, $event)"
+      >
+        {{ t('mixtape.selectionBarNudgeLeft') }}
+      </BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="button"
+        type="button"
+        class="selection-bar__btn"
+        :disabled="busy"
+        :title="t('mixtape.selectionBarNudgeRightHint')"
+        shortcut="→"
+        @click="nudgeSelection(1, $event)"
+      >
+        {{ t('mixtape.selectionBarNudgeRight') }}
+      </BubbleBoxTrigger>
+    </span>
     <template v-if="trackPitch && hasPitchableTrack">
       <span class="selection-bar__sep" aria-hidden="true" />
-      <BubbleBoxTrigger
-        tag="button"
-        type="button"
-        class="selection-bar__btn"
-        :disabled="busy || trackPitch.busy.value"
-        :title="t('mixtape.selectionBarPitchDownHint')"
-        @click="batchPitch({ kind: 'delta', delta: -1 })"
-      >
-        -1 st
-      </BubbleBoxTrigger>
-      <BubbleBoxTrigger
-        tag="button"
-        type="button"
-        class="selection-bar__btn"
-        :disabled="busy || trackPitch.busy.value"
-        :title="t('mixtape.selectionBarPitchResetHint')"
-        @click="batchPitch({ kind: 'reset' })"
-      >
-        0 st
-      </BubbleBoxTrigger>
-      <BubbleBoxTrigger
-        tag="button"
-        type="button"
-        class="selection-bar__btn"
-        :disabled="busy || trackPitch.busy.value"
-        :title="t('mixtape.selectionBarPitchUpHint')"
-        @click="batchPitch({ kind: 'delta', delta: 1 })"
-      >
-        +1 st
-      </BubbleBoxTrigger>
+      <span class="selection-bar__group" @wheel.prevent="onPitchWheel">
+        <BubbleBoxTrigger
+          tag="button"
+          type="button"
+          class="selection-bar__btn"
+          :disabled="busy || trackPitch.busy.value"
+          :title="t('mixtape.selectionBarPitchDownHint')"
+          @click="batchPitch({ kind: 'delta', delta: -1 })"
+        >
+          -1 st
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          type="button"
+          class="selection-bar__btn"
+          :disabled="busy || trackPitch.busy.value"
+          :title="t('mixtape.selectionBarPitchResetHint')"
+          @click="batchPitch({ kind: 'reset' })"
+        >
+          0 st
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          type="button"
+          class="selection-bar__btn"
+          :disabled="busy || trackPitch.busy.value"
+          :title="t('mixtape.selectionBarPitchUpHint')"
+          @click="batchPitch({ kind: 'delta', delta: 1 })"
+        >
+          +1 st
+        </BubbleBoxTrigger>
+      </span>
     </template>
     <template v-if="batchMasterTempo && selectedPlayableTracks.length > 0">
       <span class="selection-bar__sep" aria-hidden="true" />
@@ -182,6 +231,7 @@ function clearSelection() {
         class="selection-bar__btn is-danger"
         :disabled="busy"
         :title="t('mixtape.selectionBarDeleteSamplesHint')"
+        shortcut="Del"
         @click="removeSelectedSamples"
       >
         {{ t('mixtape.selectionBarDeleteSamples') }}
@@ -194,6 +244,7 @@ function clearSelection() {
       type="button"
       class="selection-bar__btn"
       :title="t('mixtape.selectionBarSelectAllHint')"
+      :shortcut="formatChord('Mod+A')"
       @click="emit('selectAll')"
     >
       {{ t('mixtape.selectionBarSelectAll') }}
@@ -203,6 +254,7 @@ function clearSelection() {
       type="button"
       class="selection-bar__btn"
       :title="t('mixtape.selectionBarClearHint')"
+      shortcut="Esc"
       @click="clearSelection"
     >
       {{ t('mixtape.selectionBarClear') }}
@@ -238,6 +290,12 @@ function clearSelection() {
   color: var(--accent);
   padding: 0 4px;
   font-variant-numeric: tabular-nums;
+}
+
+.selection-bar__group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .selection-bar__sep {

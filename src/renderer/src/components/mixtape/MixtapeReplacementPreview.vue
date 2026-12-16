@@ -14,6 +14,18 @@ function canListen(side: (typeof sides)[number]) {
     current && !busy.value && current[side].row && !current[side].missing && !current.needsStems
   )
 }
+function toggleSpaceListen() {
+  if (hearing('entry')) {
+    void listen('entry')
+    return
+  }
+  if (hearing('exit')) {
+    void listen('exit')
+    return
+  }
+  if (canListen('entry')) void listen('entry')
+  else if (canListen('exit')) void listen('exit')
+}
 function onKeyDown(e: KeyboardEvent) {
   const current = plan.value
   if (!current || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
@@ -27,6 +39,14 @@ function onKeyDown(e: KeyboardEvent) {
     if (busy.value || !current.allowed || target?.closest('button, a')) return
     e.preventDefault()
     void apply()
+  } else if ((e.code === 'Space' || e.key === ' ') && !target?.closest('button, a')) {
+    if (
+      !e.repeat &&
+      (canListen('entry') || canListen('exit') || hearing('entry') || hearing('exit'))
+    ) {
+      e.preventDefault()
+      toggleSpaceListen()
+    }
   } else if (e.key === '1' && canListen('entry')) {
     e.preventDefault()
     void listen('entry')
@@ -48,18 +68,26 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
         :title="plan.p.title + ' → ' + plan.track.title"
         >{{ plan.p.title }} → {{ plan.track.title }}</BubbleBoxTrigger
       >
+      <div v-if="plan.bpmSummary || plan.keySummary" class="replace-meta">
+        <b v-if="plan.bpmSummary">{{ plan.bpmSummary }}</b>
+        <b v-if="plan.keySummary">{{ plan.keySummary }}</b>
+      </div>
     </div>
     <div class="locations">
-      <div v-for="side in sides" :key="side" class="side">
-        <button
+      <div v-for="(side, idx) in sides" :key="side" class="side">
+        <BubbleBoxTrigger
+          tag="button"
           type="button"
+          wrapper-tag="span"
           :disabled="busy || !plan[side].row || !!plan[side].missing || plan.needsStems"
           :aria-pressed="hearing(side)"
+          :title="t('mixtape.studio.replacement.' + side)"
+          :shortcut="String(idx + 1)"
           @click="listen(side)"
         >
           <span aria-hidden="true">{{ hearing(side) ? '■' : '▶' }}</span>
           {{ t('mixtape.studio.replacement.' + side) }}
-        </button>
+        </BubbleBoxTrigger>
         <small :class="{ short: plan[side].missing }">{{
           plan[side].missing
             ? t('mixtape.studio.replacement.short', {
@@ -78,10 +106,28 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
     }}</span>
     <span v-if="plan.needsStems" role="status">{{ t('mixtape.studio.replacement.stems') }}</span>
     <div class="decision">
-      <button type="button" :disabled="busy" @click="cancel">{{ t('common.cancel') }}</button>
-      <button type="button" class="confirm" :disabled="busy || !plan.allowed" @click="apply">
+      <BubbleBoxTrigger
+        tag="button"
+        type="button"
+        wrapper-tag="span"
+        :disabled="busy"
+        :title="t('common.cancel')"
+        shortcut="Esc"
+        @click="cancel"
+        >{{ t('common.cancel') }}</BubbleBoxTrigger
+      >
+      <BubbleBoxTrigger
+        tag="button"
+        type="button"
+        wrapper-tag="span"
+        class="confirm"
+        :disabled="busy || !plan.allowed"
+        :title="t('mixtape.studio.replacement.apply')"
+        shortcut="Enter"
+        @click="apply"
+      >
         {{ t('mixtape.studio.replacement.apply') }}
-      </button>
+      </BubbleBoxTrigger>
     </div>
   </section>
 </template>
@@ -115,6 +161,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.replace-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 1px;
+}
+.replace-meta b {
+  font-weight: 500;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+}
 .locations,
 .decision {
   display: flex;
@@ -135,7 +197,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
 .side small.short {
   color: var(--studio-amber);
 }
-button {
+:deep(button) {
   cursor: pointer;
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -144,18 +206,18 @@ button {
   padding: 3px 8px;
   font: inherit;
 }
-button:hover:enabled,
-button[aria-pressed='true'] {
+:deep(button:hover:enabled),
+:deep(button[aria-pressed='true']) {
   border-color: var(--studio-transition);
 }
-button:focus-visible {
+:deep(button:focus-visible) {
   outline: 1px solid var(--focus-border, var(--accent));
 }
-.confirm {
+:deep(.confirm) {
   background: var(--accent);
   color: white;
 }
-button:disabled {
+:deep(button:disabled) {
   opacity: 0.48;
   cursor: default;
 }

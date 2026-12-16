@@ -138,6 +138,7 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
       { label: 'mixtape.shortcuts.loopSizeWheel', chords: ['Wheel', 'Shift+Wheel'] },
       { label: 'mixtape.shortcuts.overviewScrub', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.tracklistExtendSelect', chords: ['Shift+↑', 'Shift+↓'] },
+      { label: 'mixtape.shortcuts.laneEqKill', chords: ['1–3', '0'] },
       { label: 'mixtape.studio.rulerLoopGesture', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.ripple', chords: ['Shift+Drag'] },
       { label: 'mixtape.shortcuts.pan', chords: ['Shift+Wheel'] },
@@ -155,6 +156,11 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
       {
         label: 'mixtape.studio.extendRange',
         chords: ['Shift+←', 'Shift+→'],
+        hint: 'mixtape.shortcuts.rangeFocus'
+      },
+      {
+        label: 'mixtape.shortcuts.rangeAudition',
+        chords: ['Space', 'Wheel'],
         hint: 'mixtape.shortcuts.rangeFocus'
       },
       {
@@ -240,6 +246,11 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
     title: 'mixtape.shortcuts.dialogs',
     rows: [
       { label: 'mixtape.shortcuts.previewAudition', chords: ['↑', '↓', 'Space', 'Enter'] },
+      {
+        label: 'mixtape.shortcuts.bounceShortcuts',
+        chords: ['1–3', 'Space', 'Mod+Enter', 'Mod+E']
+      },
+      { label: 'mixtape.shortcuts.chapterShortcuts', chords: ['Enter', 'Mod+S'] },
       { label: 'mixtape.shortcuts.export', chords: ['Enter', 'E'] },
       { label: 'mixtape.shortcuts.cancelExport', chords: ['Esc'] },
       { label: 'mixtape.shortcuts.closeDialog', chords: ['Esc'] }
