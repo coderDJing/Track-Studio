@@ -10,15 +10,32 @@ const empty = () => ({ peak: -Infinity, rms: -Infinity })
 const channels = ref([empty(), empty()])
 const peakHold = ref(-Infinity)
 const clipped = ref(false)
+const frozen = ref(false)
 function resetPeakHold() {
   peakHold.value = -Infinity
   clipped.value = false
+}
+function toggleFreeze() {
+  if (!props.running && !frozen.value) return
+  frozen.value = !frozen.value
 }
 const format = (db: number) => (Number.isFinite(db) && db > -100 ? db.toFixed(1) : '−∞')
 const peak = computed(() => Math.max(...channels.value.map((c) => c.peak)))
 const rms = computed(
   () => 10 * Math.log10(channels.value.reduce((sum, c) => sum + 10 ** (c.rms / 10), 0) / 2)
 )
+const crestHint = computed(() => {
+  if (
+    !Number.isFinite(peak.value) ||
+    !Number.isFinite(rms.value) ||
+    peak.value <= -100 ||
+    rms.value <= -100
+  )
+    return ''
+  return t('mixtape.studio.spectrumCrestHint', {
+    crest: '+' + Math.max(0, peak.value - rms.value).toFixed(1)
+  })
+})
 function percent(db: number) {
   return Math.min(100, Math.max(0, 100 + (100 * db) / 60)) + '%'
 }
@@ -28,6 +45,7 @@ watch(
     if (!on) {
       channels.value = [empty(), empty()]
       path.value = ''
+      frozen.value = false
       resetPeakHold()
       return
     }
@@ -50,7 +68,7 @@ watch(
     const rate = context.sampleRate
     const tick = (now: number) => {
       frame = requestAnimationFrame(tick)
-      if (now - last < 40) return
+      if (frozen.value || now - last < 40) return
       last = now
       channels.value = analyzers.map(({ node, samples, bins }) => {
         node.getFloatTimeDomainData(samples)
@@ -95,6 +113,9 @@ watch(
   <section class="master-spectrum" :aria-label="t('mixtape.studio.spectrum')">
     <header>
       <strong>{{ t('mixtape.studio.spectrum') }}</strong>
+      <button v-if="frozen" type="button" class="frozen-pill" @click="frozen = false">
+        {{ t('mixtape.studio.spectrumFrozen') }}
+      </button>
       <BubbleBoxTrigger
         tag="button"
         wrapper-tag="span"
@@ -107,20 +128,34 @@ watch(
       >
         {{ clipped ? 'CLIP' : 'Peak' }} {{ format(Number.isFinite(peakHold) ? peakHold : peak) }} dB
       </BubbleBoxTrigger>
-      <span>RMS {{ format(rms) }} dB</span>
+      <BubbleBoxTrigger tag="span" :title="crestHint">RMS {{ format(rms) }} dB</BubbleBoxTrigger>
     </header>
-    <svg viewBox="0 0 288 90" preserveAspectRatio="none" aria-hidden="true">
-      <path
-        d="M0 18H288M0 36H288M0 54H288M0 72H288M67 0V90M163 0V90M259 0V90"
-        stroke="var(--border)"
-        fill="none"
-      />
-      <path :d="path" stroke-width="2.4" stroke="var(--studio-sample)" fill="none" />
-    </svg>
+    <BubbleBoxTrigger
+      tag="div"
+      class="spectrum-stage"
+      :class="{ 'is-frozen': frozen, 'is-interactive': running || frozen }"
+      :title="t('mixtape.studio.spectrumFreezeHint')"
+      @click="toggleFreeze"
+      @dblclick="resetPeakHold"
+    >
+      <svg viewBox="0 0 288 90" preserveAspectRatio="none" aria-hidden="true">
+        <path
+          d="M0 18H288M0 36H288M0 54H288M0 72H288M67 0V90M163 0V90M259 0V90"
+          stroke="var(--border)"
+          fill="none"
+        />
+        <path
+          :d="path"
+          stroke-width="2.4"
+          :stroke="frozen ? 'var(--studio-amber)' : 'var(--studio-sample)'"
+          fill="none"
+        />
+      </svg>
+    </BubbleBoxTrigger>
     <div class="labels">
       <span>20</span><span>100</span><span>1k</span><span>10k</span><span>20k Hz</span>
     </div>
-    <div v-for="(ch, i) in channels" :key="i" class="meter">
+    <div v-for="(ch, i) in channels" :key="i" class="meter" @dblclick="resetPeakHold">
       <span>{{ i ? 'R' : 'L' }}</span>
       <div>
         <b :style="{ width: percent(ch.rms) }"></b><i :style="{ left: percent(ch.peak) }"></i>
@@ -154,12 +189,32 @@ header strong {
   color: var(--text);
   font-size: 12px;
 }
-svg {
+.spectrum-stage {
+  display: flex;
   height: 0;
   flex: 1 1 0;
   min-height: 52px;
   width: 100%;
+}
+.spectrum-stage.is-interactive {
+  cursor: pointer;
+}
+.spectrum-stage.is-frozen svg {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--studio-amber) 55%, transparent);
+}
+svg {
+  width: 100%;
+  height: 100%;
   background: var(--waveform-bg);
+}
+.frozen-pill {
+  font: inherit;
+  color: var(--studio-amber);
+  background: color-mix(in srgb, var(--studio-amber) 14%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--studio-amber) 50%, var(--border));
+  border-radius: 3px;
+  padding: 0 5px;
+  cursor: pointer;
 }
 .labels {
   display: grid;

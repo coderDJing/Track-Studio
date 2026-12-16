@@ -155,7 +155,7 @@ onUnmounted(() => {
   border-block-end: 1px solid var(--border);
   font-size: 12px;
 }
-.studio-picker-bar span {
+.studio-picker-bar span[role='status'] {
   flex: 1;
   color: var(--text-secondary);
 }

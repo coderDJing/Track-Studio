@@ -130,7 +130,11 @@ function wheelAxis(item: (typeof sliders.value)[number], event: WheelEvent) {
           t(surface.recording ? 'mixtape.studio.fxWriteMode' : 'mixtape.studio.fxListenMode')
         }}</b></span
       >
-      <output @dblclick="resetAxis(item.axis, item.neutral)">{{ item.display }}</output>
+      <output
+        @dblclick="resetAxis(item.axis, item.neutral)"
+        @wheel.prevent.stop="wheelAxis(item, $event)"
+        >{{ item.display }}</output
+      >
       <input
         type="range"
         :data-live-fx="item.axis"

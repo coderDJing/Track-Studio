@@ -90,6 +90,7 @@ const emit = defineEmits<{
         class="playback-icon-btn"
         type="button"
         :disabled="!canStopPreviewPlayback"
+        shortcut="Home"
         :title="t('mixtape.stop')"
         :aria-label="t('mixtape.stop')"
         @click="emit('stop-to-start')"
@@ -102,6 +103,7 @@ const emit = defineEmits<{
         :metronome-enabled="metronomeEnabled"
         :metronome-volume-level="metronomeVolumeLevel"
         :can-toggle-metronome="canToggleMetronome"
+        shortcut="M"
         @cycle-metronome-state="emit('cycle-metronome-state')"
       />
     </div>

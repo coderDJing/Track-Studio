@@ -476,6 +476,36 @@ function key(event: KeyboardEvent) {
     finish(false)
     return
   }
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && !props.fx.busy) {
+    if (event.key === 'Home') {
+      event.preventDefault()
+      resetCenter()
+      return
+    }
+    if (
+      !event.repeat &&
+      event.code === 'KeyH' &&
+      playing.value &&
+      !recording.value &&
+      !loading.value
+    ) {
+      event.preventDefault()
+      toggleHold()
+      return
+    }
+    if (
+      !event.repeat &&
+      event.key === 'Enter' &&
+      !playing.value &&
+      !recording.value &&
+      !loading.value &&
+      sample.value
+    ) {
+      event.preventDefault()
+      place()
+      return
+    }
+  }
   if (!event.key.startsWith('Arrow') || props.fx.busy) return
   event.stopPropagation()
   event.preventDefault()
@@ -566,7 +596,12 @@ onScopeDispose(() => {
       }}</BubbleBoxTrigger>
       <template v-if="!recording && !loading">
         <template v-if="playing">
-          <BubbleBoxTrigger tag="label" class="trial-mix" :title="t('mixtape.studio.trialMixHint')">
+          <BubbleBoxTrigger
+            tag="label"
+            class="trial-mix"
+            :title="t('mixtape.studio.trialMixHint')"
+            @wheel.prevent="wheelTrialMix"
+          >
             {{ t('mixtape.studio.fxMix') }}
             <input
               type="range"
@@ -578,16 +613,17 @@ onScopeDispose(() => {
               :value="previewMix"
               :aria-label="t('mixtape.studio.fxMix')"
               @input="setTrial({ mix: ($event.target as HTMLInputElement).valueAsNumber / 100 })"
-              @wheel.prevent="wheelTrialMix"
+              @wheel.prevent.stop="wheelTrialMix"
               @dblclick="setTrial({ mix: 1 })"
             />
-            <b>{{ previewMix }}%</b>
+            <b @dblclick="setTrial({ mix: 1 })">{{ previewMix }}%</b>
           </BubbleBoxTrigger>
           <BubbleBoxTrigger
             tag="button"
             wrapper-tag="span"
             data-trial-hold
             :title="t('mixtape.studio.trialHoldHint')"
+            shortcut="H"
             :aria-pressed="held"
             type="button"
             :disabled="fx.busy"
@@ -602,6 +638,7 @@ onScopeDispose(() => {
             class="place"
             data-trial-place
             :title="t('mixtape.studio.trialPlaceHint')"
+            shortcut="Enter"
             type="button"
             :disabled="fx.busy"
             @click="place"
@@ -661,9 +698,16 @@ onScopeDispose(() => {
         @click="toggle(true)"
         >{{ free ? '■ ' : '＋ ' }}{{ t('mixtape.studio.fxFree') }}</BubbleBoxTrigger
       >
-      <button type="button" data-filter-curve @click="showCurve">
+      <BubbleBoxTrigger
+        tag="button"
+        type="button"
+        wrapper-tag="span"
+        data-filter-curve
+        :title="t('mixtape.studio.xyCurveHint')"
+        @click="showCurve"
+      >
         {{ t('mixtape.studio.xyCurve') }}
-      </button>
+      </BubbleBoxTrigger>
     </header>
     <div
       role="group"

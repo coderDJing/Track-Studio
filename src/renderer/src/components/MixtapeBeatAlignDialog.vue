@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
+import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
 import { computed, onBeforeUnmount, onMounted, ref, toRef, watch, type PropType } from 'vue'
@@ -41,7 +42,6 @@ import {
   PREVIEW_BPM_TAP_MAX_DELTA_MS,
   PREVIEW_BPM_TAP_MIN_DELTA_MS,
   PREVIEW_BPM_TAP_RESET_MS,
-  PREVIEW_SHORTCUT_BEATS,
   PREVIEW_SHORTCUT_FALLBACK_BPM,
   PREVIEW_WARMUP_DELAY_MS,
   PREVIEW_WARMUP_EAGER_DELAY_MS,
@@ -50,7 +50,9 @@ import {
   normalizeBeatOffset,
   normalizePathKey,
   normalizePreviewBpm,
-  parsePreviewBpmInput
+  parsePreviewBpmInput,
+  resolveBeatAlignShortcutAction,
+  resolveBeatAlignShortcutBeats
 } from '@renderer/components/MixtapeBeatAlignDialog.constants'
 import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import {
@@ -109,6 +111,7 @@ const emit = defineEmits<{
 }>()
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { formatChord } = useMixtapeShortcutLabels()
 
 const previewLoading = ref(false)
 const previewError = ref('')
@@ -804,22 +807,35 @@ const handleSongWaveformUpdated = (_event: unknown, payload?: { filePath?: strin
 
 const handleWindowKeydown = (event: KeyboardEvent) => {
   if (!dialogVisible.value) return
-  if (isEditableEventTarget(event.target)) return
-
-  if (event.code === 'Space' || event.key === ' ') {
-    event.preventDefault()
-    handlePreviewPlaybackToggle()
-    return
+  const action = resolveBeatAlignShortcutAction(event, {
+    editable: isEditableEventTarget(event.target),
+    canAdjustGrid: canAdjustGrid.value,
+    gridControlsDisabled: dynamicGridControlsDisabled.value,
+    canStopPlayback: canStopPreviewPlayback.value,
+    canToggleMetronome: canToggleMetronome.value
+  })
+  if (!action) return
+  event.preventDefault()
+  if (action === 'blur') return (event.target as HTMLElement | null)?.blur?.()
+  if (action === 'cancel') return cancel()
+  if (action === 'save') {
+    ;(event.target as HTMLElement | null)?.blur?.()
+    return save()
   }
-
-  if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
-    event.preventDefault()
-    const bpmValue = Number(previewBpm.value)
-    const safeBpm =
-      Number.isFinite(bpmValue) && bpmValue > 0 ? bpmValue : PREVIEW_SHORTCUT_FALLBACK_BPM
-    const deltaSec = (60 / safeBpm) * PREVIEW_SHORTCUT_BEATS
-    void nudgePreviewBySec(event.code === 'ArrowLeft' ? -deltaSec : deltaSec)
-  }
+  if (action === 'toggle-playback') return handlePreviewPlaybackToggle()
+  if (action === 'stop-to-start') return handlePreviewStopToStart()
+  if (action === 'cycle-metronome') return handleMetronomeStateCycle()
+  if (action === 'tap-bpm') return handlePreviewBpmTap()
+  if (action === 'set-downbeat') return handleSetDownbeatLineAtPlayhead()
+  if (action === 'shift-left-small') return handlePreviewGridShiftSmallLeft()
+  if (action === 'shift-left-large') return handlePreviewGridShiftLargeLeft()
+  if (action === 'shift-right-small') return handlePreviewGridShiftSmallRight()
+  if (action === 'shift-right-large') return handlePreviewGridShiftLargeRight()
+  const bpmValue = Number(previewBpm.value)
+  const safeBpm =
+    Number.isFinite(bpmValue) && bpmValue > 0 ? bpmValue : PREVIEW_SHORTCUT_FALLBACK_BPM
+  const deltaSec = (60 / safeBpm) * resolveBeatAlignShortcutBeats(event.shiftKey)
+  void nudgePreviewBySec(action === 'nudge-left' ? -deltaSec : deltaSec)
 }
 
 watch(
@@ -1014,6 +1030,7 @@ onBeforeUnmount(() => {
           :show-split-after-playhead="true"
           :show-delete-boundary="dynamicBoundarySelected"
           :grid-adjust-scope="dynamicGridAdjustScope"
+          :show-shortcuts="true"
           @set-downbeat-line="handleSetDownbeatLineAtPlayhead"
           @shift-left-large="handlePreviewGridShiftLargeLeft"
           @shift-left-small="handlePreviewGridShiftSmallLeft"
@@ -1038,7 +1055,7 @@ onBeforeUnmount(() => {
       </div>
       <DialogActionFooter
         :action-label="t('mixtape.gridAdjustApply')"
-        hide-shortcuts
+        :action-shortcut="formatChord('Mod+Enter')"
         @confirm="save"
         @cancel="cancel"
       />

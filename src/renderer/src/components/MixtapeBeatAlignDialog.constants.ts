@@ -56,3 +56,79 @@ export const isEditableEventTarget = (target: EventTarget | null) => {
   const tag = element.tagName?.toLowerCase() || ''
   return tag === 'input' || tag === 'textarea' || tag === 'select'
 }
+
+export type BeatAlignShortcutAction =
+  | 'blur'
+  | 'cancel'
+  | 'save'
+  | 'toggle-playback'
+  | 'stop-to-start'
+  | 'cycle-metronome'
+  | 'tap-bpm'
+  | 'set-downbeat'
+  | 'shift-left-small'
+  | 'shift-left-large'
+  | 'shift-right-small'
+  | 'shift-right-large'
+  | 'nudge-left'
+  | 'nudge-right'
+
+export interface BeatAlignShortcutContext {
+  editable: boolean
+  canAdjustGrid: boolean
+  gridControlsDisabled: boolean
+  canStopPlayback: boolean
+  canToggleMetronome: boolean
+}
+
+export const resolveBeatAlignShortcutBeats = (shiftKey: boolean) =>
+  shiftKey ? 1 : PREVIEW_SHORTCUT_BEATS
+
+export const resolveBeatAlignShortcutAction = (
+  event: Pick<
+    KeyboardEvent,
+    'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat'
+  >,
+  ctx: BeatAlignShortcutContext
+): BeatAlignShortcutAction | null => {
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key === 'Enter'
+  ) {
+    return event.repeat ? null : 'save'
+  }
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Escape') {
+    if (event.repeat) return null
+    return ctx.editable ? 'blur' : 'cancel'
+  }
+  if (ctx.editable || event.ctrlKey || event.metaKey || event.altKey) return null
+
+  if (event.code === 'Space' || event.key === ' ') {
+    return event.repeat ? null : 'toggle-playback'
+  }
+  if (event.key === 'Home') {
+    return !event.repeat && ctx.canStopPlayback ? 'stop-to-start' : null
+  }
+  if (event.code === 'KeyM') {
+    return !event.repeat && ctx.canToggleMetronome ? 'cycle-metronome' : null
+  }
+  if (event.code === 'KeyT') {
+    return !event.repeat && ctx.canAdjustGrid ? 'tap-bpm' : null
+  }
+  if (event.code === 'KeyD') {
+    return !event.repeat && ctx.canAdjustGrid && !ctx.gridControlsDisabled ? 'set-downbeat' : null
+  }
+  if (event.code === 'BracketLeft' || event.key === '[' || event.key === '{') {
+    if (!ctx.canAdjustGrid || ctx.gridControlsDisabled) return null
+    return event.shiftKey ? 'shift-left-large' : 'shift-left-small'
+  }
+  if (event.code === 'BracketRight' || event.key === ']' || event.key === '}') {
+    if (!ctx.canAdjustGrid || ctx.gridControlsDisabled) return null
+    return event.shiftKey ? 'shift-right-large' : 'shift-right-small'
+  }
+  if (event.code === 'ArrowLeft') return 'nudge-left'
+  if (event.code === 'ArrowRight') return 'nudge-right'
+  return null
+}

@@ -75,6 +75,10 @@ const props = defineProps({
   showLargeShiftButtons: {
     type: Boolean,
     default: true
+  },
+  showShortcuts: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -384,6 +388,7 @@ onBeforeUnmount(() => {
           class="grid-adjust-icon-btn"
           type="button"
           :disabled="controlsDisabled"
+          :shortcut="showShortcuts ? 'Shift+[' : undefined"
           :title="t('mixtape.gridAdjustShiftLeftLarge')"
           :aria-label="t('mixtape.gridAdjustShiftLeftLarge')"
           @click="handleShiftClick('shift-left-large')"
@@ -405,6 +410,7 @@ onBeforeUnmount(() => {
           class="grid-adjust-icon-btn"
           type="button"
           :disabled="controlsDisabled"
+          :shortcut="showShortcuts ? '[' : undefined"
           :title="t('mixtape.gridAdjustShiftLeftSmall')"
           :aria-label="t('mixtape.gridAdjustShiftLeftSmall')"
           @click="handleShiftClick('shift-left-small')"
@@ -426,6 +432,7 @@ onBeforeUnmount(() => {
           class="grid-adjust-icon-btn"
           type="button"
           :disabled="controlsDisabled"
+          :shortcut="showShortcuts ? 'D' : undefined"
           :title="t('mixtape.gridAdjustSetDownbeatLineAtPlayhead')"
           :aria-label="t('mixtape.gridAdjustSetDownbeatLineAtPlayhead')"
           @click="emit('set-downbeat-line')"
@@ -442,6 +449,7 @@ onBeforeUnmount(() => {
           class="grid-adjust-icon-btn"
           type="button"
           :disabled="controlsDisabled"
+          :shortcut="showShortcuts ? ']' : undefined"
           :title="t('mixtape.gridAdjustShiftRightSmall')"
           :aria-label="t('mixtape.gridAdjustShiftRightSmall')"
           @click="handleShiftClick('shift-right-small')"
@@ -463,6 +471,7 @@ onBeforeUnmount(() => {
           class="grid-adjust-icon-btn"
           type="button"
           :disabled="controlsDisabled"
+          :shortcut="showShortcuts ? 'Shift+]' : undefined"
           :title="t('mixtape.gridAdjustShiftRightLarge')"
           :aria-label="t('mixtape.gridAdjustShiftRightLarge')"
           @click="handleShiftClick('shift-right-large')"
@@ -611,6 +620,7 @@ onBeforeUnmount(() => {
       class="grid-adjust-tap-btn"
       type="button"
       :disabled="controlsDisabled || bpmInputDisabled"
+      :shortcut="showShortcuts ? 'T' : undefined"
       :title="tapBpmTitle || t('mixtape.gridAdjustTapBpm')"
       :aria-label="tapBpmTitle || t('mixtape.gridAdjustTapBpm')"
       @click="emit('tap-bpm')"
