@@ -44,6 +44,21 @@ function chooseMethod(event: Event) {
   if (swap) emit('switchVolume')
   if (style) emit('apply', style, props.method?.strength ?? 100)
 }
+const methodChoices = [...quickStyles, 'volumeSwap'] as const
+function handleMethodWheel(event: WheelEvent) {
+  if (props.disabled || !event.deltaY) return
+  const index = methodChoices.indexOf(action.value as (typeof methodChoices)[number])
+  const nextIndex =
+    index < 0
+      ? event.deltaY > 0
+        ? 0
+        : methodChoices.length - 1
+      : Math.max(0, Math.min(methodChoices.length - 1, index + (event.deltaY > 0 ? 1 : -1)))
+  if (nextIndex === index) return
+  const choice = methodChoices[nextIndex]
+  if (choice === 'volumeSwap') emit('switchVolume')
+  else emit('apply', choice, props.method?.strength ?? 100)
+}
 const controls = computed(() => {
   const swap = props.swap
   if (swap)
@@ -132,6 +147,7 @@ function handleAmountWheel(event: WheelEvent) {
           :disabled="disabled"
           :aria-label="t('mixtape.studio.handoff.method')"
           @change="chooseMethod"
+          @wheel.prevent="handleMethodWheel"
         >
           <option value="" disabled>
             {{ t(direct ? 'mixtape.studio.handoff.direct' : 'mixtape.studio.handoff.custom') }}
