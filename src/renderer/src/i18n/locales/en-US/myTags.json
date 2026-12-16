@@ -39,6 +39,7 @@
     "addToTrack": "＋ Tag",
     "filterTitle": "Filter by My Tags",
     "matchAll": "Show tracks with all selected tags",
+    "excludeAll": "Exclude tracks with all selected tags",
     "deletedFilterTag": "{name} (deleted)",
     "emptyCatalog": "No tags have been created yet.",
     "fromComments": "Import tags from file comments",

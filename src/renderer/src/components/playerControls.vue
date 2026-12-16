@@ -188,8 +188,10 @@ const handleTransportButtonKeydown = (
   action: 'fastBackward' | 'fastForward',
   event: KeyboardEvent
 ) => {
-  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey)
+    return
   event.preventDefault()
+  if (event.repeat) return
   if (action === 'fastBackward') handleFastBackward()
   else handleFastForward()
 }
@@ -655,6 +657,10 @@ const canDeleteAllAbove = computed(() => {
     libraryType: libraryUtils.getLibraryTreeByUUID(listUuid)?.type,
     caseInsensitiveFilePath: isWindowsPathPlatform(runtime.setting.platform || runtime.platform)
   })
+})
+
+onUnmounted(() => {
+  if (runtime.activeMenuUUID === uuid) runtime.activeMenuUUID = ''
 })
 
 const { hasPrev, hasNext } = usePlayerMediaSession({

@@ -14,12 +14,19 @@ export type SettingsSearchContext = {
 }
 
 const normalizeText = (value: string): string => value.trim().toLocaleLowerCase()
+const stripSpaces = (value: string): string => value.replace(/\s+/g, '')
 
 const scoreField = (field: string, token: string): number => {
   if (!field) return 0
   if (field === token) return 120
   if (field.startsWith(token)) return 100
   if (field.includes(token)) return 80
+  const compactField = stripSpaces(field)
+  const compactToken = stripSpaces(token)
+  if (!compactToken || compactField === field) return 0
+  if (compactField === compactToken) return 115
+  if (compactField.startsWith(compactToken)) return 95
+  if (compactField.includes(compactToken)) return 75
   return 0
 }
 
@@ -28,6 +35,12 @@ const scoreAlias = (alias: string, token: string): number => {
   if (alias === token) return 70
   if (alias.startsWith(token)) return 65
   if (alias.includes(token)) return 55
+  const compactAlias = stripSpaces(alias)
+  const compactToken = stripSpaces(token)
+  if (!compactToken || compactAlias === alias) return 0
+  if (compactAlias === compactToken) return 68
+  if (compactAlias.startsWith(compactToken)) return 62
+  if (compactAlias.includes(compactToken)) return 52
   return 0
 }
 
@@ -46,7 +59,11 @@ const matchesToken = (field: ReturnType<typeof collectSearchFields>, token: stri
   const primaryScore = Math.max(labelScore, aliasScore)
   if (primaryScore === 0) return 0
   // 分类名只作为命中后的加权，避免搜“指纹”时把整个“分析与指纹”分类都翻出来。
-  return primaryScore + (field.pageLabel.includes(token) ? 10 : 0)
+  const compactToken = stripSpaces(token)
+  const pageMatches =
+    field.pageLabel.includes(token) ||
+    (Boolean(compactToken) && stripSpaces(field.pageLabel).includes(compactToken))
+  return primaryScore + (pageMatches ? 10 : 0)
 }
 
 export const searchSettings = (rawQuery: string, context: SettingsSearchContext): SettingId[] => {
@@ -82,7 +99,12 @@ export const searchSettings = (rawQuery: string, context: SettingsSearchContext)
     if (!allMatched) continue
 
     // 完整查询命中标题时给出额外权重，避免被多个别名分散。
-    if (fields.label.includes(query)) total += 30
+    const compactQuery = stripSpaces(query)
+    if (
+      fields.label.includes(query) ||
+      (Boolean(compactQuery) && stripSpaces(fields.label).includes(compactQuery))
+    )
+      total += 30
 
     scored.push({ id: meta.id, score: total, order: meta.order })
   }

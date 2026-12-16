@@ -1027,7 +1027,8 @@ describe('iCloud branded rail icon', () => {
     expect(icon.props['aria-hidden']).toBe('true')
     expect(nodes(root).some((node) => node.type === 'svg')).toBe(false)
     expect(button.props['aria-label']).toBe('icloud.title')
-    expect(button.props['aria-pressed']).toBe(false)
+    expect(button.props.role).toBe('tab')
+    expect(button.props['aria-selected']).toBe(false)
     expect(mocks.invoke).not.toHaveBeenCalled()
   })
   it('keeps the mask and switches active styling with the actual panel state', async () => {
@@ -1037,14 +1038,14 @@ describe('iCloud branded rail icon', () => {
     const icon = nodes(root).find((node) => String(node.props.class).includes('sidebar-icon'))!
     await (button.props.onClick as () => void)()
     await flush()
-    expect(button.props['aria-pressed']).toBe(true)
+    expect(button.props['aria-selected']).toBe(true)
     expect(icon.props.class).toContain('is-active')
     expect(
       nodes(root).find((node) => String(node.props.class).includes('icloud-entry'))!.props.class
     ).toContain('is-active')
     icloudOpen.value = false
     await flush()
-    expect(button.props['aria-pressed']).toBe(false)
+    expect(button.props['aria-selected']).toBe(false)
     expect(icon.props.class).not.toContain('is-active')
     expect(icon.props.style).toEqual({ '--icon-mask': `url(${JSON.stringify(icloudIcon)})` })
   })

@@ -11,6 +11,7 @@ const emit = defineEmits<{ collapse: [] }>()
       type="button"
       class="collapseButton"
       data-dialog-drag-ignore="true"
+      data-native-space-activation
       :aria-label="t('playlist.collapsibleFolder')"
       :disabled="disabled"
       @keydown.enter.stop

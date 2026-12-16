@@ -20,7 +20,7 @@
           class="color-picker__panel"
           :style="panelStyle"
           @click.stop
-          @keydown.esc.stop.prevent="dismissPanel"
+          @keydown.esc="handlePanelEscape"
           @keydown.tab.prevent="closeAndRefocusTrigger"
         >
           <div
@@ -49,7 +49,7 @@
               @input="onHexInput"
               @focus="hexFocused = true"
               @blur="onHexBlur"
-              @keydown.enter.prevent="commitHex(true)"
+              @keydown.enter="handleHexEnter"
             />
           </div>
         </div>
@@ -61,8 +61,10 @@
 <script setup lang="ts">
 import { t } from '@renderer/utils/translate'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { v4 as uuidV4 } from 'uuid'
 import { useAnchoredPopover } from '@renderer/composables/useAnchoredPopover'
 import { DEFAULT_ACCENT_COLOR, normalizeAccentColor } from '@renderer/utils/accentColor'
+import utils from '@renderer/utils/utils'
 
 const props = defineProps({
   modelValue: {
@@ -174,7 +176,8 @@ const emitColor = (commit: boolean) => {
   }
 }
 
-let finishDrag: ((commit: boolean) => void) | null = null
+const hotkeyScope = `color-picker-${uuidV4()}`
+let finishDrag: ((mode: 'commit' | 'cancel' | 'abort') => void) | null = null
 
 const bindDrag = (
   targetRef: typeof svRef,
@@ -191,16 +194,18 @@ const bindDrag = (
   const listeners = new AbortController()
   const { signal } = listeners
   draggingRef.value = true
-  finishDrag = (commit) => {
+  finishDrag = (mode) => {
     finishDrag = null
     listeners.abort()
     draggingRef.value = false
     if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId)
-    if (!commit) Object.assign(hsv, initial)
-    emitColor(commit)
+    if (mode === 'abort') return
+    if (mode === 'cancel') Object.assign(hsv, initial)
+    emitColor(mode === 'commit')
   }
   const finishPointer = (pointer: PointerEvent) => {
-    if (pointer.pointerId === pointerId) finishDrag?.(pointer.type === 'pointerup')
+    if (pointer.pointerId === pointerId)
+      finishDrag?.(pointer.type === 'pointerup' ? 'commit' : 'cancel')
   }
   target.addEventListener(
     'pointermove',
@@ -212,7 +217,7 @@ const bindDrag = (
   target.addEventListener('pointerup', finishPointer, { signal })
   target.addEventListener('pointercancel', finishPointer, { signal })
   target.addEventListener('lostpointercapture', finishPointer, { signal })
-  window.addEventListener('blur', () => finishDrag?.(false), { signal })
+  window.addEventListener('blur', () => finishDrag?.('cancel'), { signal })
   update(event)
 }
 
@@ -333,12 +338,18 @@ const closeAndRefocusTrigger = () => {
 watch(
   isOpen,
   (open) => {
-    if (!open) finishDrag?.(false)
+    if (open) {
+      utils.setHotkeysScpoe(hotkeyScope)
+    } else {
+      utils.delHotkeysScope(hotkeyScope)
+      finishDrag?.('cancel')
+    }
   },
   { flush: 'sync' }
 )
 
 const dismissPanel = () => {
+  finishDrag?.('abort')
   const shouldEmitRevert = emittedChangeDuringOpen
   hexEdited = false
   emittedChangeDuringOpen = false
@@ -352,6 +363,19 @@ const dismissPanel = () => {
   if (shouldEmitRevert) emit('change', initialColor)
   closePanel(false)
   triggerRef.value?.focus({ preventScroll: true })
+}
+
+const handlePanelEscape = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  event.stopPropagation()
+  dismissPanel()
+}
+
+const handleHexEnter = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  commitHex(true)
 }
 
 const togglePanel = () => {
@@ -386,7 +410,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', handleInteractionOutside, true)
   window.removeEventListener('keydown', handleGlobalKeydown, true)
-  finishDrag?.(false)
+  if (isOpen.value) utils.delHotkeysScope(hotkeyScope)
+  finishDrag?.('abort')
 })
 </script>
 

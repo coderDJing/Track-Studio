@@ -12,6 +12,7 @@ import {
   type SongsAreaPaneKey,
   useRuntimeStore
 } from '@renderer/stores/runtime'
+import { getSavedFilterTrackKey, isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import { activateSongsAreaPane } from '@renderer/utils/songsAreaSplit'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
@@ -187,14 +188,16 @@ const formatTotalDuration = (total: number) => {
 
 const selectedDuration = (songs: ISongInfo[], keys: string[], songListUUID: string) => {
   const selected = new Set(keys.filter(Boolean))
-  const listType = libraryUtils.getLibraryTreeByUUID(songListUUID)?.type
+  const savedFilter = isSavedSongFilterUuid(songListUUID)
+  const listType = savedFilter ? undefined : libraryUtils.getLibraryTreeByUUID(songListUUID)?.type
   return sumDurations(
     songs
       .filter((song) => {
-        const key =
-          (listType === 'mixtapeList' ||
-            /^(usb|desktop|serato|traktor|engineDj):/.test(songListUUID)) &&
-          song.mixtapeItemId
+        const key = savedFilter
+          ? getSavedFilterTrackKey(song)
+          : (listType === 'mixtapeList' ||
+                /^(usb|desktop|serato|traktor|engineDj):/.test(songListUUID)) &&
+              song.mixtapeItemId
             ? song.mixtapeItemId
             : listType === 'setList' && song.setItemId
               ? song.setItemId
@@ -258,7 +261,7 @@ const playlistTotalDaysHoursSeconds = computed(() =>
         type="button"
         class="selected-count-text pending-analysis-button"
         :title="t('bottomInfo.locatePendingAnalysis')"
-        :aria-label="t('bottomInfo.locatePendingAnalysis')"
+        :aria-label="`${t('bottomInfo.pendingAnalysisLeft', { count: splitLeftPendingCount })} · ${t('bottomInfo.locatePendingAnalysis')}`"
         @click="focusSplitPendingAnalysisSong('left')"
       >
         {{ t('bottomInfo.pendingAnalysisLeft', { count: splitLeftPendingCount }) }}
@@ -272,7 +275,7 @@ const playlistTotalDaysHoursSeconds = computed(() =>
         type="button"
         class="selected-count-text pending-analysis-button"
         :title="t('bottomInfo.locatePendingAnalysis')"
-        :aria-label="t('bottomInfo.locatePendingAnalysis')"
+        :aria-label="`${t('bottomInfo.pendingAnalysisRight', { count: splitRightPendingCount })} · ${t('bottomInfo.locatePendingAnalysis')}`"
         @click="focusSplitPendingAnalysisSong('right')"
       >
         {{ t('bottomInfo.pendingAnalysisRight', { count: splitRightPendingCount }) }}
@@ -288,7 +291,7 @@ const playlistTotalDaysHoursSeconds = computed(() =>
         type="button"
         class="selected-count-text pending-analysis-button"
         :title="t('bottomInfo.locatePendingAnalysis')"
-        :aria-label="t('bottomInfo.locatePendingAnalysis')"
+        :aria-label="`${t('bottomInfo.pendingAnalysis', { count: displayPioneerPendingAnalysisCount })} · ${t('bottomInfo.locatePendingAnalysis')}`"
         @click="focusPendingAnalysisSong('pioneer', firstPioneerPendingAnalysisFile)"
       >
         {{ t('bottomInfo.pendingAnalysis', { count: displayPioneerPendingAnalysisCount }) }}
@@ -304,7 +307,7 @@ const playlistTotalDaysHoursSeconds = computed(() =>
         type="button"
         class="selected-count-text pending-analysis-button"
         :title="t('bottomInfo.locatePendingAnalysis')"
-        :aria-label="t('bottomInfo.locatePendingAnalysis')"
+        :aria-label="`${t('bottomInfo.pendingAnalysis', { count: displayPendingAnalysisCount })} · ${t('bottomInfo.locatePendingAnalysis')}`"
         @click="
           focusPendingAnalysisSong(
             runtime.songsAreaPanels.splitEnabled ? runtime.songsAreaPanels.activePane : 'single',

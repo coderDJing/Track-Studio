@@ -105,7 +105,14 @@ const actionDisabledHint = (task: DownloadTaskView, action: DownloadTaskAction) 
       </div>
       <div v-for="task of tasks" :key="task.id" class="download-tasks__row">
         <div class="download-tasks__row-main">
-          <span class="download-tasks__label">{{ task.label }}</span>
+          <bubbleBoxTrigger
+            tag="span"
+            class="download-tasks__label"
+            :title="task.label"
+            only-when-overflow
+          >
+            {{ task.label }}
+          </bubbleBoxTrigger>
           <span
             class="download-tasks__status"
             :class="`download-tasks__status--${task.error ? 'failed' : task.status}`"

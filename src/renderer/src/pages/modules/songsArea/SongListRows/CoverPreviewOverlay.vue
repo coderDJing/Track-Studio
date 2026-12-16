@@ -11,6 +11,7 @@ const props = defineProps<{
 }>()
 
 defineEmits<{
+  click: [event: MouseEvent]
   mousemove: [event: MouseEvent]
   mouseleave: [event: MouseEvent]
   wheel: [event: WheelEvent]
@@ -31,13 +32,14 @@ const overlayStyle = computed<CSSProperties>(() => ({
     v-if="active"
     class="cover-preview-overlay"
     :style="overlayStyle"
+    @click.stop="$emit('click', $event)"
     @mousemove="$emit('mousemove', $event)"
     @mouseleave="$emit('mouseleave', $event)"
     @wheel="$emit('wheel', $event)"
     @contextmenu.stop.prevent="$emit('contextmenu', $event)"
     @dblclick.stop.prevent="$emit('dblclick', $event)"
   >
-    <img v-if="imageUrl" :src="imageUrl" alt="cover preview" decoding="async" />
+    <img v-if="imageUrl" :src="imageUrl" alt="cover preview" decoding="async" :draggable="false" />
     <div v-else class="cover-preview-overlay__skeleton"></div>
   </div>
 </template>
@@ -66,6 +68,8 @@ const overlayStyle = computed<CSSProperties>(() => ({
 .cover-preview-overlay img {
   object-fit: cover;
   display: block;
+  -webkit-user-drag: none;
+  user-select: none;
 }
 
 .cover-preview-overlay__skeleton {

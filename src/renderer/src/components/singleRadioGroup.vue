@@ -128,17 +128,17 @@ function handleRadioChange(value: string, event: Event) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.radio:hover .dot {
+.radio-group:not([aria-disabled='true']) .radio:hover .dot {
   border-color: var(--accent);
 }
-.radio:hover .label {
+.radio-group:not([aria-disabled='true']) .radio:hover .label {
   color: var(--accent);
 }
 .radio .label {
   line-height: 16px;
 }
-.radio-group[aria-disabled='true'] {
+.radio-group[aria-disabled='true'] .radio {
   opacity: 0.5;
-  pointer-events: none;
+  cursor: not-allowed;
 }
 </style>

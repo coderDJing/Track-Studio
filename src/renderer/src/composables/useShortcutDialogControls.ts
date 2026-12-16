@@ -5,10 +5,10 @@ import type {
   ShortcutRegistrationFailure
 } from '@shared/playerGlobalShortcuts'
 import confirmDialog from '@renderer/components/confirmDialog'
-import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import utils from '@renderer/utils/utils'
+import { useConfirmDialogPresence } from './useConfirmDialogPresence'
 import { useDialogTransition } from './useDialogTransition'
 
 type ShortcutDialogOptions = {
@@ -23,17 +23,18 @@ type ShortcutDialogOptions = {
 }
 
 export function useShortcutDialogControls(options: ShortcutDialogOptions) {
+  useConfirmDialogPresence()
   const dialog = useTemplateRef<HTMLElement>('shortcutDialog')
-  const runtime = useRuntimeStore()
-  const opener = document.activeElement
+  const opener = typeof document !== 'undefined' ? document.activeElement : null
   const saving = ref(false)
   const closing = ref(false)
+  const errorDialogOpen = ref(false)
   const locked = computed(() => saving.value || closing.value)
   const { dialogVisible, closeWithAnimation } = useDialogTransition()
   const focusDialog = () => dialog.value?.focus({ preventScroll: true })
 
   function handleWindowKeyDown(event: KeyboardEvent) {
-    if (runtime.confirmShow || hotkeys.getScope() !== options.scope) return
+    if (errorDialogOpen.value || hotkeys.getScope() !== options.scope) return
     if (dialog.value && event.target instanceof Node && dialog.value.contains(event.target)) return
     handleKeyDown(event)
   }
@@ -73,7 +74,12 @@ export function useShortcutDialogControls(options: ShortcutDialogOptions) {
         content.push(t('shortcuts.tryOtherCombinations'))
       }
     }
-    await confirmDialog({ title: t('common.error'), content, confirmShow: false })
+    errorDialogOpen.value = true
+    try {
+      await confirmDialog({ title: t('common.error'), content, confirmShow: false })
+    } finally {
+      errorDialogOpen.value = false
+    }
   }
 
   async function confirm() {
@@ -130,5 +136,15 @@ export function useShortcutDialogControls(options: ShortcutDialogOptions) {
     }
   }
 
-  return { dialog, dialogVisible, locked, saving, confirm, cancel, focusDialog, handleKeyDown }
+  return {
+    dialog,
+    dialogVisible,
+    errorDialogOpen,
+    locked,
+    saving,
+    confirm,
+    cancel,
+    focusDialog,
+    handleKeyDown
+  }
 }

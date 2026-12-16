@@ -373,7 +373,7 @@ async function restorePreviewPosition(view: SetAutoOrderView) {
 
 async function locate(song: SetAutoOrderSong, event: MouseEvent) {
   const row = event.currentTarget instanceof HTMLElement ? event.currentTarget.closest('tr') : null
-  if (!row || busy.value || confirmingDiscard.value) return
+  if (!row || busy.value || !dialogVisible.value || confirmingDiscard.value) return
   const view = captureView(row)
   if (!(await confirmDiscardIfNeeded('leave'))) return
   finish(view, song.setItemId)
@@ -389,12 +389,14 @@ function auxiliaryScore(song: SetAutoOrderSong, field: 'highEnergyCoverageScore'
 }
 
 async function save(request: Extract<Parameters<typeof invoke>[0], { action: 'apply' | 'undo' }>) {
-  if (busy.value || loading.value) return
+  if (busy.value || loading.value || !dialogVisible.value) return
   const view = captureView()
   busy.value = true
   notice.value = ''
+  let closing = false
   try {
     const result = await invoke({ ...request, view })
+    if (disposed) return
     if (result.status === 'ordered' || result.status === 'restored') {
       if (result.status === 'ordered') undoByPlaylist.set(undoKey, result.undo)
       else undoByPlaylist.delete(undoKey)
@@ -406,6 +408,7 @@ async function save(request: Extract<Parameters<typeof invoke>[0], { action: 'ap
             : 'playlist.setAutoOrderRestored'
         )
       })
+      closing = true
       busy.value = false
       finish()
     } else if (result.status === 'conflict' || result.status === 'unchanged') {
@@ -425,9 +428,9 @@ async function save(request: Extract<Parameters<typeof invoke>[0], { action: 'ap
     }
   } catch (error) {
     console.error('[setList] save auto-order failed', error)
-    notice.value = t('playlist.setAutoOrderFailed')
+    if (!disposed) notice.value = t('playlist.setAutoOrderFailed')
   } finally {
-    busy.value = false
+    if (!closing) busy.value = false
   }
 }
 
@@ -649,11 +652,9 @@ function applyPreviewBlockEdit(op: 'lock' | 'unlock', itemIds: readonly string[]
   blocks.value = next
   blocksDirty.value = true
   if (op === 'lock') selectedIds.value = [...itemIds]
-  emitter.emit('songsArea/clipboardHint', {
-    message: t(
-      op === 'lock' ? 'playlist.setAutoOrderBlockSaved' : 'playlist.setAutoOrderBlockRemoved'
-    )
-  })
+  notice.value = t(
+    op === 'lock' ? 'playlist.setAutoOrderBlockSaved' : 'playlist.setAutoOrderBlockRemoved'
+  )
 }
 
 async function onPreviewContextMenu(event: MouseEvent, position: number) {

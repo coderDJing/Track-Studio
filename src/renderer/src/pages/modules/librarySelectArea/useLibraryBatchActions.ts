@@ -101,6 +101,14 @@ export function useLibraryBatchActions(options: {
     }))
 
   const handleAutoFillForLibrary = async (libraryName: string) => {
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
     const libraryNode = findLibraryNode(libraryName)
     const songLists = collectSongLists(libraryNode)
     if (!songLists.length) {
@@ -111,41 +119,38 @@ export function useLibraryBatchActions(options: {
       })
       return
     }
-    const files = await scanSongListsFiles(songLists)
-    if (!files.length) {
+    runtime.isProgressing = true
+    let summary: IMetadataAutoFillSummary | null = null
+    let errorMessage = ''
+    let noFiles = false
+    try {
+      const files = await scanSongListsFiles(songLists)
+      if (!files.length) {
+        noFiles = true
+        return
+      }
+      warnAcoustIdMissing()
+      summary = await invokeMetadataAutoFill(files)
+    } catch (error: unknown) {
+      errorMessage =
+        error instanceof Error && error.message.trim() ? error.message : t('common.unknownError')
+    } finally {
+      runtime.isProgressing = false
+    }
+    if (errorMessage) {
+      await confirm({
+        title: t('common.error'),
+        content: [errorMessage],
+        confirmShow: false
+      })
+      return
+    }
+    if (noFiles || !summary) {
       await confirm({
         title: t('dialog.hint'),
         content: [t('metadata.autoFillNoEligible')],
         confirmShow: false
       })
-      return
-    }
-    warnAcoustIdMissing()
-    runtime.isProgressing = true
-    let summary: IMetadataAutoFillSummary | null = null
-    let hadError = false
-    try {
-      summary = await invokeMetadataAutoFill(files)
-    } catch (error: unknown) {
-      hadError = true
-      const message =
-        error instanceof Error && error.message.trim() ? error.message : t('common.unknownError')
-      await confirm({
-        title: t('common.error'),
-        content: [message],
-        confirmShow: false
-      })
-    } finally {
-      runtime.isProgressing = false
-    }
-    if (!summary) {
-      if (!hadError) {
-        await confirm({
-          title: t('dialog.hint'),
-          content: [t('metadata.autoFillNoEligible')],
-          confirmShow: false
-        })
-      }
       return
     }
     const { default: openAutoSummary } =
@@ -190,7 +195,7 @@ export function useLibraryBatchActions(options: {
       [{ menuName: 'tracks.convertNonMp3ToMp3' }]
     ]
     if (item.name === 'RecycleBin') {
-      return [[{ menuName: 'recycleBin.emptyRecycleBin' }], ...commonMenus]
+      return [[{ menuName: 'recycleBin.emptyRecycleBin' }]]
     }
     if (item.name === 'SetLibrary') {
       return [
@@ -206,6 +211,14 @@ export function useLibraryBatchActions(options: {
   }
 
   const handleAnalyzeMissingForLibrary = async (libraryName: string) => {
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
     const uuids = collectSongLists(findLibraryNode(libraryName)).map((item) => item.uuid)
     const requiresRuntimeAnalysis = runtime.analysisRuntime.available === true
     if (!uuids.length) {
@@ -219,6 +232,7 @@ export function useLibraryBatchActions(options: {
     const scanProgress = createMissingAnalysisScanProgress(uuids.length)
     runtime.isProgressing = true
     let files: string[] = []
+    let errorMessage = ''
     try {
       files = await scanSongListsForMissingAnalysisFiles(uuids, requiresRuntimeAnalysis, {
         includeSongStructure: true,
@@ -227,16 +241,18 @@ export function useLibraryBatchActions(options: {
       scanProgress.complete()
     } catch (error: unknown) {
       scanProgress.dismiss()
-      const message =
+      errorMessage =
         error instanceof Error && error.message.trim() ? error.message : t('common.unknownError')
+    } finally {
+      runtime.isProgressing = false
+    }
+    if (errorMessage) {
       await confirm({
         title: t('common.error'),
-        content: [message],
+        content: [errorMessage],
         confirmShow: false
       })
       return
-    } finally {
-      runtime.isProgressing = false
     }
     if (files.length) {
       await promptAndQueueManualKeyAnalysisBatch(files, 'tracks.analyzingMissingTracks')

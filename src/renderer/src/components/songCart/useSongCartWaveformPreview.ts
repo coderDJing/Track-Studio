@@ -90,7 +90,11 @@ export function useSongCartWaveformPreview(params: {
     waveform.stopWaveformPreview()
   }
 
-  const handlePreviewState = (payload?: { active?: boolean; filePath?: string | null }) => {
+  const handlePreviewState = (payload?: {
+    active?: boolean
+    filePath?: string | null
+    sourceSongListUUID?: string
+  }) => {
     if (!ownedPreviewFilePath.value) return
     if (!payload?.active) {
       if (
@@ -101,7 +105,10 @@ export function useSongCartWaveformPreview(params: {
       }
       return
     }
-    if (payload.filePath && !sameRendererFilePath(ownedPreviewFilePath.value, payload.filePath)) {
+    if (
+      (payload.sourceSongListUUID && payload.sourceSongListUUID !== 'song-cart') ||
+      (payload.filePath && !sameRendererFilePath(ownedPreviewFilePath.value, payload.filePath))
+    ) {
       ownedPreviewFilePath.value = ''
     }
   }

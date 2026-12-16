@@ -324,35 +324,41 @@ const handleRowKeydown = (event: KeyboardEvent) => {
 
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
+    event.stopPropagation()
     void dirHandleClick(event)
     return
   }
 
   if (event.key === 'F2') {
-    if (!canKeyboardRename.value) return
     event.preventDefault()
+    event.stopPropagation()
+    if (!canKeyboardRename.value) return
     void startRename()
     return
   }
 
   if (event.key === 'ArrowRight') {
-    if (currentDirData.type !== 'dir') return
     event.preventDefault()
+    event.stopPropagation()
+    if (currentDirData.type !== 'dir') return
     if (!dirChildShow.value) {
       dirChildRendered.value = true
       dirChildShow.value = true
       return
     }
+    if (!displayedFolderChildren.value.length) return
     const items = getVisibleTreeItems()
     const index = rowEl.value ? items.indexOf(rowEl.value) : -1
-    if (index >= 0 && index + 1 < items.length) {
-      items[index + 1]?.focus()
+    const nextItem = index >= 0 ? items[index + 1] : undefined
+    if (nextItem && rowEl.value?.nextElementSibling?.contains(nextItem)) {
+      nextItem.focus()
     }
     return
   }
 
   if (event.key === 'ArrowLeft') {
     event.preventDefault()
+    event.stopPropagation()
     if (currentDirData.type === 'dir' && dirChildShow.value) {
       dirChildShow.value = false
       return
@@ -374,6 +380,8 @@ const handleRowKeydown = (event: KeyboardEvent) => {
     event.key === 'Home' ||
     event.key === 'End'
   ) {
+    event.preventDefault()
+    event.stopPropagation()
     const items = getVisibleTreeItems()
     const index = rowEl.value ? items.indexOf(rowEl.value) : -1
     if (!items.length || index < 0) return
@@ -383,7 +391,6 @@ const handleRowKeydown = (event: KeyboardEvent) => {
     else if (event.key === 'Home') nextIndex = 0
     else if (event.key === 'End') nextIndex = items.length - 1
     if (nextIndex !== index) {
-      event.preventDefault()
       items[nextIndex]?.focus()
     }
   }

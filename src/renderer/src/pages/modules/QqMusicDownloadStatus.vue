@@ -25,7 +25,13 @@ const hint = computed(() =>
 </script>
 
 <template>
-  <span ref="anchor" class="qq-download-state" :data-state="status">
+  <span
+    ref="anchor"
+    class="qq-download-state"
+    :class="{ 'has-hint': hasHint }"
+    :data-state="status"
+    :tabindex="hasHint ? 0 : undefined"
+  >
     {{ label }}
     <bubbleBox :dom="anchor" :title="hint" :only-when-overflow="!hasHint" />
   </span>
@@ -43,7 +49,32 @@ const hint = computed(() =>
   font-size: 12px;
 }
 
+.qq-download-state.has-hint {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.qq-download-state.has-hint:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
 .qq-download-state[data-state='downloaded'] {
   color: var(--text);
+}
+
+.qq-download-state[data-state='pending'] {
+  color: var(--accent);
+}
+
+.qq-download-state[data-state='login'],
+.qq-download-state[data-state='unavailable'] {
+  color: var(--warning-text);
+}
+
+.qq-download-state[data-state='failed'] {
+  color: var(--danger-text);
 }
 </style>

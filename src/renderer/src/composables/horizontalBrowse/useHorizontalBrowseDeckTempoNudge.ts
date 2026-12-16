@@ -1,5 +1,6 @@
-import { onUnmounted, reactive } from 'vue'
+import { onUnmounted, reactive, watch } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
+import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import type {
   HorizontalBrowseDeckKey,
   HorizontalBrowseTransportDeckSnapshot
@@ -55,6 +56,10 @@ export const useHorizontalBrowseDeckTempoNudge = (
     top: null,
     bottom: null
   })
+  const deckGeneration: Record<DeckKey, number> = {
+    top: 0,
+    bottom: 0
+  }
 
   const enqueueTempoNudgeRate = (
     deck: DeckKey,
@@ -62,15 +67,20 @@ export const useHorizontalBrowseDeckTempoNudge = (
     active: boolean,
     afterApply?: () => void
   ) => {
+    const generation = deckGeneration[deck]
     operationQueue[deck] = operationQueue[deck]
       .catch(() => {})
       .then(async () => {
+        if (generation !== deckGeneration[deck]) return
         await params.nativeTransport.setTempoNudgePlaybackRate(deck, playbackRate, active)
+        if (generation !== deckGeneration[deck]) return
         params.syncDeckRenderState({ force: deck })
-        afterApply?.()
       })
       .catch((error) => {
         console.error('[horizontal-browse-tempo-nudge] set playback rate failed', error)
+      })
+      .finally(() => {
+        if (generation === deckGeneration[deck]) afterApply?.()
       })
   }
 
@@ -130,22 +140,55 @@ export const useHorizontalBrowseDeckTempoNudge = (
 
   const resetDeckTempoNudgePlaybackRate = async (deck: DeckKey, playbackRate = 1) => {
     const restorePlaybackRate = clampPlaybackRate(normalizePlaybackRate(playbackRate))
+    const generation = deckGeneration[deck]
     pendingRestorePlaybackRate[deck] = restorePlaybackRate
     activeTempoNudge[deck] = null
     operationQueue[deck] = operationQueue[deck]
       .catch(() => {})
       .then(async () => {
+        if (generation !== deckGeneration[deck]) return
         await params.nativeTransport.setTempoNudgePlaybackRate(deck, restorePlaybackRate, false)
+        if (generation !== deckGeneration[deck]) return
         params.syncDeckRenderState({ force: deck })
-        if (!activeTempoNudge[deck] && pendingRestorePlaybackRate[deck] === restorePlaybackRate) {
-          pendingRestorePlaybackRate[deck] = null
-        }
       })
       .catch((error) => {
         console.error('[horizontal-browse-tempo-nudge] reset playback rate failed', error)
       })
+      .finally(() => {
+        if (
+          generation === deckGeneration[deck] &&
+          !activeTempoNudge[deck] &&
+          pendingRestorePlaybackRate[deck] === restorePlaybackRate
+        ) {
+          pendingRestorePlaybackRate[deck] = null
+        }
+      })
     await operationQueue[deck]
   }
+
+  watch(
+    [
+      () => rendererFilePathKey(params.resolveDeckSong('top')?.filePath),
+      () => rendererFilePathKey(params.resolveDeckSong('bottom')?.filePath)
+    ],
+    ([nextTop, nextBottom], [prevTop, prevBottom]) => {
+      const updates: Array<[DeckKey, string, string]> = [
+        ['top', nextTop, prevTop],
+        ['bottom', nextBottom, prevBottom]
+      ]
+      for (const [deck, nextPath, prevPath] of updates) {
+        if (nextPath === prevPath) continue
+        const hadActiveNudge = Boolean(activeTempoNudge[deck])
+        deckGeneration[deck] += 1
+        activeTempoNudge[deck] = null
+        pendingRestorePlaybackRate[deck] = null
+        if (hadActiveNudge && !nextPath) {
+          void params.nativeTransport.setTempoNudgePlaybackRate(deck, 1, false).catch(() => {})
+        }
+      }
+    },
+    { flush: 'sync' }
+  )
 
   const resetAllDeckTempoNudgePlaybackRates = async (playbackRate = 1) => {
     await Promise.all([

@@ -4,6 +4,7 @@ import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import hotkeys from 'hotkeys-js'
 import { t } from '@renderer/utils/translate'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import hintIconAsset from '@renderer/assets/hint.svg?asset'
@@ -40,14 +41,23 @@ const resettingCloudLibrary = ref(false)
 const resetFlowActive = ref(false)
 const copyEmailStatus = ref<'idle' | 'copied' | 'failed'>('idle')
 let copyEmailTimer: ReturnType<typeof setTimeout> | null = null
+let disposed = false
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
 const closeDialog = () => {
   if (closing.value) return
   closing.value = true
   closeWithAnimation(() => emits('cancel'))
 }
 const cancel = () => {
-  if (saving.value || resettingCloudLibrary.value || resetFlowActive.value || closing.value) return
+  if (
+    saving.value ||
+    testing.value ||
+    resettingCloudLibrary.value ||
+    resetFlowActive.value ||
+    closing.value
+  )
+    return
   closeDialog()
 }
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
@@ -75,6 +85,7 @@ const persistSetting = async (rollback?: { enabled?: boolean; intervalMs?: numbe
     if (rollback?.intervalMs !== undefined)
       runtime.setting.cloudSyncAutoIntervalMs = rollback.intervalMs
     console.error('[cloudSyncSettings] persistSetting failed', error)
+    if (disposed) return
     await confirm({
       title: t('common.error'),
       content: [error instanceof Error && error.message ? error.message : t('common.error')],
@@ -143,27 +154,35 @@ const notifyConnectivity = async (res: {
 }
 
 const clickTest = async () => {
-  if (testing.value || loadingConfig.value) return
+  if (testing.value || loadingConfig.value || disposed) return
   testing.value = true
+  shell.value?.focus({ preventScroll: true })
   try {
     const res = await window.electron.ipcRenderer.invoke('cloudSync/testConnectivity', {
       userKey: userKey.value
     })
+    if (disposed) return
     await notifyConnectivity(res)
   } catch {
+    if (disposed) return
     await notifyConnectivity({ success: false, message: 'cloudSync.errors.cannotConnect' })
   } finally {
-    testing.value = false
+    if (!disposed) {
+      testing.value = false
+      shell.value?.focus({ preventScroll: true })
+    }
   }
 }
 
 const clickSave = async () => {
-  if (saving.value || loadingConfig.value) return
+  if (saving.value || loadingConfig.value || disposed) return
   saving.value = true
+  shell.value?.focus({ preventScroll: true })
   try {
     const res = await window.electron.ipcRenderer.invoke('cloudSync/config/save', {
       userKey: userKey.value
     })
+    if (disposed) return
     if (res?.success) {
       runtime.setting.cloudSyncUserKey = res.userKey
       closeDialog()
@@ -175,9 +194,13 @@ const clickSave = async () => {
     })
   } catch (error) {
     console.error('[cloudSyncSettings] save failed', error)
+    if (disposed) return
     await notifyConnectivity({ success: false, message: 'cloudSync.errors.cannotConnect' })
   } finally {
-    saving.value = false
+    if (!disposed) {
+      saving.value = false
+      if (!closing.value) shell.value?.focus({ preventScroll: true })
+    }
   }
 }
 
@@ -213,8 +236,10 @@ const resetCloudCuratedLibrary = async () => {
     let savedUserKey = ''
     try {
       const cfg = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
+      if (disposed) return
       savedUserKey = String(cfg?.userKey || '').trim()
     } catch {
+      if (disposed) return
       await confirm({
         title: t('common.error'),
         content: [t('cloudSync.errors.loadConfigFailed')],
@@ -238,12 +263,15 @@ const resetCloudCuratedLibrary = async () => {
       placeholder: 'DELETE',
       innerWidth: 480
     })
-    if (danger === 'cancel') return
+    if (disposed || danger === 'cancel') return
     resettingCloudLibrary.value = true
+    shell.value?.focus({ preventScroll: true })
     try {
       const res = await window.electron.ipcRenderer.invoke('curatedLibrarySync/resetCloud')
+      if (disposed) return
       if (res?.success) {
         await curatedSettingsRef.value?.refreshOverview()
+        if (disposed) return
         await confirm({
           title: t('common.success'),
           content: [t('cloudSync.curatedLibrary.reset.success')],
@@ -257,16 +285,17 @@ const resetCloudCuratedLibrary = async () => {
         confirmShow: false
       })
     } catch {
+      if (disposed) return
       await confirm({
         title: t('common.error'),
         content: [t('cloudSync.errors.cannotConnect')],
         confirmShow: false
       })
     } finally {
-      resettingCloudLibrary.value = false
+      if (!disposed) resettingCloudLibrary.value = false
     }
   } finally {
-    resetFlowActive.value = false
+    if (!disposed) resetFlowActive.value = false
   }
 }
 
@@ -298,15 +327,17 @@ onMounted(async () => {
   })
   try {
     const cfg = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
+    if (disposed) return
     userKey.value = cfg?.userKey || ''
     runtime.setting.cloudSyncUserKey = userKey.value
   } catch (error) {
     console.error('[cloudSyncSettings] load config failed', error)
   } finally {
-    loadingConfig.value = false
+    if (!disposed) loadingConfig.value = false
   }
 })
 onUnmounted(() => {
+  disposed = true
   if (copyEmailTimer) {
     clearTimeout(copyEmailTimer)
     copyEmailTimer = null
@@ -315,7 +346,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -437,7 +472,7 @@ onUnmounted(() => {
         :action-label="saving ? t('cloudSync.saving') : t('common.save')"
         :action-disabled="saving || loadingConfig"
         :action-disabled-hint="loadingConfig ? t('common.loading') : ''"
-        :cancel-disabled="saving || resettingCloudLibrary"
+        :cancel-disabled="saving || testing || resettingCloudLibrary || resetFlowActive"
         :aria-busy="saving || loadingConfig"
         @confirm="clickSave"
         @cancel="cancel"
@@ -446,10 +481,12 @@ onUnmounted(() => {
             type="button"
             class="button"
             :disabled="testing || loadingConfig"
-            @keydown.enter.stop.prevent="clickTest"
+            :aria-busy="testing"
+            @keydown.enter.stop="runDialogShortcut($event, () => void clickTest())"
             @click="clickTest"
           >
-            {{ t('cloudSync.testConnectivity') }} <kbd aria-hidden="true">T</kbd>
+            {{ testing ? t('common.loading') : t('cloudSync.testConnectivity') }}
+            <kbd v-if="!testing" aria-hidden="true">T</kbd>
           </button></template
         ></DialogActionFooter
       >

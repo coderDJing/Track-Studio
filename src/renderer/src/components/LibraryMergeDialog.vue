@@ -60,7 +60,7 @@ const phaseDescriptionPrefix = computed(() =>
 const lockedHintKey = computed(() =>
   isCuratedScope.value ? 'migration.mergeCuratedLockedHint' : 'migration.mergeLockedHint'
 )
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 const step = ref<LibraryMergeStep>('intro')
 const mode = ref<LibraryMergeMode>('copy')
 /** Curated-only: how to handle same-name playlists under the same folder. */
@@ -136,7 +136,8 @@ const isWorking = computed(
     step.value === 'checking' ||
     step.value === 'running' ||
     isSelectingSource.value ||
-    isStartingMerge.value
+    isStartingMerge.value ||
+    closing.value
 )
 const canStart = computed(
   () => step.value === 'setup' && sourceCheckPassed.value && !isWorking.value
@@ -150,7 +151,8 @@ const startDisabledHint = computed(() => {
 // Allow closing during source inspection so a multi-second integrity check cannot trap the UI.
 // The actual merge run remains non-cancellable.
 const canClose = computed(
-  () => step.value !== 'running' && !isSelectingSource.value && !isStartingMerge.value
+  () =>
+    step.value !== 'running' && !isSelectingSource.value && !isStartingMerge.value && !closing.value
 )
 const inspectGeneration = ref(0)
 const currentPath = computed(() => getString(progress.value.currentPath))
@@ -425,7 +427,14 @@ const handleProgress = (_event: unknown, payload: unknown) => {
 }
 
 function handleDialogKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+  if (
+    closing.value ||
+    event.key !== 'Enter' ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
     return
   const target = event.target as HTMLElement | null
   if (target?.closest('button, input, textarea, select, a')) return
@@ -698,8 +707,8 @@ onUnmounted(() => {
             type="button"
             class="button"
             :disabled="isWorking"
-            @keydown.enter.stop.prevent="step = 'intro'"
-            @click="step = 'intro'"
+            @keydown.enter.stop="runDialogShortcut($event, () => !isWorking && (step = 'intro'))"
+            @click="!isWorking && (step = 'intro')"
           >
             {{ t(`${dialogTextPrefix}.back`) }}
           </button>
@@ -721,7 +730,8 @@ onUnmounted(() => {
           v-else-if="step === 'completed'"
           type="button"
           class="button button--primary"
-          @keydown.enter.stop.prevent="close"
+          :disabled="closing"
+          @keydown.enter.stop="runDialogShortcut($event, close)"
           @click="close"
         >
           {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>

@@ -21,7 +21,7 @@ import {
 import type { BpmFixTrack } from '@shared/bpmFix'
 
 const emit = defineEmits<{ close: []; minimize: [] }>()
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 useConfirmDialogPresence()
 const shell = useTemplateRef<HTMLElement>('shell')
 const error = ref('')
@@ -65,15 +65,17 @@ const statusKey = computed(() => {
   if (starting.value) return snapshot.value?.status === 'pending' ? 'checkingRuntime' : 'starting'
   return snapshot.value?.stage
 })
-const editable = computed(() => snapshot.value?.status === 'ready' && !submitting.value)
-const canConfigure = computed(() => canStart.value && !submitting.value)
+const editable = computed(
+  () => snapshot.value?.status === 'ready' && !submitting.value && !closing.value
+)
+const canConfigure = computed(() => canStart.value && !submitting.value && !closing.value)
 const canMinimize = computed(
-  () => busy.value || (snapshot.value?.status === 'ready' && !starting.value)
+  () => !closing.value && (busy.value || (snapshot.value?.status === 'ready' && !starting.value))
 )
 const focused = computed(
   () =>
     snapshot.value?.tracks.find((track) => track.id === focusedId.value) ||
-    snapshot.value?.tracks.find((track) => track.analysis)
+    snapshot.value?.tracks.find((track) => track.analysis || track.summary || track.error)
 )
 const selected = computed(() => Object.values(draft.tracks).filter((track) => track.enabled).length)
 const complete = computed(
@@ -149,6 +151,7 @@ const start = async () => {
   }
 }
 const cancel = async () => {
+  if (cancelling.value || closing.value) return
   cancelling.value = true
   try {
     await window.electron.ipcRenderer.invoke('audio:bpm-fix:cancel', snapshot.value?.id)
@@ -158,10 +161,13 @@ const cancel = async () => {
   }
 }
 const close = () => {
-  if (starting.value) return
+  if (starting.value || closing.value) return
   closeWithAnimation(() => (busy.value ? emit('minimize') : emit('close')))
 }
-const minimize = () => closeWithAnimation(() => emit('minimize'))
+const minimize = () => {
+  if (closing.value) return
+  closeWithAnimation(() => emit('minimize'))
+}
 const dismissOnEscape = () => {
   if (canMinimize.value) minimize()
   else close()
@@ -218,7 +224,7 @@ const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-
           </div>
           <div v-if="snapshot.status === 'pending'" class="analysis-options">
             <p v-if="!advanced" class="hint">{{ t('bpmFix.automaticHint') }}</p>
-            <singleCheckbox v-model="advanced" :disabled="submitting">
+            <singleCheckbox v-model="advanced" :disabled="submitting || closing">
               {{ t('bpmFix.advanced') }}
             </singleCheckbox>
           </div>
@@ -488,7 +494,7 @@ const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-
           type="button"
           class="button"
           :class="isOverwriteAction ? 'button-danger' : 'button-primary'"
-          :disabled="(snapshot.status === 'ready' && !selected) || submitting"
+          :disabled="(snapshot.status === 'ready' && !selected) || submitting || closing"
           :title="startDisabledHint"
           @click="start"
         >
@@ -498,13 +504,31 @@ const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-
           </template>
           <template v-else>{{ t('bpmFix.start') }}</template>
         </bubbleBoxTrigger>
-        <button v-if="busy" type="button" class="button" :disabled="cancelling" @click="cancel">
+        <button
+          v-if="busy"
+          type="button"
+          class="button"
+          :disabled="cancelling || closing"
+          @click="cancel"
+        >
           {{ t(cancelling ? 'bpmFix.cancelling' : 'bpmFix.cancel') }}
         </button>
-        <button v-if="canMinimize" type="button" class="button" @click="minimize">
+        <button
+          v-if="canMinimize"
+          type="button"
+          class="button"
+          :disabled="closing"
+          @click="minimize"
+        >
           {{ t('bpmFix.minimize') }} <kbd aria-hidden="true">Esc</kbd>
         </button>
-        <button v-if="!busy" type="button" class="button" :disabled="submitting" @click="close">
+        <button
+          v-if="!busy"
+          type="button"
+          class="button"
+          :disabled="submitting || closing"
+          @click="close"
+        >
           {{ t('bpmFix.close') }}
           <kbd v-if="!canMinimize" aria-hidden="true">Esc</kbd>
         </button>
@@ -815,6 +839,7 @@ button.link {
 }
 .error {
   color: var(--bpm-fix-error);
+  user-select: text;
 }
 .save-options {
   display: flex;

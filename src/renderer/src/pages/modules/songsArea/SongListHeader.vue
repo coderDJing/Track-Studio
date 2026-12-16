@@ -101,6 +101,7 @@ const emit = defineEmits<{
 // 创建一个 ref 来存储可见的、可拖拽的列
 const draggableVisibleColumns = ref<ISongsAreaColumn[]>([])
 const draggableInstanceKey = ref(0) // 新增：用于强制重新渲染 draggable 容器的 key
+const filterActiveKey = ref('')
 
 // 监听 props.columns 的变化，仅在可见列序列变化时重建 draggable 实例，避免排序/调宽销毁整棵表头 DOM
 let prevVisibleKeySignature = ''
@@ -181,8 +182,8 @@ const finishResize = (commitWidth: boolean) => {
 const handleResizeBlur = () => finishResize(true)
 
 const startResize = (e: MouseEvent, col: ISongsAreaColumn) => {
-  // 封面列禁止调整宽度
-  if (col.key === 'cover') return
+  // 仅主按钮可拖拽，封面列禁止调整宽度
+  if (e.button !== 0 || col.key === 'cover') return
   e.stopPropagation()
   e.preventDefault()
   isResizeClick.value = true
@@ -393,7 +394,6 @@ const handleColumnClick = (col: ISongsAreaColumn) => {
   emit('column-click', col)
 }
 
-const filterActiveKey = ref('')
 const activeFilterColumn = computed(
   () => draggableVisibleColumns.value.find((col) => col.key === filterActiveKey.value) ?? null
 )
@@ -434,6 +434,7 @@ function handleColumnKeydown(col: ISongsAreaColumn, event: KeyboardEvent) {
   }
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
+    event.stopPropagation()
     handleColumnClick(col)
   }
 }

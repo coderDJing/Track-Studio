@@ -60,16 +60,14 @@ const segments = computed(() =>
   white-space: nowrap;
 }
 .playlist-folder {
-  color: var(--text-secondary);
-  opacity: 0.6;
+  color: var(--text-weak);
 }
 .playlist-sep {
   margin: 0 3px;
-  color: var(--text-secondary);
-  opacity: 0.6;
+  color: var(--text-weak);
 }
 .playlist-name {
-  color: var(--text-secondary);
+  color: var(--text);
 }
 .playlist-empty {
   color: var(--text-weak);

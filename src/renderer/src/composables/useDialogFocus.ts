@@ -5,17 +5,34 @@ import utils from '@renderer/utils/utils'
 
 export function getDialogTabStops(shell: HTMLElement): HTMLElement[] {
   const elements = shell.querySelectorAll<HTMLElement>(
-    'button, input, select, textarea, a[href], [tabindex], [contenteditable="true"], [contenteditable=""]'
+    'button, input, select, textarea, a[href], details > summary:first-of-type, [tabindex], [contenteditable="true"], [contenteditable=""]'
   )
-  return Array.from(elements)
-    .filter(
-      (element) =>
-        !element.matches(':disabled') &&
-        !element.closest('[inert]') &&
-        element.tabIndex >= 0 &&
-        element.getClientRects().length > 0 &&
-        shell.ownerDocument.defaultView?.getComputedStyle(element).visibility === 'visible'
-    )
+  const visible = Array.from(elements).filter(
+    (element) =>
+      !element.matches(':disabled') &&
+      !element.closest('[inert]') &&
+      element.tabIndex >= 0 &&
+      element.getClientRects().length > 0 &&
+      shell.ownerDocument.defaultView?.getComputedStyle(element).visibility === 'visible'
+  )
+  const isNamedRadio = (element: HTMLElement): element is HTMLInputElement =>
+    typeof HTMLInputElement !== 'undefined' &&
+    element instanceof HTMLInputElement &&
+    element.type === 'radio' &&
+    Boolean(element.name)
+  const checkedRadioNames = new Set<string>()
+  for (const element of visible) {
+    if (isNamedRadio(element) && element.checked) checkedRadioNames.add(element.name)
+  }
+  const seenUncheckedRadioNames = new Set<string>()
+  return visible
+    .filter((element) => {
+      if (!isNamedRadio(element)) return true
+      if (checkedRadioNames.has(element.name)) return element.checked
+      if (seenUncheckedRadioNames.has(element.name)) return false
+      seenUncheckedRadioNames.add(element.name)
+      return true
+    })
     .sort(
       (left, right) =>
         (left.tabIndex || Number.MAX_SAFE_INTEGER) - (right.tabIndex || Number.MAX_SAFE_INTEGER)

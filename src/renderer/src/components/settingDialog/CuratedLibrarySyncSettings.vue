@@ -525,6 +525,10 @@ label.setting-block {
   color: var(--danger-text);
 }
 
+.status-value.warn {
+  user-select: text;
+}
+
 .quota-bar {
   margin-top: 8px;
   width: min(360px, 100%);
@@ -570,6 +574,7 @@ label.setting-block {
   white-space: nowrap;
   font-size: 12px;
   line-height: 1.5;
+  user-select: text;
 }
 
 .failure-name {

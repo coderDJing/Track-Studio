@@ -95,7 +95,23 @@ async function close(restoreFocus = true) {
   emit('close')
   if (!restoreFocus) return
   await nextTick()
-  request.anchor?.focus()
+  if (request.anchor?.isConnected) {
+    request.anchor.focus({ preventScroll: true })
+    return
+  }
+  if (typeof document === 'undefined') return
+  const byEntry =
+    request.kind === 'edit'
+      ? Array.from(document.querySelectorAll<HTMLElement>('.saved-filter-entry')).find(
+          (element) => element.dataset.entryId === request.entryId
+        )
+      : undefined
+  const fallback =
+    byEntry ??
+    document.querySelector<HTMLElement>(
+      '.saved-filter-entry[aria-current="true"], .saved-filter-toggle'
+    )
+  fallback?.focus({ preventScroll: true })
 }
 
 function saveEditor(name: string) {

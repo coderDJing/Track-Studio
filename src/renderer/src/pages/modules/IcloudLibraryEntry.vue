@@ -169,5 +169,6 @@ button:focus-visible .sidebar-icon {
 }
 .icloud-entry .sidebar-icon.is-active {
   opacity: 1;
+  color: var(--text-bright, var(--text));
 }
 </style>

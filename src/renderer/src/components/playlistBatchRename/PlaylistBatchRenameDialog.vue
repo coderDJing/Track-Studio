@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PlaylistScanNotice from './PlaylistScanNotice.vue'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -67,6 +67,19 @@ const presetOptions = computed(() =>
     label: preset.name,
     value: preset.id
   }))
+)
+
+watch(
+  scanning,
+  async (isScanning, wasScanning) => {
+    if (wasScanning && !isScanning && !closing.value && !managingPresets.value) {
+      await nextTick()
+      if (typeof document !== 'undefined' && document.activeElement === document.body) {
+        shell.value?.focus({ preventScroll: true })
+      }
+    }
+  },
+  { flush: 'post' }
 )
 
 const handleClose = () => {
@@ -147,7 +160,7 @@ const handleGeneratePreview = async () => {
               v-if="failedPlaylists.length"
               :failed="failedPlaylists"
               :track-count="scannedTrackCount"
-              :disabled="previewLoading"
+              :disabled="previewLoading || managingPresets || closing"
               @retry="scanTracks"
             />
             <div class="toolbar">

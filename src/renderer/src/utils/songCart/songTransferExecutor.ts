@@ -33,6 +33,7 @@ export type SongTransferRequest = {
 export type SongTransferResult = {
   succeededKeys: Set<string>
   failedKeys: Set<string>
+  canceledKeys: Set<string>
   /** 新进入目标歌单的行键（普通歌单是文件路径），用于随后插到落点 */
   insertedRowKeys: string[]
 }
@@ -42,7 +43,7 @@ type MoveSongsToDirSummary = {
   failed: number
 }
 
-type GroupResult = { succeeded: string[]; inserted?: string[] }
+type GroupResult = { succeeded: string[]; inserted?: string[]; canceled?: boolean }
 
 const invoke = <T>(channel: string, ...args: unknown[]) =>
   window.electron.ipcRenderer.invoke(channel, ...args) as Promise<T>
@@ -238,6 +239,27 @@ const removeEntriesFromSource = async (requests: SongTransferRequest[]): Promise
   return { succeeded: requests.map((request) => request.key) }
 }
 
+const resolveQqGroupResult = (
+  requests: SongTransferRequest[],
+  outcome: Awaited<ReturnType<typeof importQqTracks>> | undefined
+): GroupResult => {
+  if (!outcome || outcome.canceled) return { succeeded: [], canceled: true }
+  if (outcome.succeededMids.length > 0) {
+    const done = new Set(outcome.succeededMids)
+    return {
+      succeeded: requests
+        .filter((request) => done.has(String(request.item.song.qqMusicOrigin?.mid || '').trim()))
+        .map((request) => request.key)
+    }
+  }
+  if (outcome.succeededCount > 0) {
+    return {
+      succeeded: requests.slice(0, outcome.succeededCount).map((request) => request.key)
+    }
+  }
+  return { succeeded: [] }
+}
+
 const runGroup = async (
   target: SongTransferTarget,
   action: SongTransferAction,
@@ -256,18 +278,37 @@ const runGroup = async (
       return target.kind === 'songList'
         ? transferToSongList(target, requests, 'copy')
         : { succeeded: [] }
-    case 'qqImport':
+    case 'qqImport': {
       if (target.kind !== 'songList' || !first.qqPlaylistId) return { succeeded: [] }
-      await importQqTracks(first.qqPlaylistId, qqMidsOf(requests), target.libraryName, target.uuid)
-      return all
+      const outcome = await importQqTracks(
+        first.qqPlaylistId,
+        qqMidsOf(requests),
+        target.libraryName,
+        target.uuid
+      )
+      return resolveQqGroupResult(requests, outcome)
+    }
     case 'icloudCopy': {
       const origin = first.song.icloudOrigin
       if (!origin) return { succeeded: [] }
       const paths = requests
         .map(({ item }) => item.song.icloudOrigin?.relativePath || '')
         .filter(Boolean)
-      await copyIcloudDropToLocal(targetUuid, { version: 1, rootToken: origin.rootToken, paths })
-      return all
+      const results = await copyIcloudDropToLocal(targetUuid, {
+        version: 1,
+        rootToken: origin.rootToken,
+        paths
+      })
+      const doneSources = new Set(
+        (Array.isArray(results) ? results : [])
+          .filter((entry) => entry.status === 'copied' || entry.status === 'skipped')
+          .map((entry) => entry.source)
+      )
+      return {
+        succeeded: requests
+          .filter(({ item }) => doneSources.has(item.song.icloudOrigin?.relativePath || ''))
+          .map((request) => request.key)
+      }
     }
     case 'setReference':
       return appendSetReferences(targetUuid, requests)
@@ -279,9 +320,11 @@ const runGroup = async (
           originPathSnapshot: item.originLabel
         }))
       })
+      const insertedIds = inserted.map((entry) => String(entry?.id || '').trim()).filter(Boolean)
+      const succeededCount = Math.min(requests.length, inserted.length)
       return {
-        ...all,
-        inserted: inserted.map((entry) => String(entry?.id || '').trim()).filter(Boolean)
+        succeeded: requests.slice(0, succeededCount).map((request) => request.key),
+        inserted: insertedIds
       }
     }
     case 'setNetease':
@@ -292,10 +335,16 @@ const runGroup = async (
         originPathSnapshot: first.originLabel
       })
       return all
-    case 'setQq':
+    case 'setQq': {
       if (!first.qqPlaylistId) return { succeeded: [] }
-      await importQqTracks(first.qqPlaylistId, qqMidsOf(requests), 'SetLibrary', targetUuid)
-      return all
+      const outcome = await importQqTracks(
+        first.qqPlaylistId,
+        qqMidsOf(requests),
+        'SetLibrary',
+        targetUuid
+      )
+      return resolveQqGroupResult(requests, outcome)
+    }
     case 'mixtapeReference':
       return appendMixtapeReferences(targetUuid, requests)
     case 'mixtapeVault':
@@ -306,29 +355,45 @@ const runGroup = async (
         entries: requests.map(({ item }) => ({ filePath: localPathOf(item), song: item.song }))
       })
       return all
-    case 'mixtapeQq':
+    case 'mixtapeQq': {
       if (!first.qqPlaylistId) return { succeeded: [] }
-      await importQqTracks(first.qqPlaylistId, qqMidsOf(requests), 'MixtapeLibrary', targetUuid)
-      return all
+      const outcome = await importQqTracks(
+        first.qqPlaylistId,
+        qqMidsOf(requests),
+        'MixtapeLibrary',
+        targetUuid
+      )
+      return resolveQqGroupResult(requests, outcome)
+    }
     case 'delete':
       return deleteFromSource(requests)
     case 'removeEntry':
       return removeEntriesFromSource(requests)
-    case 'icloudExport':
-      if (target.kind === 'icloud' && target.directory !== undefined) {
-        openIcloudExport(
-          first.sourceListUuid,
-          requests.map((request) => localPathOf(request.item)),
-          target.directory,
-          target.rootToken
-        )
-      } else {
-        openIcloudExport(
-          first.sourceListUuid,
-          requests.map((request) => localPathOf(request.item))
-        )
+    case 'icloudExport': {
+      const outcome =
+        target.kind === 'icloud' && target.directory !== undefined
+          ? await openIcloudExport(
+              first.sourceListUuid,
+              requests.map((request) => localPathOf(request.item)),
+              target.directory,
+              target.rootToken
+            )
+          : await openIcloudExport(
+              first.sourceListUuid,
+              requests.map((request) => localPathOf(request.item))
+            )
+      if (outcome.canceled) return { succeeded: [], canceled: true }
+      const donePaths = new Set(
+        outcome.results
+          .filter((entry) => entry.status === 'copied' || entry.status === 'skipped')
+          .map((entry) => rendererFilePathKey(entry.source))
+      )
+      return {
+        succeeded: requests
+          .filter((request) => donePaths.has(rendererFilePathKey(localPathOf(request.item))))
+          .map((request) => request.key)
       }
-      return all
+    }
     case 'load':
     case 'reorder':
       return { succeeded: [] }
@@ -358,18 +423,23 @@ export const executeSongTransfers = async (
   }
   const succeededKeys = new Set<string>()
   const failedKeys = new Set<string>()
+  const canceledKeys = new Set<string>()
   const insertedRowKeys: string[] = []
   for (const group of groups.values()) {
+    let canceled = false
     try {
       const result = await runGroup(target, group[0].action, group)
+      canceled = Boolean(result.canceled)
       for (const key of result.succeeded) succeededKeys.add(key)
       insertedRowKeys.push(...(result.inserted || []))
     } catch (error) {
       console.error('[song-transfer] group failed', group[0].action, error)
     }
     for (const request of group) {
-      if (!succeededKeys.has(request.key)) failedKeys.add(request.key)
+      if (succeededKeys.has(request.key)) continue
+      if (canceled) canceledKeys.add(request.key)
+      else failedKeys.add(request.key)
     }
   }
-  return { succeededKeys, failedKeys, insertedRowKeys }
+  return { succeededKeys, failedKeys, canceledKeys, insertedRowKeys }
 }

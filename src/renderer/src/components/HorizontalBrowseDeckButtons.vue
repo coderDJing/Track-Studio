@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 
@@ -23,10 +24,18 @@ const emit = defineEmits<{
 let cueKeyHeld = false
 
 const handleCueKeyDown = (event: KeyboardEvent) => {
-  if (props.disabled || event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (
+    props.disabled ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  )
+    return
   event.preventDefault()
   event.stopPropagation()
-  if (cueKeyHeld) return
+  if (event.repeat || cueKeyHeld) return
   cueKeyHeld = true
   emit('cue-hotkey', true)
 }
@@ -36,6 +45,22 @@ const handleCueKeyUp = () => {
   cueKeyHeld = false
   emit('cue-hotkey', false)
 }
+
+watch(
+  () => [props.disabled, props.showCue],
+  ([disabled, showCue]) => {
+    if (disabled || showCue === false) handleCueKeyUp()
+  }
+)
+
+onMounted(() => {
+  window.addEventListener('blur', handleCueKeyUp)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('blur', handleCueKeyUp)
+  handleCueKeyUp()
+})
 </script>
 
 <template>

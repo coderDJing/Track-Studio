@@ -154,10 +154,17 @@ async function changeEnabled(value: boolean) {
     }
   }
 }
+let syncPending = false
 async function sync(resolution?: SetSyncResolution, applyChoices = false) {
-  if (!enabled.value || busy.value || status.value?.running) return
+  if (!enabled.value || busy.value || syncPending || status.value?.running) return
   const reviewedToken = conflictToken.value
   if (resolution && !reviewedToken) return
+  const opener =
+    typeof document !== 'undefined' &&
+    typeof HTMLElement !== 'undefined' &&
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
   const decision =
     resolution && reviewedToken
       ? {
@@ -166,7 +173,7 @@ async function sync(resolution?: SetSyncResolution, applyChoices = false) {
           ...(applyChoices ? { choices: { ...choices.value } } : {})
         }
       : undefined
-  busy.value = true
+  syncPending = true
   error.value = ''
   try {
     if (resolution) {
@@ -193,6 +200,7 @@ async function sync(resolution?: SetSyncResolution, applyChoices = false) {
         return
       }
     }
+    busy.value = true
     const revision = statusRevision
     const next: SetSyncStatus = await window.electron.ipcRenderer.invoke(
       'setLibrarySync/start',
@@ -202,8 +210,22 @@ async function sync(resolution?: SetSyncResolution, applyChoices = false) {
   } catch (e) {
     if (mounted) error.value = String(e)
   } finally {
+    syncPending = false
     busy.value = false
-    if (mounted) await refresh()
+    if (mounted) {
+      await refresh()
+      if (mounted && opener && typeof document !== 'undefined') {
+        await nextTick()
+        if (
+          mounted &&
+          document.activeElement === document.body &&
+          opener.isConnected &&
+          !opener.matches(':disabled')
+        ) {
+          opener.focus({ preventScroll: true })
+        }
+      }
+    }
   }
 }
 onMounted(() => {
@@ -360,6 +382,7 @@ button:hover:enabled {
 }
 .error {
   color: var(--danger-text);
+  user-select: text;
 }
 .sync-progress {
   height: 5px;

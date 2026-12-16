@@ -45,6 +45,12 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
         applyingBeatSync.top = null
       if (bottomChanged || (topChanged && applyingBeatSync.bottom?.desired))
         applyingBeatSync.bottom = null
+      if (
+        (topChanged && failedMasterDeck.value === 'top') ||
+        (bottomChanged && failedMasterDeck.value === 'bottom')
+      ) {
+        failedMasterDeck.value = null
+      }
     },
     { flush: 'sync' }
   )
@@ -137,8 +143,24 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
           )
           if (target === request.desired) break
         }
-        if (isCurrent() && params.resolveDeckSnapshot(deck).syncEnabled)
-          pendingBeatSync[deck] = false
+        if (isCurrent()) {
+          const snapshot = params.resolveDeckSnapshot(deck)
+          const reference = params.resolveDeckSnapshot(otherDeck(deck))
+          if (
+            snapshot.syncEnabled ||
+            (request.desired &&
+              pendingBeatSync[deck] &&
+              snapshot.loaded &&
+              reference.loaded &&
+              snapshot.bpm > 0 &&
+              reference.bpm > 0)
+          ) {
+            pendingBeatSync[deck] = false
+          }
+        }
+      } catch (error) {
+        if (isCurrent()) pendingBeatSync[deck] = false
+        throw error
       } finally {
         if (applyingBeatSync[deck] === request) applyingBeatSync[deck] = null
       }
@@ -148,13 +170,20 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
 
   const triggerDeckBeatSync = async (deck: DeckKey): Promise<void> => {
     const applying = applyingBeatSync[deck]
-    const enabled = params.resolveDeckSnapshot(deck).syncEnabled
+    const snapshot = params.resolveDeckSnapshot(deck)
+    const enabled = snapshot.syncEnabled
     if (pendingBeatSync[deck]) {
       pendingBeatSync[deck] = false
       if (applying || enabled) await requestBeatSync(deck, false)
       return
     }
-    if (applying || params.resolveDeckSong(deck) || enabled) {
+    const song = params.resolveDeckSong(deck)
+    if (!applying && !enabled && song && snapshot.decoding && !snapshot.loaded) {
+      params.touchDeckInteraction(deck)
+      pendingBeatSync[deck] = true
+      return
+    }
+    if (applying || song || enabled) {
       await requestBeatSync(deck, !(applying?.desired ?? enabled))
       return
     }

@@ -41,12 +41,14 @@ interface CopyPioneerNodeToLibraryOptions {
 type CopyPlanNode = {
   source: IPioneerPlaylistTreeNode
   type: 'dir' | 'songList'
+  tracks?: IPioneerPlaylistTrack[]
   children?: CopyPlanNode[]
 }
 
 type StagedLibraryNode = IDir & {
   sourcePlaylistId?: number
   sourcePlaylistName?: string
+  tracks?: IPioneerPlaylistTrack[]
   targetPath: string
   copied?: boolean
   children?: StagedLibraryNode[]
@@ -162,6 +164,7 @@ const stageCopyPlan = (
   if (plan.type === 'songList') {
     staged.sourcePlaylistId = plan.source.id
     staged.sourcePlaylistName = plan.source.name
+    staged.tracks = plan.tracks
     return staged
   }
 
@@ -186,35 +189,44 @@ const flattenStagedPlaylists = (nodes: StagedLibraryNode[]) => {
   return playlists
 }
 
-const pruneUncopiedNodes = (nodes: StagedLibraryNode[]): IDir[] =>
-  nodes
-    .map((node): IDir | null => {
-      if (node.type === 'songList') {
-        return node.copied
-          ? {
-              uuid: node.uuid,
-              type: node.type,
-              dirName: node.dirName,
-              order: node.order,
-              children: []
-            }
-          : null
-      }
+const toLibraryNodes = (nodes: StagedLibraryNode[]): IDir[] =>
+  nodes.map((node) => ({
+    uuid: node.uuid,
+    type: node.type,
+    dirName: node.dirName,
+    order: node.order,
+    children: node.type === 'dir' ? toLibraryNodes(node.children || []) : []
+  }))
 
-      const children = pruneUncopiedNodes(node.children || []).map((child, index) => ({
-        ...child,
-        order: index + 1
-      }))
-      if (!children.length) return null
-      return {
-        uuid: node.uuid,
-        type: node.type,
-        dirName: node.dirName,
-        order: node.order,
-        children
-      }
-    })
-    .filter((node): node is IDir => node !== null)
+const pruneTreeNodesByCopiedUuids = (
+  nodes: IDir[],
+  copiedPlaylistUuids: Set<string>,
+  scopedRootUuid: string,
+  insideScope = false
+): IDir[] => {
+  const result: IDir[] = []
+  for (const node of nodes) {
+    const inScope = insideScope || node.uuid === scopedRootUuid
+    if (!inScope) {
+      result.push(node)
+      continue
+    }
+    if (node.type === 'songList') {
+      if (copiedPlaylistUuids.has(node.uuid)) result.push(node)
+      continue
+    }
+    const nextChildren = pruneTreeNodesByCopiedUuids(
+      node.children || [],
+      copiedPlaylistUuids,
+      scopedRootUuid,
+      true
+    ).map((child, index) => ({ ...child, order: index + 1 }))
+    if (nextChildren.length > 0) {
+      result.push({ ...node, children: nextChildren })
+    }
+  }
+  return result
+}
 
 const filterExistingTracks = async (tracks: IPioneerPlaylistTrack[]) => {
   const filePaths = tracks
@@ -244,32 +256,69 @@ const loadPlaylistTracks = async ({
   sourceLibraryType?: RekordboxSourceLibraryType | ''
 }) => loadRekordboxPlaylistTracks({ sourceKind, playlistId, sourceRootPath, sourceLibraryType })
 
-const copyStagedPlaylist = async ({
-  playlist,
+const populatePlanExistingTracks = async ({
+  plan,
   sourceKind,
   sourceRootPath,
   sourceLibraryType,
-  targetLibrary
+  onFailed
 }: {
-  playlist: StagedLibraryNode
+  plan: CopyPlanNode
   sourceKind: DjPlaylistSourceKind
   sourceRootPath?: string
   sourceLibraryType?: RekordboxSourceLibraryType | ''
+  onFailed: () => void
+}): Promise<CopyPlanNode | null> => {
+  if (plan.type === 'songList') {
+    const playlistId = Number(plan.source.id) || 0
+    if (playlistId <= 0) {
+      onFailed()
+      return null
+    }
+    try {
+      const loadResult = await loadPlaylistTracks({
+        sourceKind,
+        playlistId,
+        sourceRootPath,
+        sourceLibraryType
+      })
+      const tracks = await filterExistingTracks(
+        Array.isArray(loadResult?.tracks) ? loadResult.tracks : []
+      )
+      if (!tracks.length) {
+        onFailed()
+        return null
+      }
+      return { ...plan, tracks }
+    } catch {
+      onFailed()
+      return null
+    }
+  }
+
+  const children: CopyPlanNode[] = []
+  for (const child of plan.children || []) {
+    const resolved = await populatePlanExistingTracks({
+      plan: child,
+      sourceKind,
+      sourceRootPath,
+      sourceLibraryType,
+      onFailed
+    })
+    if (resolved) children.push(resolved)
+  }
+  if (!children.length) return null
+  return { ...plan, children }
+}
+
+const copyStagedPlaylist = async ({
+  playlist,
+  targetLibrary
+}: {
+  playlist: StagedLibraryNode
   targetLibrary: PioneerCopyTargetLibrary
 }): Promise<StagedPlaylistCopyResult> => {
-  const playlistId = Number(playlist.sourcePlaylistId) || 0
-  if (playlistId <= 0) return { copied: false, cueEntries: [] }
-
-  const loadResult = await loadPlaylistTracks({
-    sourceKind,
-    playlistId,
-    sourceRootPath,
-    sourceLibraryType
-  })
-
-  const tracks = await filterExistingTracks(
-    Array.isArray(loadResult?.tracks) ? loadResult.tracks : []
-  )
+  const tracks = Array.isArray(playlist.tracks) ? playlist.tracks : []
   if (!tracks.length) return { copied: false, cueEntries: [] }
 
   const copiedPaths = (await window.electron.ipcRenderer.invoke(
@@ -340,85 +389,136 @@ export const copyPioneerNodeToLibrary = async ({
     content: [confirmMessage]
   })
   if (confirmResult !== 'confirm') return
+  if (isBusy()) return
+
+  let summaryResult: {
+    totalCopied: number
+    totalFailed: number
+    cueCopyIncomplete: boolean
+  } | null = null
+  let copyError: unknown = null
 
   await runWithCopyBusy(async () => {
     try {
-      const targetLibraryNode = runtime.libraryTree.children?.find(
-        (child) => child.dirName === targetLibrary
-      )
-      if (!targetLibraryNode) {
-        throw new Error(`Target library ${targetLibrary} not found`)
-      }
-
-      const shadowTargetNode: IDir = {
-        ...targetLibraryNode,
-        children: [...(targetLibraryNode.children || [])]
-      }
-      const stagedRoot = stageCopyPlan(plan, shadowTargetNode, `library/${targetLibrary}`)
-      const stagedRoots = [stagedRoot]
-      const stagedPlaylists = flattenStagedPlaylists(stagedRoots)
       let totalCopied = 0
       let totalFailed = 0
       let cueCopyIncomplete = false
       const pendingCueEntries: SongCueCopyEntry[] = []
 
-      for (const playlist of stagedPlaylists) {
-        try {
-          const result = await copyStagedPlaylist({
-            playlist,
-            sourceKind,
-            sourceRootPath,
-            sourceLibraryType,
-            targetLibrary
-          })
-          if (result.copied) {
-            totalCopied++
-            pendingCueEntries.push(...result.cueEntries)
-          } else {
-            totalFailed++
-          }
-        } catch {
+      const populatedPlan = await populatePlanExistingTracks({
+        plan,
+        sourceKind,
+        sourceRootPath,
+        sourceLibraryType,
+        onFailed: () => {
           totalFailed++
         }
-      }
+      })
 
-      const copiedNodes = pruneUncopiedNodes(stagedRoots)
-      if (copiedNodes.length > 0) {
+      if (populatedPlan) {
+        const targetLibraryNode = runtime.libraryTree.children?.find(
+          (child) => child.dirName === targetLibrary
+        )
+        if (!targetLibraryNode) {
+          throw new Error(`Target library ${targetLibrary} not found`)
+        }
+
+        const shadowTargetNode: IDir = {
+          ...targetLibraryNode,
+          children: [...(targetLibraryNode.children || [])]
+        }
+        const stagedRoot = stageCopyPlan(
+          populatedPlan,
+          shadowTargetNode,
+          `library/${targetLibrary}`
+        )
+        const stagedRoots = [stagedRoot]
+        const stagedPlaylists = flattenStagedPlaylists(stagedRoots)
+
         targetLibraryNode.children = targetLibraryNode.children || []
-        targetLibraryNode.children.push(...copiedNodes)
-        const success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
-        if (!success) throw new Error('copy playlist tree failed')
-        const cueCopySummary = await copySongCueDefinitionsToTargets(pendingCueEntries)
-        emitter.emit('playlistContentChanged', {
-          uuids: flattenStagedPlaylists(stagedRoots)
-            .filter((playlist) => playlist.copied)
-            .map((playlist) => playlist.uuid)
-        })
-        if (hasIncompleteCueCopy(cueCopySummary)) {
-          cueCopyIncomplete = true
+        targetLibraryNode.children.push(...toLibraryNodes(stagedRoots))
+        const created = await libraryUtils.diffLibraryTreeExecuteFileOperation()
+        if (!created) throw new Error('copy playlist tree failed')
+
+        let hadCopyFailure = false
+        for (const playlist of stagedPlaylists) {
+          try {
+            const result = await copyStagedPlaylist({
+              playlist,
+              targetLibrary
+            })
+            if (result.copied) {
+              totalCopied++
+              pendingCueEntries.push(...result.cueEntries)
+            } else {
+              totalFailed++
+              hadCopyFailure = true
+            }
+          } catch {
+            totalFailed++
+            hadCopyFailure = true
+          }
+        }
+
+        if (hadCopyFailure) {
+          const freshTargetLibraryNode = runtime.libraryTree.children?.find(
+            (child) => child.dirName === targetLibrary
+          )
+          if (freshTargetLibraryNode?.children) {
+            const copiedUuids = new Set(
+              stagedPlaylists.filter((playlist) => playlist.copied).map((playlist) => playlist.uuid)
+            )
+            freshTargetLibraryNode.children = pruneTreeNodesByCopiedUuids(
+              freshTargetLibraryNode.children,
+              copiedUuids,
+              stagedRoot.uuid
+            )
+            await libraryUtils.diffLibraryTreeExecuteFileOperation()
+          }
+        }
+
+        const copiedPlaylistUuids = stagedPlaylists
+          .filter((playlist) => playlist.copied)
+          .map((playlist) => playlist.uuid)
+        if (copiedPlaylistUuids.length > 0) {
+          const cueCopySummary = await copySongCueDefinitionsToTargets(pendingCueEntries)
+          emitter.emit('playlistContentChanged', {
+            uuids: copiedPlaylistUuids
+          })
+          if (hasIncompleteCueCopy(cueCopySummary)) {
+            cueCopyIncomplete = true
+          }
         }
       }
 
-      await confirm({
-        title: t('pioneer.copyToLibraryFinished'),
-        content: [
-          t('pioneer.copyToLibrarySuccessCount', { count: totalCopied }),
-          ...(totalFailed > 0
-            ? [t('pioneer.copyToLibraryFailedCount', { count: totalFailed })]
-            : []),
-          ...(cueCopyIncomplete ? [t('pioneer.copyCueDefinitionsIncomplete')] : [])
-        ],
-        confirmShow: false
-      })
-      if (targetLibrary === 'FilterLibrary' && totalCopied > 0) {
-        notifyFilterLibraryReceivedSongs()
-      }
+      summaryResult = { totalCopied, totalFailed, cueCopyIncomplete }
     } catch (error: unknown) {
-      await confirm({
-        title: t('common.error'),
-        content: [error instanceof Error ? error.message : String(error)],
-        confirmShow: false
-      })
+      copyError = error
     }
   })
+
+  if (copyError) {
+    await confirm({
+      title: t('common.error'),
+      content: [copyError instanceof Error ? copyError.message : String(copyError)],
+      confirmShow: false
+    })
+    return
+  }
+
+  if (summaryResult) {
+    const { totalCopied, totalFailed, cueCopyIncomplete } = summaryResult
+    await confirm({
+      title: t('pioneer.copyToLibraryFinished'),
+      content: [
+        t('pioneer.copyToLibrarySuccessCount', { count: totalCopied }),
+        ...(totalFailed > 0 ? [t('pioneer.copyToLibraryFailedCount', { count: totalFailed })] : []),
+        ...(cueCopyIncomplete ? [t('pioneer.copyCueDefinitionsIncomplete')] : [])
+      ],
+      confirmShow: false
+    })
+    if (targetLibrary === 'FilterLibrary' && totalCopied > 0) {
+      notifyFilterLibraryReceivedSongs()
+    }
+  }
 }

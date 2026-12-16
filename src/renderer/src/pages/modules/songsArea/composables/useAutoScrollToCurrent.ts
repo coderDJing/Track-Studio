@@ -55,7 +55,13 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
     const viewportElement = detected.viewport || detected.carrier
     const scrollElement = detected.carrier
     if (!viewportElement || !scrollElement || detected.height <= 0) return null
-    return { viewportElement, scrollElement }
+    const hostElement =
+      (explicitHost && typeof explicitHost.addEventListener === 'function' ? explicitHost : null) ||
+      (detected.host && typeof detected.host.addEventListener === 'function'
+        ? detected.host
+        : null) ||
+      viewportElement
+    return { viewportElement, scrollElement, hostElement }
   }
 
   const resolveHeaderOffset = (viewportElement: HTMLElement) => {
@@ -213,6 +219,16 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
     return rowTop >= viewTop && rowBottom <= viewBottom
   }
 
+  const clampTargetTop = (scrollElement: HTMLElement, rawTop: number) => {
+    const scrollHeight = Number(scrollElement.scrollHeight) || 0
+    const clientHeight = Number(scrollElement.clientHeight) || 0
+    if (scrollHeight > 0 && clientHeight > 0) {
+      const maxScrollTop = Math.max(0, scrollHeight - clientHeight)
+      return Math.max(0, Math.min(maxScrollTop, rawTop))
+    }
+    return Math.max(0, rawTop)
+  }
+
   const getTargetTop = (
     index: number,
     viewportElement: HTMLElement,
@@ -225,32 +241,41 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
       const rect = rowEl.getBoundingClientRect()
       const scrollTop = scrollElement.scrollTop
       if (align === 'nearest') {
-        if (rect.top < safeTop) return Math.max(0, scrollTop - (safeTop - rect.top))
-        if (rect.bottom > safeBottom) return Math.max(0, scrollTop + (rect.bottom - safeBottom))
-        return scrollTop
+        if (rect.top < safeTop)
+          return clampTargetTop(scrollElement, scrollTop - (safeTop - rect.top))
+        if (rect.bottom > safeBottom) {
+          return clampTargetTop(scrollElement, scrollTop + (rect.bottom - safeBottom))
+        }
+        return clampTargetTop(scrollElement, scrollTop)
       }
       if (safeHeight <= 0) {
-        return Math.max(0, scrollTop + rect.top - safeTop)
+        return clampTargetTop(scrollElement, scrollTop + rect.top - safeTop)
       }
       const rowCenter = rect.top + rect.height / 2
       const safeCenter = safeTop + safeHeight / 2
-      return Math.max(0, scrollTop + (rowCenter - safeCenter))
+      return clampTargetTop(scrollElement, scrollTop + (rowCenter - safeCenter))
     }
     const { headerOffset, topVisibilityInset, bottomInset, viewTop, viewBottom, safeHeight } =
       resolveViewportMetrics(viewportElement, scrollElement)
     const rowTop = headerOffset + index * ROW_HEIGHT
     const rowBottom = rowTop + ROW_HEIGHT
     if (align === 'nearest') {
-      if (rowTop < viewTop) return Math.max(0, rowTop - topVisibilityInset)
+      if (rowTop < viewTop) return clampTargetTop(scrollElement, rowTop - topVisibilityInset)
       if (rowBottom > viewBottom) {
-        return Math.max(0, rowBottom - (viewportElement.clientHeight - bottomInset))
+        return clampTargetTop(
+          scrollElement,
+          rowBottom - (viewportElement.clientHeight - bottomInset)
+        )
       }
-      return scrollElement.scrollTop
+      return clampTargetTop(scrollElement, scrollElement.scrollTop)
     }
     if (safeHeight <= 0) {
-      return Math.max(0, rowTop - viewportElement.clientHeight / 2)
+      return clampTargetTop(scrollElement, rowTop - viewportElement.clientHeight / 2)
     }
-    return Math.max(0, rowTop + ROW_HEIGHT / 2 - topVisibilityInset - safeHeight / 2)
+    return clampTargetTop(
+      scrollElement,
+      rowTop + ROW_HEIGHT / 2 - topVisibilityInset - safeHeight / 2
+    )
   }
 
   const runScroll = (
@@ -264,17 +289,19 @@ export function useAutoScrollToCurrent(params: UseAutoScrollParams) {
     if (!Number.isFinite(index) || index < 0) return 'done'
     const scrollContext = resolveScrollContext()
     if (!scrollContext) return 'retry'
-    const { viewportElement, scrollElement } = scrollContext
-    if (interactionHost !== viewportElement) {
+    const { viewportElement, scrollElement, hostElement } = scrollContext
+    if (interactionHost !== hostElement) {
       interactions?.abort()
       interactions = new AbortController()
-      interactionHost = viewportElement
-      for (const event of ['wheel', 'pointerdown', 'keydown']) {
-        viewportElement.addEventListener(event, cancelScroll, {
-          capture: true,
-          passive: true,
-          signal: interactions.signal
-        })
+      interactionHost = hostElement
+      if (typeof hostElement.addEventListener === 'function') {
+        for (const event of ['wheel', 'pointerdown', 'keydown']) {
+          hostElement.addEventListener(event, cancelScroll, {
+            capture: true,
+            passive: true,
+            signal: interactions.signal
+          })
+        }
       }
     }
 

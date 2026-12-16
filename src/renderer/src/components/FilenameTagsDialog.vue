@@ -6,13 +6,15 @@ import { parseFilenameTags, type FilenameTag, type FilenameTagPreview } from '@s
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import utils from '@renderer/utils/utils'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { t } from '@renderer/utils/translate'
 
 const props = defineProps<{ filePaths: string[] }>()
 const emit = defineEmits<{ close: [songs: ISongInfo[]] }>()
+useConfirmDialogPresence()
 const keys: FilenameTag[] = ['artist', 'title']
 const scopeId = uuidV4()
-const opener = document.activeElement
+const opener = typeof document !== 'undefined' ? document.activeElement : null
 
 type Row = {
   path: string
@@ -147,7 +149,10 @@ function handleDialogCancel() {
 
 function handleDialogKeydown(event: KeyboardEvent) {
   event.stopPropagation()
-  if (event.key === 'Escape' && (event.isComposing || event.keyCode === 229 || isComposing.value)) {
+  if (
+    event.key === 'Escape' &&
+    (event.repeat || event.isComposing || event.keyCode === 229 || isComposing.value)
+  ) {
     event.preventDefault()
   }
 }
@@ -207,7 +212,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   utils.delHotkeysScope(scopeId)
-  if (opener instanceof HTMLElement && opener.isConnected) {
+  if (typeof HTMLElement !== 'undefined' && opener instanceof HTMLElement && opener.isConnected) {
     opener.focus({ preventScroll: true })
   }
 })
@@ -240,6 +245,7 @@ async function save() {
   const queue = [...selected.value]
   total.value = queue.length
   progress.value = 0
+  dialog.value?.focus({ preventScroll: true })
   writing.value = true
   let appliedCount = 0
   let failedCount = 0
@@ -293,6 +299,7 @@ async function save() {
   } finally {
     writing.value = false
   }
+  if (disposed) return
   if (failedCount === 0 && changedCount === 0) {
     forceClose()
     return
@@ -303,6 +310,12 @@ async function save() {
     const rowEl =
       rowsContainer.value?.querySelectorAll<HTMLTableRowElement>('tbody tr')[firstProblemIndex]
     rowEl?.scrollIntoView({ block: 'nearest' })
+    const focusTarget =
+      rowEl?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)') ??
+      dialog.value
+    focusTarget?.focus({ preventScroll: true })
+  } else if (typeof document !== 'undefined' && document.activeElement === document.body) {
+    dialog.value?.focus({ preventScroll: true })
   }
 }
 

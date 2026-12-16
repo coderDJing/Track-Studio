@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
@@ -27,13 +27,33 @@ const playing = ref('')
 const progress = ref(0)
 const seeking = ref(false)
 const seekDraft = ref(0)
+const refreshButtonRef = useTemplateRef<HTMLButtonElement>('refreshButtonRef')
+const previewButtonMap = new Map<string, HTMLButtonElement | null>()
+const setPreviewButtonRef = (filePath: string, el: unknown) => {
+  const button =
+    typeof HTMLButtonElement !== 'undefined' && el instanceof HTMLButtonElement ? el : null
+  if (button) previewButtonMap.set(filePath, button)
+  else previewButtonMap.delete(filePath)
+}
 let generation = 0
+let keyboardSeekTimer: ReturnType<typeof setTimeout> | null = null
+let pendingKeyboardSeekRow: PioneerUsbRecording | null = null
+
+function clearKeyboardSeekTimer() {
+  if (keyboardSeekTimer !== null) {
+    clearTimeout(keyboardSeekTimer)
+    keyboardSeekTimer = null
+  }
+  pendingKeyboardSeekRow = null
+}
 
 function stop() {
+  clearKeyboardSeekTimer()
   seeking.value = false
   if (playing.value) emitter.emit('waveform-preview:stop', { reason: 'explicit' })
 }
 function play(row: PioneerUsbRecording, startPercent = 0) {
+  clearKeyboardSeekTimer()
   previewFailed.value = ''
   seeking.value = false
   progress.value = startPercent
@@ -61,13 +81,17 @@ emitter.on('waveform-preview:state', state)
 emitter.on('waveform-preview:progress', update)
 onBeforeUnmount(() => {
   generation++
+  clearKeyboardSeekTimer()
   stop()
+  previewButtonMap.clear()
   emitter.off('waveform-preview:state', state)
   emitter.off('waveform-preview:progress', update)
 })
 
 async function refresh() {
   const id = ++generation
+  const keepRefreshFocus =
+    typeof document !== 'undefined' && document.activeElement === refreshButtonRef.value
   stop()
   rows.value = []
   loading.value = true
@@ -85,7 +109,20 @@ async function refresh() {
   } catch {
     if (id === generation) failed.value = true
   } finally {
-    if (id === generation) loading.value = false
+    if (id === generation) {
+      loading.value = false
+      if (keepRefreshFocus && typeof document !== 'undefined') {
+        await nextTick()
+        if (
+          id === generation &&
+          document.activeElement === document.body &&
+          refreshButtonRef.value &&
+          !refreshButtonRef.value.disabled
+        ) {
+          refreshButtonRef.value.focus({ preventScroll: true })
+        }
+      }
+    }
   }
 }
 watch(visible, (list) => {
@@ -95,6 +132,12 @@ watch(visible, (list) => {
 watch(source, refresh, { immediate: true })
 async function importRecording(row: PioneerUsbRecording) {
   if (importing.value) return
+  const opener =
+    typeof document !== 'undefined' &&
+    typeof HTMLElement !== 'undefined' &&
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
   const id = generation
   importing.value = row.filePath
   importFailed.value = ''
@@ -108,10 +151,23 @@ async function importRecording(row: PioneerUsbRecording) {
   } catch {
     if (id === generation) importFailed.value = row.filePath
   } finally {
-    if (id === generation) importing.value = ''
+    if (id === generation) {
+      importing.value = ''
+      if (typeof document !== 'undefined') {
+        await nextTick()
+        if (id === generation && document.activeElement === document.body) {
+          if (opener?.isConnected && !opener.matches(':disabled')) {
+            opener.focus({ preventScroll: true })
+          } else {
+            previewButtonMap.get(row.filePath)?.focus({ preventScroll: true })
+          }
+        }
+      }
+    }
   }
 }
 function onSeekStart() {
+  clearKeyboardSeekTimer()
   seeking.value = true
   seekDraft.value = progress.value
 }
@@ -122,11 +178,70 @@ function onSeekInput(event: Event) {
   }
 }
 function onSeekEnd() {
+  if (pendingKeyboardSeekRow) {
+    const row = pendingKeyboardSeekRow
+    const targetPercent = seekDraft.value
+    clearKeyboardSeekTimer()
+    play(row, targetPercent)
+    return
+  }
   seeking.value = false
 }
 function seek(row: PioneerUsbRecording, event: Event) {
+  if (pendingKeyboardSeekRow) return
   seeking.value = false
   if (event.target instanceof HTMLInputElement) play(row, event.target.valueAsNumber)
+}
+function handleRangeKeydown(row: PioneerUsbRecording, event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === ' ') {
+    event.stopPropagation()
+    return
+  }
+  const current = seeking.value ? seekDraft.value : progress.value
+  const fineStep = event.shiftKey ? 0.05 : 0.02
+  let nextPercent: number | null = null
+  if (event.key === 'ArrowRight' || event.key === 'ArrowUp') nextPercent = current + fineStep
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') nextPercent = current - fineStep
+  else if (event.key === 'PageUp') nextPercent = current + 0.1
+  else if (event.key === 'PageDown') nextPercent = current - 0.1
+  else if (event.key === 'Home') nextPercent = 0
+  else if (event.key === 'End') nextPercent = 1
+  if (nextPercent === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  const clamped = Math.max(0, Math.min(1, nextPercent))
+  seeking.value = true
+  seekDraft.value = clamped
+  pendingKeyboardSeekRow = row
+  if (keyboardSeekTimer !== null) clearTimeout(keyboardSeekTimer)
+  keyboardSeekTimer = setTimeout(() => {
+    keyboardSeekTimer = null
+    const targetRow = pendingKeyboardSeekRow
+    pendingKeyboardSeekRow = null
+    if (targetRow) play(targetRow, seekDraft.value)
+  }, 180)
+}
+function handleRangeKeyup(event: KeyboardEvent) {
+  if (
+    !pendingKeyboardSeekRow ||
+    ![
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      'ArrowDown',
+      'PageUp',
+      'PageDown',
+      'Home',
+      'End'
+    ].includes(event.key)
+  ) {
+    return
+  }
+  const row = pendingKeyboardSeekRow
+  const targetPercent = seekDraft.value
+  clearKeyboardSeekTimer()
+  play(row, targetPercent)
 }
 
 const refreshDisabledHint = computed(() => {
@@ -140,13 +255,19 @@ const importDisabledHint = computed(() => (importing.value ? t('pioneer.importin
 <template>
   <section
     class="recordings unselectable"
+    data-native-space-activation
     :aria-label="t('pioneer.recordings')"
     @contextmenu.stop.prevent
   >
     <header>
       <span>{{ visible.length }} / {{ rows.length }}</span>
       <bubbleBoxTrigger tag="span" class="action-anchor" :title="refreshDisabledHint">
-        <button type="button" :disabled="loading || !!importing" @click="refresh">
+        <button
+          ref="refreshButtonRef"
+          type="button"
+          :disabled="loading || !!importing"
+          @click="refresh"
+        >
           {{ t('pioneer.refreshRecordings') }}
         </button>
       </bubbleBoxTrigger>
@@ -169,6 +290,7 @@ const importDisabledHint = computed(() => (importing.value ? t('pioneer.importin
       </div>
       <div class="actions">
         <button
+          :ref="(el) => setPreviewButtonRef(row.filePath, el)"
           type="button"
           :aria-pressed="sameRendererFilePath(playing, row.filePath)"
           @click="sameRendererFilePath(playing, row.filePath) ? stop() : play(row)"
@@ -212,11 +334,8 @@ const importDisabledHint = computed(() => (importing.value ? t('pioneer.importin
         @pointerup="onSeekEnd"
         @pointercancel="onSeekEnd"
         @blur="onSeekEnd"
-        @keydown.left.stop
-        @keydown.right.stop
-        @keydown.up.stop
-        @keydown.down.stop
-        @keydown.space.stop
+        @keydown="handleRangeKeydown(row, $event)"
+        @keyup="handleRangeKeyup"
       />
       <p v-if="imported.has(row.filePath)" role="status">
         {{ t('pioneer.importedRecording', { name: imported.get(row.filePath) }) }}

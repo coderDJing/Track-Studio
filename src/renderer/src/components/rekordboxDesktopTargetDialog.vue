@@ -17,7 +17,8 @@ import listIconAsset from '@renderer/assets/listIcon.svg?asset'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import RekordboxDesktopTargetTreeItem from '@renderer/components/rekordboxDesktopTargetTreeItem.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import {
@@ -35,9 +36,7 @@ import {
   setCachedRekordboxSourceTree
 } from '@renderer/utils/rekordboxLibraryCache'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
-import { v4 as uuidV4 } from 'uuid'
 import type { IDir, IPioneerPlaylistTreeNode } from '../../../types/globals'
 import type { RekordboxDesktopPlaylistWriteTarget } from '@shared/rekordboxDesktopPlaylist'
 import {
@@ -70,10 +69,9 @@ type PreventableEvent = {
 type PseudoSongList = IDir
 
 const RECENT_LIBRARY_KEY = 'RekordboxDesktopLibrary'
-const uuid = uuidV4()
 const runtime = useRuntimeStore()
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
+useConfirmDialogPresence()
 
 const props = defineProps<{
   dialogTitle: string
@@ -86,7 +84,12 @@ const props = defineProps<{
 runtime.activeMenuUUID = ''
 runtime.selectSongListDialogShow = true
 
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing = ref(false), closeWithAnimation } = useDialogTransition()
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, () => cancel(), { focusShell: false })
 const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef')
 useSearchFocusTarget({
   getInput: () => searchInputRef.value,
@@ -133,11 +136,16 @@ const setRecentRowRef = (id: string, el: Element | ComponentPublicInstance | nul
 }
 
 const runWithDialogWriting = async <T,>(task: () => Promise<T>): Promise<T> => {
+  shell.value?.focus({ preventScroll: true })
   dialogWriting.value = true
   try {
     return await task()
   } finally {
     dialogWriting.value = false
+    await nextTick()
+    if (typeof document !== 'undefined' && document.activeElement === document.body) {
+      shell.value?.focus({ preventScroll: true })
+    }
   }
 }
 
@@ -201,7 +209,7 @@ const moveSelection = (direction: 1 | -1) => {
 }
 
 const handleMoveDown = (e?: PreventableEvent | null) => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   try {
     e?.preventDefault?.()
   } catch {}
@@ -209,7 +217,7 @@ const handleMoveDown = (e?: PreventableEvent | null) => {
 }
 
 const handleMoveUp = (e?: PreventableEvent | null) => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   try {
     e?.preventDefault?.()
   } catch {}
@@ -387,44 +395,44 @@ const {
 )
 
 const createNow = async () => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   const playlistName = String(playlistSearch.value || '').trim()
   if (!playlistName) return
   await openCreatePlaylistDialog(0, playlistName)
 }
 
 const clearSearch = () => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   playlistSearch.value = ''
   searchInputRef.value?.focus()
 }
 
 const collapseButtonHandleClick = async () => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   expandedFolderIds.value = new Set()
   await nextTick()
 }
 
 const selectRecentPlaylist = (playlistId: string) => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   runtime.dialogSelectedSongListUUID = playlistId
   selectedArea.value = 'recent'
 }
 
 const confirmRecentPlaylist = () => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   confirmHandle()
 }
 
 const selectPlaylist = (node: IPioneerPlaylistTreeNode) => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   if (!isWritablePlaylistNode(node)) return
   runtime.dialogSelectedSongListUUID = String(node.id)
   selectedArea.value = 'tree'
 }
 
 const toggleFolder = (node: IPioneerPlaylistTreeNode) => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   if (!node.isFolder) return
   const next = new Set(expandedFolderIds.value)
   if (next.has(node.id)) next.delete(node.id)
@@ -433,7 +441,7 @@ const toggleFolder = (node: IPioneerPlaylistTreeNode) => {
 }
 
 const confirmHandle = () => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   const selectedId = String(runtime.dialogSelectedSongListUUID || '').trim()
   const selectionVisible =
     !normalizeKeyword(playlistSearch.value) || filteredAllSongListIds.value.includes(selectedId)
@@ -463,14 +471,14 @@ const confirmHandle = () => {
 }
 
 const cancel = () => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   closeWithAnimation(() => {
     props.cancelCallback()
   })
 }
 
 const handleSearchEnter = async () => {
-  if (dialogWriting.value) return
+  if (dialogWriting.value || closing.value) return
   if (!normalizeKeyword(playlistSearch.value)) {
     confirmHandle()
     return
@@ -480,13 +488,13 @@ const handleSearchEnter = async () => {
   const target = list[navIndex.value] ?? list[0]
   if (!target) {
     await openCreatePlaylistDialog(0, String(playlistSearch.value || '').trim())
-    searchInputRef.value?.blur()
+    shell.value?.focus({ preventScroll: true })
     return
   }
   runtime.dialogSelectedSongListUUID = target.uuid
   selectedArea.value = target.area
   syncNavIndexByUUID()
-  searchInputRef.value?.blur()
+  shell.value?.focus({ preventScroll: true })
 }
 
 watch(
@@ -575,14 +583,10 @@ onMounted(() => {
     handleMoveUp(e)
   })
   hotkeys('E,Enter', uuid, (event) => {
-    if (!event.repeat && !event.isComposing && event.keyCode !== 229) confirmHandle()
+    if (!closing.value && !event.repeat && !event.isComposing && event.keyCode !== 229)
+      confirmHandle()
     return false
   })
-  hotkeys('Esc', uuid, (event) => {
-    if (!event.repeat && !event.isComposing && event.keyCode !== 229) cancel()
-    return false
-  })
-  utils.setHotkeysScpoe(uuid)
   void nextTick(() => {
     searchInputRef.value?.focus({ preventScroll: true })
   })
@@ -592,7 +596,11 @@ onMounted(() => {
 onUnmounted(() => {
   treeLoadVersion++
   clearFlashTimer()
-  utils.delHotkeysScope(uuid)
+  hotkeys.unbind('s', uuid)
+  hotkeys.unbind('w', uuid)
+  hotkeys.unbind('down', uuid)
+  hotkeys.unbind('up', uuid)
+  hotkeys.unbind('E,Enter', uuid)
   runtime.dialogSelectedSongListUUID = ''
   runtime.selectSongListDialogShow = false
 })
@@ -611,8 +619,10 @@ onUnmounted(() => {
       role="dialog"
       aria-modal="true"
       :aria-labelledby="uuid"
+      :inert="closing"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
       @contextmenu.stop.prevent="contextmenuEvent($event, 0, defaultPlaylistName)"
     >
       <div :id="uuid" class="unselectable libraryTitle dialog-title dialog-header">
@@ -654,7 +664,7 @@ onUnmounted(() => {
               @keydown.enter.stop
               v-if="showCreateNow"
               class="createNowBtn"
-              :aria-disabled="dialogWriting"
+              :disabled="dialogWriting"
               :class="{ disabledAction: dialogWriting }"
               @click="createNow()"
             >
@@ -782,7 +792,7 @@ onUnmounted(() => {
                   >
                     <span v-if="loading">{{ t('rekordboxDesktop.loadingPlaylistTree') }}</span>
                     <template v-else-if="loadError">
-                      <span>{{ loadError }}</span>
+                      <span class="selectable" role="alert">{{ loadError }}</span>
                       <button
                         type="button"
                         class="button button--compact"

@@ -30,21 +30,21 @@ const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, c
 
 async function openSessionMenu(event: MouseEvent, session: IPioneerPlaylistTreeNode) {
   if (busy.value) return
+  const menu = await rightClickMenu({
+    clickEvent: event,
+    menuArr: [
+      [
+        {
+          menuName: 'pioneer.deleteHistory',
+          disabled: runtime.isProgressing,
+          disabledReasonKey: runtime.isProgressing ? 'import.waitForTask' : undefined
+        }
+      ]
+    ]
+  })
+  if (menu === 'cancel' || busy.value || runtime.isProgressing) return
   busy.value = true
   try {
-    const menu = await rightClickMenu({
-      clickEvent: event,
-      menuArr: [
-        [
-          {
-            menuName: 'pioneer.deleteHistory',
-            disabled: runtime.isProgressing,
-            disabledReasonKey: runtime.isProgressing ? 'import.waitForTask' : undefined
-          }
-        ]
-      ]
-    })
-    if (menu === 'cancel' || runtime.isProgressing) return
     if (await props.deleteSession(session)) {
       sessions.value = sessions.value.filter((item) => item.id !== session.id)
     }
@@ -155,13 +155,18 @@ async function openSessionMenu(event: MouseEvent, session: IPioneerPlaylistTreeN
   text-align: left;
   cursor: pointer;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: var(--hover);
   }
 
   &:focus-visible {
     outline: 1px solid var(--accent);
     outline-offset: -1px;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 }
 </style>

@@ -6,6 +6,7 @@ import { computed, nextTick, ref, onMounted, useTemplateRef } from 'vue'
 import { t, tLabel } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 const props = defineProps({
   title: {
@@ -31,6 +32,7 @@ const props = defineProps({
 })
 const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
 const cancel = () => {
   closeWithAnimation(() => props.cancelCallback())
 }
@@ -150,7 +152,11 @@ onMounted(() => {
 })
 </script>
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -279,5 +285,6 @@ onMounted(() => {
   margin: 4px 0 0;
   overflow-wrap: anywhere;
   line-height: 1.4;
+  user-select: text;
 }
 </style>

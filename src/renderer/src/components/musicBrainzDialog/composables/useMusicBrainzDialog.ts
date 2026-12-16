@@ -1,7 +1,5 @@
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { t } from '@renderer/utils/translate'
-import hotkeys from 'hotkeys-js'
-import utils from '@renderer/utils/utils'
 import {
   ACOUSTID_USER_KEY_LOGIN_URL,
   fetchAcoustIdKeyStatus,
@@ -329,9 +327,10 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
       }
       runtime.setting.acoustIdUserKey = value
       showAcoustIdPanel.value = false
+      savingAcoustIdKey.value = false
       if (pendingFingerprintAfterKey.value) {
         pendingFingerprintAfterKey.value = false
-        await triggerFingerprintMatch()
+        void triggerFingerprintMatch()
       }
     } catch {
       if (!disposed) acoustIdKeyError.value = t('metadata.acoustidKeySaveFailed')
@@ -690,36 +689,12 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   }
 
   onMounted(() => {
-    hotkeys('esc', uuid, (event) => {
-      if (event.isComposing || event.keyCode === 229 || event.repeat) return
-      event.preventDefault()
-      handleEscape()
-    })
-    hotkeys('enter', uuid, (event) => {
-      if (event.isComposing || event.keyCode === 229 || event.repeat) return
-      if (showAcoustIdPanel.value || savingAcoustIdKey.value) return
-      const target = event.target as HTMLElement | null
-      if (
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'BUTTON' ||
-        target?.tagName === 'A'
-      ) {
-        return
-      }
-      event.preventDefault()
-      handleConfirm()
-    })
-    utils.setHotkeysScpoe(uuid)
     autoSearch()
     void refreshAcoustIdKeyStatus()
   })
 
   onUnmounted(() => {
     disposed = true
-    hotkeys.unbind('esc', uuid)
-    hotkeys.unbind('enter', uuid)
-    utils.delHotkeysScope(uuid)
     void cancelBackendRequests()
   })
 

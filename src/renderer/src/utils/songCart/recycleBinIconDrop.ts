@@ -57,7 +57,7 @@ export const handleRecycleBinDrop = async (event: DragEvent): Promise<boolean> =
     const count = evaluation.decisions.filter(({ decision }) => decision.ok).length
     if (!count) return false
     if (!(await confirmDeleteCount(count))) return false
-    await performSongCartDrop({ kind: 'recycleBin' })
+    await performSongCartDrop({ kind: 'recycleBin' }, { evaluation })
     return true
   }
   if (!event.dataTransfer?.types?.includes('application/x-song-drag')) return false

@@ -142,16 +142,26 @@ const focusParentTreeRow = (currentRow: HTMLElement) => {
 }
 
 const handleKeydown = (event: KeyboardEvent) => {
-  if (props.interactionDisabled || event.isComposing || event.keyCode === 229) return
+  if (
+    props.interactionDisabled ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.metaKey
+  )
+    return
   const currentRow = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   const expandable = props.node.isFolder || hasChildren.value
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
-    handleClick()
+    event.stopPropagation()
+    if (!event.repeat) handleClick()
     return
   }
   if (event.key === 'ArrowRight') {
     event.preventDefault()
+    event.stopPropagation()
     if (expandable && !isExpanded.value) emit('toggleFolder', props.node)
     else if (expandable && isExpanded.value && hasChildren.value && currentRow) {
       focusAdjacentTreeRow(currentRow, 'next')
@@ -160,27 +170,32 @@ const handleKeydown = (event: KeyboardEvent) => {
   }
   if (event.key === 'ArrowLeft') {
     event.preventDefault()
+    event.stopPropagation()
     if (expandable && isExpanded.value) emit('toggleFolder', props.node)
     else if (currentRow) focusParentTreeRow(currentRow)
     return
   }
   if (event.key === 'ArrowDown' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentTreeRow(currentRow, 'next')
     return
   }
   if (event.key === 'ArrowUp' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentTreeRow(currentRow, 'prev')
     return
   }
   if (event.key === 'Home' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentTreeRow(currentRow, 'first')
     return
   }
   if (event.key === 'End' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentTreeRow(currentRow, 'last')
   }
 }
@@ -269,7 +284,7 @@ const handleChildDragEnd = (event: DragEvent, node: IPioneerPlaylistTreeNode) =>
       }"
       :draggable="canDrag"
       @click.stop="handleClick"
-      @keydown.stop="handleKeydown"
+      @keydown="handleKeydown"
       @contextmenu.stop.prevent="handleContextmenu"
       @dragstart.stop="handleDragStart"
       @dragover.stop.prevent="emit('dragoverNode', $event, node)"

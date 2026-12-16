@@ -34,10 +34,11 @@ const emit = defineEmits<{
 }>()
 
 const shell = useTemplateRef<HTMLElement>('shell')
-const { dialogVisible, closeWithAnimation } = useDialogTransition(160)
+const { dialogVisible, closing: transitionClosing, closeWithAnimation } = useDialogTransition(160)
 useConfirmDialogPresence()
 const starting = ref(false)
 const closing = ref(false)
+const isClosing = computed(() => closing.value || transitionClosing.value)
 const confirmingClose = ref(false)
 const exportingStem = ref<'all' | StemId | ''>('')
 const exportMessage = ref('')
@@ -137,7 +138,7 @@ const progressMetaText = computed(() => {
 const canStart = computed(
   () =>
     !starting.value &&
-    !closing.value &&
+    !isClosing.value &&
     !isSeparating.value &&
     !modelDownloadBusy.value &&
     ultraModelReady.value
@@ -197,7 +198,7 @@ const primaryActionDisabled = computed(
   () =>
     isSeparating.value ||
     starting.value ||
-    closing.value ||
+    isClosing.value ||
     !!exportingStem.value ||
     modelDownloadBusy.value
 )
@@ -306,7 +307,7 @@ const handlePreviewPlay = (stemId: StemId) => {
 }
 
 const exportStems = async (stem: 'all' | StemId) => {
-  if (!hasReadyStems.value || exportingStem.value || isSeparating.value) return
+  if (!hasReadyStems.value || exportingStem.value || isSeparating.value || isClosing.value) return
   exportingStem.value = stem
   exportMessage.value = ''
   exportError.value = false
@@ -365,7 +366,7 @@ const selectProfile = async (profile: StemProfile) => {
     profile === selectedProfile.value ||
     isSeparating.value ||
     starting.value ||
-    closing.value ||
+    isClosing.value ||
     Boolean(exportingStem.value)
   )
     return
@@ -394,7 +395,7 @@ const selectProfile = async (profile: StemProfile) => {
 }
 
 const closeDialog = async () => {
-  if (closing.value || confirmingClose.value || starting.value || Boolean(exportingStem.value))
+  if (isClosing.value || confirmingClose.value || starting.value || Boolean(exportingStem.value))
     return
   if (isSeparating.value) {
     confirmingClose.value = true
@@ -437,7 +438,7 @@ const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, (
 })
 
 const minimizeDialog = () => {
-  if (!isSeparating.value || closing.value) return
+  if (!isSeparating.value || isClosing.value) return
   const minimizedSnapshot = { ...snapshot.value }
   closeWithAnimation(() => emit('minimize', minimizedSnapshot))
 }
@@ -508,7 +509,7 @@ onUnmounted(() => {
               class="library-stem-dialog__profile-option"
               type="button"
               :class="{ 'is-selected': selectedProfile === 'quality' }"
-              :disabled="isSeparating || starting || closing || Boolean(exportingStem)"
+              :disabled="isSeparating || starting || isClosing || Boolean(exportingStem)"
               @click="selectProfile('quality')"
             >
               {{ t('stemSeparation.qualityProfile') }}
@@ -517,7 +518,7 @@ onUnmounted(() => {
               class="library-stem-dialog__profile-option"
               type="button"
               :class="{ 'is-selected': selectedProfile === 'ultra' }"
-              :disabled="isSeparating || starting || closing || Boolean(exportingStem)"
+              :disabled="isSeparating || starting || isClosing || Boolean(exportingStem)"
               @click="selectProfile('ultra')"
             >
               {{ t('stemSeparation.ultraProfile') }}
@@ -599,8 +600,8 @@ onUnmounted(() => {
             <button
               class="button library-stem-dialog__button library-stem-dialog__export-one"
               type="button"
-              :class="{ 'is-disabled': stem.state !== 'ready' || !!exportingStem }"
-              :disabled="stem.state !== 'ready' || !!exportingStem"
+              :class="{ 'is-disabled': stem.state !== 'ready' || !!exportingStem || isClosing }"
+              :disabled="stem.state !== 'ready' || !!exportingStem || isClosing"
               @click="exportStems(stem.id)"
             >
               {{ exportingStem === stem.id ? t('common.loading') : t('stemSeparation.exportOne') }}
@@ -629,7 +630,7 @@ onUnmounted(() => {
           {{ starting || exportingStem === 'all' ? t('common.loading') : primaryActionLabel }}
         </button>
         <button
-          v-if="isSeparating && !closing"
+          v-if="isSeparating && !isClosing"
           type="button"
           class="button library-stem-dialog__footer-button"
           @click="minimizeDialog"
@@ -639,8 +640,8 @@ onUnmounted(() => {
         <button
           type="button"
           class="button library-stem-dialog__footer-button"
-          :class="{ disabled: closing || starting || Boolean(exportingStem) }"
-          :disabled="closing || starting || Boolean(exportingStem)"
+          :class="{ disabled: isClosing || starting || Boolean(exportingStem) }"
+          :disabled="isClosing || starting || Boolean(exportingStem)"
           @click="closeDialog"
         >
           {{ closing ? t('common.loading') : t('common.close') }}
@@ -771,6 +772,7 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  user-select: text;
 }
 
 .library-stem-dialog__progress-number,
@@ -980,6 +982,7 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 18px;
   text-overflow: ellipsis;
+  user-select: text;
   visibility: hidden;
   white-space: nowrap;
 }
@@ -1010,12 +1013,23 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
+@keyframes library-stem-dialog-pending-pulse {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(195%);
+  }
+}
+
 @keyframes library-stem-dialog-waveform-marquee {
   to {
     transform: translateX(510%);
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .library-stem-dialog__progress-track.is-indeterminate .library-stem-dialog__progress-fill,
   .library-stem-dialog__preview-placeholder.is-processing::after {
     animation: none;
   }

@@ -13,10 +13,30 @@
     background: var(--hover);
   }
 
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
   &:disabled {
     opacity: 0.6;
     cursor: not-allowed;
+    pointer-events: none;
   }
+}
+
+.grid-save-anchor--disabled {
+  cursor: not-allowed;
+}
+
+.grid-save-error {
+  color: var(--danger-text);
+  font-size: 11px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .waveform-stack {
@@ -156,6 +176,10 @@
 .shift-trigger button:enabled:hover {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.shift-trigger button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .shift-trigger button:disabled {
   pointer-events: none;

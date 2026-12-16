@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch
+} from 'vue'
 import { t } from '@renderer/utils/translate'
 import emitter from '@renderer/utils/mitt'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -38,6 +47,7 @@ const writes = ref(0)
 const error = ref('')
 const newTagName = ref('')
 const newTagError = ref('')
+const quickTagInput = useTemplateRef<HTMLInputElement>('quickTagInput')
 const loading = ref(false)
 const reload = ref(0)
 const pane = computed(
@@ -125,17 +135,29 @@ watch(
   { immediate: true }
 )
 
-function createLocalTag() {
+async function createLocalTag() {
   const name = newTagName.value.trim()
   if (!name) return
-  void runTagAction(async () => {
+  await runTagAction(async () => {
     await editTag({ kind: 'add', name })
     newTagName.value = ''
   }, newTagError)
+  await nextTick()
+  if (typeof document !== 'undefined' && document.activeElement === document.body) {
+    quickTagInput.value?.focus({ preventScroll: true })
+  }
 }
 async function apply(id: string, enabled?: boolean, fromShortcut = false) {
   const files = paths.value
   if (!files.length) return
+  const focusedCheckboxId =
+    !fromShortcut &&
+    typeof document !== 'undefined' &&
+    typeof HTMLInputElement !== 'undefined' &&
+    document.activeElement instanceof HTMLInputElement &&
+    document.activeElement.type === 'checkbox'
+      ? document.activeElement.id
+      : ''
   const targets =
     loadedPaths === files && selection.value
       ? selection.value.tracks.map(({ filePath, hash }) => ({ filePath, hash }))
@@ -172,6 +194,19 @@ async function apply(id: string, enabled?: boolean, fromShortcut = false) {
     error.value = formatTagError(e)
   } finally {
     writes.value--
+    if (focusedCheckboxId && writes.value === 0 && typeof document !== 'undefined') {
+      await nextTick()
+      if (document.activeElement === document.body) {
+        const checkbox = document.getElementById(focusedCheckboxId)
+        if (
+          typeof HTMLInputElement !== 'undefined' &&
+          checkbox instanceof HTMLInputElement &&
+          !checkbox.disabled
+        ) {
+          checkbox.focus({ preventScroll: true })
+        }
+      }
+    }
   }
 }
 function onKey(e: KeyboardEvent) {
@@ -221,6 +256,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
         <p v-if="playerSong && !playerFilePath" class="empty">{{ t('myTags.localAudioNeeded') }}</p>
         <form class="quick-tag-form" @submit.prevent="createLocalTag">
           <input
+            ref="quickTagInput"
             v-model="newTagName"
             type="text"
             maxlength="64"
@@ -256,7 +292,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
           <div class="tag-list">
             <SingleCheckbox
               v-for="tag in tags"
-              :key="tag.id + (error || '')"
+              :key="tag.id"
               class="tag-row"
               :model-value="checked(tag.id)"
               :indeterminate="counts.has(tag.id) && !checked(tag.id)"
@@ -498,6 +534,7 @@ button:focus-visible {
 }
 [role='alert'] {
   color: var(--danger-text);
+  user-select: text;
 }
 .tag-error p {
   margin: 0 0 6px;

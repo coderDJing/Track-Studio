@@ -116,6 +116,7 @@ const handleConfirm = async () => {
   if (choosing.value || submitting.value || dismissed || blockedHint.value || !file.value) return
   submitting.value = true
   errorText.value = ''
+  shell.value?.focus({ preventScroll: true })
   const ipc = window.electron.ipcRenderer
   try {
     if (props.operation === 'scan') {
@@ -133,6 +134,7 @@ const handleConfirm = async () => {
         'importSongFingerprint',
         file.value
       )
+      if (dismissed) return
       if (result === 'error') {
         paths.value = []
         throw new Error('FINGERPRINT_INVALID_BACKUP')
@@ -140,6 +142,7 @@ const handleConfirm = async () => {
       receipt.value = result
     } else {
       const result: FingerprintExportReceipt = await ipc.invoke('exportSongFingerprint', file.value)
+      if (dismissed) return
       receipt.value = result
     }
   } catch (error) {
@@ -148,12 +151,12 @@ const handleConfirm = async () => {
       shell.value?.focus({ preventScroll: true })
     }
   } finally {
-    submitting.value = false
+    if (!dismissed) submitting.value = false
   }
 }
 
 const handleKeydown = (event: KeyboardEvent) => {
-  if (receipt.value || event.ctrlKey || event.metaKey || event.altKey) return
+  if (receipt.value || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
   if (event.key.toLowerCase() === 'e' || (event.key === 'Enter' && event.target === shell.value)) {
     runDialogShortcut(event, handleConfirm)
   }
@@ -220,7 +223,7 @@ const revealBackup = () => {
           </template>
         </div>
         <p class="hint">{{ t('fingerprints.backupMode', { mode: displayedMode }) }}</p>
-        <p v-if="errorText" role="alert" class="file-error">{{ errorText }}</p>
+        <p v-if="errorText" role="alert" class="file-error selectable">{{ errorText }}</p>
         <p v-if="submitting" role="status" class="hint">
           {{ t('fingerprints.savingFingerprints') }}
         </p>

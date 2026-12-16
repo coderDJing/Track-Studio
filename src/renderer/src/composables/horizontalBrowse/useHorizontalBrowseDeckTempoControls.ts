@@ -1,4 +1,5 @@
 import { onUnmounted, reactive, watch } from 'vue'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import { normalizePreviewBpm } from '@renderer/components/MixtapeBeatAlignDialog.constants'
 import {
@@ -273,12 +274,17 @@ export const useHorizontalBrowseDeckTempoControls = (
   const resetDeckTempo = async (deck: HorizontalBrowseDeckKey) => {
     const song = params.resolveDeckSong(deck)
     if (!song) return
+    const filePath = String(song.filePath || '')
     cancelDeckLiveTargetBpm(deck)
+    const otherDeck: HorizontalBrowseDeckKey = deck === 'top' ? 'bottom' : 'top'
+    if (liveTempoSessions[otherDeck].previewDecks.includes(deck)) {
+      cancelDeckLiveTargetBpm(otherDeck)
+    }
 
     const snapshot = params.resolveTransportDeckSnapshot(deck)
     const currentRate = Number(snapshot.playbackRate) || 1
     const needsRateReset = Math.abs(currentRate - 1) > RATE_EPSILON
-    const originalBpm = Number(song.bpm) || 0
+    const originalBpm = resolveDeckBaseGridBpm(deck)
     const currentEffectiveBpm = Number(snapshot.effectiveBpm) || 0
     const bpmMismatch =
       originalBpm > 0 && currentEffectiveBpm > 0
@@ -286,8 +292,9 @@ export const useHorizontalBrowseDeckTempoControls = (
         : needsRateReset
 
     if (snapshot.syncEnabled) {
-      if (!bpmMismatch) return
+      if (!needsRateReset && !bpmMismatch) return
       await params.nativeTransport.setSyncEnabled(deck, false)
+      if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, filePath)) return
       if (!needsRateReset) return
     }
 

@@ -369,7 +369,8 @@ onMounted(() => {
   const getActiveSubmenuItems = () => {
     const hovered = hoverItem.value
     const parent = submenuParent.value
-    if (!hovered || !parent || hovered === parent) return null
+    if (!hovered || !parent) return null
+    if (hovered === parent && explicitParent.value !== parent) return null
     const children = (parent.children || []).filter(isMenuItemEnabled)
     return children.length > 0 ? children : null
   }
@@ -463,7 +464,7 @@ onUnmounted(() => {
       role="menu"
       :aria-activedescendant="hoverItem ? menuItemId(hoverItem) : undefined"
       tabindex="-1"
-      @keydown.tab="requestClose('cancel')"
+      @keydown.tab.prevent="requestClose('cancel')"
       @keydown.esc.stop.prevent="handleEscape"
       :class="{
         'menu--fit-content': fitContent,
@@ -529,7 +530,7 @@ onUnmounted(() => {
       :aria-activedescendant="
         hoverItem && hoverItem !== submenuParent ? menuItemId(hoverItem) : undefined
       "
-      @keydown.tab="requestClose('cancel')"
+      @keydown.tab.prevent="requestClose('cancel')"
       @keydown.esc.stop.prevent="handleEscape"
       :class="{ measuring: submenuStacked && !explicitParent }"
       :style="{ top: submenuTop + 'px', left: submenuLeft + 'px', maxHeight: maxMenuHeight + 'px' }"

@@ -515,7 +515,10 @@ export const useHorizontalBrowseDeckPlaybackController = (
       commitLinkedGridVisualTransaction: params.commitLinkedGridVisualTransaction,
       prepareDeckPlayheadIfNeeded,
       startDeckRenderPlaybackClock: params.startDeckRenderPlaybackClock,
-      commitDeckStatesToNative: params.commitDeckStatesToNative
+      commitDeckStatesToNative: params.commitDeckStatesToNative,
+      resumeDeckPlaybackAfterSeek,
+      syncDeckRenderState: params.syncDeckRenderState,
+      canDeckExecuteImmediateTransportAction
     })
   }
 
@@ -527,6 +530,7 @@ export const useHorizontalBrowseDeckPlaybackController = (
     const dragState = deckWaveformDragState[deck]
     const shouldResume = dragState.wasPlaying
     const pausePromise = dragState.pausePromise
+    const startAnchorSec = dragState.startAnchorSec
     dragState.active = false
     dragState.sourceDeck = null
     dragState.wasPlaying = false
@@ -543,7 +547,23 @@ export const useHorizontalBrowseDeckPlaybackController = (
       anchorSec: targetSec,
       playbackRate: 0
     })
-    if (!payload?.committed) return
+    if (!payload?.committed) {
+      params.notifyDeckSeekIntent(deck, startAnchorSec)
+      if (shouldResume && canDeckExecuteImmediateTransportAction(deck)) {
+        void (async () => {
+          await pausePromise
+          if (deckWaveformDragState[deck].token !== token) return
+          await resumeDeckPlaybackAfterSeek(deck)
+        })().catch(() => {
+          if (deckWaveformDragState[deck].token === token) {
+            params.syncDeckRenderState({ force: deck })
+          }
+        })
+      } else {
+        params.syncDeckRenderState({ force: deck })
+      }
+      return
+    }
 
     const initialActiveSyncDecks = resolveActiveBeatSyncDecks(deck)
     const beatSyncDragRelease = startHorizontalBrowseBeatSyncRawWaveformDragRelease({
@@ -787,38 +807,54 @@ export const useHorizontalBrowseDeckPlaybackController = (
     play: boolean
   ) => {
     params.touchDeckInteraction(deck)
+    if (isDualTransportSyncActive()) {
+      params.deactivateDualTransportSync?.()
+    }
     cancelDeckPlaybackWork(deck)
     const token = deckSeekActionToken[deck]
     const isCurrent = () => deckSeekActionToken[deck] === token
-    const pendingReturn = params.resolvePendingCueReturn?.(deck)
-    if (pendingReturn) {
-      await pendingReturn
-      if (!isCurrent()) return
-    }
-    const loopRange = await params.applyDeckStoredCueDefinition(deck, cue, isCurrent)
-    if (!isCurrent()) return
-    if (!play) {
-      await params.nativeTransport.setPlaying(deck, false)
-      if (!isCurrent()) return
-    }
-    const targetSec =
-      resolveSongCueTimelineDefinition(cue, params.resolveDeckSong(deck)?.timeBasisOffsetMs)?.sec ??
-      Math.max(0, Number(cue?.sec) || 0)
-    params.notifyDeckSeekIntent(deck, targetSec)
-    await params.nativeTransport.seek(deck, targetSec)
-    if (!isCurrent()) return
-    if (play) {
-      if (params.resolveTransportDeckSnapshot(deck).syncEnabled && !loopRange) {
-        await params.commitDeckStatesToNative()
-        if (!isCurrent()) return
-        await params.nativeTransport.beatsync(deck)
+    try {
+      const pendingReturn = params.resolvePendingCueReturn?.(deck)
+      if (pendingReturn) {
+        await pendingReturn
         if (!isCurrent()) return
       }
-      params.startDeckRenderPlaybackClock(deck, params.resolveDeckRenderCurrentSeconds(deck))
-      await params.nativeTransport.setPlaying(deck, true)
+      const loopRange = await params.applyDeckStoredCueDefinition(deck, cue, isCurrent)
       if (!isCurrent()) return
+      if (!play) {
+        await params.nativeTransport.setPlaying(deck, false)
+        if (!isCurrent()) return
+      }
+      const targetSec =
+        resolveSongCueTimelineDefinition(cue, params.resolveDeckSong(deck)?.timeBasisOffsetMs)
+          ?.sec ?? Math.max(0, Number(cue?.sec) || 0)
+      params.notifyDeckSeekIntent(deck, targetSec)
+      await params.nativeTransport.seek(deck, targetSec)
+      if (!isCurrent()) return
+      if (play) {
+        await prepareDeckPlayheadIfNeeded(deck)
+        if (!isCurrent()) return
+        let startClockSec = targetSec
+        if (params.resolveTransportDeckSnapshot(deck).syncEnabled && !loopRange) {
+          await params.commitDeckStatesToNative()
+          if (!isCurrent()) return
+          await params.nativeTransport.beatsync(deck)
+          if (!isCurrent()) return
+          const snapshot = params.resolveTransportDeckSnapshot(deck)
+          const syncedSec = Number(snapshot.renderCurrentSec ?? snapshot.currentSec)
+          if (Number.isFinite(syncedSec)) startClockSec = syncedSec
+        }
+        params.startDeckRenderPlaybackClock(deck, startClockSec)
+        await params.nativeTransport.setPlaying(deck, true)
+        if (!isCurrent()) return
+      }
+      params.syncDeckRenderState({ force: deck })
+    } catch (error) {
+      if (isCurrent()) {
+        console.error('[horizontal-browse] recall stored cue failed', error)
+        params.syncDeckRenderState({ force: deck })
+      }
     }
-    params.syncDeckRenderState({ force: deck })
   }
 
   const handleDeckMemoryCueRecall = (

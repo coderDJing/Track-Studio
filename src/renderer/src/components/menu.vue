@@ -75,11 +75,11 @@ const releaseHotkeyScope = () => {
   utils.delHotkeysScope(uuid)
 }
 
-const scrollSelectedItemIntoView = () => {
+const focusSelectedMenuItem = () => {
   void nextTick(() => {
-    menuRef.value
-      ?.querySelector<HTMLElement>('.menuButtonHover')
-      ?.scrollIntoView({ block: 'nearest' })
+    const activeEl = menuRef.value?.querySelector<HTMLElement>('.menuButtonHover')
+    activeEl?.scrollIntoView({ block: 'nearest' })
+    activeEl?.focus({ preventScroll: true })
   })
 }
 
@@ -97,7 +97,7 @@ watch(
         if (menuArr.length === 0) return false
         if (selectedMenuButton.value === '') {
           selectedMenuButton.value = getButtonKey(menuArr[menuArr.length - 1])
-          scrollSelectedItemIntoView()
+          focusSelectedMenuItem()
           return false
         }
         const index = menuArr.findIndex((item) => getButtonKey(item) === selectedMenuButton.value)
@@ -106,7 +106,7 @@ watch(
         } else {
           selectedMenuButton.value = getButtonKey(menuArr[index - 1])
         }
-        scrollSelectedItemIntoView()
+        focusSelectedMenuItem()
         return false
       })
       hotkeys('s,down', uuid, () => {
@@ -114,7 +114,7 @@ watch(
         if (menuArr.length === 0) return false
         if (selectedMenuButton.value === '') {
           selectedMenuButton.value = getButtonKey(menuArr[0])
-          scrollSelectedItemIntoView()
+          focusSelectedMenuItem()
           return false
         }
         const index = menuArr.findIndex((item) => getButtonKey(item) === selectedMenuButton.value)
@@ -123,11 +123,11 @@ watch(
         } else {
           selectedMenuButton.value = getButtonKey(menuArr[index + 1])
         }
-        scrollSelectedItemIntoView()
+        focusSelectedMenuItem()
         return false
       })
       hotkeys('e,enter,space', uuid, (event) => {
-        if (event.isComposing || event.keyCode === 229) return false
+        if (event.isComposing || event.keyCode === 229 || event.repeat) return false
         event.preventDefault()
         if (selectedMenuButton.value === '') {
           return false
@@ -142,7 +142,12 @@ watch(
         return false
       })
       hotkeys('q,esc', uuid, (event) => {
-        if (event.isComposing || event.keyCode === 229) return false
+        if (event.isComposing || event.keyCode === 229 || event.repeat) return false
+        event.preventDefault()
+        closeMenu(true)
+        return false
+      })
+      hotkeys('tab,shift+tab', uuid, (event) => {
         event.preventDefault()
         closeMenu(true)
         return false
@@ -243,11 +248,13 @@ function getButtonKey(button: {
         v-for="button of item"
         :key="getButtonKey(button)"
         type="button"
+        tabindex="-1"
         :role="typeof button.checked === 'boolean' ? 'menuitemcheckbox' : 'menuitem'"
         :aria-checked="typeof button.checked === 'boolean' ? button.checked : undefined"
         class="menuButton"
         :class="{ menuButtonHover: selectedMenuButton === getButtonKey(button) }"
         @click="menuButtonClick(button)"
+        @focus="selectedMenuButton = getButtonKey(button)"
         @mouseenter="
           () => {
             selectedMenuButton = getButtonKey(button)

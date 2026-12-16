@@ -1,5 +1,5 @@
 import { useDuplicateCueReview } from './useDuplicateCueReview'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { t, toLibraryDisplayName } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
@@ -248,6 +248,25 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     }
   }
 
+  let confirmPending = false
+
+  const captureActionOpener = () => {
+    if (typeof document === 'undefined' || typeof HTMLElement === 'undefined') return null
+    return document.activeElement instanceof HTMLElement ? document.activeElement : null
+  }
+
+  const restoreActionFocus = async (opener: HTMLElement | null) => {
+    if (!opener || typeof document === 'undefined') return
+    await nextTick()
+    if (
+      document.activeElement === document.body &&
+      opener.isConnected &&
+      !opener.matches(':disabled')
+    ) {
+      opener.focus({ preventScroll: true })
+    }
+  }
+
   const showActionFailure = async (content: string) => {
     if (disposed) return
     await confirm({ title: t('common.error'), content: [content], confirmShow: false })
@@ -259,7 +278,8 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     ignored: boolean
   ) => {
     const id = requestId.value
-    if (!id || actionBusy.value) return false
+    if (!id || actionBusy.value || confirmPending) return false
+    const opener = captureActionOpener()
     actionBusy.value = true
     try {
       const updated = await writeIgnore(id, check, hit, ignored)
@@ -267,12 +287,14 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       return updated
     } finally {
       actionBusy.value = false
+      await restoreActionFocus(opener)
     }
   }
 
   const ignoreTracks = async (check: CollectionHealthCheck, hits: CollectionHealthTrackHit[]) => {
     const id = requestId.value
-    if (!id || !hits.length || actionBusy.value) return
+    if (!id || !hits.length || actionBusy.value || confirmPending) return
+    const opener = captureActionOpener()
     actionBusy.value = true
     try {
       let failed = 0
@@ -283,11 +305,12 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         await showActionFailure(t('collectionHealth.ignoreBatchFailed', { count: failed }))
     } finally {
       actionBusy.value = false
+      await restoreActionFocus(opener)
     }
   }
 
   const locateTrack = async (hit: CollectionHealthTrackHit): Promise<boolean> => {
-    if (!requestId.value || actionBusy.value) return false
+    if (!requestId.value || actionBusy.value || confirmPending) return false
     const songListUUID = String(hit.songListUuid || '').trim()
     if (!songListUUID || !isHealthLocateLibrary(props.libraryName)) {
       await confirm({
@@ -314,7 +337,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   }
 
   const editTrack = async (hit: CollectionHealthTrackHit) => {
-    if (!requestId.value || actionBusy.value) return
+    if (!requestId.value || actionBusy.value || confirmPending) return
     const result = await showEditMetadataDialog({ filePath: hit.filePath })
     if (result === 'cancel') return
     emitter.emit('metadataBatchUpdated', {
@@ -337,21 +360,28 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
 
   const previewCovers = async (hits: CollectionHealthTrackHit[]) => {
     const id = requestId.value
-    if (!hits.length || !id || actionBusy.value) return
+    if (!hits.length || !id || actionBusy.value || confirmPending) return
     if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
-    actionBusy.value = true
-    let probingCovers = false
-    try {
-      if (hits.length > 120) {
-        const result = await confirm({
+    const opener = captureActionOpener()
+    if (hits.length > 120) {
+      confirmPending = true
+      let result: Awaited<ReturnType<typeof confirm>>
+      try {
+        result = await confirm({
           confirmText: t('collectionHealth.noCover.tooManyTitle'),
           title: t('collectionHealth.noCover.tooManyTitle'),
           content: [t('collectionHealth.noCover.tooManyConfirm', { count: hits.length })],
           textAlign: 'left'
         })
-        if (result !== 'confirm' || disposed || requestId.value !== id) return
-        if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
+      } finally {
+        confirmPending = false
       }
+      if (result !== 'confirm' || disposed || requestId.value !== id) return
+      if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
+    }
+    actionBusy.value = true
+    let probingCovers = false
+    try {
       runtime.isProgressing = true
       probingCovers = true
       const response = (await window.electron.ipcRenderer.invoke(
@@ -408,6 +438,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     } finally {
       if (probingCovers) runtime.isProgressing = false
       actionBusy.value = false
+      await restoreActionFocus(opener)
     }
   }
 
@@ -418,8 +449,9 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
 
   const applyCoverProposals = async (proposals: CollectionHealthCoverProposal[]) => {
     const id = requestId.value
-    if (!proposals.length || !id || actionBusy.value) return
+    if (!proposals.length || !id || actionBusy.value || confirmPending) return
     if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
+    const opener = captureActionOpener()
     actionBusy.value = true
     runtime.isProgressing = true
     try {
@@ -487,24 +519,32 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     } finally {
       runtime.isProgressing = false
       actionBusy.value = false
+      await restoreActionFocus(opener)
     }
   }
 
   const undoCoverWrite = async () => {
     const id = requestId.value
-    if (!coverUndo.value.length || !id || actionBusy.value) return
+    if (!coverUndo.value.length || !id || actionBusy.value || confirmPending) return
     if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
-    actionBusy.value = true
-    let writing = false
+    const opener = captureActionOpener()
+    confirmPending = true
+    let result: Awaited<ReturnType<typeof confirm>>
     try {
-      const result = await confirm({
+      result = await confirm({
         confirmText: t('collectionHealth.noCover.undoTitle'),
         title: t('collectionHealth.noCover.undoTitle'),
         content: [t('collectionHealth.noCover.undoConfirm', { count: coverUndo.value.length })],
         textAlign: 'left'
       })
-      if (result !== 'confirm' || disposed || requestId.value !== id) return
-      if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
+    } finally {
+      confirmPending = false
+    }
+    if (result !== 'confirm' || disposed || requestId.value !== id) return
+    if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
+    actionBusy.value = true
+    let writing = false
+    try {
       runtime.isProgressing = true
       writing = true
       const response = (await window.electron.ipcRenderer.invoke('collection-health:drop-covers', {
@@ -549,6 +589,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     } finally {
       if (writing) runtime.isProgressing = false
       actionBusy.value = false
+      await restoreActionFocus(opener)
     }
   }
 
@@ -574,11 +615,13 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
 
   const markGroupNotDuplicate = async (group: CollectionHealthDuplicateGroup) => {
     const id = requestId.value
-    if (!id || actionBusy.value) return
-    actionBusy.value = true
+    if (!id || actionBusy.value || confirmPending) return
+    const opener = captureActionOpener()
+    const versions = group.confidence === 'versions'
+    confirmPending = true
+    let result: Awaited<ReturnType<typeof confirm>>
     try {
-      const versions = group.confidence === 'versions'
-      const result = await confirm({
+      result = await confirm({
         confirmText: t(
           versions
             ? 'collectionHealth.duplicates.markVersions'
@@ -604,7 +647,12 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         ],
         textAlign: 'left'
       })
-      if (result !== 'confirm' || disposed || requestId.value !== id) return
+    } finally {
+      confirmPending = false
+    }
+    if (result !== 'confirm' || disposed || requestId.value !== id) return
+    actionBusy.value = true
+    try {
       const next = (await window.electron.ipcRenderer.invoke(
         'collection-health:mark-not-duplicate',
         { requestId: id, groupId: group.groupId }
@@ -616,6 +664,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       await showActionFailure(t('collectionHealth.actionUnavailable'))
     } finally {
       actionBusy.value = false
+      await restoreActionFocus(opener)
     }
   }
 
@@ -623,10 +672,12 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
 
   const removeTrack = async (hit: CollectionHealthTrackHit) => {
     const id = requestId.value
-    if (!id || actionBusy.value) return
-    actionBusy.value = true
+    if (!id || actionBusy.value || confirmPending) return
+    const opener = captureActionOpener()
+    confirmPending = true
+    let result: Awaited<ReturnType<typeof confirm>>
     try {
-      const result = await confirm({
+      result = await confirm({
         title: t('collectionHealth.removeTrackTitle'),
         content: [
           t('collectionHealth.removeTrackConfirm', { name: hit.title || hit.fileName }),
@@ -636,7 +687,12 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         destructive: true,
         confirmOnEnter: false
       })
-      if (result !== 'confirm' || disposed || requestId.value !== id) return
+    } finally {
+      confirmPending = false
+    }
+    if (result !== 'confirm' || disposed || requestId.value !== id) return
+    actionBusy.value = true
+    try {
       const response = (await window.electron.ipcRenderer.invoke(
         'collection-health:remove-tracks',
         { requestId: id, tracks: [refOf(hit)] }
@@ -664,6 +720,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       await showActionFailure(t('collectionHealth.actionUnavailable'))
     } finally {
       actionBusy.value = false
+      await restoreActionFocus(opener)
     }
   }
 
@@ -672,15 +729,29 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     prompt: Parameters<typeof confirm>[0],
     failureKey: string
   ) => {
-    if (disposed || actionBusy.value || !payload.requestId || !payload.tracks.length) return
+    if (
+      disposed ||
+      actionBusy.value ||
+      confirmPending ||
+      !payload.requestId ||
+      !payload.tracks.length
+    )
+      return
     if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
     const id = payload.requestId
+    const opener = captureActionOpener()
+    confirmPending = true
+    let answer: Awaited<ReturnType<typeof confirm>>
+    try {
+      answer = await confirm(prompt)
+    } finally {
+      confirmPending = false
+    }
+    if (answer !== 'confirm' || disposed || requestId.value !== id) return
+    if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
     actionBusy.value = true
     let writing = false
     try {
-      const answer = await confirm(prompt)
-      if (answer !== 'confirm' || disposed || requestId.value !== id) return
-      if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
       runtime.isProgressing = true
       writing = true
       const channel =
@@ -724,6 +795,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     } finally {
       if (writing) runtime.isProgressing = false
       actionBusy.value = false
+      await restoreActionFocus(opener)
     }
   }
 

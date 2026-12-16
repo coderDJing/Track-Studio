@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, onUnmounted, ref } from 'vue'
+import { inject, nextTick, onUnmounted, ref } from 'vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import confirm from '@renderer/components/confirmDialog'
 import dangerConfirmWithInput from '@renderer/components/dangerConfirmWithInputDialog'
@@ -21,6 +21,7 @@ const { songFingerprintListLength, clearingFingerprintLibrary, clearTracksFinger
 const { clearingDirtyData, clearingAnalysisRuntime, clearLibraryDirtyData, clearAnalysisRuntime } =
   useMaintenanceActions(runtime)
 const resettingCloudData = ref(false)
+let resettingCloudPending = false
 let mounted = true
 
 onUnmounted(() => {
@@ -33,8 +34,14 @@ const openCloudSyncSettings = () => {
 }
 
 const clearCloudFingerprints = async () => {
-  if (resettingCloudData.value) return
-  resettingCloudData.value = true
+  if (resettingCloudData.value || resettingCloudPending) return
+  const opener =
+    typeof document !== 'undefined' &&
+    typeof HTMLElement !== 'undefined' &&
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+  resettingCloudPending = true
   try {
     if (runtime.isProgressing) {
       await confirm({
@@ -67,9 +74,11 @@ const clearCloudFingerprints = async () => {
     })
     if (danger === 'cancel' || !mounted) return
 
+    resettingCloudData.value = true
     const response = await window.electron.ipcRenderer.invoke('cloudSync/resetUserData', {
       notes: 'reset from client'
     })
+    resettingCloudData.value = false
     if (!mounted) return
     if (response?.success) {
       await confirm({
@@ -82,6 +91,7 @@ const clearCloudFingerprints = async () => {
       await confirm({ title: t('common.error'), content: [t(messageKey)], confirmShow: false })
     }
   } catch {
+    resettingCloudData.value = false
     if (mounted) {
       await confirm({
         title: t('common.error'),
@@ -90,7 +100,19 @@ const clearCloudFingerprints = async () => {
       })
     }
   } finally {
+    resettingCloudPending = false
     resettingCloudData.value = false
+    if (mounted && opener && typeof document !== 'undefined') {
+      await nextTick()
+      if (
+        mounted &&
+        document.activeElement === document.body &&
+        opener.isConnected &&
+        !opener.matches(':disabled')
+      ) {
+        opener.focus({ preventScroll: true })
+      }
+    }
   }
 }
 </script>

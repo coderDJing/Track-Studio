@@ -96,8 +96,13 @@ const formatBytes = (value: number) => {
 const applyProgress = (payload: unknown) => {
   if (payload && typeof payload !== 'object') return
   const next = (payload || null) as LibraryRelocateProgress | null
-  if (progress.value?.phase !== next?.phase) actionFailure.value = null
+  const prevPhase = progress.value?.phase
+  const prevCanCancel = progress.value?.canCancel
+  if (prevPhase !== next?.phase) actionFailure.value = null
   progress.value = next
+  if ((prevPhase !== next?.phase || prevCanCancel !== next?.canCancel) && action.value === null) {
+    void nextTick(restoreActionFocus)
+  }
 }
 
 const loadState = async () => {
@@ -240,6 +245,7 @@ onBeforeUnmount(() => {
       <div
         v-if="errorText && (showFailedActions || showAbortOnly || showEnterLibrary)"
         class="relocate-error"
+        role="alert"
       >
         {{ errorText }}
       </div>
@@ -382,7 +388,7 @@ body {
 }
 
 .relocate-status {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .relocate-hint,

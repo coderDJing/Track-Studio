@@ -6,11 +6,7 @@ import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import BubbleBox from './bubbleBox.vue'
 import NeteaseCredentialForm from './NeteaseCredentialForm.vue'
-import {
-  isNeteaseSocialMethod,
-  neteaseLoginMethods,
-  type NeteaseLoginMethod
-} from '@shared/neteaseLogin'
+import { neteaseLoginMethods, type NeteaseLoginMethod } from '@shared/neteaseLogin'
 
 const props = defineProps<{
   provider?: 'netease' | 'qqmusic'
@@ -175,7 +171,6 @@ const startLogin = async () => {
     qrDataUrl.value = String(result?.qrDataUrl || '')
     status.value = ticket.value && (!qrMode.value || qrDataUrl.value) ? 'ready' : 'failed'
     if (status.value === 'ready' && qrMode.value) startPolling()
-    else if (ticket.value && isNeteaseSocialMethod(channel.value)) await openWeb()
   } catch (error) {
     if (request !== generation || disposed) return
     status.value = 'failed'
@@ -651,6 +646,7 @@ onUnmounted(() => {
 }
 .web-pane .primary:disabled {
   opacity: 0.55;
+  cursor: default;
 }
 .feedback {
   align-self: stretch;

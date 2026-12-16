@@ -89,6 +89,16 @@ const props = defineProps({
   forceVisible: {
     type: Boolean,
     default: false
+  },
+  // 聚焦锚点时是否自动展示气泡提示（搜索框等输入控件应关闭，避免打字时常驻并拦截 Esc）
+  showOnFocus: {
+    type: Boolean,
+    default: true
+  },
+  // 锚点处于原生或语义禁用状态时跳过展示（例如禁用搜索框不应误报 Ctrl+F）
+  skipWhenDisabled: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -101,7 +111,7 @@ const hoverTimer = ref<NodeJS.Timeout | null>(null)
 const hideTimer = ref<NodeJS.Timeout | null>(null)
 const mouseX = ref<number | null>(null)
 const mouseY = ref<number | null>(null)
-const resizeListenerOptions: AddEventListenerOptions = { passive: true }
+const resizeListenerOptions = { passive: true } as const
 
 const effectiveInteractive = computed(() => props.interactive)
 const useFloatingTooltip = computed(
@@ -162,8 +172,14 @@ function isAnchorOverflow(anchor: HTMLElement) {
   return anchor.scrollWidth > anchor.clientWidth || anchor.scrollHeight > anchor.clientHeight
 }
 
+function isAnchorDisabled(anchor: HTMLElement) {
+  if ('disabled' in anchor && Boolean((anchor as HTMLInputElement).disabled)) return true
+  return anchor.getAttribute('aria-disabled') === 'true'
+}
+
 function queueShowForAnchor(anchor: HTMLElement | null, immediate = false) {
   if (!anchor) return
+  if (props.skipWhenDisabled && isAnchorDisabled(anchor)) return
   if (hideTimer.value) {
     clearTimeout(hideTimer.value)
     hideTimer.value = null
@@ -174,6 +190,8 @@ function queueShowForAnchor(anchor: HTMLElement | null, immediate = false) {
   }
   const showNow = async () => {
     if (props.dom !== anchor || !isOverlayAnchorVisible(anchor)) return
+    if (!slots.default && !props.title && !props.shortcut) return
+    if (props.skipWhenDisabled && isAnchorDisabled(anchor)) return
     if (!immediate && props.onlyWhenOverflow && !isAnchorOverflow(anchor)) return
     visible.value = true
     await nextTick()
@@ -234,7 +252,7 @@ function onAnchorMouseMove(e: MouseEvent) {
 }
 
 function onAnchorFocusIn(event: FocusEvent) {
-  if (props.interactive || !(event.target instanceof HTMLElement)) return
+  if (!props.showOnFocus || props.interactive || !(event.target instanceof HTMLElement)) return
   if (!event.target.matches(':focus-visible')) return
   keyboardHint = true
   queueShowForAnchor(props.dom)
@@ -613,6 +631,7 @@ onUnmounted(() => {
 
 .frkb-bubble-row > span {
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .frkb-bubble-shortcut {

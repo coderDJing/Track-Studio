@@ -184,9 +184,17 @@ export function useSongLoader(params: {
 
   const setLoadPlayIntent = (play: boolean) => {
     playOnReady = play
-    if (!play && audioPlayer.value?.isReady()) {
+    const player = audioPlayer.value
+    if (!player?.isReady()) return
+    if (!play) {
       runtime.playerReady = true
       runtime.isSwitchingSong = false
+      return
+    }
+    if (!isLoadingBlob.value) {
+      runtime.playerReady = true
+      runtime.isSwitchingSong = false
+      if (!player.isPlaying()) player.play()
     }
   }
   let failedRequest = -1
@@ -523,7 +531,10 @@ export function useSongLoader(params: {
         }
         playerInstance.play(currentSec)
       } catch (playError: unknown) {
-        if (!isAbortError(playError)) {
+        if (isAbortError(playError)) {
+          runtime.isSwitchingSong = false
+          runtime.playerReady = playerInstance.isReady()
+        } else {
           void handleSongLoadError(filePath, false)
         }
       } finally {
@@ -552,7 +563,7 @@ export function useSongLoader(params: {
     if (!playerInstance) return
 
     const cloudPlayback = isIcloudPlaybackUrl(filePath)
-    if (!cloudPlayback) setCoverByIPC(filePath)
+    setCoverByIPC(filePath)
     // Transport visibility is independent from optional analyzed waveform data.
     waveformShow.value = true
     resolveBpmValue()

@@ -10,14 +10,12 @@ import {
   type ComponentPublicInstance
 } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
-import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import PlaylistSearchClearButton from '@renderer/components/PlaylistSearchClearButton.vue'
 import confirm from '@renderer/components/confirmDialog'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
@@ -44,16 +42,9 @@ const props = defineProps<{
   cancelCallback: () => void
 }>()
 
-const uuid = uuidV4()
 const shell = useTemplateRef<HTMLElement>('shell')
 const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef')
-const { keepTabInDialog } = useDialogFocus(shell)
 useConfirmDialogPresence()
-useSearchFocusTarget({
-  getInput: () => searchInputRef.value,
-  scope: uuid,
-  priority: SEARCH_FOCUS_PRIORITY.dialog
-})
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const entries = ref<ArtistDraftEntry[]>(
   (props.artists || []).map((artist) => ({
@@ -177,12 +168,19 @@ const handleSortClick = (column: SortColumn) => {
 
 const removeEntry = async (id: string) => {
   if (isRemoving.value) return
+  const opener =
+    typeof document !== 'undefined' &&
+    typeof HTMLElement !== 'undefined' &&
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
   const index = displayedEntries.value.findIndex((item) => item.id === id)
   const entry = entries.value.find((item) => item.id === id)
   if (!entry) return
   const artistName =
     sanitizeArtistName(entry.name) || t('settings.curatedArtistTracking.managerUnnamedArtist')
   isRemoving.value = true
+  let removed = false
   try {
     const result = await confirm({
       confirmText: t('library.removeCuratedArtistFavoriteTitle'),
@@ -194,10 +192,16 @@ const removeEntry = async (id: string) => {
       confirmOnEnter: false,
       destructive: true
     })
-    if (result !== 'confirm') return
-    entries.value = entries.value.filter((item) => item.id !== id)
-    clearValidationState()
-    await nextTick()
+    if (result === 'confirm') {
+      entries.value = entries.value.filter((item) => item.id !== id)
+      clearValidationState()
+      removed = true
+    }
+  } finally {
+    isRemoving.value = false
+  }
+  await nextTick()
+  if (removed) {
     const remaining = displayedEntries.value
     const nextEntry = remaining[Math.min(Math.max(0, index), remaining.length - 1)]
     if (nextEntry) {
@@ -205,8 +209,14 @@ const removeEntry = async (id: string) => {
     } else {
       shell.value?.focus({ preventScroll: true })
     }
-  } finally {
-    isRemoving.value = false
+    return
+  }
+  if (opener?.isConnected && !opener.matches(':disabled')) {
+    opener.focus({ preventScroll: true })
+  } else {
+    const rowInput = inputRefMap.get(id)
+    if (rowInput) rowInput.focus({ preventScroll: true })
+    else shell.value?.focus({ preventScroll: true })
   }
 }
 
@@ -265,32 +275,39 @@ const clickCancel = () => {
   closeWithAnimation(() => props.cancelCallback())
 }
 
-const handleEscape = (event?: KeyboardEvent) => {
-  if (event && (event.repeat || event.isComposing || event.keyCode === 229)) return
+const handleEscapeAction = () => {
   if (isRemoving.value) return
-  event?.preventDefault()
-  event?.stopPropagation()
-  if (document.activeElement === searchInputRef.value && searchKeyword.value) {
+  if (
+    typeof document !== 'undefined' &&
+    document.activeElement === searchInputRef.value &&
+    searchKeyword.value
+  ) {
     clearSearch()
     return
   }
   clickCancel()
 }
 
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, handleEscapeAction, { focusShell: false })
+
+useSearchFocusTarget({
+  getInput: () => searchInputRef.value,
+  scope: uuid,
+  priority: SEARCH_FOCUS_PRIORITY.dialog
+})
+
 onMounted(() => {
   applySort()
-  hotkeys('Esc', uuid, (event) => {
-    handleEscape(event)
-    return false
-  })
-  utils.setHotkeysScpoe(uuid)
   nextTick(() => {
     shell.value?.focus({ preventScroll: true })
   })
 })
 
 onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
   inputRefMap.clear()
 })
 </script>

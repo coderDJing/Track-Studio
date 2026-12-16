@@ -156,27 +156,39 @@ export function useLibraryItemEditing({
     return result
   }
 
+  let restoreFocusAfterRename = false
+
+  const finishRenameInput = (restoreFocus: boolean) => {
+    renameDivValue.value = ''
+    renameInputHintShow.value = false
+    renameDivShow.value = false
+    if (restoreFocus) {
+      onRenameCancelFocus?.()
+    }
+  }
+
   const renameInputBlurHandle = async () => {
+    if (!renameDivShow.value) {
+      restoreFocusAfterRename = false
+      return
+    }
+    const shouldRestoreFocus = restoreFocusAfterRename
+    restoreFocusAfterRename = false
     const dirData = getDirData()
     if (!dirData) {
-      renameDivValue.value = ''
-      renameDivShow.value = false
+      finishRenameInput(shouldRestoreFocus)
       return
     }
     const validation = syncRenameValidation()
     if (!validation.valid || validation.normalizedName === dirData.dirName) {
-      renameDivValue.value = ''
-      renameInputHintShow.value = false
-      renameDivShow.value = false
+      finishRenameInput(shouldRestoreFocus)
       return
     }
     const renamedUuid = dirData.uuid
     const wasCurrentSongList = renamedUuid === runtime.songsArea.songListUUID
     const wasPlayingSongList = renamedUuid === runtime.playingData.playingSongListUUID
     dirData.dirName = validation.normalizedName
-    renameDivValue.value = ''
-    renameInputHintShow.value = false
-    renameDivShow.value = false
+    finishRenameInput(shouldRestoreFocus)
     const success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
     if (!success) return
     if (wasPlayingSongList) {
@@ -194,14 +206,13 @@ export function useLibraryItemEditing({
   const renameInputKeyDownEnter = () => {
     const result = syncRenameValidation()
     if (!result.valid) return
+    restoreFocusAfterRename = true
     myRenameInput.value?.blur()
   }
 
   const renameInputKeyDownEsc = () => {
-    renameDivValue.value = ''
-    renameInputHintShow.value = false
-    renameDivShow.value = false
-    onRenameCancelFocus?.()
+    restoreFocusAfterRename = false
+    finishRenameInput(true)
   }
 
   const renameMyInputHandleInput = (event?: Event) => {

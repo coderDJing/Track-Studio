@@ -340,7 +340,10 @@ const {
   handleDeckMoveDialogCancel
 } = useHorizontalBrowseDeckMove({
   getDeckSong: resolveDeckSong,
-  setDeckSong
+  setDeckSong,
+  onDeckSongMoved: async (deck) => {
+    await commitDeckStateToNative(deck)
+  }
 })
 const {
   isDeckMasterTempoEnabled,
@@ -420,6 +423,9 @@ const { assignSongToDeck, requestSongForDeck, cancelDeckAssignment } =
     confirmSongReplacement: () => audioEdit.confirmSongReplacement(),
     assignSongToDeckBase,
     isEditMode,
+    isEditAudioPlaybackActive: () => Boolean(editPlaybackBridge?.active()),
+    restartEditPlayback: () =>
+      audioEdit.handleSeekAndPlay(audioEdit.session.cuePointSec.value ?? 0),
     resolveDeckSong,
     resolveDeckPlaying,
     pauseDeck: (deck) => nativeTransport.setPlaying(deck, false),
@@ -968,7 +974,11 @@ useHorizontalBrowseShellLifecycle({
     @keydown.capture="handlePlayerInteraction"
     @drop.capture="handlePlayerInteraction"
   >
-    <div class="controls" :class="{ 'controls--edit': isEditMode }">
+    <div
+      class="controls"
+      :class="{ 'controls--edit': isEditMode }"
+      data-user-guide-target="horizontal-transport"
+    >
       <HorizontalBrowseEditDeckControls
         v-if="isEditMode"
         v-model:beat-step="editBeatStep"

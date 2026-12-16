@@ -188,6 +188,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
         <BaseSelect
           :model-value="qqCacheLimit"
           :options="[0, 32, 64, 128].map((value) => ({ value, label: value + ' MiB' }))"
+          :disabled="qqClearing"
           :aria-label="t('netease.settings.cache')"
           @change="changeQqCache"
         />
@@ -260,6 +261,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
           :model-value="neteaseCacheModel"
           :options="neteaseCacheOptions"
           :width="260"
+          :disabled="neteaseClearing"
           @change="handleNeteaseCacheLimitChange"
         />
         <template #details>
@@ -533,6 +535,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
   white-space: nowrap;
   color: var(--text);
   font-size: 13px;
+  user-select: text;
 
   &.is-empty {
     color: var(--text-weak);

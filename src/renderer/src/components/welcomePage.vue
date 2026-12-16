@@ -15,7 +15,6 @@ type ShortcutRow = {
     key: string
   }>
   hint?: string
-  minWidth?: number
   keySeparator?: string
   useGlobalShortcut?: boolean
 }
@@ -180,7 +179,6 @@ const browserShortcutRows = computed<Array<ShortcutRow & { featured?: boolean }>
   },
   {
     title: t('player.showHide'),
-    minWidth: 250,
     useGlobalShortcut: true
   }
 ])
@@ -277,7 +275,6 @@ const horizontalShortcutLayoutItems = computed<HorizontalShortcutLayoutItem[]>((
       },
       {
         title: t('player.showHide'),
-        minWidth: 250,
         useGlobalShortcut: true
       }
     ]
@@ -348,17 +345,22 @@ onUnmounted(() => {
                 <dd>
                   <div class="monaco-keybinding">
                     <template v-if="row.useGlobalShortcut">
-                      <template
-                        v-for="(itemKey, index) in globalShortcut"
-                        :key="`${row.title}-${index}`"
-                      >
-                        <span class="monaco-keybinding-key">{{ itemKey.key }}</span>
-                        <span
-                          v-if="index !== globalShortcut.length - 1"
-                          class="monaco-keybinding-key-separator"
-                          >+</span
+                      <template v-if="globalShortcut.length">
+                        <template
+                          v-for="(itemKey, index) in globalShortcut"
+                          :key="`${row.title}-${index}`"
                         >
+                          <span class="monaco-keybinding-key">{{ itemKey.key }}</span>
+                          <span
+                            v-if="index !== globalShortcut.length - 1"
+                            class="monaco-keybinding-key-separator"
+                            >+</span
+                          >
+                        </template>
                       </template>
+                      <span v-else class="easter-egg">{{
+                        t('shortcuts.globalSeekPercentShortcutOff')
+                      }}</span>
                     </template>
                     <template v-else-if="row.keyGroups">
                       <template
@@ -404,17 +406,22 @@ onUnmounted(() => {
                 <dd>
                   <div class="monaco-keybinding">
                     <template v-if="row.useGlobalShortcut">
-                      <template
-                        v-for="(itemKey, index) in globalShortcut"
-                        :key="`${row.title}-${index}`"
-                      >
-                        <span class="monaco-keybinding-key">{{ itemKey.key }}</span>
-                        <span
-                          v-if="index !== globalShortcut.length - 1"
-                          class="monaco-keybinding-key-separator"
-                          >+</span
+                      <template v-if="globalShortcut.length">
+                        <template
+                          v-for="(itemKey, index) in globalShortcut"
+                          :key="`${row.title}-${index}`"
                         >
+                          <span class="monaco-keybinding-key">{{ itemKey.key }}</span>
+                          <span
+                            v-if="index !== globalShortcut.length - 1"
+                            class="monaco-keybinding-key-separator"
+                            >+</span
+                          >
+                        </template>
                       </template>
+                      <span v-else class="easter-egg">{{
+                        t('shortcuts.globalSeekPercentShortcutOff')
+                      }}</span>
                     </template>
                     <template v-else-if="row.keyGroups">
                       <template
@@ -456,17 +463,22 @@ onUnmounted(() => {
             <dd>
               <div class="monaco-keybinding">
                 <template v-if="item.row.useGlobalShortcut">
-                  <template
-                    v-for="(shortcutItem, index) in globalShortcut"
-                    :key="`${item.row.title}-${index}`"
-                  >
-                    <span class="monaco-keybinding-key">{{ shortcutItem.key }}</span>
-                    <span
-                      v-if="index !== globalShortcut.length - 1"
-                      class="monaco-keybinding-key-separator"
-                      >+</span
+                  <template v-if="globalShortcut.length">
+                    <template
+                      v-for="(shortcutItem, index) in globalShortcut"
+                      :key="`${item.row.title}-${index}`"
                     >
+                      <span class="monaco-keybinding-key">{{ shortcutItem.key }}</span>
+                      <span
+                        v-if="index !== globalShortcut.length - 1"
+                        class="monaco-keybinding-key-separator"
+                        >+</span
+                      >
+                    </template>
                   </template>
+                  <span v-else class="easter-egg">{{
+                    t('shortcuts.globalSeekPercentShortcutOff')
+                  }}</span>
                 </template>
                 <template v-else-if="item.row.keyGroups">
                   <template
@@ -507,19 +519,21 @@ onUnmounted(() => {
         <dl v-for="row in visibleBrowserShortcuts" :key="row.title">
           <dt>{{ row.title }}</dt>
           <dd>
-            <div
-              class="monaco-keybinding"
-              :style="row.minWidth ? { minWidth: `${row.minWidth}px` } : {}"
-            >
+            <div class="monaco-keybinding">
               <template v-if="row.useGlobalShortcut">
-                <template v-for="(item, index) in globalShortcut" :key="`${row.title}-${index}`">
-                  <span class="monaco-keybinding-key">{{ item.key }}</span>
-                  <span
-                    v-if="index !== globalShortcut.length - 1"
-                    class="monaco-keybinding-key-separator"
-                    >+</span
-                  >
+                <template v-if="globalShortcut.length">
+                  <template v-for="(item, index) in globalShortcut" :key="`${row.title}-${index}`">
+                    <span class="monaco-keybinding-key">{{ item.key }}</span>
+                    <span
+                      v-if="index !== globalShortcut.length - 1"
+                      class="monaco-keybinding-key-separator"
+                      >+</span
+                    >
+                  </template>
                 </template>
+                <span v-else class="easter-egg">{{
+                  t('shortcuts.globalSeekPercentShortcutOff')
+                }}</span>
               </template>
               <template v-else>
                 <template v-for="(key, index) in row.keys" :key="`${row.title}-${key}-${index}`">

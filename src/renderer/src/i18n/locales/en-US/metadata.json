@@ -237,7 +237,8 @@
       "unchanged": "No fields would change.",
       "coverAdded": "Cover will be written",
       "coverReplace": "Cover will be replaced",
-      "coverPresent": "Has cover"
+      "coverPresent": "Has cover",
+      "changeTo": "to"
     },
     "autoFillStatus": {
       "applied": "Applied",

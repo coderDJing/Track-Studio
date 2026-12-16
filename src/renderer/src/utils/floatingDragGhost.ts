@@ -192,11 +192,30 @@ function onWindowDragFinish() {
   clearFloatingGhost(true)
 }
 
+function onWindowKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape') clearFloatingGhost(true)
+}
+
+function onWindowPointerMove(event: PointerEvent) {
+  if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+    clearFloatingGhost(true)
+  }
+}
+
+function onVisibilityChange() {
+  if (typeof document !== 'undefined' && document.hidden) clearFloatingGhost(true)
+}
+
 function attachListeners() {
   window.addEventListener('dragover', onWindowDragOver, true)
   window.addEventListener('dragend', onWindowDragFinish, true)
   window.addEventListener('drop', onWindowDragFinish, true)
   window.addEventListener('blur', onWindowDragFinish)
+  window.addEventListener('keydown', onWindowKeyDown, true)
+  window.addEventListener('pointermove', onWindowPointerMove, true)
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
 }
 
 function detachListeners() {
@@ -204,6 +223,11 @@ function detachListeners() {
   window.removeEventListener('dragend', onWindowDragFinish, true)
   window.removeEventListener('drop', onWindowDragFinish, true)
   window.removeEventListener('blur', onWindowDragFinish)
+  window.removeEventListener('keydown', onWindowKeyDown, true)
+  window.removeEventListener('pointermove', onWindowPointerMove, true)
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
 }
 
 function removeLeavingElement() {

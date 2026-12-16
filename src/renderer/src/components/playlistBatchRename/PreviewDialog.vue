@@ -2,8 +2,8 @@
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
-import utils from '@renderer/utils/utils'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import ChoiceDialog from '@renderer/components/choiceDialog.vue'
 import confirm from '@renderer/components/confirmDialog'
@@ -30,7 +30,8 @@ const props = defineProps<{
 
 const emits = defineEmits(['close'])
 const runtime = useRuntimeStore()
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 
 type PreviewFilter = 'all' | 'issues' | 'checked' | 'unchecked'
 
@@ -39,23 +40,6 @@ const previewSearch = ref('')
 const previewSearchInputRef = useTemplateRef<HTMLInputElement>('previewSearchInputRef')
 const shell = useTemplateRef<HTMLElement>('shell')
 const footer = useTemplateRef<InstanceType<typeof DialogActionFooter>>('footer')
-const titleId = uuidV4()
-const { keepTabInDialog } = useDialogFocus(shell)
-watch(
-  shell,
-  (element, _, onCleanup) => {
-    if (!element) return
-    utils.setHotkeysScpoe(titleId)
-    previewSearchInputRef.value?.focus({ preventScroll: true })
-    onCleanup(() => utils.delHotkeysScope(titleId))
-  },
-  { flush: 'post' }
-)
-useSearchFocusTarget({
-  getInput: () => previewSearchInputRef.value,
-  scope: titleId,
-  priority: SEARCH_FOCUS_PRIORITY.dialog
-})
 const selectionMap = ref<Record<string, boolean>>(
   Object.fromEntries(props.items.map((item) => [item.id, item.status === 'executable']))
 )
@@ -169,7 +153,11 @@ async function turnPage(delta: number) {
 
 const canExecute = computed(
   () =>
-    !executing.value && !runtime.isProgressing && renameCount.value > 0 && blockingCount.value === 0
+    !closing.value &&
+    !executing.value &&
+    !runtime.isProgressing &&
+    renameCount.value > 0 &&
+    blockingCount.value === 0
 )
 
 const actionDisabledHint = computed(() => {
@@ -317,6 +305,7 @@ const finalizeExecution = async (result: IBatchRenameExecutionResult) => {
 }
 
 const executeRename = async () => {
+  if (closing.value) return
   if (!canExecute.value) {
     if (blockingCount.value > 0) {
       await confirm({
@@ -353,21 +342,40 @@ const executeRename = async () => {
 }
 
 const handleClose = () => {
-  if (!dialogVisible.value || cancellingExecution.value) return
+  if (closing.value || !dialogVisible.value || cancellingExecution.value) return
   if (executing.value) choosingCloseAction.value = true
   else closeWithAnimation(() => emits('close'))
 }
 
-const handleEscape = (event: KeyboardEvent) => {
-  if (event.isComposing || event.keyCode === 229 || event.repeat) return
-  event.preventDefault()
-  event.stopPropagation()
-  if (document.activeElement === previewSearchInputRef.value && previewSearch.value) {
+const handleEscapeAction = () => {
+  if (
+    typeof document !== 'undefined' &&
+    document.activeElement === previewSearchInputRef.value &&
+    previewSearch.value
+  ) {
     previewSearch.value = ''
     return
   }
   handleClose()
 }
+
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, handleEscapeAction, {
+  focusShell: false
+})
+
+watch(
+  shell,
+  (element) => {
+    if (element) previewSearchInputRef.value?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
+
+useSearchFocusTarget({
+  getInput: () => previewSearchInputRef.value,
+  scope: titleId,
+  priority: SEARCH_FOCUS_PRIORITY.dialog
+})
 
 const selectCloseAction = async (action: string) => {
   if (!choosingCloseAction.value) return
@@ -384,6 +392,7 @@ const selectCloseAction = async (action: string) => {
   }
   if (action === 'reset') {
     cancelError.value = ''
+    shell.value?.focus({ preventScroll: true })
     cancellingExecution.value = true
     const taskId = executionTaskId.value
     try {
@@ -414,7 +423,7 @@ const selectCloseAction = async (action: string) => {
   <div
     v-if="!backgrounded"
     class="dialog unselectable"
-    :inert="choosingCloseAction"
+    :inert="choosingCloseAction || closing"
     :class="{ 'dialog-visible': dialogVisible }"
     @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
@@ -600,7 +609,9 @@ const selectCloseAction = async (action: string) => {
         </div>
       </div>
 
-      <p v-if="cancelError" class="cancel-error danger-text" role="alert">{{ cancelError }}</p>
+      <p v-if="cancelError" class="cancel-error danger-text selectable" role="alert">
+        {{ cancelError }}
+      </p>
       <DialogActionFooter
         ref="footer"
         :action-label="
@@ -610,7 +621,7 @@ const selectCloseAction = async (action: string) => {
         "
         hide-shortcuts
         :cancel-label="t('common.close')"
-        :cancel-disabled="cancellingExecution"
+        :cancel-disabled="cancellingExecution || closing"
         :action-disabled="!canExecute"
         :action-disabled-hint="actionDisabledHint"
         @confirm="executeRename"

@@ -287,6 +287,9 @@ export const useHorizontalBrowseAudioEditSession = (
     redoStack.value.length === 0 &&
     (clips.value.length === 0 || isIdentityAudioEditClips(clips.value, sourceDurationSec.value))
 
+  const canFollowIncomingFollowers = () =>
+    !isDirty.value && undoStack.value.length === 0 && redoStack.value.length === 0
+
   const captureFollowersFromSong = () => {
     const song = params.song.value
     hotCues.value = cloneAudioEditHotCues(song?.hotCues)
@@ -304,6 +307,12 @@ export const useHorizontalBrowseAudioEditSession = (
     checkpointSongStructure.value = cloneAudioEditSongStructure(songStructure.value)
     checkpointLoopRange.value = cloneLoopRange(loopRange.value)
     checkpointCuePointSec.value = cuePointSec.value
+  }
+
+  const syncFollowersFromSong = () => {
+    if (!canFollowIncomingFollowers()) return
+    captureFollowersFromSong()
+    storeCheckpointFollowers()
   }
 
   const restoreCheckpointFollowers = () => {
@@ -754,6 +763,17 @@ export const useHorizontalBrowseAudioEditSession = (
   })
 
   watch(
+    () => [
+      params.song.value?.hotCues,
+      params.song.value?.memoryCues,
+      params.song.value?.songStructure
+    ],
+    () => {
+      syncFollowersFromSong()
+    }
+  )
+
+  watch(
     () =>
       [
         displayGrid.value?.signature || '',
@@ -824,6 +844,7 @@ export const useHorizontalBrowseAudioEditSession = (
     redo,
     markCheckpoint,
     discardToCheckpoint,
+    syncFollowersFromSong,
     resetForSong
   }
 }

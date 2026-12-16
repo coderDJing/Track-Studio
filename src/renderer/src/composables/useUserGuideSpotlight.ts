@@ -26,18 +26,16 @@ const ARROW_MIN = 18
 const isLargeHole = (hole: UserGuideHole) =>
   hole.w * hole.h > window.innerWidth * window.innerHeight * LARGE_HOLE_AREA_RATIO
 
-const expandHole = (hole: UserGuideHole): UserGuideHole => {
+const expandHole = (hole: UserGuideHole): UserGuideHole | null => {
   const pad = isLargeHole(hole) ? LARGE_HOLE_PAD : HOLE_PAD
   const x = Math.max(VIEW_EDGE, hole.x - pad)
   const y = Math.max(VIEW_EDGE, hole.y - pad)
   const right = Math.min(window.innerWidth - VIEW_EDGE, hole.x + hole.w + pad)
   const bottom = Math.min(window.innerHeight - VIEW_EDGE, hole.y + hole.h + pad)
-  return {
-    x,
-    y,
-    w: Math.max(0, right - x),
-    h: Math.max(0, bottom - y)
-  }
+  const w = Math.max(0, right - x)
+  const h = Math.max(0, bottom - y)
+  if (w < 2 || h < 2) return null
+  return { x, y, w, h }
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
@@ -60,6 +58,7 @@ export const useUserGuideSpotlight = (
   let panelObserver: ResizeObserver | null = null
   let retryRaf = 0
   let retryUntil = 0
+  let shouldScrollTarget = true
 
   const layoutPanel = (nextHole: UserGuideHole | null) => {
     const width = window.innerWidth
@@ -77,7 +76,11 @@ export const useUserGuideSpotlight = (
 
     if (!nextHole) {
       arrowSide.value = 'none'
-      assignStyle((width - PANEL_WIDTH) / 2, (height - panelHeight) / 2, ARROW_MIN)
+      assignStyle(
+        clamp((width - PANEL_WIDTH) / 2, VIEW_PAD, maxLeft),
+        clamp((height - panelHeight) / 2, VIEW_PAD, maxTop),
+        ARROW_MIN
+      )
       return
     }
 
@@ -147,12 +150,17 @@ export const useUserGuideSpotlight = (
     }
     const fallback = [...sides].sort((left, right) => right.space - left.space)[0]
     fallback?.place()
+    arrowSide.value = 'none'
   }
 
   const update = () => {
     viewWidth.value = window.innerWidth
     viewHeight.value = window.innerHeight
-    const measured = measureUserGuideHole(step.value, beat.value, isRekordboxUser.value)
+    const measured = measureUserGuideHole(step.value, beat.value, isRekordboxUser.value, {
+      scrollIntoView: shouldScrollTarget,
+      clipToViewport: true
+    })
+    if (measured) shouldScrollTarget = false
     hole.value = measured ? expandHole(measured) : null
     maskPath.value = buildUserGuideMaskPath(viewWidth.value, viewHeight.value, hole.value)
     layoutPanel(hole.value)
@@ -182,6 +190,7 @@ export const useUserGuideSpotlight = (
   }
 
   const beginRetryWindow = () => {
+    shouldScrollTarget = true
     retriesExhausted.value = false
     retryUntil = performance.now() + USER_GUIDE_HOLE_WAIT_MS
     update()

@@ -121,22 +121,32 @@ export function usePlayerQueueNavigation({
       }
     }
     if (candidate.icloudOrigin) {
-      const { playingSong, playingSongListUUID } = runtime.playingData
-      const ready = await prepareCloudTransition(runtime, candidate)
-      if (
-        version !== transitionEpoch ||
-        runtime.playingData.playingSong !== playingSong ||
-        runtime.playingData.playingSongListUUID !== playingSongListUUID
-      )
+      pendingStreamingStep = true
+      try {
+        const ready = await prepareCloudTransition(runtime, candidate)
+        if (!current()) return
+        const index = runtime.playingData.playingSongListData.findIndex(
+          (song) =>
+            song.icloudOrigin?.key === candidate.icloudOrigin?.key &&
+            song.icloudOrigin?.rootToken === candidate.icloudOrigin?.rootToken
+        )
+        if (!ready || index < 0) {
+          finishWithoutSwitching()
+          return
+        }
+        runtime.playingData.playingSongListData.splice(index, 1, ready)
+        candidate = ready
+      } catch (error) {
+        if (current()) {
+          emitter.emit('songsArea/clipboardHint', {
+            message: error instanceof Error ? error.message : String(error)
+          })
+        }
+        finishWithoutSwitching()
         return
-      const index = runtime.playingData.playingSongListData.findIndex(
-        (song) =>
-          song.icloudOrigin?.key === candidate.icloudOrigin?.key &&
-          song.icloudOrigin?.rootToken === candidate.icloudOrigin?.rootToken
-      )
-      if (!ready || index < 0) return
-      runtime.playingData.playingSongListData.splice(index, 1, ready)
-      candidate = ready
+      } finally {
+        if (version === transitionEpoch) pendingStreamingStep = false
+      }
     }
     runtime.playerReady = false
     runtime.isSwitchingSong = true

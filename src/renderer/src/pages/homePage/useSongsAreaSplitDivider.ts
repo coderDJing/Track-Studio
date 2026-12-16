@@ -188,11 +188,13 @@ export const useSongsAreaSplitDivider = (params: UseSongsAreaSplitDividerParams)
   const handleSongsAreaSplitDividerKeydown = (event: KeyboardEvent) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
+      event.stopPropagation()
       resetSongsAreaSplitRatio()
       return
     }
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
+    event.stopPropagation()
     syncSongsAreaSplitWidth()
     const current = clampSongsAreaSplitRatio(params.runtime.layoutConfig.songsAreaSplitLeftRatio)
     const step = event.shiftKey ? 0.1 : 0.05

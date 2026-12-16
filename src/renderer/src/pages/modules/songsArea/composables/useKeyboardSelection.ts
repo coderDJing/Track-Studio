@@ -333,8 +333,19 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     windowPreviewHotkeysLocked = Boolean(payload?.active && payload?.song?.filePath)
   }
 
+  let deleteInFlight = false
+
   async function handleDeleteKey() {
-    if (isSeparateLibraryActive()) return
+    if (deleteInFlight || isSeparateLibraryActive()) return false
+    deleteInFlight = true
+    try {
+      return await handleDeleteKeyInner()
+    } finally {
+      deleteInFlight = false
+    }
+  }
+
+  async function handleDeleteKeyInner() {
     if (isSavedSongFilterUuid(songsAreaState.songListUUID)) {
       if (runtime.focusArea === 'songsArea') {
         await params.onDeleteSavedFilterSelection?.()
@@ -654,7 +665,15 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       if (boundWindowHotkeys.has(keys)) return
       boundWindowHotkeys.add(keys)
       hotkeys(keys, 'windowGlobal', (event, keyEvent) => {
-        if (isCloudListActive()) return false
+        if (
+          event.defaultPrevented ||
+          event.isComposing ||
+          event.keyCode === 229 ||
+          runtime.confirmShow ||
+          isCloudListActive()
+        ) {
+          return
+        }
         const activeHandlers = windowKeyboardOwners.get(runtime.songsArea)
         return activeHandlers?.get(keys)?.(event, keyEvent)
       })
@@ -688,19 +707,25 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
         return false
       }
 
-      return false
+      return
     })
     if (readOnly && params.onDeleteSelection) {
-      bindHotkey('delete', 'windowGlobal', () => {
-        if (!windowPreviewHotkeysLocked && runtime.focusArea === 'songsArea')
-          void params.onDeleteSelection?.()
+      bindHotkey('delete', 'windowGlobal', (event) => {
+        if (runtime.focusArea !== 'songsArea') return
+        if (event.repeat || windowPreviewHotkeysLocked) return false
+        if (deleteInFlight) return false
+        deleteInFlight = true
+        void Promise.resolve(params.onDeleteSelection?.()).finally(() => {
+          deleteInFlight = false
+        })
         return false
       })
     }
     if (!readOnly) {
-      bindHotkey('delete', 'windowGlobal', () => {
-        if (windowPreviewHotkeysLocked || runtime.focusArea !== 'songsArea') return false
-        handleDeleteKey()
+      bindHotkey('delete', 'windowGlobal', (event) => {
+        if (runtime.focusArea !== 'songsArea') return
+        if (event.repeat || windowPreviewHotkeysLocked) return false
+        void handleDeleteKey()
         return false
       })
     }
@@ -709,9 +734,8 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
         (operation: ClipboardOperation): KeyHandler =>
         (event) => {
           if (shouldSkipClipboardHotkey(event)) return true
+          if (runtime.focusArea !== 'songsArea') return true
           if (windowPreviewHotkeysLocked) return false
-          if (runtime.focusArea !== 'songsArea' && isQqPlaylistUuid(songsAreaState.songListUUID))
-            return true
           if (operation === 'cut' && isSavedSongFilterUuid(songsAreaState.songListUUID))
             return false
           const selectedKeys = [...songsAreaState.selectedSongFilePath]
@@ -744,22 +768,26 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       bindHotkey('ctrl+x, command+x', 'windowGlobal', clipboardShortcut('cut'))
     }
     bindHotkey('shift+home', 'windowGlobal', () => {
-      if (windowPreviewHotkeysLocked || runtime.focusArea !== 'songsArea') return false
+      if (runtime.focusArea !== 'songsArea') return
+      if (windowPreviewHotkeysLocked) return false
       handleShiftHome()
       return false
     })
     bindHotkey('shift+end', 'windowGlobal', () => {
-      if (windowPreviewHotkeysLocked || runtime.focusArea !== 'songsArea') return false
+      if (runtime.focusArea !== 'songsArea') return
+      if (windowPreviewHotkeysLocked) return false
       handleShiftEnd()
       return false
     })
     bindHotkey('shift+pageup', 'windowGlobal', () => {
-      if (windowPreviewHotkeysLocked || runtime.focusArea !== 'songsArea') return false
+      if (runtime.focusArea !== 'songsArea') return
+      if (windowPreviewHotkeysLocked) return false
       handleShiftPageUp()
       return false
     })
     bindHotkey('shift+pagedown', 'windowGlobal', () => {
-      if (windowPreviewHotkeysLocked || runtime.focusArea !== 'songsArea') return false
+      if (runtime.focusArea !== 'songsArea') return
+      if (windowPreviewHotkeysLocked) return false
       handleShiftPageDown()
       return false
     })

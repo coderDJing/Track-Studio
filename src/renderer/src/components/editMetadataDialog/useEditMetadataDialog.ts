@@ -17,7 +17,6 @@ import {
   type FilenamePrefillSeed,
   type MetadataDraft
 } from './metadataEditDraft'
-import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import showMusicBrainzDialog, { MusicBrainzDialogInitialQuery } from '../musicBrainzDialog'
@@ -570,13 +569,11 @@ export function useEditMetadataDialog(props: DialogProps) {
   onMounted(() => {
     updateFileNameState(props.filePath)
     void loadMetadata()
-    utils.setHotkeysScpoe(uuid)
   })
 
   onUnmounted(() => {
     active = false
     cancelCoverRead()
-    utils.delHotkeysScope(uuid)
   })
 
   return {

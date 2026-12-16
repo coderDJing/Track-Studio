@@ -27,6 +27,7 @@ const cardRef = useTemplateRef<ComponentPublicInstance>('cardRef')
 let openContextMenuCount = 0
 let pointerInsideWindow = false
 let disposed = false
+let coverLoadSeq = 0
 let resizeObserver: ResizeObserver | null = null
 
 const reportSize = async () => {
@@ -77,14 +78,22 @@ const resolveCoverFormat = (thumb: { format?: unknown; dataUrl?: unknown }) => {
 
 const loadCover = async (next: MiniPlayerCoverPopupPayload) => {
   const filePath = next.filePath
+  const seq = ++coverLoadSeq
+  const isStale = () =>
+    disposed || seq !== coverLoadSeq || !sameRendererFilePath(payload.value?.filePath, filePath)
   const trySize = async (size: number) => {
-    const thumb = await window.electron.ipcRenderer.invoke(
-      'getSongCoverThumb',
-      filePath,
-      size,
-      next.rootDir || ''
-    )
-    if (disposed || !thumb || !sameRendererFilePath(payload.value?.filePath, filePath)) return false
+    let thumb: { data?: unknown; dataUrl?: unknown; format?: unknown } | null
+    try {
+      thumb = await window.electron.ipcRenderer.invoke(
+        'getSongCoverThumb',
+        filePath,
+        size,
+        next.rootDir || ''
+      )
+    } catch {
+      return false
+    }
+    if (isStale() || !thumb) return false
     if (thumb.data) {
       const bytes = toUint8Array(thumb.data)
       if (bytes && bytes.length > 0) {
@@ -106,14 +115,18 @@ const loadCover = async (next: MiniPlayerCoverPopupPayload) => {
     return false
   }
   if (await trySize(512)) return
-  if (disposed) return
+  if (isStale()) return
   if (await trySize(256)) return
-  if (!disposed && sameRendererFilePath(payload.value?.filePath, filePath)) disposeCoverUrl()
+  if (!isStale()) disposeCoverUrl()
 }
 
 const handleState = (_event: unknown, next: MiniPlayerCoverPopupPayload) => {
   const sameFile = sameRendererFilePath(payload.value?.filePath, next.filePath)
   payload.value = next
+  if (!sameFile) {
+    coverLoadSeq += 1
+    disposeCoverUrl()
+  }
   if (!sameFile || !coverUrl.value) void loadCover(next)
   void reportSize()
 }

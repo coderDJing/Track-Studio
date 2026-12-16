@@ -403,6 +403,10 @@ onBeforeUnmount(() => state.value.hold(false))
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
+.pitch-trigger.active:focus-visible {
+  outline: 2px solid var(--shell-active-control-text, #ffffff);
+  outline-offset: -3px;
+}
 .pitch-trigger:disabled,
 .pitch-panel button:disabled {
   opacity: 0.5;

@@ -142,6 +142,7 @@ const handleBeatStepChange = (value: string | number | boolean | null | undefine
     <bubbleBoxTrigger
       tag="div"
       class="edit-deck-controls__select-wrap"
+      :show-on-focus="false"
       :title="
         disabled
           ? t('horizontalBrowse.saveBlockingAdjust')

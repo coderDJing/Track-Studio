@@ -422,7 +422,7 @@ const dirHandleDblClick = () => {
 }
 
 const handleCollapseButtonClick = (libraryName: unknown) => {
-  if (String(libraryName || '') == props.libraryName) {
+  if (String(libraryName || '') === `${props.libraryName}Dialog`) {
     dirChildShow.value = false
   }
 }
@@ -448,12 +448,29 @@ const syncRenameValidation = () => {
   return result
 }
 
+let restoreFocusAfterRename = false
+
+const finishRenameInput = (restoreFocus: boolean) => {
+  renameDivValue.value = ''
+  renameInputHintShow.value = false
+  renameDivShow.value = false
+  if (restoreFocus) {
+    void nextTick(() => {
+      rowEl.value?.focus({ preventScroll: true })
+    })
+  }
+}
+
 const renameInputBlurHandle = async () => {
+  if (!renameDivShow.value) {
+    restoreFocusAfterRename = false
+    return
+  }
+  const shouldRestoreFocus = restoreFocusAfterRename
+  restoreFocusAfterRename = false
   const validation = syncRenameValidation()
   if (!validation.valid || validation.normalizedName === dirData.dirName) {
-    renameDivValue.value = ''
-    renameInputHintShow.value = false
-    renameDivShow.value = false
+    finishRenameInput(shouldRestoreFocus)
     return
   }
 
@@ -483,24 +500,19 @@ const renameInputBlurHandle = async () => {
   }
 
   dirData.dirName = nextName
-  renameDivValue.value = ''
-  renameInputHintShow.value = false
-  renameDivShow.value = false
+  finishRenameInput(shouldRestoreFocus)
 
   await libraryUtils.diffLibraryTreeExecuteFileOperation()
 }
 const renameInputKeyDownEnter = () => {
   const result = syncRenameValidation()
   if (!result.valid) return
+  restoreFocusAfterRename = true
   myRenameInput.value?.blur()
 }
 const renameInputKeyDownEsc = () => {
-  renameDivValue.value = ''
-  renameInputHintShow.value = false
-  renameDivShow.value = false
-  void nextTick(() => {
-    rowEl.value?.focus({ preventScroll: true })
-  })
+  restoreFocusAfterRename = false
+  finishRenameInput(true)
 }
 const renameMyInputHandleInput = (event?: Event) => {
   if (event instanceof InputEvent && event.isComposing) return

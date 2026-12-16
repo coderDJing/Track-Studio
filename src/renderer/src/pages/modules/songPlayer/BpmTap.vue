@@ -30,6 +30,7 @@ const clearTapActiveTimer = () => {
   }
 }
 
+const tapButtonRef = useTemplateRef<HTMLButtonElement>('tapButtonRef')
 const valueDomRef = useTemplateRef<HTMLSpanElement>('valueDomRef')
 const runtime = useRuntimeStore()
 
@@ -64,7 +65,12 @@ const displayValue = computed<string>(() => {
   return `${tappedBpm} · ${keyText}`
 })
 
-const bubbleTitle = computed(() => fieldText.value.titleText || displayValue.value)
+const bubbleTitle = computed(() => {
+  if (isManual.value && manualBpm.value !== null && canTap.value) {
+    return displayValue.value
+  }
+  return fieldText.value.titleText || displayValue.value
+})
 
 watch(
   () => [
@@ -134,6 +140,7 @@ const handleKeydown = (e: KeyboardEvent) => {
     return
   }
   if (e.key === 'Enter' || e.key === ' ') {
+    if (e.repeat) return
     e.preventDefault()
     e.stopPropagation()
     handleLeftClick()
@@ -157,6 +164,7 @@ onUnmounted(() => {
   <button
     v-if="canTap"
     v-show="waveformShow"
+    ref="tapButtonRef"
     type="button"
     class="unselectable bpm-tap is-tappable"
     :class="{ 'is-manual': isManual }"
@@ -172,7 +180,7 @@ onUnmounted(() => {
   </div>
   <bubbleBox
     v-if="!isTapActive"
-    :dom="valueDomRef || undefined"
+    :dom="(canTap ? tapButtonRef : valueDomRef) || undefined"
     :title="bubbleTitle"
     :shortcut="canTap ? t('player.tapBeat') : ''"
     :max-width="250"

@@ -163,11 +163,13 @@ export function useDjSavedFilter(params: {
     }
   }
 
+  const refreshing = ref(false)
   const refresh = async () => {
     if (disposed || !requestKey.value) return
     pending = true
     if (running) return
     running = true
+    refreshing.value = true
     retriedRevision = -1
     try {
       while (pending && !disposed) {
@@ -176,6 +178,7 @@ export function useDjSavedFilter(params: {
       }
     } finally {
       running = false
+      refreshing.value = false
     }
   }
 
@@ -224,5 +227,5 @@ export function useDjSavedFilter(params: {
     if (!plan.value.sources.length) return t('savedFilters.emptyFolder')
     return ''
   })
-  return { getPlaylistPath, refresh, notice, loadError, changingScope, usbOffline }
+  return { getPlaylistPath, refresh, refreshing, notice, loadError, changingScope, usbOffline }
 }

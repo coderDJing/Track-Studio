@@ -12,6 +12,7 @@ const READY_VISIBLE_MS = 4000
 
 const states = reactive(new Map<OptionalComponentId, OptionalComponentDownloadState>())
 const readyTimers = new Map<OptionalComponentId, ReturnType<typeof setTimeout>>()
+const dismissedReadyAt = new Map<OptionalComponentId, number>()
 const retryingIds = reactive(new Set<OptionalComponentId>())
 let statesLoaded = false
 let statesLoadTask: Promise<void> | null = null
@@ -47,8 +48,8 @@ export const normalizeOptionalComponentDownloadState = (
     percent: readPercent(record.percent),
     downloadedBytes: readNumber(record.downloadedBytes) ?? 0,
     totalBytes: readNumber(record.totalBytes) ?? 0,
-    // error 只保留在主进程上下文；UI 只展示本地化通用失败文案。
-    error: typeof record.error === 'string' ? record.error.slice(0, 300) : '',
+    // error 在入口处统一脱敏，避免路径、URL 或 token 流入下载卡片。
+    error: sanitizeOptionalComponentErrorMessage(record.error),
     updatedAt: readNumber(record.updatedAt) ?? 0
   }
 }
@@ -90,12 +91,24 @@ export const applyOptionalComponentDownloadState = (state: OptionalComponentDown
   ) {
     return
   }
+  if (state.status === 'ready') {
+    const dismissedAt = dismissedReadyAt.get(state.id) ?? 0
+    if (dismissedAt > 0 && (state.updatedAt === 0 || state.updatedAt <= dismissedAt)) {
+      return
+    }
+  } else {
+    dismissedReadyAt.delete(state.id)
+  }
   clearReadyTimer(state.id)
   states.set(state.id, state)
   if (state.status === 'ready') {
     readyTimers.set(
       state.id,
       setTimeout(() => {
+        dismissedReadyAt.set(
+          state.id,
+          Math.max(dismissedReadyAt.get(state.id) ?? 0, state.updatedAt || Date.now())
+        )
         states.delete(state.id)
         readyTimers.delete(state.id)
       }, READY_VISIBLE_MS)
@@ -134,17 +147,38 @@ export const ensureOptionalComponentStatesLoaded = async () => {
 export const downloadOptionalComponent = async (
   id: OptionalComponentId
 ): Promise<{ ok: boolean; error?: string }> => {
+  const startedAt = Date.now()
   try {
     const result = await invokeOptionalComponent('optional-component:download', id)
     const ok = Boolean(result && typeof result === 'object' && result.ok === true)
-    if (ok) await syncStates()
+    if (ok) {
+      await syncStates()
+      if (states.get(id)?.status === 'failed') {
+        applyOptionalComponentDownloadState({
+          id,
+          status: 'ready',
+          percent: 100,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          error: '',
+          updatedAt: Date.now()
+        })
+      }
+      return { ok: true }
+    }
     const error =
       result && typeof result === 'object' && typeof result.error === 'string'
         ? result.error
         : undefined
-    return ok ? { ok: true } : { ok: false, error }
+    const latest = states.get(id)
+    if (!latest || latest.status !== 'failed' || latest.updatedAt < startedAt) {
+      reportOptionalComponentFailure(id, error)
+    }
+    return { ok: false, error }
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error || '') }
+    const message = error instanceof Error ? error.message : String(error || '')
+    reportOptionalComponentFailure(id, message)
+    return { ok: false, error: message }
   }
 }
 
@@ -165,7 +199,9 @@ export const reportOptionalComponentFailure = (id: OptionalComponentId, error: u
     percent: 0,
     downloadedBytes: 0,
     totalBytes: 0,
-    error: typeof error === 'string' ? error : error instanceof Error ? error.message : '',
+    error: sanitizeOptionalComponentErrorMessage(
+      typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+    ),
     updatedAt: Date.now()
   })
 }
@@ -186,6 +222,7 @@ bindOptionalComponentEvents()
 export const resetOptionalComponentDownloadsForTests = () => {
   for (const id of Array.from(readyTimers.keys())) clearReadyTimer(id)
   states.clear()
+  dismissedReadyAt.clear()
   retryingIds.clear()
   statesLoaded = false
   statesLoadTask = null

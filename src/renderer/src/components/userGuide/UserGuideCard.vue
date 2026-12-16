@@ -89,9 +89,23 @@ const setHtmlDragActive = (active: boolean) => {
 const handleHtmlDragStart = () => setHtmlDragActive(true)
 const handleHtmlDragFinish = () => setHtmlDragActive(false)
 const handleWindowKeydown = (event: KeyboardEvent) => {
-  if (!showSpotlight.value || event.isComposing || event.keyCode === 229 || event.repeat) return
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return
   if (hotkeys.getScope() !== uuid) return
+  if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    const panel = panelEl.value
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    const inside =
+      panel !== null &&
+      active !== null &&
+      typeof Node !== 'undefined' &&
+      active instanceof Node &&
+      panel.contains(active)
+    if (panel && !inside) {
+      keepTabInDialog(event)
+    }
+    return
+  }
+  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()

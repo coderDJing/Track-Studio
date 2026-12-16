@@ -4,7 +4,12 @@ import BubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 
-const props = defineProps<{ name: string; active: boolean; missingCount: number }>()
+const props = defineProps<{
+  entryId?: string
+  name: string
+  active: boolean
+  missingCount: number
+}>()
 const emit = defineEmits<{
   open: []
   menu: [event: MouseEvent]
@@ -33,6 +38,7 @@ function editScope() {
       ref="entryButton"
       type="button"
       class="saved-filter-entry"
+      :data-entry-id="entryId"
       :aria-current="active ? 'true' : undefined"
       @click="emit('open')"
       @contextmenu.stop.prevent="emit('menu', $event)"

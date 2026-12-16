@@ -58,8 +58,15 @@ const play = (startPercent: number) => {
 }
 const seek = (event: MouseEvent) => {
   const rect = canvas.value?.getBoundingClientRect()
-  if (event.button === 0 && rect?.width)
-    play(Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)))
+  if (
+    event.button !== 0 ||
+    !rect?.width ||
+    event.clientX < rect.left ||
+    event.clientX > rect.right
+  ) {
+    return
+  }
+  play(Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)))
 }
 const stop = () => {
   if (active.value) emitter.emit('waveform-preview:stop', { reason: 'explicit' })
@@ -198,6 +205,10 @@ watch(
     <WaveformPreviewSurface
       v-else-if="state"
       class="cue-waveform"
+      :class="{ 'is-busy': busy }"
+      role="button"
+      :aria-pressed="active"
+      :aria-disabled="busy || undefined"
       :active="active"
       :playhead-style="{ left: progress * 100 + '%' }"
       tabindex="0"
@@ -227,6 +238,8 @@ watch(
         size="compact"
         anchor="top"
         show-loop-range
+        clickable
+        @marker-click="play(cuePercent)"
       />
       <span
         v-else-if="onKeeper"
@@ -293,6 +306,10 @@ watch(
   border-radius: 4px;
   cursor: pointer;
 }
+.cue-waveform.is-busy {
+  opacity: 0.6;
+  cursor: default;
+}
 .cue-waveform:focus-visible {
   outline: 2px solid var(--accent);
 }
@@ -305,16 +322,17 @@ watch(
   pointer-events: none;
 }
 .pending {
-  min-height: 52px;
+  min-height: 62px;
   display: flex;
   align-items: center;
   padding-inline: 12px;
+  border-radius: 4px;
   background: var(--waveform-bg);
   color: var(--text-weak);
   font-size: 12px;
 }
 .clip-error {
-  min-height: 52px;
+  min-height: 62px;
   display: flex;
   align-items: center;
   gap: 10px;

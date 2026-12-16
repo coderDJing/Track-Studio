@@ -386,7 +386,16 @@ onUnmounted(() => {
               >
                 {{ miss.displayName }}
               </bubbleBoxTrigger>
-              <span v-if="miss.artist" class="cover-sub">{{ miss.artist }}</span>
+              <bubbleBoxTrigger
+                v-if="miss.artist"
+                tag="span"
+                class="cover-sub"
+                :title="miss.artist"
+                :max-width="320"
+                only-when-overflow
+              >
+                {{ miss.artist }}
+              </bubbleBoxTrigger>
             </span>
             <span class="method-chip">{{ reasonLabel(miss.reason) }}</span>
           </div>
@@ -741,6 +750,7 @@ onUnmounted(() => {
   &:disabled {
     opacity: 0.45;
     cursor: default;
+    pointer-events: none;
   }
   &.muted {
     color: var(--text-secondary);

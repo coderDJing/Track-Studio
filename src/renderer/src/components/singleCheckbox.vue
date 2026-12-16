@@ -102,7 +102,13 @@ input[type='checkbox'] {
 
 .checkBoxContainer.is-disabled {
   opacity: 0.55;
-  pointer-events: none;
+  cursor: not-allowed;
+}
+
+.checkBoxContainer.is-disabled input[type='checkbox'],
+.checkBoxContainer.is-disabled .box,
+.checkBoxContainer.is-disabled .text {
+  cursor: not-allowed;
 }
 
 .checkBox {

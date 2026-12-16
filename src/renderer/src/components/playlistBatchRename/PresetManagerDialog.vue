@@ -380,6 +380,19 @@ watch(
 )
 
 watch(
+  scanning,
+  async (isScanning, wasScanning) => {
+    if (wasScanning && !isScanning && !dialogBusy.value) {
+      await nextTick()
+      if (typeof document !== 'undefined' && document.activeElement === document.body) {
+        shell.value?.focus({ preventScroll: true })
+      }
+    }
+  },
+  { flush: 'post' }
+)
+
+watch(
   () => [scanning.value, !!editorRef.value],
   ([isScanning, hasEditor]) => {
     if (!isScanning && hasEditor) {
@@ -438,6 +451,7 @@ onUnmounted(() => {
               v-if="failedPlaylists.length"
               :failed="failedPlaylists"
               :track-count="scannedTrackCount"
+              :disabled="dialogBusy"
               @retry="scanTracks"
             />
             <div class="toolbar">

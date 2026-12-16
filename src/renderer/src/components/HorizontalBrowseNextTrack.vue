@@ -141,14 +141,16 @@ const {
 })
 const widerSuggestion = computed(() => {
   if (!session.value || ranked.value.length) return null
-  const range = NEXT_TRACK_SPEED_RANGES.find((value) => value > speedRange.value)
-  if (!range) return null
-  const count = session.value.matches.filter(
-    (match) =>
-      withinNextTrackSpeedRange(match.speedChange, range) &&
-      !(hidePlayed.value && props.playedTrackIds.has(match.id))
-  ).length
-  return count ? { range, count } : null
+  for (const range of NEXT_TRACK_SPEED_RANGES) {
+    if (range <= speedRange.value) continue
+    const count = session.value.matches.filter(
+      (match) =>
+        withinNextTrackSpeedRange(match.speedChange, range) &&
+        !(hidePlayed.value && props.playedTrackIds.has(match.id))
+    ).length
+    if (count > 0) return { range, count }
+  }
+  return null
 })
 const attachResultsViewport = (instance: OverlayScrollbars) => {
   resultsViewport.value = instance.elements().viewport
@@ -448,6 +450,7 @@ onBeforeUnmount(() => {
           <bubbleBoxTrigger
             tag="div"
             class="next-track-range"
+            :show-on-focus="false"
             :title="t('horizontalBrowse.nextTrack.speedRangeHint')"
           >
             <span>{{ t('horizontalBrowse.nextTrack.speedRange') }}</span>

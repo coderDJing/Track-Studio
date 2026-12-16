@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import SingleRadioGroup from '../singleRadioGroup.vue'
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -96,6 +96,7 @@ const summaries = computed(
     )
 )
 const setKeeper = (group: CollectionHealthDuplicateGroup, filePath: string) => {
+  if (props.busy) return
   keepByGroup.set(group.groupId, filePath)
 }
 
@@ -117,6 +118,12 @@ const held = computed(() => {
     g.tracks.some((track) => paths.has(filePathKey(track.filePath)))
   )
 })
+watch(
+  () => held.value.length,
+  (count) => {
+    if (!count) showHeld.value = false
+  }
+)
 const visibleGroups = computed(() =>
   showHeld.value && held.value.length
     ? held.value
@@ -176,6 +183,8 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
           type="button"
           class="filter-chip"
           :class="{ active: showHeld }"
+          :aria-pressed="showHeld"
+          :disabled="busy"
           @click="showHeld = true"
         >
           {{ t('collectionHealth.cues.showHeld') }}
@@ -186,6 +195,8 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
           type="button"
           class="filter-chip"
           :class="{ active: !showHeld && filter === item }"
+          :aria-pressed="!showHeld && filter === item"
+          :disabled="busy"
           @click="setFilter(item)"
         >
           {{ filterLabel(item) }}
@@ -229,13 +240,14 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
               v-for="(track, index) in group.tracks"
               :key="rowKey(track)"
               class="duplicate-track"
-              :class="{ keeper: keeperTrackOf(group) === track }"
+              :class="{ keeper: keeperTrackOf(group) === track, 'is-busy': busy }"
               @click="setKeeper(group, track.filePath)"
             >
               <SingleRadioGroup
                 class="keeper-radio"
                 :model-value="keeperOf(group)"
                 :name="'keeper-' + group.groupId"
+                :disabled="busy"
                 :options="[
                   {
                     value: track.filePath,
@@ -261,7 +273,15 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
                   {{ track.fileName }}
                 </bubbleBoxTrigger>
                 <div class="duplicate-sub">
-                  <span>{{ track.artist || t('collectionHealth.unknownArtist') }}</span>
+                  <bubbleBoxTrigger
+                    tag="span"
+                    class="duplicate-artist"
+                    :title="track.artist || t('collectionHealth.unknownArtist')"
+                    :max-width="280"
+                    only-when-overflow
+                  >
+                    {{ track.artist || t('collectionHealth.unknownArtist') }}
+                  </bubbleBoxTrigger>
                   <span v-if="index === 0" class="recommended">{{
                     t('collectionHealth.duplicates.recommended')
                   }}</span>
@@ -345,7 +365,15 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
                   {{ displayName(hit) }}
                 </bubbleBoxTrigger>
                 <div class="duplicate-sub">
-                  <span>{{ hit.artist || t('collectionHealth.unknownArtist') }}</span>
+                  <bubbleBoxTrigger
+                    tag="span"
+                    class="duplicate-artist"
+                    :title="hit.artist || t('collectionHealth.unknownArtist')"
+                    :max-width="280"
+                    only-when-overflow
+                  >
+                    {{ hit.artist || t('collectionHealth.unknownArtist') }}
+                  </bubbleBoxTrigger>
                 </div>
               </div>
               <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
@@ -399,6 +427,11 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
     color: var(--text);
     border-color: var(--accent);
     background-color: var(--hover);
+  }
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+    pointer-events: none;
   }
 }
 .confidence-chip {
@@ -470,6 +503,9 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   border-top: 1px solid var(--divider);
   cursor: pointer;
 }
+.duplicate-track.is-busy {
+  cursor: default;
+}
 .duplicate-track:hover {
   background: var(--bg);
 }
@@ -525,7 +561,13 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   white-space: nowrap;
   overflow: hidden;
 }
+.duplicate-artist {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .recommended {
+  flex-shrink: 0;
   font-size: 11px;
   color: var(--text);
   font-weight: 550;
@@ -574,6 +616,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   &:disabled {
     opacity: 0.45;
     cursor: default;
+    pointer-events: none;
   }
   &.muted {
     color: var(--text-secondary);

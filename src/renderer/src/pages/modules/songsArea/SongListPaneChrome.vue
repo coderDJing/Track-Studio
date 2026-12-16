@@ -31,7 +31,7 @@ const clearSearch = () => {
   searchInput.value?.focus()
 }
 const handleSearchEscape = (event: KeyboardEvent) => {
-  if (event.isComposing || event.keyCode === 229) return
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
   event.preventDefault()
   event.stopPropagation()
   if (query.value) {
@@ -39,7 +39,17 @@ const handleSearchEscape = (event: KeyboardEvent) => {
     searchInput.value?.focus()
     return
   }
-  searchInput.value?.blur()
+  const paneRoot = searchInput.value?.closest('.songs-pane-header')?.parentElement
+  const listTarget = paneRoot
+    ? Array.from(paneRoot.querySelectorAll<HTMLElement>('[tabindex="0"], [tabindex="-1"]')).find(
+        (el) => !el.closest('.songs-pane-header')
+      )
+    : undefined
+  if (listTarget) {
+    listTarget.focus({ preventScroll: true })
+  } else {
+    searchInput.value?.blur()
+  }
   runtime.focusArea = 'songsArea'
 }
 useSearchFocusTarget({
@@ -58,7 +68,7 @@ useSearchFocusTarget({
 })
 </script>
 <template>
-  <div class="songs-pane-header">
+  <div class="songs-pane-header" data-native-space-activation>
     <div class="songs-pane-header__title-group">
       <bubbleBoxTrigger class="songs-pane-header__path" :title="titleSegments.join(' › ')">
         <template v-if="parentPath">
@@ -70,7 +80,12 @@ useSearchFocusTarget({
       <slot name="title-actions" />
     </div>
     <slot />
-    <div class="songs-pane-header__search" @click.stop @keydown.stop>
+    <div
+      class="songs-pane-header__search"
+      @click.stop
+      @keydown.stop
+      @keydown.esc="handleSearchEscape"
+    >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="6.5" cy="6.5" r="4.25" />
         <path d="m10 10 3.5 3.5" />
@@ -83,7 +98,6 @@ useSearchFocusTarget({
         :aria-label="placeholder || t('tracks.playlistSearchPlaceholder')"
         autocomplete="off"
         spellcheck="false"
-        @keydown.esc="handleSearchEscape"
       />
       <bubbleBoxTrigger
         v-if="query"

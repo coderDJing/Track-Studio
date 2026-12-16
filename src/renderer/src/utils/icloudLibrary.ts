@@ -266,7 +266,7 @@ export function openIcloudExport(
   paths: string[],
   directory?: string,
   token?: string
-) {
+): Promise<{ canceled: boolean; results: IcloudCopyItem[] }> {
   const explicit = directory !== undefined || (icloudOpen.value && icloudDirectorySelected.value)
   const target = directory ?? icloudDirectory.value
   const rootToken = token ?? icloudState.value?.rootToken
@@ -276,7 +276,7 @@ export function openIcloudExport(
     icloudTransfer.results = []
     icloudTransfer.progress = null
   }
-  void (async () => {
+  return (async () => {
     try {
       const chosen = explicit
         ? await icloudInvoke<{ directory: string; token: string; rootToken: string }>(
@@ -288,9 +288,9 @@ export function openIcloudExport(
             'icloud:choose-destination',
             ''
           )
-      if (!chosen) return
+      if (!chosen) return { canceled: true, results: [] }
       selectIcloudDirectory(chosen.directory)
-      await copyIcloudSongs(
+      const results = await copyIcloudSongs(
         'to-cloud',
         localPlaylistUuid,
         paths,
@@ -298,8 +298,10 @@ export function openIcloudExport(
         chosen.directory,
         chosen.token
       )
+      return { canceled: false, results }
     } catch (reason) {
       icloudTransfer.error = reason instanceof Error ? reason.message : 'failed'
+      return { canceled: false, results: [] }
     }
   })()
 }

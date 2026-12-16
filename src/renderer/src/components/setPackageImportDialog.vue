@@ -18,14 +18,14 @@ const props = defineProps<{
 useConfirmDialogPresence()
 const shell = useTemplateRef<HTMLElement>('shell')
 const chooseButton = useTemplateRef<HTMLButtonElement>('chooseButton')
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing = ref(false), closeWithAnimation } = useDialogTransition()
 const picked = ref<SetPackageImportDialogResult['picked'] | null>(null)
 const deleteSourceAfterImport = ref(false)
 const isPicking = ref(false)
 const errorLines = ref<string[]>([])
 
 const pickFile = async () => {
-  if (isPicking.value) return
+  if (isPicking.value || closing.value) return
   isPicking.value = true
   errorLines.value = []
   try {
@@ -47,12 +47,12 @@ const pickFile = async () => {
   }
 }
 const confirm = () => {
-  if (!picked.value || isPicking.value) return
+  if (!picked.value || isPicking.value || closing.value) return
   const result = { picked: picked.value, deleteSourceAfterImport: deleteSourceAfterImport.value }
   closeWithAnimation(() => props.confirmCallback?.(result))
 }
 const cancel = () => {
-  if (!isPicking.value) closeWithAnimation(() => props.cancelCallback?.())
+  if (!isPicking.value && !closing.value) closeWithAnimation(() => props.cancelCallback?.())
 }
 const { titleId: uuid, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
 
@@ -65,8 +65,18 @@ const isInteractiveShortcutTarget = (target: EventTarget | null) =>
     )
   )
 
+const isTextEntryTarget = (target: EventTarget | null) =>
+  typeof HTMLElement !== 'undefined' &&
+  target instanceof HTMLElement &&
+  Boolean(
+    target.closest(
+      'input:not([type="checkbox"]):not([type="radio"]), textarea, select, [role="combobox"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
+
 const handleConfirmShortcut = (event: KeyboardEvent) => {
   if (
+    closing.value ||
     deleteSourceAfterImport.value ||
     event.altKey ||
     event.ctrlKey ||
@@ -77,7 +87,7 @@ const handleConfirmShortcut = (event: KeyboardEvent) => {
   const key = event.key.toLowerCase()
   if (key !== 'e' && event.key !== 'Enter') return
   if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
-  if (key === 'e' && isInteractiveShortcutTarget(event.target)) return
+  if (key === 'e' && isTextEntryTarget(event.target)) return
   runDialogShortcut(event, confirm)
 }
 

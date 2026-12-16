@@ -68,7 +68,12 @@ const {
 })
 
 const { keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => {
-  if (!savingToken.value) handleCancel()
+  if (savingToken.value) return
+  if (showTokenPanel.value) {
+    cancelTokenSetup()
+    return
+  }
+  handleCancel()
 })
 
 const confirmDisabledHint = computed(() => {
@@ -778,6 +783,7 @@ function openAttribution() {
   color: var(--danger-text);
   font-size: 12px;
   margin-top: 6px;
+  user-select: text;
 }
 
 .linkish {

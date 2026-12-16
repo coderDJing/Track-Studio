@@ -57,7 +57,17 @@ const clearSearch = () => {
 }
 
 function handleResultKey(event: KeyboardEvent) {
-  if (!props.searchActive || event.isComposing || event.keyCode === 229) return
+  if (
+    !props.searchActive ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.repeat
+  )
+    return
   event.preventDefault()
   event.stopPropagation()
   emits('searchResult', event.key === 'Enter')
@@ -78,22 +88,24 @@ defineExpose({ focusSearch })
         :placeholder="t('settings.shell.searchPlaceholder')"
         spellcheck="false"
         @input="handleInput"
-        @keydown.shift.tab.prevent="emits('previousControl')"
+        @keydown.shift.tab.exact.prevent="emits('previousControl')"
         @keydown.enter="handleResultKey"
         @keydown.down="handleResultKey"
       />
-      <button
+      <bubbleBoxTrigger
         v-if="props.searchQuery"
+        tag="button"
         type="button"
         class="settings-search__clear"
+        :title="t('settings.shell.clearSearch')"
         :aria-label="t('settings.shell.clearSearch')"
         @click="clearSearch"
       >
         ×
-      </button>
+      </bubbleBoxTrigger>
     </div>
 
-    <nav ref="nav" class="settings-nav">
+    <nav ref="nav" class="settings-nav" :aria-label="t('settings.shell.title')">
       <button
         v-for="page in SETTINGS_PAGES"
         :key="page.id"

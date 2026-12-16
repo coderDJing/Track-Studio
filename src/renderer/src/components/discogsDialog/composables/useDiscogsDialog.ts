@@ -289,14 +289,20 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
       const setting = JSON.parse(JSON.stringify({ ...runtime.setting, discogsUserToken: value }))
       const result = await window.electron.ipcRenderer.invoke('setSetting', setting)
       if (disposed) return
-      if (result === false) {
+      if (
+        result === false ||
+        Boolean(result && typeof result === 'object' && (result as { blocked?: boolean }).blocked)
+      ) {
         tokenError.value = t('metadata.discogsTokenSaveFailed')
         return
       }
       runtime.setting.discogsUserToken = value
       tokenAvailable.value = true
       showTokenPanel.value = false
-      await searchDiscogs()
+      savingToken.value = false
+      if (hasQueryTextInput.value) {
+        void searchDiscogs()
+      }
     } catch (error) {
       if (!disposed) tokenError.value = mapDiscogsClientError(getErrorMessage(error))
     } finally {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { sameRendererFilePath, uniqueRendererFilePaths } from '@renderer/utils/filePathComparison'
 
-import { ref, onMounted, onUnmounted, computed, useTemplateRef, watch } from 'vue'
+import { ref, nextTick, onMounted, onUnmounted, computed, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t, tLabel } from '@renderer/utils/translate'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
@@ -9,6 +9,7 @@ import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -30,6 +31,7 @@ const props = defineProps<{
 }>()
 const shell = useTemplateRef<HTMLElement>('shell')
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => cancel())
+useConfirmDialogPresence()
 
 const isSupportedAudioFormat = (fmt: string): fmt is SupportedAudioFormat =>
   (SUPPORTED_AUDIO_FORMATS as readonly string[]).includes(fmt)
@@ -261,6 +263,7 @@ const clearSelectedFiles = () => {
 
 const loadOptions = async () => {
   loadState.value = 'loading'
+  await nextTick()
   refocusShellIfLost()
   try {
     const [setting, targetFormats] = await Promise.all([
@@ -361,7 +364,11 @@ const handleKeydown = (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       style="
@@ -587,6 +594,7 @@ const handleKeydown = (event: KeyboardEvent) => {
   margin: 0;
   padding: 8px 20px;
   border-top: 1px solid var(--border);
+  user-select: text;
 }
 .replace-hint {
   margin: 8px 0 0;
@@ -749,6 +757,7 @@ const handleKeydown = (event: KeyboardEvent) => {
   margin-top: 4px;
   color: var(--text-weak);
   font-size: 12px;
+  user-select: text;
 }
 
 .delete-button {

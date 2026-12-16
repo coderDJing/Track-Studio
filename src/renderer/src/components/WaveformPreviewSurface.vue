@@ -1,21 +1,34 @@
 <script setup lang="ts">
+import { useTemplateRef } from 'vue'
+import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
+
 defineProps<{
   active: boolean
   playheadStyle: Record<string, string | undefined>
 }>()
 const emit = defineEmits<{ stop: [event: MouseEvent] }>()
+const surface = useTemplateRef<HTMLElement>('surface')
+
+const handleStop = (event: MouseEvent) => {
+  if (event.detail === 0 && surface.value && surface.value.tabIndex >= 0) {
+    surface.value.focus({ preventScroll: true })
+  }
+  emit('stop', event)
+}
 </script>
 <template>
-  <div class="cell-waveform">
+  <div ref="surface" class="cell-waveform">
     <div class="waveform-preview-stop-slot">
-      <button
+      <bubbleBoxTrigger
         v-if="active"
+        tag="button"
         class="waveform-preview-stop"
         type="button"
         :aria-label="t('tracks.stopPreview')"
-        @click="emit('stop', $event)"
-      ></button>
+        :title="t('tracks.stopPreview')"
+        @click="handleStop"
+      />
     </div>
     <div class="waveform-preview-shell">
       <slot />
@@ -71,13 +84,12 @@ const emit = defineEmits<{ stop: [event: MouseEvent] }>()
 :slotted(.waveform-preview-placeholder) {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   padding: 0 4px;
   color: var(--text-weak);
   font-size: 11px;
-  line-height: 1;
+  line-height: var(--waveform-preview-height);
+  text-align: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -158,8 +170,7 @@ const emit = defineEmits<{ stop: [event: MouseEvent] }>()
 }
 
 .waveform-preview-stop:focus-visible {
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent),
-    0 2px 6px rgba(0, 0, 0, 0.28);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 </style>

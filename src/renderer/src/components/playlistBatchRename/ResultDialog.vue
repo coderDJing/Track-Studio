@@ -131,7 +131,7 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
         <div class="num">{{ completedCount }}</div>
         <div class="cap">{{ t('batchRename.summarySuccess') }}</div>
       </div>
-      <div v-if="incompleteCount" class="chip">
+      <div v-if="incompleteCount" class="chip" :class="{ warning: incompleteCount > 0 }">
         <div class="num">{{ incompleteCount }}</div>
         <div class="cap">{{ t('batchRename.summaryLibraryIncomplete') }}</div>
       </div>
@@ -179,10 +179,15 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
                 <dt>{{ t('batchRename.columnOriginal') }}</dt>
                 <dd
                   class="name"
-                  @mouseenter="showSource($event, item.filePath)"
+                  @mouseenter="
+                    group.key === 'success' ? showSource($event, item.filePath) : undefined
+                  "
                   @mouseleave="hoveredSource = null"
                 >
-                  {{ item.originalFileName }}
+                  <div>{{ item.originalFileName }}</div>
+                  <div v-if="group.key !== 'success' && item.filePath" class="row-path">
+                    {{ item.filePath }}
+                  </div>
                 </dd>
               </div>
               <div>
@@ -255,6 +260,10 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
   color: var(--danger-text);
 }
 
+.chip.warning .num {
+  color: var(--warning-text);
+}
+
 .chip.success .num {
   color: var(--success-text);
 }
@@ -298,6 +307,9 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
   align-items: center;
   gap: 6px;
 }
+.success-toggle[aria-expanded='false'] {
+  border-bottom: 0;
+}
 .success-toggle svg {
   width: 12px;
   height: 12px;
@@ -310,6 +322,7 @@ const resolveStatusLabel = (status: IBatchRenameExecutionStatus) => {
 }
 .more-rows {
   padding: 8px 12px;
+  border-top: 1px solid var(--border);
   background: var(--bg-elev);
   color: var(--text);
 }
@@ -354,6 +367,13 @@ dd {
   font-size: 13px;
   color: var(--text);
   overflow-wrap: anywhere;
+}
+.row-path {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-weak);
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 @container (max-width: 540px) {
   .columns {

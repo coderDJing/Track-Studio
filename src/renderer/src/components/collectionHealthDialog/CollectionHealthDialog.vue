@@ -94,6 +94,26 @@ watch(
   },
   { flush: 'post' }
 )
+watch(
+  () => Boolean(cueMerge.review.value),
+  (reviewing) => {
+    if (typeof document === 'undefined') return
+    if (reviewing) {
+      const target =
+        shell.value?.querySelector<HTMLElement>(
+          '.health-panel button:not(:disabled), .health-panel input:not(:disabled)'
+        ) ?? shell.value
+      target?.focus({ preventScroll: true })
+    } else if (document.activeElement === document.body) {
+      const target =
+        shell.value?.querySelector<HTMLButtonElement>(
+          '.panel-toolbar button:not(:disabled), .check-item.active:not(:disabled)'
+        ) ?? shell.value
+      target?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
 const sectionTitle = computed(() =>
   t('collectionHealth.headings.' + activeCheck.value, { count: checkCount(activeCheck.value) })
 )
@@ -208,6 +228,7 @@ const canConfigureAcoustId = computed(
 )
 
 const openAcoustIdSettings = () => {
+  if (closeBlocked.value) return
   emitter.emit('settings/open', { page: 'integrations', settingId: 'acoustIdUserKey' })
   closeWithAnimation(() => emits('close'))
 }
@@ -317,6 +338,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               <BaseSelect
                 v-model="threshold"
                 width="max-content"
+                :disabled="loading || actionBusy"
                 :options="thresholdOptions"
                 :aria-label="t('collectionHealth.lowBitrate.threshold')"
               />
@@ -337,7 +359,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               <button
                 type="button"
                 class="toolbar-button"
-                :disabled="!noCoverRows.length"
+                :disabled="loading || actionBusy || !noCoverRows.length"
                 @click="previewCovers(noCoverRows)"
               >
                 {{ noCoverAutoFillLabel }}
@@ -346,6 +368,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
                 v-if="coverUndo.length"
                 type="button"
                 class="toolbar-button"
+                :disabled="loading || actionBusy"
                 @click="undoCoverWrite"
               >
                 {{ t('collectionHealth.noCover.undo', { count: coverUndo.length }) }}
@@ -357,6 +380,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
                   v-if="canConfigureAcoustId"
                   type="button"
                   class="key-notice-action"
+                  :disabled="loading || actionBusy"
                   @click="openAcoustIdSettings"
                 >
                   {{ t('collectionHealth.noCover.configureKey') }}
@@ -656,7 +680,6 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
   min-width: 0;
   padding: 18px clamp(14px, 2.6vw, 28px) 10px;
   &.busy {
-    pointer-events: none;
     opacity: 0.72;
   }
 }
@@ -671,6 +694,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
 }
 .panel-notice.error {
   color: var(--danger-text);
+  user-select: text;
 }
 .probe-error {
   margin: 0 0 12px;

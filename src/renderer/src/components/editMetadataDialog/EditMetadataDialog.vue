@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { nextTick, onMounted, useTemplateRef, watch } from 'vue'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { nextTick, useTemplateRef, watch } from 'vue'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
@@ -22,9 +22,6 @@ const props = defineProps<{
 }>()
 
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
-onMounted(() => shell.value?.focus({ preventScroll: true }))
-
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const {
@@ -70,6 +67,8 @@ const {
   cancelCallback: () => closeWithAnimation(() => props.cancelCallback())
 })
 
+const { keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, onCancel)
+
 const saveAlert = useTemplateRef<HTMLElement>('saveAlert')
 const chooseCoverBtn = useTemplateRef<HTMLButtonElement>('chooseCoverBtn')
 const removeCoverBtn = useTemplateRef<HTMLButtonElement>('removeCoverBtn')
@@ -101,8 +100,17 @@ async function handleRestoreCover() {
 watch(
   errorMessage,
   (message) => {
-    if (message && document.activeElement === document.body)
+    if (message && typeof document !== 'undefined' && document.activeElement === document.body)
       saveAlert.value?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
+watch(
+  loading,
+  (isLoading) => {
+    if (!isLoading && typeof document !== 'undefined' && document.activeElement === document.body) {
+      shell.value?.focus({ preventScroll: true })
+    }
   },
   { flush: 'post' }
 )
@@ -166,7 +174,7 @@ function updateScrollFocus(instance: OverlayScrollbars) {
       :aria-labelledby="`${formId}-heading`"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
-      @keydown.esc.stop="runDialogShortcut($event, onCancel)"
+      @keydown.esc="handleEscape"
       @keydown="handleKeydown"
     >
       <div class="top-block">
@@ -556,6 +564,7 @@ function updateScrollFocus(instance: OverlayScrollbars) {
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .loading {
@@ -567,6 +576,10 @@ function updateScrollFocus(instance: OverlayScrollbars) {
   align-items: center;
   gap: 12px;
   color: var(--danger-text);
+}
+
+.error-block span {
+  user-select: text;
 }
 
 .error-block .text-button {

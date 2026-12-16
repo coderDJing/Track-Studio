@@ -210,8 +210,26 @@ export function useRowGhostDrag(options: RowGhostDragOptions) {
     recomputeFromPointer()
   }
 
+  let attachedSourceRow: HTMLElement | null = null
+
+  const detachSourceRowDragEnd = () => {
+    if (!attachedSourceRow) return
+    attachedSourceRow.removeEventListener('dragend', onWindowDragEnd)
+    attachedSourceRow = null
+  }
+
   const onWindowDragEnd = () => {
     clearRowGhostDrag()
+  }
+
+  const onWindowKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') clearRowGhostDrag()
+  }
+
+  const onWindowPointerMove = (event: PointerEvent) => {
+    if (typeof event.buttons === 'number' && (event.buttons & 1) === 0) {
+      clearRowGhostDrag()
+    }
   }
 
   const attachListeners = () => {
@@ -219,13 +237,18 @@ export function useRowGhostDrag(options: RowGhostDragOptions) {
     window.addEventListener('dragend', onWindowDragEnd, true)
     window.addEventListener('drop', onWindowDragEnd, true)
     window.addEventListener('blur', onWindowDragEnd)
+    window.addEventListener('keydown', onWindowKeyDown, true)
+    window.addEventListener('pointermove', onWindowPointerMove, true)
   }
 
   const detachListeners = () => {
+    detachSourceRowDragEnd()
     window.removeEventListener('dragover', onWindowDragOver, true)
     window.removeEventListener('dragend', onWindowDragEnd, true)
     window.removeEventListener('drop', onWindowDragEnd, true)
     window.removeEventListener('blur', onWindowDragEnd)
+    window.removeEventListener('keydown', onWindowKeyDown, true)
+    window.removeEventListener('pointermove', onWindowPointerMove, true)
   }
 
   const stopLockedScroller = () => {
@@ -241,6 +264,11 @@ export function useRowGhostDrag(options: RowGhostDragOptions) {
     payload: StartRowGhostDragPayload
   ) => {
     stopLockedScroller()
+    detachSourceRowDragEnd()
+    if (payload.sourceRowElement) {
+      attachedSourceRow = payload.sourceRowElement
+      attachedSourceRow.addEventListener('dragend', onWindowDragEnd, { once: true })
+    }
     const itemIds = payload.itemIds.filter(Boolean)
     const effectiveCount = Math.max(1, payload.count || itemIds.length || 1)
 
@@ -326,7 +354,7 @@ export function useRowGhostDrag(options: RowGhostDragOptions) {
   const clearRowGhostDrag = () => {
     stopLockedScroller()
     if (!active.value && !reorderActive.value) {
-      clearFloatingGhost(true)
+      detachSourceRowDragEnd()
       return
     }
     active.value = false
@@ -370,11 +398,12 @@ export function useRowGhostDrag(options: RowGhostDragOptions) {
   })
 
   onUnmounted(() => {
+    const wasActive = active.value || reorderActive.value
     stopLockedScroller()
     if (frameId !== null) cancelAnimationFrame(frameId)
     frameId = null
     detachListeners()
-    clearFloatingGhost(false)
+    if (wasActive) clearFloatingGhost(false)
   })
 
   return {

@@ -38,6 +38,7 @@ import {
 import {
   isSongCartDrag,
   loadSongCartItem,
+  reportSongCartSelfReorder,
   songCartDragSession,
   startSongCartDrag
 } from '@renderer/utils/songCart/songCartDragOut'
@@ -255,6 +256,9 @@ const handlePanelDragOver = (event: DragEvent) => {
   panelGhosted.value = false
   const idx = resolveInsertIndexFromEvent(event)
   insertIndex.value = idx
+  if (isSongCartDrag()) {
+    reportSongCartSelfReorder(idx)
+  }
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = isSongCartDrag() ? 'move' : 'copy'
   }
@@ -685,6 +689,7 @@ onBeforeUnmount(() => {
     tag="button"
     type="button"
     class="song-cart-ball"
+    data-native-space-activation
     :class="{
       'is-moving': moving,
       'is-accepting': isIncomingSongDrag,
@@ -721,6 +726,7 @@ onBeforeUnmount(() => {
     v-else
     ref="panelRef"
     class="song-cart-panel"
+    data-native-space-activation
     :class="{ 'is-drag-over': panelDragOver, 'is-ghosted': panelGhosted }"
     :style="panelStyle"
     :aria-label="t('songCart.title')"
@@ -803,7 +809,15 @@ onBeforeUnmount(() => {
       <span>{{ t('columns.duration') }}</span>
     </div>
 
-    <div ref="bodyRef" class="song-cart-panel__body" tabindex="0" @keydown="handlePanelKeyDown">
+    <div
+      ref="bodyRef"
+      class="song-cart-panel__body"
+      role="listbox"
+      :aria-label="t('songCart.title')"
+      aria-multiselectable="true"
+      tabindex="0"
+      @keydown="handlePanelKeyDown"
+    >
       <div v-if="!cart.items.length" class="song-cart-panel__empty">
         <svg
           viewBox="0 0 24 24"
@@ -831,6 +845,8 @@ onBeforeUnmount(() => {
           <div
             v-for="(item, index) in cart.items"
             :key="item.id"
+            role="option"
+            :aria-selected="cart.selectedIds.includes(item.id)"
             class="song-cart-row"
             :class="{
               'is-selected': cart.selectedIds.includes(item.id),

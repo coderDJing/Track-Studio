@@ -70,13 +70,25 @@ export function useSongCartPosition() {
   let originX = 0
   let originY = 0
   let didDragMove = false
+  let ballDockSide: 'left' | 'right' =
+    ballX.value + BALL_SIZE / 2 < viewportWidth() / 2 ? 'left' : 'right'
+
+  const hasUsableViewport = () => {
+    const vw = viewportWidth()
+    const vh = viewportHeight()
+    return vw >= BALL_SIZE + 2 * EDGE_MARGIN && vh >= TOP_SAFE + BOTTOM_SAFE + BALL_SIZE
+  }
+
+  const computePanelWidth = (vw: number) =>
+    Math.min(PANEL_WIDTH, Math.max(240, vw - 2 * EDGE_MARGIN))
 
   const clampPositions = () => {
+    if (!hasUsableViewport()) return
     const vw = viewportWidth()
     const vh = viewportHeight()
     ballX.value = Math.round(clamp(ballX.value, EDGE_MARGIN, vw - BALL_SIZE - EDGE_MARGIN))
     ballY.value = Math.round(clamp(ballY.value, TOP_SAFE, vh - BALL_SIZE - BOTTOM_SAFE))
-    panelWidth.value = Math.min(PANEL_WIDTH, vw - 2 * EDGE_MARGIN)
+    panelWidth.value = computePanelWidth(vw)
     panelX.value = Math.round(clamp(panelX.value, EDGE_MARGIN, vw - panelWidth.value - EDGE_MARGIN))
     panelY.value = Math.round(clamp(panelY.value, TOP_SAFE, vh - PANEL_MIN_HEIGHT - BOTTOM_SAFE))
   }
@@ -97,10 +109,13 @@ export function useSongCartPosition() {
     } catch {}
   }
 
-  const snapBallToEdge = () => {
+  const snapBallToEdge = (recomputeDockSide = false) => {
+    if (!hasUsableViewport()) return
     const vw = viewportWidth()
-    const center = ballX.value + BALL_SIZE / 2
-    ballX.value = center < vw / 2 ? EDGE_MARGIN : vw - BALL_SIZE - EDGE_MARGIN
+    if (recomputeDockSide) {
+      ballDockSide = ballX.value + BALL_SIZE / 2 < vw / 2 ? 'left' : 'right'
+    }
+    ballX.value = ballDockSide === 'left' ? EDGE_MARGIN : vw - BALL_SIZE - EDGE_MARGIN
     clampPositions()
   }
 
@@ -109,22 +124,30 @@ export function useSongCartPosition() {
     if (target === expanded.value) return
     expanded.value = target
     if (target) {
-      const vw = viewportWidth()
-      const vh = viewportHeight()
-      const onLeft = ballX.value + BALL_SIZE / 2 < vw / 2
-      panelX.value = onLeft ? EDGE_MARGIN : vw - panelWidth.value - EDGE_MARGIN
-      panelY.value = clamp(
-        ballY.value - PANEL_MAX_HEIGHT + BALL_SIZE,
-        TOP_SAFE,
-        vh - PANEL_MIN_HEIGHT - BOTTOM_SAFE
-      )
-      clampPositions()
+      if (hasUsableViewport()) {
+        const vw = viewportWidth()
+        const vh = viewportHeight()
+        panelWidth.value = computePanelWidth(vw)
+        panelX.value = ballDockSide === 'left' ? EDGE_MARGIN : vw - panelWidth.value - EDGE_MARGIN
+        panelY.value = clamp(
+          ballY.value - PANEL_MAX_HEIGHT + BALL_SIZE,
+          TOP_SAFE,
+          vh - PANEL_MIN_HEIGHT - BOTTOM_SAFE
+        )
+        clampPositions()
+      }
+    } else {
+      snapBallToEdge(false)
     }
     persist()
   }
 
   const onMouseMove = (event: MouseEvent) => {
     if (!draggingTarget) return
+    if (typeof event.buttons === 'number' && (event.buttons & 1) === 0) {
+      stopMove(true)
+      return
+    }
     const dx = event.clientX - dragStartX
     const dy = event.clientY - dragStartY
     if (!didDragMove && Math.hypot(dx, dy) < 4) return
@@ -140,6 +163,21 @@ export function useSongCartPosition() {
     clampPositions()
   }
 
+  const onDragKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    if (draggingTarget === 'ball') {
+      ballX.value = originX
+      ballY.value = originY
+    } else if (draggingTarget === 'panel') {
+      panelX.value = originX
+      panelY.value = originY
+    }
+    didDragMove = false
+    stopMove(true)
+  }
+
   const stopMove = (cancelled = false) => {
     if (!draggingTarget) return
     const target = draggingTarget
@@ -149,9 +187,10 @@ export function useSongCartPosition() {
     window.removeEventListener('mousemove', onMouseMove)
     window.removeEventListener('mouseup', onMouseUp)
     window.removeEventListener('blur', onWindowBlur)
+    window.removeEventListener('keydown', onDragKeyDown, true)
     if (target === 'ball') {
       if (moved) {
-        snapBallToEdge()
+        snapBallToEdge(true)
         persist()
       } else if (!cancelled) {
         toggleExpanded(true)
@@ -176,6 +215,7 @@ export function useSongCartPosition() {
     window.addEventListener('mousemove', onMouseMove)
     window.addEventListener('mouseup', onMouseUp)
     window.addEventListener('blur', onWindowBlur)
+    window.addEventListener('keydown', onDragKeyDown, true)
   }
 
   const startPanelHeaderPointer = (event: MouseEvent) => {
@@ -192,11 +232,13 @@ export function useSongCartPosition() {
     window.addEventListener('mousemove', onMouseMove)
     window.addEventListener('mouseup', onMouseUp)
     window.addEventListener('blur', onWindowBlur)
+    window.addEventListener('keydown', onDragKeyDown, true)
   }
 
   const handleResize = () => {
+    if (!hasUsableViewport()) return
     clampPositions()
-    if (!expanded.value) snapBallToEdge()
+    snapBallToEdge(false)
   }
 
   onMounted(() => {
@@ -205,10 +247,13 @@ export function useSongCartPosition() {
   })
 
   onBeforeUnmount(() => {
+    draggingTarget = null
+    moving.value = false
     window.removeEventListener('resize', handleResize)
     window.removeEventListener('mousemove', onMouseMove)
     window.removeEventListener('mouseup', onMouseUp)
     window.removeEventListener('blur', onWindowBlur)
+    window.removeEventListener('keydown', onDragKeyDown, true)
   })
 
   return {

@@ -237,7 +237,8 @@
       "unchanged": "没有需要改动的字段。",
       "coverAdded": "将写入封面",
       "coverReplace": "将更新封面",
-      "coverPresent": "已有封面"
+      "coverPresent": "已有封面",
+      "changeTo": "变更为"
     },
     "autoFillStatus": {
       "applied": "已写入",

@@ -135,7 +135,11 @@ export function useCueShift(model: HorizontalBrowseModeShellWaveformStackModel) 
     available,
     reference,
     ms,
+    bounds,
     input,
+    setInput: (value: string) => {
+      input.value = value
+    },
     error,
     canApply,
     open,

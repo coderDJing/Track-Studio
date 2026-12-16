@@ -138,6 +138,11 @@ const handleTablistKeydown = (event: KeyboardEvent) => {
   outline-offset: -2px;
 }
 
+.edit-submode__button.is-active:focus-visible {
+  outline: 2px solid var(--shell-active-control-text, #ffffff);
+  outline-offset: -3px;
+}
+
 .edit-submode__button:disabled {
   opacity: 0.6;
   cursor: not-allowed;

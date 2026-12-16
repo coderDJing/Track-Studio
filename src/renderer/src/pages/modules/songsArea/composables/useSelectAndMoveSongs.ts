@@ -642,9 +642,19 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       pathsToMove = sortFilePathsByVisibleSongOrder(eligible.map((song) => song.filePath))
     }
 
+    const targetDirPath = libraryUtils.findDirPathByUuid(targetSongListUUID)
+    if (!targetDirPath) {
+      console.error(
+        `[useSelectAndMoveSongs] moveSelectedSongsToPlaylist: 未找到目标目录路径: ${targetSongListUUID}`
+      )
+      return
+    }
+    const songsSnapshotBeforeMove = [...songsAreaState.songInfoArr]
+    const selectionBeforeMove = [...songsAreaState.selectedSongFilePath]
+
     const moveTransaction = await prepareSongMove({
       sourceSongListUUID,
-      sourceSongs: songsAreaState.songInfoArr,
+      sourceSongs: songsSnapshotBeforeMove,
       filePaths: pathsToMove
     })
     let moveSummary: MoveSongsToDirSummary
@@ -652,7 +662,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       moveSummary = (await window.electron.ipcRenderer.invoke(
         'moveSongsToDir',
         pathsToMove,
-        libraryUtils.findDirPathByUuid(targetSongListUUID),
+        targetDirPath,
         {
           returnSummary: true,
           curatedArtistNames: pathsToMove.map(
@@ -683,16 +693,22 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       }))
     )
 
-    const firstMovedIndex = songsAreaState.songInfoArr.findIndex((song) =>
+    const firstMovedIndex = songsSnapshotBeforeMove.findIndex((song) =>
       movedSourcePathSet.has(normalizePath(song.filePath))
     )
-    const remainingAfterMove = songsAreaState.songInfoArr.filter(
+    const remainingAfterMove = songsSnapshotBeforeMove.filter(
       (song) => !movedSourcePathSet.has(normalizePath(song.filePath))
     )
+    const selectionUnchanged =
+      songsAreaState.selectedSongFilePath.length === 0 ||
+      (songsAreaState.selectedSongFilePath.length === selectionBeforeMove.length &&
+        songsAreaState.selectedSongFilePath.every((key, idx) => key === selectionBeforeMove[idx]))
 
     // 不在此处直接修改 original 或 runtime.songsArea.songInfoArr，
     // 统一通过全局事件在 songsArea.vue 中处理，避免与排序/筛选链路竞态。
-    clearSelection() // 清空选择
+    if (selectionUnchanged) {
+      clearSelection() // 清空选择
+    }
 
     // 通知全局，保证 songsArea 与其他视图收到统一的移除事件
     emitter.emit('songsRemoved', {
@@ -703,6 +719,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
     })
 
     if (
+      selectionUnchanged &&
       songsAreaState.songListUUID === sourceSongListUUID &&
       firstMovedIndex >= 0 &&
       remainingAfterMove.length > 0

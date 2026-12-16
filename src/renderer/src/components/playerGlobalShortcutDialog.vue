@@ -225,16 +225,6 @@ function clearReleasedShift(event: KeyboardEvent) {
   }
 }
 
-function resetToDefault() {
-  clearModifierCaptureState()
-  shortcutValue.value = defaultShortcutValue.value
-}
-
-function clearSeekPercentModifier() {
-  clearModifierCaptureState()
-  shortcutValue.value = ''
-}
-
 function captureShortcut(event: KeyboardEvent) {
   if (
     event.key === ' ' &&
@@ -262,15 +252,18 @@ function captureShortcut(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('blur', clearModifierCaptureState)
+  window.addEventListener('keyup', clearReleasedShift)
 })
 
 onUnmounted(() => {
   window.removeEventListener('blur', clearModifierCaptureState)
+  window.removeEventListener('keyup', clearReleasedShift)
 })
 
 const {
   dialog: shortcutDialog,
   dialogVisible,
+  errorDialogOpen,
   locked,
   saving,
   confirm,
@@ -301,6 +294,18 @@ const {
     }
   }
 })
+
+function resetToDefault() {
+  clearModifierCaptureState()
+  shortcutValue.value = defaultShortcutValue.value
+  focusDialog()
+}
+
+function clearSeekPercentModifier() {
+  clearModifierCaptureState()
+  shortcutValue.value = ''
+  focusDialog()
+}
 </script>
 
 <template>
@@ -321,12 +326,11 @@ const {
       class="inner"
       role="dialog"
       aria-modal="true"
-      :inert="runtime.confirmShow"
+      :inert="errorDialogOpen"
       :aria-labelledby="uuid"
       tabindex="-1"
       :aria-busy="saving"
       @keydown="handleKeyDown"
-      @keyup="clearReleasedShift"
     >
       <div :id="uuid" class="dialog-title dialog-header">
         <span>

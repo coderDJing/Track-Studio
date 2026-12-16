@@ -175,16 +175,28 @@ const toggleLibrarySidebarCollapsed = () => {
 const handleLibraryDragBarKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
+    event.stopPropagation()
     toggleLibrarySidebarCollapsed()
     return
   }
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
+  event.stopPropagation()
   const maxWidth = mainContentRef.value
     ? Math.max(150, mainContentRef.value.clientWidth - 100)
     : 600
   const current = runtime.layoutConfig.libraryAreaWidth
-  if (event.key === 'ArrowRight') {
+  if (event.key === 'Home') {
+    if (current >= 150) lastExpandedLibraryWidth.value = current
+    runtime.layoutConfig.libraryAreaWidth = 0
+  } else if (event.key === 'End') {
+    const expanded = Math.min(
+      maxWidth,
+      Math.max(150, lastExpandedLibraryWidth.value || DEFAULT_LIBRARY_AREA_WIDTH)
+    )
+    lastExpandedLibraryWidth.value = expanded
+    runtime.layoutConfig.libraryAreaWidth = expanded
+  } else if (event.key === 'ArrowRight') {
     const next = current <= 0 ? Math.max(150, lastExpandedLibraryWidth.value) : current + 20
     const clamped = Math.min(maxWidth, Math.max(150, next))
     lastExpandedLibraryWidth.value = clamped
@@ -865,6 +877,8 @@ const drop = async (e: DragEvent) => {
           data-user-guide-target="library-tree"
           style="border-right: 1px solid var(--border); flex-shrink: 0"
           :class="{ librarySwitching }"
+          :inert="runtime.layoutConfig.libraryAreaWidth <= 0"
+          :aria-hidden="runtime.layoutConfig.libraryAreaWidth <= 0 || undefined"
         >
           <QqMusicLibrary v-if="qqLibraryOpen" />
           <libraryArea
@@ -918,6 +932,7 @@ const drop = async (e: DragEvent) => {
           aria-orientation="vertical"
           tabindex="0"
           :aria-valuenow="runtime.layoutConfig.libraryAreaWidth"
+          aria-valuemin="0"
           @mousedown="startResize"
           @dblclick.stop.prevent="toggleLibrarySidebarCollapsed"
           @keydown="handleLibraryDragBarKeydown"

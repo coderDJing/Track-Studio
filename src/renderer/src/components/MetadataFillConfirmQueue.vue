@@ -102,6 +102,7 @@ async function restoreQueueFocus() {
 
 function onRowClick(event: MouseEvent, id: string) {
   if (busy.value) return
+  if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) return
   selection.value = clickMetadataFillRow(ids.value, selection.value, id, {
     shift: event.shiftKey,
     toggle: event.metaKey || event.ctrlKey
@@ -198,51 +199,55 @@ type MetadataUpdateResponse = {
 async function writeItems(targets: IMetadataAutoFillItemResult[], isRetry = false) {
   const summary = props.summary
   if (!summary || !targets.length) return
+  focusList()
   busy.value = true
   error.value = ''
   let failed = 0
-  for (const item of targets) {
-    const payload = item.pendingUpdate
-    if (!payload) continue
-    const wasError = item.status === 'error'
-    try {
-      const response = (await window.electron.ipcRenderer.invoke(
-        'audio:metadata:update',
-        payload
-      )) as MetadataUpdateResponse
-      if (response?.success && response.songInfo) {
-        if (wasError && summary.errors > 0) summary.errors--
-        item.status = 'applied'
-        item.updatedSongInfo = response.songInfo
-        item.oldFilePath = response.renamedFrom
-        item.messageCode = 'SUCCESS'
-        item.messageDetail = ''
-        item.pendingUpdate = undefined
-        summary.applied++
-        if (item.method === 'fingerprint') summary.fingerprintApplied++
-        else summary.searchApplied++
-      } else {
+  try {
+    for (const item of targets) {
+      const payload = item.pendingUpdate
+      if (!payload) continue
+      const wasError = item.status === 'error'
+      try {
+        const response = (await window.electron.ipcRenderer.invoke(
+          'audio:metadata:update',
+          payload
+        )) as MetadataUpdateResponse
+        if (response?.success && response.songInfo) {
+          if (wasError && summary.errors > 0) summary.errors--
+          item.status = 'applied'
+          item.updatedSongInfo = response.songInfo
+          item.oldFilePath = response.renamedFrom
+          item.messageCode = 'SUCCESS'
+          item.messageDetail = ''
+          item.pendingUpdate = undefined
+          summary.applied++
+          if (item.method === 'fingerprint') summary.fingerprintApplied++
+          else summary.searchApplied++
+        } else {
+          failed++
+          item.status = 'error'
+          item.messageCode = 'UPDATE_FAILED'
+          item.messageDetail =
+            response?.errorCode === 'METADATA_FILE_CHANGED'
+              ? t('metadata.review.stale')
+              : response?.errorDetail || response?.message || ''
+          if (!wasError) summary.errors++
+        }
+      } catch (reason) {
         failed++
         item.status = 'error'
         item.messageCode = 'UPDATE_FAILED'
-        item.messageDetail =
-          response?.errorCode === 'METADATA_FILE_CHANGED'
-            ? t('metadata.review.stale')
-            : response?.errorDetail || response?.message || ''
+        item.messageDetail = reason instanceof Error ? reason.message : String(reason)
         if (!wasError) summary.errors++
       }
-    } catch (reason) {
-      failed++
-      item.status = 'error'
-      item.messageCode = 'UPDATE_FAILED'
-      item.messageDetail = reason instanceof Error ? reason.message : String(reason)
-      if (!wasError) summary.errors++
     }
+    if (!isRetry) selection.value = emptyMetadataFillSelection()
+    if (failed) error.value = t('metadata.confirm.writeFailed', { count: failed })
+  } finally {
+    busy.value = false
+    await restoreQueueFocus()
   }
-  if (!isRetry) selection.value = emptyMetadataFillSelection()
-  busy.value = false
-  if (failed) error.value = t('metadata.confirm.writeFailed', { count: failed })
-  await restoreQueueFocus()
 }
 
 async function acceptSelected() {

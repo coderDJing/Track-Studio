@@ -95,13 +95,25 @@ export function useLibraryDragAndDrop({
     }, SPRING_LOAD_DELAY_MS)
   }
 
-  const handleGlobalDragEnd = () => {
+  const handleGlobalDragFinish = () => {
     clearSpringLoadTimer()
+    dragState.dragApproach = ''
+    if (runtime.dragItemData?.uuid === props.uuid) {
+      runtime.dragItemData = null
+    }
   }
-  window.addEventListener('dragend', handleGlobalDragEnd)
+  if (typeof window !== 'undefined') {
+    window.addEventListener('dragend', handleGlobalDragFinish, true)
+    window.addEventListener('drop', handleGlobalDragFinish)
+    window.addEventListener('blur', handleGlobalDragFinish)
+  }
   onUnmounted(() => {
-    clearSpringLoadTimer()
-    window.removeEventListener('dragend', handleGlobalDragEnd)
+    handleGlobalDragFinish()
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('dragend', handleGlobalDragFinish, true)
+      window.removeEventListener('drop', handleGlobalDragFinish)
+      window.removeEventListener('blur', handleGlobalDragFinish)
+    }
   })
 
   watch(
@@ -392,9 +404,13 @@ export function useLibraryDragAndDrop({
         return
       }
       e.preventDefault()
-      const movedSongPaths = await handleDropToSongList(props.uuid, runtime.libraryAreaSelected)
-      suppressNextLibraryClick()
       dragState.dragApproach = ''
+      let movedSongPaths: string[]
+      try {
+        movedSongPaths = await handleDropToSongList(props.uuid, runtime.libraryAreaSelected)
+      } finally {
+        suppressNextLibraryClick()
+      }
       if (movedSongPaths.length > 0) {
         emitter.emit('songsMovedByDrag', {
           paths: movedSongPaths,

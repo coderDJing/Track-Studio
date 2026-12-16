@@ -158,6 +158,7 @@ function keydown(event: KeyboardEvent) {
       ? event.currentTarget
       : null
   if (event.key === 'ArrowRight') {
+    event.stopPropagation()
     if (props.node.hasChildren !== false && !props.node.expanded) {
       event.preventDefault()
       emit('toggle', props.node)
@@ -168,6 +169,7 @@ function keydown(event: KeyboardEvent) {
     return
   }
   if (event.key === 'ArrowLeft') {
+    event.stopPropagation()
     if (props.node.expanded) {
       event.preventDefault()
       emit('toggle', props.node)
@@ -179,27 +181,32 @@ function keydown(event: KeyboardEvent) {
   }
   if (event.key === 'ArrowDown' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentRow(currentRow, 'next')
     return
   }
   if (event.key === 'ArrowUp' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentRow(currentRow, 'prev')
     return
   }
   if (event.key === 'Home' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentRow(currentRow, 'first')
     return
   }
   if (event.key === 'End' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentRow(currentRow, 'last')
     return
   }
   if (event.key === 'Enter' || event.key === ' ') {
     if (event.target !== event.currentTarget) return
     event.preventDefault()
+    event.stopPropagation()
     selectIcloudDirectory(props.node.relativePath)
   }
 }
@@ -227,7 +234,7 @@ function keydown(event: KeyboardEvent) {
       }"
       tabindex="0"
       @click.stop="selectIcloudDirectory(node.relativePath)"
-      @keydown.stop="keydown"
+      @keydown="keydown"
       @contextmenu.stop.prevent="context"
       @dragover="dragover"
       @dragleave="dragleave"

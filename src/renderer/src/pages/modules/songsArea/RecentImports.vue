@@ -52,7 +52,7 @@ onBeforeUnmount(() => {
 
 function handleDialogClick(event: MouseEvent) {
   if (event.target === dialog.value) {
-    props.model.picker.value = false
+    props.model.close()
   }
 }
 
@@ -98,7 +98,7 @@ function count(id: string, total: number) {
 }
 </script>
 <template>
-  <div v-if="model.active.value" class="import-batch-toolbar">
+  <div v-if="model.active.value" class="import-batch-toolbar" data-native-space-activation>
     <span
       >{{ t('playlist.batchTime', { time: formatTime(model.active.value.startedAt) }) }} ·
       {{ count(model.active.value.id, model.active.value.imported) }}</span
@@ -117,13 +117,13 @@ function count(id: string, total: number) {
     ref="dialog"
     class="import-batch-dialog"
     :aria-label="t('playlist.recentImports')"
-    @cancel.prevent="model.picker.value = false"
+    @cancel.prevent="model.close()"
     @click="handleDialogClick"
     @keydown.stop
   >
     <header>
       <h2>{{ t('playlist.recentImports') }}</h2>
-      <button type="button" class="button" @click="model.picker.value = false">
+      <button type="button" class="button" @click="model.close()">
         {{ t('common.close') }}
       </button>
     </header>

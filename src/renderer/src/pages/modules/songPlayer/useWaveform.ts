@@ -468,7 +468,8 @@ export function useWaveform(params: {
         try {
           if (ro) ro.disconnect()
           ro = new ResizeObserver(() => {
-            // 宽度变化时重绘
+            // 宽度变化时先同步父级容器宽度再重绘
+            updateParentWaveformWidth()
             updateWaveform()
           })
           ro.observe(newEl)

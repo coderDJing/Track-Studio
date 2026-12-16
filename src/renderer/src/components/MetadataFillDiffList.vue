@@ -27,6 +27,7 @@ function text(value: string) {
       <span class="diff-field">{{ label(diff.field) }}</span>
       <span class="diff-before">{{ text(diff.before) }}</span>
       <span class="diff-arrow" aria-hidden="true">→</span>
+      <span class="sr-only">{{ t('metadata.confirm.changeTo') }}</span>
       <span class="diff-after">{{ text(diff.after) }}</span>
     </div>
   </div>
@@ -57,12 +58,26 @@ function text(value: string) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.diff-before,
+.diff-after {
+  user-select: text;
+}
 .diff-after {
   color: var(--text);
-  user-select: text;
 }
 .diff-arrow {
   padding-top: 1px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 @media (max-width: 760px) {
@@ -72,8 +87,16 @@ function text(value: string) {
   .diff-arrow {
     display: none;
   }
+  .diff-before {
+    text-decoration: line-through;
+  }
   .diff-after {
     grid-column: 2;
+
+    &::before {
+      content: '→ ';
+      color: var(--text-secondary, #888);
+    }
   }
 }
 </style>

@@ -3,11 +3,11 @@ import { createSongRowPlaybackLookup } from '@renderer/utils/songRowPlaybackIden
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
 import { computed, nextTick, onUnmounted, ref, shallowRef, watch, useTemplateRef, toRef } from 'vue'
-import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import SongListHeader from '@renderer/pages/modules/songsArea/SongListHeader.vue'
 import SongListRows from '@renderer/pages/modules/songsArea/SongListRows.vue'
 import SongListState from '@renderer/pages/modules/songsArea/SongListState.vue'
+import SongListViewport from '@renderer/pages/modules/songsArea/SongListViewport.vue'
 import ascendingOrderAsset from '@renderer/assets/ascending-order.svg?asset'
 import descendingOrderAsset from '@renderer/assets/descending-order.svg?asset'
 import confirm from '@renderer/components/confirmDialog'
@@ -65,7 +65,7 @@ import {
 } from './pioneerSongsArea/usePioneerTrackCopyDialog'
 import type { IPioneerPlaylistTrack, ISongInfo } from '../../../../types/globals'
 
-type OverlayScrollbarsComponentRef = InstanceType<typeof OverlayScrollbarsComponent> | null
+type SongListViewportRef = InstanceType<typeof SongListViewport> | null
 
 const props = defineProps<{ pane: SongsAreaPaneKey }>()
 const runtime = useRuntimeStore()
@@ -74,9 +74,14 @@ const pioneerSongsAreaState = runtime.songsAreaPanels.panes[props.pane]
 const isActivePane = computed(
   () => !runtime.songsAreaPanels.splitEnabled || runtime.songsAreaPanels.activePane === props.pane
 )
-const songsAreaRef = useTemplateRef<OverlayScrollbarsComponentRef>('songsAreaRef')
+const songsAreaRef = useTemplateRef<SongListViewportRef>('songsAreaRef')
+const viewportElement = ref<HTMLElement | null>(null)
 const handleOverlayClick = (e: MouseEvent) => {
-  if (e.button === 0) selectedRowKeys.value = []
+  if (e.button === 0) {
+    runtime.focusArea = 'songsArea'
+    selectedRowKeys.value = []
+    runtime.selectedPlaylistIds = []
+  }
 }
 const originalTracks = shallowRef<IPioneerPlaylistTrack[]>([])
 const visibleSongs = toRef(pioneerSongsAreaState, 'songInfoArr')
@@ -139,17 +144,11 @@ const { songClick, cancelPendingRepeatSingleClickDeselect, cancelPendingShiftSel
         await deleteUsbTracks(resolveSelectedTracks())
     }
   })
-watch(songsAreaRef, async (host, _previous, onCleanup) => {
-  let cancelled = false
-  let detach: (() => void) | undefined
-  onCleanup(() => {
-    cancelled = true
-    detach?.()
-  })
-  await nextTick()
-  if (cancelled) return
-  const viewport = host?.osInstance()?.elements().viewport
-  if (!viewport) return
+let detachViewportScroll: (() => void) | undefined
+const bindViewportElement = (viewport: HTMLElement) => {
+  if (viewportElement.value === viewport) return
+  detachViewportScroll?.()
+  viewportElement.value = viewport
   viewport.scrollTop = pioneerSongsAreaState.scrollTop
   viewport.scrollLeft = pioneerSongsAreaState.scrollLeft
   const persist = () => {
@@ -157,13 +156,17 @@ watch(songsAreaRef, async (host, _previous, onCleanup) => {
     pioneerSongsAreaState.scrollLeft = viewport.scrollLeft
   }
   viewport.addEventListener('scroll', persist, { passive: true })
-  detach = () => viewport.removeEventListener('scroll', persist)
+  detachViewportScroll = () => viewport.removeEventListener('scroll', persist)
+}
+onUnmounted(() => {
+  detachViewportScroll?.()
+  viewportElement.value = null
 })
 watch(
   () => pioneerSongsAreaState.songListUUID,
   async () => {
     await nextTick()
-    const viewport = songsAreaRef.value?.osInstance()?.elements().viewport
+    const viewport = viewportElement.value || songsAreaRef.value?.osInstance()?.elements().viewport
     if (viewport) {
       viewport.scrollTop = 0
       viewport.scrollLeft = 0
@@ -522,8 +525,14 @@ watch(
     harmonicReferenceKey,
     () => savedFilter.value?.filters
   ],
-  () => {
+  ([query, compatibleKey], [prevQuery, prevCompatibleKey]) => {
     void applyFiltersAndSorting('search-or-compatible-key-changed')
+    if (query !== prevQuery || compatibleKey !== prevCompatibleKey) {
+      pioneerSongsAreaState.scrollTop = 0
+      const viewport =
+        viewportElement.value || songsAreaRef.value?.osInstance()?.elements().viewport
+      if (viewport) viewport.scrollTop = 0
+    }
   }
 )
 watch(originalTracks, (tracks) => {
@@ -901,26 +910,18 @@ onUnmounted(() => {
     <div
       v-if="savedFilter ? loading : placeholderText && (loading || !originalTracks.length)"
       class="songsAreaPlaceholder"
+      role="status"
+      :inert="desktopPlaylistMutationPending"
     >
       <span v-if="loading" class="songsAreaLoadingSpinner" aria-hidden="true"></span>
       <span>{{ placeholderText }}</span>
     </div>
-    <OverlayScrollbarsComponent
+    <SongListViewport
       v-else
       ref="songsAreaRef"
-      :options="{
-        scrollbars: {
-          autoHide: 'leave' as const,
-          autoHideDelay: 50,
-          clickScroll: true
-        } as const,
-        overflow: {
-          x: 'scroll',
-          y: 'scroll'
-        } as const
-      }"
-      element="div"
+      :inert="desktopPlaylistMutationPending"
       style="flex: 1; min-height: 0; width: 100%; position: relative"
+      @viewport="bindViewportElement"
       @click="handleOverlayClick"
     >
       <SongListHeader
@@ -940,6 +941,7 @@ onUnmounted(() => {
       />
 
       <SongListRows
+        v-if="visibleSongs.length > 0"
         :songs="visibleSongs"
         :search-query="pioneerSongsAreaState.searchQuery"
         :visible-columns="rowsVisibleColumns"
@@ -955,7 +957,7 @@ onUnmounted(() => {
           currentPlaybackListKey ||
           `${selectedExternalKind || selectedSourceKind || 'usb'}:${selectedPlaylistId}`
         "
-        :scroll-host-element="songsAreaRef?.osInstance()?.elements().viewport"
+        :scroll-host-element="viewportElement || songsAreaRef?.osInstance()?.elements().viewport"
         :external-scroll-top="externalScrollTop"
         :external-viewport-height="externalViewportHeight"
         :external-waveform-root-path="selectedSourceRootPath"
@@ -975,29 +977,38 @@ onUnmounted(() => {
         @song-dragend="handleSongDragEnd"
         @playlist-reorder="handlePlaylistReorder"
       />
-      <div
-        v-if="!visibleSongs.length && (!savedFilter || !savedView.notice.value)"
-        class="songsAreaPlaceholder songsAreaPlaceholder--filtered"
-      >
-        <span>{{ t('filters.noResults') }}</span>
-        <button
-          v-if="hasClearableTrackFilters"
-          type="button"
-          class="button button--compact"
-          @click.stop="clearAllActiveFilters"
-        >
+    </SongListViewport>
+    <SongListState
+      v-if="
+        !(savedFilter ? loading : placeholderText && (loading || !originalTracks.length)) &&
+        !visibleSongs.length &&
+        (!savedFilter || !savedView.notice.value)
+      "
+      :inert="desktopPlaylistMutationPending"
+      :title="t('filters.noResults')"
+      :hint="hasClearableTrackFilters ? t('filters.noResultsHint') : ''"
+    >
+      <template v-if="hasClearableTrackFilters" #actions>
+        <button type="button" class="button button--compact" @click.stop="clearAllActiveFilters">
           {{ t('filters.clearAllFilters') }}
         </button>
-      </div>
-    </OverlayScrollbarsComponent>
+      </template>
+    </SongListState>
     <SongListState
       v-if="savedFilter && !loading && savedView.notice.value"
+      :inert="desktopPlaylistMutationPending"
       :title="savedView.notice.value"
       :alert="savedView.loadError.value"
       :compact="visibleSongs.length > 0"
     >
       <template v-if="savedView.loadError.value" #actions>
-        <button type="button" class="button button--compact" @click="savedView.refresh()">
+        <button
+          type="button"
+          class="button button--compact"
+          :disabled="savedView.refreshing.value"
+          :aria-busy="savedView.refreshing.value"
+          @click="savedView.refresh()"
+        >
           {{ t('savedFilters.retry') }}
         </button>
       </template>
@@ -1008,6 +1019,9 @@ onUnmounted(() => {
       :columns="columnData"
       v-model:independent-settings="independentSettings"
       :settings-hint-key="independentSettingsHint"
+      :reset-settings-label-key="
+        savedFilter ? 'savedFilters.resetIndependentLayout' : 'tracks.resetIndependentListSettings'
+      "
       @toggle-column-visibility="handleToggleColumnVisibility"
       @reset-to-shared-settings="resetToSharedSettings"
     />
@@ -1055,12 +1069,6 @@ onUnmounted(() => {
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: songsAreaLoadingSpin 0.7s linear infinite;
-}
-
-.songsAreaPlaceholder--filtered {
-  flex-direction: column;
-  gap: 10px;
-  min-height: 100px;
 }
 
 @keyframes songsAreaLoadingSpin {

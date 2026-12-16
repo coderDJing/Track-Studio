@@ -39,6 +39,7 @@ export type SeekedEventPayload = {
 export type WebAudioPlayerEvents = {
   ready: undefined
   play: undefined
+  playblocked: undefined
   pause: undefined
   finish: undefined
   seekstart: SeekedEventPayload

@@ -67,18 +67,21 @@ const props = defineProps({
   }
 })
 const emits = defineEmits(['confirm', 'cancel'])
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 const shell = useTemplateRef<HTMLElement>('shell')
 const cancelButton = useTemplateRef<HTMLButtonElement>('cancelButton')
 
 const confirm = () => {
-  if (props.confirmDisabled) return
+  if (props.confirmDisabled || closing.value) return
+  shell.value?.focus({ preventScroll: true })
   closeWithAnimation(() => {
     emits('confirm')
     props.confirmCallback?.()
   })
 }
 const cancel = () => {
+  if (closing.value) return
+  shell.value?.focus({ preventScroll: true })
   closeWithAnimation(() => {
     emits('cancel')
     props.cancelCallback?.()
@@ -191,6 +194,7 @@ onMounted(() => {
       </div>
       <OverlayScrollbarsComponent
         class="confirm-dialog__scroll-shell"
+        :inert="closing"
         element="div"
         :options="confirmDialogScrollOptions"
         defer
@@ -209,7 +213,7 @@ onMounted(() => {
           <slot :confirm="confirm" :cancel="cancel" />
         </div>
       </OverlayScrollbarsComponent>
-      <div class="dialog-footer">
+      <div class="dialog-footer" :inert="closing">
         <button
           type="button"
           class="button"

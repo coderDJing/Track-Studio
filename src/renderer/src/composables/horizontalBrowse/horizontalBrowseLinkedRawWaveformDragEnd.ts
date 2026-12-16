@@ -62,6 +62,9 @@ type LinkedRawWaveformDragEndParams = {
   prepareDeckPlayheadIfNeeded: (deck: DeckKey) => Promise<void>
   startDeckRenderPlaybackClock: (deck: DeckKey, seconds: number) => void
   commitDeckStatesToNative: CommitHorizontalBrowseDeckStatesToNative
+  resumeDeckPlaybackAfterSeek?: (deck: DeckKey) => Promise<void>
+  syncDeckRenderState?: (input?: { force?: DeckKey | 'all' }) => void
+  canDeckExecuteImmediateTransportAction?: (deck: DeckKey) => boolean
 }
 
 export const handleHorizontalBrowseLinkedRawWaveformDragEnd = ({
@@ -79,7 +82,10 @@ export const handleHorizontalBrowseLinkedRawWaveformDragEnd = ({
   commitLinkedGridVisualTransaction,
   prepareDeckPlayheadIfNeeded,
   startDeckRenderPlaybackClock,
-  commitDeckStatesToNative
+  commitDeckStatesToNative,
+  resumeDeckPlaybackAfterSeek,
+  syncDeckRenderState,
+  canDeckExecuteImmediateTransportAction
 }: LinkedRawWaveformDragEndParams) => {
   const otherDeck = resolveOtherDeck(deck)
   const dragState = resolveDeckDragState(deck)
@@ -98,19 +104,42 @@ export const handleHorizontalBrowseLinkedRawWaveformDragEnd = ({
   const shouldSnapSourceToBoundaryReference = linkedDelta.otherBoundary !== 'none'
   const sourceFinish = finishDeckWaveformDragState(deck, targetSec)
   const otherFinish = finishDeckWaveformDragState(otherDeck, otherTargetSec)
-  if (!payload?.committed) {
-    notifyDeckSeekIntent(deck, sourceStartSec)
-    notifyDeckSeekIntent(otherDeck, otherStartSec)
-    return true
-  }
-  const shouldResume = sourceFinish.shouldResume || otherFinish.shouldResume
-  notifyDeckSeekIntent(deck, targetSec)
-  notifyDeckSeekIntent(otherDeck, otherTargetSec)
   const stopIfStale = (_reason: string) => {
     const sourceToken = resolveDeckDragState(deck).token
     const otherToken = resolveDeckDragState(otherDeck).token
     return sourceToken !== sourceFinish.token || otherToken !== otherFinish.token
   }
+  if (!payload?.committed) {
+    notifyDeckSeekIntent(deck, sourceStartSec)
+    notifyDeckSeekIntent(otherDeck, otherStartSec)
+    const resumeTargets = [
+      ...(sourceFinish.shouldResume ? [deck] : []),
+      ...(otherFinish.shouldResume ? [otherDeck] : [])
+    ].filter((targetDeck) =>
+      canDeckExecuteImmediateTransportAction
+        ? canDeckExecuteImmediateTransportAction(targetDeck)
+        : true
+    )
+    if (resumeTargets.length > 0 && resumeDeckPlaybackAfterSeek) {
+      void (async () => {
+        await sourceFinish.pausePromise
+        await otherFinish.pausePromise
+        if (stopIfStale('cancelled-after-pause')) return
+        for (const targetDeck of resumeTargets) {
+          if (stopIfStale('cancelled-before-resume')) return
+          await resumeDeckPlaybackAfterSeek(targetDeck)
+        }
+      })().catch(() => {
+        if (!stopIfStale('cancelled-resume-failed')) syncDeckRenderState?.({ force: 'all' })
+      })
+    } else {
+      syncDeckRenderState?.({ force: 'all' })
+    }
+    return true
+  }
+  const shouldResume = sourceFinish.shouldResume || otherFinish.shouldResume
+  notifyDeckSeekIntent(deck, targetSec)
+  notifyDeckSeekIntent(otherDeck, otherTargetSec)
   void (async () => {
     await sourceFinish.pausePromise
     await otherFinish.pausePromise

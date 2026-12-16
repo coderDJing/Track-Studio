@@ -64,7 +64,13 @@ const getDistance = (from: DragPoint, to: DragPoint) => {
 const createDataTransfer = (): DataTransfer | null => {
   if (typeof DataTransfer !== 'function') return null
   try {
-    return new DataTransfer()
+    const dataTransfer = new DataTransfer()
+    // 脱离浏览器原生 OS 拖拽会话时，Chromium 会忽略对 dropEffect/effectAllowed 的赋值。
+    Object.defineProperties(dataTransfer, {
+      dropEffect: { value: 'none', writable: true, configurable: true },
+      effectAllowed: { value: 'all', writable: true, configurable: true }
+    })
+    return dataTransfer
   } catch {
     return null
   }
@@ -83,7 +89,7 @@ const createDragEvent = (
     clientY: point.clientY,
     screenX: point.screenX,
     screenY: point.screenY,
-    buttons: 1,
+    buttons: type === 'drop' || type === 'dragend' ? 0 : 1,
     dataTransfer: state.dataTransfer
   })
 
@@ -125,14 +131,28 @@ export const createTouchLongPressDrag = (options: TouchLongPressDragOptions = {}
     window.removeEventListener('touchend', handleWindowTouchEnd, touchListenerOptions)
     window.removeEventListener('touchcancel', handleWindowTouchCancel, touchListenerOptions)
     window.removeEventListener('blur', handleWindowBlur)
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
   }
 
   const finish = (dispatchEnd: boolean) => {
     const current = state
     if (!current) return
     clearTimer()
+    if (current.active && current.lastTarget) {
+      dispatchDragEvent(current.lastTarget, 'dragleave', current, current.latestPoint)
+      current.lastTarget = null
+    }
     if (dispatchEnd && current.active) {
       dispatchDragEvent(current.sourceElement, 'dragend', current, current.latestPoint)
+      if (
+        !current.sourceElement.isConnected &&
+        typeof window !== 'undefined' &&
+        typeof window.dispatchEvent === 'function'
+      ) {
+        dispatchDragEvent(window, 'dragend', current, current.latestPoint)
+      }
     }
     restoreSourceDraggable(current)
     state = null
@@ -142,19 +162,25 @@ export const createTouchLongPressDrag = (options: TouchLongPressDragOptions = {}
   const resolveCurrentTarget = (targetState: TouchDragState) =>
     document.elementFromPoint(targetState.latestPoint.clientX, targetState.latestPoint.clientY)
 
-  const dispatchTargetMove = () => {
+  const dispatchTargetMove = (): boolean => {
     const current = state
-    if (!current?.active) return
+    if (!current?.active) return false
     const target = resolveCurrentTarget(current)
-    if (!target) return
     if (current.lastTarget !== target) {
       if (current.lastTarget) {
         dispatchDragEvent(current.lastTarget, 'dragleave', current, current.latestPoint)
       }
-      dispatchDragEvent(target, 'dragenter', current, current.latestPoint)
       current.lastTarget = target
+      if (target) {
+        dispatchDragEvent(target, 'dragenter', current, current.latestPoint)
+      }
     }
-    dispatchDragEvent(target, 'dragover', current, current.latestPoint)
+    if (current.dataTransfer) {
+      current.dataTransfer.dropEffect = 'none'
+    }
+    if (!target) return false
+    const over = dispatchDragEvent(target, 'dragover', current, current.latestPoint)
+    return over.defaultPrevented && current.dataTransfer?.dropEffect !== 'none'
   }
 
   const activate = () => {
@@ -215,9 +241,9 @@ export const createTouchLongPressDrag = (options: TouchLongPressDragOptions = {}
     if (current.active) {
       event.preventDefault()
       event.stopPropagation()
-      const target = resolveCurrentTarget(current)
-      if (target) {
-        dispatchDragEvent(target, 'drop', current, current.latestPoint)
+      const accepted = dispatchTargetMove()
+      if (accepted && current.lastTarget) {
+        dispatchDragEvent(current.lastTarget, 'drop', current, current.latestPoint)
       }
       finish(true)
       return
@@ -237,6 +263,10 @@ export const createTouchLongPressDrag = (options: TouchLongPressDragOptions = {}
 
   function handleWindowBlur() {
     finish(true)
+  }
+
+  function handleVisibilityChange() {
+    if (typeof document !== 'undefined' && document.hidden) finish(true)
   }
 
   const handleTouchStart = (event: TouchEvent, sourceElement: HTMLElement) => {
@@ -261,6 +291,9 @@ export const createTouchLongPressDrag = (options: TouchLongPressDragOptions = {}
     window.addEventListener('touchend', handleWindowTouchEnd, touchListenerOptions)
     window.addEventListener('touchcancel', handleWindowTouchCancel, touchListenerOptions)
     window.addEventListener('blur', handleWindowBlur)
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+    }
     state.timer = setTimeout(activate, delayMs)
   }
 

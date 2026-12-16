@@ -97,11 +97,19 @@ const resolveTooltip = (segment: VisibleDetailPhraseSegment) => {
   box-sizing: border-box;
   container-type: inline-size;
   overflow: hidden;
-  opacity: var(--structure-strength, 0.72);
-  background: var(--structure-groove);
+  --segment-bg: var(--structure-groove);
   box-shadow:
     inset 1px 0 0 rgba(255, 255, 255, 0.44),
     inset -1px 0 0 rgba(0, 0, 0, 0.24);
+}
+
+.detail-phrase-rail__segment::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--segment-bg);
+  opacity: max(0.68, var(--structure-strength, 0.72));
+  pointer-events: none;
 }
 
 .detail-phrase-rail__segment--clipped-left {
@@ -116,8 +124,8 @@ const resolveTooltip = (segment: VisibleDetailPhraseSegment) => {
   box-shadow: none;
 }
 
-.detail-phrase-rail__segment--active {
-  opacity: min(1, calc(var(--structure-strength, 0.72) + 0.18));
+.detail-phrase-rail__segment--active::before {
+  opacity: min(1, calc(max(0.68, var(--structure-strength, 0.72)) + 0.18));
 }
 
 .detail-phrase-rail__label {
@@ -166,30 +174,30 @@ const resolveTooltip = (segment: VisibleDetailPhraseSegment) => {
 }
 
 .detail-phrase-rail__segment--intro {
-  background: var(--structure-intro);
+  --segment-bg: var(--structure-intro);
 }
 
 .detail-phrase-rail__segment--body,
 .detail-phrase-rail__segment--groove {
-  background: var(--structure-groove);
+  --segment-bg: var(--structure-groove);
 }
 
 .detail-phrase-rail__segment--bridge,
 .detail-phrase-rail__segment--breakdown {
-  background: var(--structure-breakdown);
+  --segment-bg: var(--structure-breakdown);
 }
 
 .detail-phrase-rail__segment--build {
-  background: var(--structure-build);
+  --segment-bg: var(--structure-build);
 }
 
 .detail-phrase-rail__segment--lift,
 .detail-phrase-rail__segment--drop {
-  background: var(--structure-drop);
+  --segment-bg: var(--structure-drop);
 }
 
 .detail-phrase-rail__segment--outro {
-  background: var(--structure-outro);
+  --segment-bg: var(--structure-outro);
 }
 
 :global(.theme-light .detail-phrase-rail) {
@@ -197,7 +205,7 @@ const resolveTooltip = (segment: VisibleDetailPhraseSegment) => {
 }
 
 :global(.theme-light .detail-phrase-rail__label) {
-  color: rgba(255, 255, 255, 0.96);
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.28);
+  color: rgba(12, 18, 28, 0.92);
+  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.36);
 }
 </style>

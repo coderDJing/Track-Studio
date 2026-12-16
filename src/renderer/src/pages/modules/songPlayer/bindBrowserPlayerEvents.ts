@@ -110,6 +110,14 @@ export const bindBrowserPlayerEvents = (params: BrowserPlayerEventParams) => {
   player.on('pause', onPause)
   disposers.push(() => player.off('pause', onPause))
 
+  const onPlayBlocked = () => {
+    stopPlaybackActivity()
+    runtime.isSwitchingSong = false
+    runtime.playerReady = player.isReady()
+  }
+  player.on('playblocked', onPlayBlocked)
+  disposers.push(() => player.off('playblocked', onPlayBlocked))
+
   const onFinish = () => {
     stopPlaybackActivity()
     if (!runtime.playerReady || runtime.isSwitchingSong) return
@@ -176,7 +184,11 @@ export const bindBrowserPlayerEvents = (params: BrowserPlayerEventParams) => {
       ignoreNextEmptyError.value = false
       return
     }
-    if (isIgnorablePlayerInterruptionError(error)) return
+    if (isIgnorablePlayerInterruptionError(error)) {
+      runtime.isSwitchingSong = false
+      runtime.playerReady = player.isReady()
+      return
+    }
     stopPlaybackActivity()
     const currentPath = runtime.playingData.playingSong?.filePath ?? null
     const errorMsg = getErrorMessage(error)

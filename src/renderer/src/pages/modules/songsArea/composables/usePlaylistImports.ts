@@ -100,6 +100,9 @@ export function usePlaylistImports(
     picker.value = true
     void refresh()
   }
+  function close() {
+    picker.value = false
+  }
   function choose(id: string) {
     if (!batches.value.some((batch) => batch.id === id)) return
     const action = ++scrollAction
@@ -201,6 +204,7 @@ export function usePlaylistImports(
     subset,
     remaining,
     open,
+    close,
     refresh,
     choose,
     showFull,

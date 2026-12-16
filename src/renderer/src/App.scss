@@ -202,9 +202,16 @@ body {
     transform 0.15s ease;
 }
 
-.topToolbarSettingButton:hover {
+.topToolbarSettingButton:hover,
+.topToolbarSettingButton:focus-visible {
   color: var(--text);
   opacity: 1;
+}
+
+.topToolbarSettingButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 
 .topToolbarSettingButton:active {
@@ -227,7 +234,8 @@ body {
   -webkit-mask-size: contain;
 }
 
-.topToolbarSettingButton:hover .topToolbarSettingIcon {
+.topToolbarSettingButton:hover .topToolbarSettingIcon,
+.topToolbarSettingButton:focus-visible .topToolbarSettingIcon {
   opacity: 1;
 }
 

@@ -2,7 +2,7 @@
 import MixtapeBeatAlignGridAdjustToolbar from './mixtapeBeatAlignGridAdjustToolbar.vue'
 import { t } from '@renderer/utils/translate'
 import HorizontalBrowseLoopControl from './HorizontalBrowseLoopControl.vue'
-import { computed, inject } from 'vue'
+import { computed, inject, onBeforeUnmount, watch } from 'vue'
 import { horizontalBrowseDeckLayoutKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseModeShellTypes'
 import HorizontalBrowseDeckMoveButton from './HorizontalBrowseDeckMoveButton.vue'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
@@ -129,6 +129,24 @@ const layout = inject(
   computed(() => 'expanded' as const)
 )
 const compact = computed(() => layout.value !== 'expanded')
+
+const releaseActiveTempoNudge = () => {
+  if (props.tempoNudgeActiveDirection) {
+    emit('tempo-nudge-end', props.tempoNudgeActiveDirection)
+  }
+}
+
+watch(
+  () => compact.value || props.showTempoNudge === false,
+  (hidden) => {
+    if (hidden) releaseActiveTempoNudge()
+  },
+  { flush: 'sync' }
+)
+
+onBeforeUnmount(() => {
+  releaseActiveTempoNudge()
+})
 </script>
 
 <template>
@@ -148,10 +166,10 @@ const compact = computed(() => layout.value !== 'expanded')
         'overview__region--muted': isTop ? regionId === 2 : regionId === 7,
         'overview__region--toolbar': isTop ? regionId === 3 : regionId === 6
       }"
-      @dragenter.stop.prevent="emit('region-drag-enter', regionId, $event)"
-      @dragover.stop.prevent="emit('region-drag-over', regionId, $event)"
-      @dragleave.stop="emit('region-drag-leave', regionId, $event)"
-      @drop.stop.prevent="emit('region-drop', regionId, $event)"
+      @dragenter="emit('region-drag-enter', regionId, $event)"
+      @dragover="emit('region-drag-over', regionId, $event)"
+      @dragleave="emit('region-drag-leave', regionId, $event)"
+      @drop="emit('region-drop', regionId, $event)"
     >
       <HorizontalBrowseDeckInfoCard
         v-if="(isTop && regionId === 1) || (!isTop && regionId === 8)"

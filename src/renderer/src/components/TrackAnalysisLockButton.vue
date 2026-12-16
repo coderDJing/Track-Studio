@@ -53,7 +53,7 @@ async function toggleLock() {
   background: var(--bg-elev);
   cursor: pointer;
 }
-.analysis-lock:hover:not(:disabled) {
+.analysis-lock:hover:not(:disabled):not([aria-pressed='true']) {
   background: var(--hover);
   color: var(--text);
 }
@@ -65,8 +65,16 @@ async function toggleLock() {
   background: var(--shell-active-control-bg, var(--accent));
   color: var(--shell-active-control-text, #fff);
 }
+.analysis-lock[aria-pressed='true']:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.analysis-lock[aria-pressed='true']:focus-visible {
+  outline: 2px solid var(--shell-active-control-text, #ffffff);
+  outline-offset: -3px;
+}
 .analysis-lock:disabled {
   opacity: 0.6;
   cursor: default;
+  pointer-events: none;
 }
 </style>

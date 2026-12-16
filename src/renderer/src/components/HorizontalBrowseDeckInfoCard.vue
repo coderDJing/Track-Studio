@@ -10,7 +10,11 @@ import { getKeyDisplayText } from '@shared/keyDisplay'
 import { t } from '@renderer/utils/translate'
 import { useHorizontalBrowseSongBeatGridLookup } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseSongBeatGridLookup'
 import { locateHorizontalBrowseDeckSong } from '@renderer/utils/locateHorizontalBrowseDeckSong'
-import { endPlayerSongDrag, startPlayerSongDrag } from '@renderer/utils/songCart/playerSongDrag'
+import {
+  endPlayerSongDrag,
+  endPlayerSongDragForOrigin,
+  startPlayerSongDrag
+} from '@renderer/utils/songCart/playerSongDrag'
 
 const props = defineProps<{
   deck?: 'top' | 'bottom'
@@ -189,7 +193,10 @@ const remainingText = computed(() => `-${formatSeconds(remainingSeconds.value)}`
 
 watch(
   () => props.song?.filePath ?? '',
-  () => void loadCover(),
+  (nextPath) => {
+    if (!nextPath) endPlayerSongDragForOrigin(props.deck ?? 'top')
+    void loadCover()
+  },
   { immediate: true }
 )
 
@@ -215,6 +222,7 @@ const handleDeckSongDragStart = (event: DragEvent) => {
 const handleDeckSongDragEnd = () => endPlayerSongDrag()
 
 onUnmounted(() => {
+  endPlayerSongDragForOrigin(props.deck ?? 'top')
   revokeCoverUrl()
 })
 </script>
@@ -733,6 +741,11 @@ onUnmounted(() => {
   border-color: var(--accent);
   background: var(--accent);
   box-shadow: none;
+}
+
+.deck-info-action.is-active:not(.deck-info-action--master):focus-visible {
+  outline: 2px solid var(--shell-active-control-text, #ffffff);
+  outline-offset: -3px;
 }
 
 .deck-info-action--master {

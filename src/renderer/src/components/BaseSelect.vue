@@ -86,7 +86,7 @@
     </Teleport>
   </div>
   <bubbleBox
-    v-if="showBubble"
+    v-if="showBubble && !isOpen"
     :dom="triggerRef || undefined"
     :title="selectedLabel || placeholder"
   />
@@ -265,7 +265,7 @@ defineExpose({
     triggerRef.value?.focus({ preventScroll: true })
     openDropdown()
   },
-  focus(options?: FocusOptions) {
+  focus(options?: Parameters<HTMLElement['focus']>[0]) {
     triggerRef.value?.focus(options)
   }
 })

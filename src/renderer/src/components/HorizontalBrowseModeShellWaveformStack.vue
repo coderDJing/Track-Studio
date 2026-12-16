@@ -182,6 +182,18 @@ const topDisplayCueSeconds = computed(() =>
     ? (model.audioEdit.session.cuePointSec.value ?? undefined)
     : model.topDeckCuePointSeconds.value
 )
+const gridSaveDisabled = computed(
+  () =>
+    model.audioEdit.saving.value ||
+    model.audioEdit.displayPlaying.value ||
+    !model.audioEdit.canSave.value
+)
+const gridSaveTooltip = computed(() => {
+  if (model.audioEdit.saving.value) return t('audioEdit.saving')
+  if (model.audioEdit.displayPlaying.value) return t('audioEdit.playingLocked')
+  if (!model.audioEdit.canSave.value) return t('audioEdit.noChanges')
+  return t(usbGrid.active.value ? 'pioneerUsb.grid.save' : 'audioEdit.save')
+})
 
 defineExpose<HorizontalBrowseModeShellWaveformStackExpose>({
   resolveDetailRef
@@ -316,18 +328,16 @@ onUnmounted(() => {
           "
         >
           <BubbleBoxTrigger
+            tag="span"
             wrapper-tag="span"
-            :title="t(usbGrid.active.value ? 'pioneerUsb.grid.save' : 'audioEdit.save')"
-            shortcut="Ctrl / ⌘ + S"
+            :wrapper-class="gridSaveDisabled ? 'grid-save-anchor--disabled' : ''"
+            :title="gridSaveTooltip"
+            :shortcut="gridSaveDisabled ? '' : 'Ctrl / ⌘ + S'"
           >
             <button
               type="button"
               class="grid-save-button"
-              :disabled="
-                model.audioEdit.saving.value ||
-                model.audioEdit.displayPlaying.value ||
-                !model.audioEdit.canSave.value
-              "
+              :disabled="gridSaveDisabled"
               @click="model.audioEdit.requestSave()"
             >
               {{ t(usbGrid.active.value ? 'pioneerUsb.grid.save' : 'audioEdit.save') }}
@@ -338,7 +348,13 @@ onUnmounted(() => {
               v-for="key in ['undo', 'redo'] as const"
               :key="key"
               tag="button"
+              type="button"
               wrapper-tag="span"
+              :wrapper-class="
+                (key === 'undo' ? !usbGrid.canUndo.value : !usbGrid.canRedo.value)
+                  ? 'grid-save-anchor--disabled'
+                  : ''
+              "
               class="grid-save-button"
               :title="t('audioEdit.' + key)"
               :aria-label="t('audioEdit.' + key)"
@@ -349,12 +365,19 @@ onUnmounted(() => {
             >
             <BubbleBoxTrigger
               v-if="usbGrid.error.value"
+              tag="span"
               wrapper-tag="span"
+              :wrapper-class="
+                usbGrid.loading.value || model.audioEdit.saving.value
+                  ? 'grid-save-anchor--disabled'
+                  : ''
+              "
               :title="usbGrid.error.value"
             >
               <button
+                type="button"
                 class="grid-save-button"
-                :disabled="usbGrid.loading.value"
+                :disabled="usbGrid.loading.value || model.audioEdit.saving.value"
                 @click="
                   usbGrid.dirty.value
                     ? showPioneerUsbWriteError(usbGrid.error.value)
@@ -365,9 +388,16 @@ onUnmounted(() => {
               </button>
             </BubbleBoxTrigger>
           </template>
-          <span v-if="model.audioEdit.saveError.value" role="alert">{{
-            model.audioEdit.saveError.value
-          }}</span>
+          <BubbleBoxTrigger
+            v-if="model.audioEdit.saveError.value"
+            tag="span"
+            role="alert"
+            class="grid-save-error"
+            only-when-overflow
+            :title="model.audioEdit.saveError.value"
+          >
+            {{ model.audioEdit.saveError.value }}
+          </BubbleBoxTrigger>
         </template>
       </template>
       <template
@@ -414,10 +444,13 @@ onUnmounted(() => {
     <section
       class="detail-pair"
       :class="{ 'detail-pair--edit': model.isEditMode.value, 'detail-pair--shift': shift.active }"
+      data-user-guide-target="horizontal-waveforms"
     >
       <HorizontalBrowseDeckDetailLane
         ref="topDetailRef"
-        :empty-hint="model.isEditMode.value ? undefined : t('horizontalBrowse.loadTopDeckHint')"
+        :empty-hint="
+          model.isEditMode.value ? t('audioEdit.noSong') : t('horizontalBrowse.loadTopDeckHint')
+        "
         :song="topDisplaySong"
         :shared-zoom-state="
           model.isEditMode.value

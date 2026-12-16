@@ -25,6 +25,7 @@ const props = defineProps<{
 const placeholderText = computed(() =>
   props.getWaveformPlaceholderText(props.song.filePath, props.song)
 )
+const placeholderTitle = computed(() => props.getWaveformPlaceholderTitle(props.song.filePath))
 </script>
 
 <template>
@@ -57,14 +58,15 @@ const placeholderText = computed(() =>
       :visible-duration-sec="parseDurationToSeconds(props.song.duration)"
       anchor="top"
       size="tiny"
-      clickable
+      :clickable="props.canPreviewWaveform && !props.song.fileMissing"
       @marker-click="props.handleHotCueClick(props.song, $event.sec)"
     />
     <bubbleBoxTrigger
       v-if="placeholderText"
       tag="div"
       class="waveform-preview-placeholder"
-      :title="props.getWaveformPlaceholderTitle(props.song.filePath)"
+      :title="placeholderTitle || placeholderText"
+      :only-when-overflow="!placeholderTitle"
     >
       {{ placeholderText }}
     </bubbleBoxTrigger>

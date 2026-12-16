@@ -31,7 +31,7 @@ const props = defineProps<{
 
 const shell = useTemplateRef<HTMLElement>('shell')
 const backButton = useTemplateRef<HTMLButtonElement>('backButton')
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 const pendingMode = ref<CuratedLibrarySyncJoinMode | null>(null)
 
 const options: Array<{
@@ -96,20 +96,24 @@ const confirmLines = computed(() => {
 })
 
 const requestChoose = (mode: CuratedLibrarySyncJoinMode) => {
+  if (closing.value) return
   pendingMode.value = mode
 }
 
 const backToChoose = () => {
+  if (closing.value) return
   pendingMode.value = null
 }
 
 const confirmPending = () => {
+  if (closing.value) return
   const mode = pendingMode.value
   if (!mode) return
   closeWithAnimation(() => emits('choose', mode))
 }
 
 const cancel = () => {
+  if (closing.value) return
   if (pendingMode.value) {
     pendingMode.value = null
     return
@@ -145,6 +149,7 @@ watch(
       class="inner join-dialog"
       role="dialog"
       aria-modal="true"
+      :inert="closing"
       tabindex="-1"
       :aria-labelledby="titleId"
       @keydown.tab.capture="keepTabInDialog"

@@ -4,6 +4,7 @@ import { t } from '@renderer/utils/translate'
 import BaseSelect from './BaseSelect.vue'
 import SingleCheckbox from './singleCheckbox.vue'
 import utils from '@renderer/utils/utils'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import {
   bindingTag,
   editTag,
@@ -17,6 +18,7 @@ import {
 } from '@renderer/composables/playerTags'
 import { playerTagKeyAvailable, type PlayerTag } from '@shared/playerTags'
 const scope = 'player-tags-dialog'
+useConfirmDialogPresence()
 const name = ref('')
 const group = ref('')
 const groupName = ref('')
@@ -25,6 +27,7 @@ const moving = ref<PlayerTag>()
 const dialog = ref<HTMLDialogElement>()
 const deleteTarget = ref<PlayerTag>()
 const cancelDeleteButton = ref<HTMLButtonElement>()
+const importButton = ref<HTMLButtonElement>()
 const newGroupInput = ref<HTMLInputElement>()
 const groupSelect = ref<HTMLDivElement>()
 const newTagInput = ref<HTMLInputElement>()
@@ -34,7 +37,7 @@ const categories = computed(() => [
 const groupOptions = computed(() =>
   categories.value.map((value) => ({ value, label: value || t('myTags.local') }))
 )
-const previousFocus = document.activeElement
+const previousFocus = typeof document !== 'undefined' ? document.activeElement : null
 const isComposing = ref(false)
 const modifierKeys = new Set(['Shift', 'Control', 'Alt', 'Meta'])
 function pinCheckboxId(id: string) {
@@ -140,8 +143,15 @@ function keydown(event: KeyboardEvent) {
       ?.focus({ preventScroll: true })
   })
 }
-function add() {
-  void runTagAction(async () => {
+async function add() {
+  if (
+    typeof document !== 'undefined' &&
+    typeof HTMLButtonElement !== 'undefined' &&
+    document.activeElement instanceof HTMLButtonElement
+  ) {
+    dialog.value?.focus({ preventScroll: true })
+  }
+  await runTagAction(async () => {
     if (creatingGroup.value) {
       const next = groupName.value.trim()
       await editTag({ kind: 'addGroup', name: next })
@@ -156,6 +166,31 @@ function add() {
       name.value = ''
     }
   })
+  await nextTick()
+  if (
+    typeof document !== 'undefined' &&
+    (document.activeElement === document.body || document.activeElement === dialog.value)
+  ) {
+    if (creatingGroup.value) newGroupInput.value?.focus({ preventScroll: true })
+    else if (moving.value) {
+      groupSelect.value
+        ?.querySelector<HTMLElement>('[role="combobox"]')
+        ?.focus({ preventScroll: true })
+    } else {
+      newTagInput.value?.focus({ preventScroll: true })
+    }
+  }
+}
+async function handleImport() {
+  dialog.value?.focus({ preventScroll: true })
+  await runTagAction(importTags)
+  await nextTick()
+  if (
+    typeof document !== 'undefined' &&
+    (document.activeElement === document.body || document.activeElement === dialog.value)
+  ) {
+    importButton.value?.focus({ preventScroll: true })
+  }
 }
 function startBinding(id: string) {
   bindingTag.value = id
@@ -186,13 +221,20 @@ onMounted(() => {
 })
 onUnmounted(() => {
   utils.delHotkeysScope(scope)
-  if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus()
+  if (
+    typeof HTMLElement !== 'undefined' &&
+    previousFocus instanceof HTMLElement &&
+    previousFocus.isConnected
+  ) {
+    previousFocus.focus({ preventScroll: true })
+  }
 })
 </script>
 <template>
   <Teleport to="body">
     <dialog
       ref="dialog"
+      tabindex="-1"
       class="player-tags-dialog"
       :aria-label="t('myTags.title')"
       @compositionstart="isComposing = true"
@@ -338,10 +380,11 @@ onUnmounted(() => {
         </template>
         <button
           v-else
+          ref="importButton"
           type="button"
           class="button"
           :disabled="tagBusy"
-          @click="runTagAction(importTags)"
+          @click="handleImport"
         >
           {{ t('myTags.import') }}
         </button>

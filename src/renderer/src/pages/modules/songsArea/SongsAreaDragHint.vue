@@ -3,12 +3,18 @@ defineProps<{
   visible: boolean
   title: string
   description?: string
+  aboveFloatingActions?: boolean
 }>()
 </script>
 
 <template>
   <Transition name="songs-area-drag-hint">
-    <div v-if="visible" class="songs-area-drag-hint" role="status">
+    <div
+      v-if="visible"
+      class="songs-area-drag-hint"
+      :class="{ 'songs-area-drag-hint--above-actions': aboveFloatingActions }"
+      role="status"
+    >
       <div class="title">{{ title }}</div>
       <div v-if="description" class="desc">{{ description }}</div>
     </div>
@@ -36,6 +42,10 @@ defineProps<{
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   overflow: hidden;
+}
+
+.songs-area-drag-hint--above-actions {
+  bottom: 52px;
 }
 
 .songs-area-drag-hint::before {

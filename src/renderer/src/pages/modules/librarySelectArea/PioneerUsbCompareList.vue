@@ -66,14 +66,22 @@ const selected = computed(() => [
   left.value[(focus.value?.left ?? 0) - 1],
   right.value[(focus.value?.right ?? 0) - 1]
 ])
-function showFacts(side: 'left' | 'right', cell: UsbDiffCell) {
+function showFacts(side: 'left' | 'right', cell: UsbDiffCell, fromPointer = false) {
   if (props.entries) return
+  if (fromPointer && typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
+    return
+  }
   focus.value =
     focus.value?.[side] === cell.position
       ? undefined
       : side === 'left'
         ? { left: cell.position, right: cell.peer }
         : { left: cell.peer, right: cell.position }
+}
+function closeFacts() {
+  const restoreTarget = scroll.value?.querySelector<HTMLElement>('.cell.inspected') ?? scroll.value
+  focus.value = undefined
+  restoreTarget?.focus({ preventScroll: true })
 }
 watch([query, changes, reference], () => {
   resetScroll()
@@ -99,7 +107,7 @@ function handleSearchEscape(event: KeyboardEvent) {
 }
 function dismissOverlay(): boolean {
   if (focus.value) {
-    focus.value = undefined
+    closeFacts()
     return true
   }
   return false
@@ -163,9 +171,9 @@ defineExpose({ dismissOverlay })
                 :role="entries ? undefined : 'button'"
                 :tabindex="entries ? undefined : 0"
                 :aria-pressed="entries ? undefined : focus?.[side] === row[side].position"
-                @click="showFacts(side, row[side])"
-                @keydown.enter.prevent="showFacts(side, row[side])"
-                @keydown.space.prevent="showFacts(side, row[side])"
+                @click="showFacts(side, row[side], true)"
+                @keydown.enter.prevent="!$event.repeat && showFacts(side, row[side])"
+                @keydown.space.prevent="!$event.repeat && showFacts(side, row[side])"
               >
                 <span class="position">{{
                   row[side].item.slot === undefined
@@ -197,12 +205,7 @@ defineExpose({ dismissOverlay })
         </div>
       </div>
     </div>
-    <PioneerUsbTrackFacts
-      v-if="focus"
-      :items="selected"
-      :positions="focus"
-      @close="focus = undefined"
-    />
+    <PioneerUsbTrackFacts v-if="focus" :items="selected" :positions="focus" @close="closeFacts" />
   </div>
 </template>
 <style scoped lang="scss">

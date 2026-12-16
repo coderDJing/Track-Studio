@@ -22,14 +22,19 @@ const emit = defineEmits<{
     :title="t(pending ? 'tracks.analyzingPlaylist' : 'bottomInfo.analyzePending')"
     @click.stop="emit('analyze')"
   >
-    <span class="playlist-analysis-floating-button__icon" aria-hidden="true">
+    <span
+      v-if="pending"
+      class="playlist-analysis-floating-button__spinner"
+      aria-hidden="true"
+    ></span>
+    <span v-else class="playlist-analysis-floating-button__icon" aria-hidden="true">
       <span class="playlist-analysis-floating-button__bar"></span>
       <span class="playlist-analysis-floating-button__bar"></span>
       <span class="playlist-analysis-floating-button__bar"></span>
       <span class="playlist-analysis-floating-button__spark"></span>
     </span>
     <span class="playlist-analysis-floating-button__text">{{
-      t('bottomInfo.analyzePending')
+      t(pending ? 'tracks.analyzingPlaylist' : 'bottomInfo.analyzePending')
     }}</span>
   </bubbleBoxTrigger>
 </template>
@@ -43,7 +48,7 @@ const emit = defineEmits<{
   border: 1px solid var(--border);
   background: var(--bg-elev);
   color: var(--text);
-  opacity: 0.65;
+  opacity: 0.94;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -68,7 +73,29 @@ const emit = defineEmits<{
 
 .playlist-analysis-floating-button:disabled {
   cursor: default;
-  opacity: 0.55;
+  opacity: 0.78;
+}
+
+.playlist-analysis-floating-button__spinner {
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--border-strong, var(--border));
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: playlist-analysis-btn-spin 0.75s linear infinite;
+}
+
+@keyframes playlist-analysis-btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playlist-analysis-floating-button__spinner {
+    animation: none;
+  }
 }
 
 .playlist-analysis-floating-button:focus-visible {

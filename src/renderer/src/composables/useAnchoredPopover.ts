@@ -12,18 +12,23 @@ export function useAnchoredPopover(
     center?: boolean
     alignBefore?: boolean
     contentHeight?: () => number
+    onHide?: () => void
   }
 ) {
   const style = ref<CSSProperties>({ visibility: 'hidden' })
   let frame = 0
   let observer: IntersectionObserver | undefined
   let previous = ''
+  const hidePopover = () => {
+    if (options.onHide) options.onHide()
+    else open.value = false
+  }
   const update = () => {
     if (!open.value) return
     const trigger = anchor.value
     const element = panel.value
     if (!trigger || !isOverlayAnchorVisible(trigger)) {
-      open.value = false
+      hidePopover()
       return
     }
     if (element) {
@@ -41,7 +46,7 @@ export function useAnchoredPopover(
         viewportHeight: window.innerHeight
       })
       if (!width || !maxHeight) {
-        open.value = false
+        hidePopover()
         return
       }
       const next = `${left},${top},${width},${maxHeight}`
@@ -72,7 +77,7 @@ export function useAnchoredPopover(
       style.value = { visibility: 'hidden' }
       if (!visible) return
       if (!trigger) {
-        open.value = false
+        hidePopover()
         return
       }
       const current = new IntersectionObserver(([entry]) => {
@@ -82,7 +87,7 @@ export function useAnchoredPopover(
           !entry.intersectionRect.width ||
           !entry.intersectionRect.height
         ) {
-          open.value = false
+          hidePopover()
         }
       })
       observer = current

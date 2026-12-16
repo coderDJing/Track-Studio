@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
-import utils from '../utils/utils'
 
-const uuid = uuidV4()
 const props = defineProps<{
   initialPath?: string
   storageKind?: 'rekordbox' | 'serato' | 'traktor' | 'engineDj'
@@ -17,10 +15,11 @@ const props = defineProps<{
   cancelCallback: () => void
 }>()
 
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
+const { dialogVisible, closing = ref(false), closeWithAnimation } = useDialogTransition()
 const selectedPath = ref(String(props.initialPath || '').trim())
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
+const { titleId: uuid, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => cancel())
 
 const textKey = (
   suffix:
@@ -38,7 +37,8 @@ const pickerError = ref('')
 let dismissed = false
 
 const pickStorageDir = async () => {
-  if (choosing.value || dismissed) return
+  if (choosing.value || dismissed || closing.value) return
+  shell.value?.focus({ preventScroll: true })
   choosing.value = true
   pickerError.value = ''
   try {
@@ -53,11 +53,22 @@ const pickStorageDir = async () => {
     }
   } finally {
     choosing.value = false
+    if (!dismissed) {
+      await nextTick()
+      if (
+        typeof document !== 'undefined' &&
+        (document.activeElement === document.body || document.activeElement === shell.value)
+      ) {
+        shell.value?.querySelector<HTMLButtonElement>('.chooseDirDiv')?.focus({
+          preventScroll: true
+        })
+      }
+    }
   }
 }
 
 const confirm = () => {
-  if (choosing.value || dismissed) return
+  if (choosing.value || dismissed || closing.value) return
   if (!selectedPath.value) {
     shell.value?.querySelector<HTMLButtonElement>('.chooseDirDiv')?.focus()
     return
@@ -69,7 +80,7 @@ const confirm = () => {
 }
 
 const cancel = () => {
-  if (choosing.value || dismissed) return
+  if (choosing.value || dismissed || closing.value) return
   dismissed = true
   closeWithAnimation(() => {
     props.cancelCallback()
@@ -77,20 +88,24 @@ const cancel = () => {
 }
 
 onMounted(() => {
-  shell.value?.focus({ preventScroll: true })
-  hotkeys('E,Enter,Esc', uuid, (event) => {
-    if (choosing.value || event.repeat || event.isComposing || event.keyCode === 229) return false
+  hotkeys('E,Enter', uuid, (event) => {
+    if (
+      choosing.value ||
+      closing.value ||
+      event.repeat ||
+      event.isComposing ||
+      event.keyCode === 229
+    )
+      return false
     event.preventDefault()
-    if (event.key === 'Escape') cancel()
-    else confirm()
+    confirm()
     return false
   })
-  utils.setHotkeysScpoe(uuid)
 })
 
 onUnmounted(() => {
   dismissed = true
-  utils.delHotkeysScope(uuid)
+  hotkeys.unbind('E,Enter', uuid)
 })
 </script>
 
@@ -108,7 +123,9 @@ onUnmounted(() => {
       role="dialog"
       aria-modal="true"
       :aria-labelledby="uuid"
+      :inert="closing"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
       <div :id="uuid" class="dialog-title dialog-header">
         {{ textKey('title') }}
@@ -134,13 +151,15 @@ onUnmounted(() => {
           >
             {{ pathText }}
           </bubbleBoxTrigger>
-          <p v-if="pickerError" role="alert" class="picker-error">{{ pickerError }}</p>
+          <p v-if="pickerError" role="alert" class="picker-error selectable">{{ pickerError }}</p>
         </div>
       </div>
       <DialogActionFooter
         :action-label="textKey('confirmButton')"
         :action-disabled="choosing || !selectedPath"
-        :action-disabled-hint="pathText"
+        :action-disabled-hint="
+          choosing ? t('common.loading') : !selectedPath ? textKey('pathPlaceholder') : ''
+        "
         :cancel-disabled="choosing"
         @confirm="confirm"
         @cancel="cancel"

@@ -126,9 +126,11 @@ const cleanupPointerTracking = () => {
   window.removeEventListener('blur', cleanupPointerTracking)
 }
 
+let lastClickUpAt = 0
+
 const handlePointerDown = (event: PointerEvent) => {
-  if (props.disabled || dragging.value || event.button !== 0 || !event.isPrimary) return
-  if (event.detail >= 2) clearClickMuteTimer()
+  if (props.disabled || dragging.value || event.button !== 0 || event.isPrimary === false) return
+  clearClickMuteTimer()
   event.preventDefault()
   const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   target?.focus({ preventScroll: true })
@@ -168,8 +170,11 @@ const handlePointerUp = (event: PointerEvent) => {
   const wasClick = !dragMoved.value
   cleanupPointerTracking()
   if (wasClick) {
+    const now = Date.now()
+    const isSecondClick = now - lastClickUpAt <= DOUBLE_CLICK_MUTE_DELAY_MS
+    lastClickUpAt = isSecondClick ? 0 : now
     clearClickMuteTimer()
-    if (event.detail < 2) {
+    if (!isSecondClick) {
       clickMuteTimer = setTimeout(() => {
         clickMuteTimer = null
         toggleMute()
@@ -179,6 +184,7 @@ const handlePointerUp = (event: PointerEvent) => {
 }
 
 const handleDoubleClick = () => {
+  lastClickUpAt = 0
   clearClickMuteTimer()
   if (props.disabled) return
   emitVolume(1)
@@ -186,16 +192,26 @@ const handleDoubleClick = () => {
 }
 
 const handleWheel = (event: WheelEvent) => {
-  if (props.disabled) return
+  if (props.disabled || event.ctrlKey || event.metaKey || event.altKey) return
+  clearClickMuteTimer()
   event.preventDefault()
-  const dominantDelta =
-    Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX)
+  const dominantDelta = vertical ? event.deltaY : event.deltaX
   if (!dominantDelta) return
-  adjustByStep(dominantDelta < 0 ? 1 : -1)
+  adjustByStep(vertical ? (dominantDelta < 0 ? 1 : -1) : dominantDelta > 0 ? 1 : -1)
 }
 
 const handleKeydown = (event: KeyboardEvent) => {
-  if (props.disabled) return
+  if (
+    props.disabled ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey
+  )
+    return
+  clearClickMuteTimer()
   switch (event.key) {
     case 'ArrowUp':
     case 'ArrowRight':
@@ -220,7 +236,7 @@ const handleKeydown = (event: KeyboardEvent) => {
       pulseFeedback()
       break
     case 'Enter':
-      toggleMute()
+      if (!event.repeat) toggleMute()
       break
     default:
       return
@@ -240,7 +256,10 @@ watch(
 watch(
   () => props.disabled,
   (disabled) => {
-    if (disabled && dragging.value) cleanupPointerTracking()
+    if (disabled) {
+      clearClickMuteTimer()
+      if (dragging.value) cleanupPointerTracking()
+    }
   },
   { flush: 'sync' }
 )

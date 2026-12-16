@@ -126,14 +126,28 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
     const onBlur = () => {
       isAltPressed.value = false
       isCtrlPressed.value = false
+      resetPaneDropHover()
+      if (options.songsAreaState.songListUUID) {
+        setSongCartPaneInsert(options.songsAreaState.songListUUID, null)
+      }
+    }
+    const onGlobalDragFinish = () => {
+      resetPaneDropHover()
+      if (options.songsAreaState.songListUUID) {
+        setSongCartPaneInsert(options.songsAreaState.songListUUID, null)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
+    window.addEventListener('dragend', onGlobalDragFinish, true)
+    window.addEventListener('drop', onGlobalDragFinish)
     modifierKeyCleanup = () => {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
+      window.removeEventListener('dragend', onGlobalDragFinish, true)
+      window.removeEventListener('drop', onGlobalDragFinish)
     }
   }
 
@@ -309,7 +323,16 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
       return
     }
     const { accepted } = acceptPaneDrag(event)
-    if (!accepted) return
+    if (!accepted) {
+      if (paneDropHover.value || paneDropEnterDepth > 0) {
+        const current = event.currentTarget
+        const related = event.relatedTarget
+        if (!(current instanceof Node && related instanceof Node && current.contains(related))) {
+          resetPaneDropHover()
+        }
+      }
+      return
+    }
     event.stopPropagation()
     paneDropEnterDepth = Math.max(0, paneDropEnterDepth - 1)
     if (paneDropEnterDepth === 0) {
@@ -359,12 +382,16 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
       if (!targetSongListUUID || !sourceSongListUUID || sourceSongListUUID === targetSongListUUID) {
         return
       }
-      const movedSongPaths = await options.handleDropToSongList(
-        targetSongListUUID,
-        runtime.libraryAreaSelected
-      )
-      if (movedSongPaths.length > 0) {
-        await options.openSongList()
+      try {
+        const movedSongPaths = await options.handleDropToSongList(
+          targetSongListUUID,
+          runtime.libraryAreaSelected
+        )
+        if (movedSongPaths.length > 0) {
+          await options.openSongList()
+        }
+      } catch (error) {
+        console.error('[songsArea] drop to songList failed', error)
       }
       return
     }
@@ -739,6 +766,10 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
   attachModifierKeyListeners()
 
   onUnmounted(() => {
+    resetPaneDropHover()
+    if (options.songsAreaState.songListUUID) {
+      setSongCartPaneInsert(options.songsAreaState.songListUUID, null)
+    }
     if (clipboardHintTimer) {
       clearTimeout(clipboardHintTimer)
       clipboardHintTimer = null

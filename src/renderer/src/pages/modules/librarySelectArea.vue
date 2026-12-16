@@ -483,6 +483,7 @@ const syncRailScrollViewport = async () => {
   await nextTick()
   const viewport = railIconsScrollRef.value?.osInstance()?.elements().viewport as
     HTMLElement | undefined
+  const viewportAttached = Boolean(viewport && railScrollViewportEl !== viewport)
   if (railScrollViewportEl !== viewport) {
     railScrollViewportEl?.removeEventListener('scroll', handleRailScroll)
     railScrollResizeObserver?.disconnect()
@@ -498,6 +499,9 @@ const syncRailScrollViewport = async () => {
     }
   }
   updateRailScrollState()
+  if (viewportAttached) {
+    void scrollSelectedRailIconIntoView()
+  }
 }
 onMounted(() => {
   void syncRailScrollViewport()
@@ -734,6 +738,8 @@ watch(
         }"
         element="div"
         defer
+        @os-initialized="syncRailScrollViewport"
+        @os-destroyed="syncRailScrollViewport"
       >
         <div class="librarySelectAreaCore">
           <template v-for="item of coreIconArr" :key="item.name">

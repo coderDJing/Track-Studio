@@ -100,6 +100,7 @@ export class WebAudioPlayer {
   )
   private playbackRoute = createAudioPlaybackGate(this.output, () => {
     if (this.mode === 'pcm' && this.isPlayingFlag && !this.pcmSourceNode) this.emitPauseEvent()
+    this.emit('playblocked')
     showBrowserOutputBlocked()
   })
 
@@ -730,6 +731,7 @@ export class WebAudioPlayer {
           return
         }
         if (isIgnorablePlayInterruptionError(error)) {
+          this.emit('playblocked')
           return
         }
         this.emit('error', error)

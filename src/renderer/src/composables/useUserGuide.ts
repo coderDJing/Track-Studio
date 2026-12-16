@@ -196,11 +196,21 @@ export const useUserGuide = (options?: { surface?: 'main' | 'mixtape' }) => {
     pendingSteps.push({ step, force })
   }
 
+  const resolveAllStepWaiters = () => {
+    const waiters = stepWaiters.splice(0, stepWaiters.length)
+    for (const waiter of waiters) {
+      waiter.resolve()
+    }
+  }
+
   const showNextPending = () => {
     while (pendingSteps.length > 0) {
       const next = pendingSteps.shift()
       if (!next) continue
-      if (!next.force && isDismissed(next.step)) continue
+      if (!next.force && isDismissed(next.step)) {
+        resolveStepWaiters(next.step)
+        continue
+      }
       activateStep(next.step)
       return
     }
@@ -279,13 +289,14 @@ export const useUserGuide = (options?: { surface?: 'main' | 'mixtape' }) => {
     pendingSteps.length = 0
     const step = activeStep.value
     if (!step) {
+      resolveAllStepWaiters()
       flushIdleWaitersIfIdle()
       return
     }
     activeStep.value = null
     tourBeats.value = [USER_GUIDE_DEFAULT_BEAT_ID]
     beatIndex.value = 0
-    resolveStepWaiters(step)
+    resolveAllStepWaiters()
     flushIdleWaitersIfIdle()
   }
 
@@ -411,6 +422,11 @@ export const useUserGuide = (options?: { surface?: 'main' | 'mixtape' }) => {
     stopBrowseModeWatch?.()
     stopHorizontalDeckWatch?.()
     stopSpotlightWatch()
+    pendingSteps.length = 0
+    activeStep.value = null
+    resolveAllStepWaiters()
+    flushIdentityWaiters()
+    flushIdleWaitersIfIdle()
     userGuideSpotlightStep.value = null
     userGuideSpotlightBeat.value = null
     unbindUserGuideHandlers()

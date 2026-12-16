@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted, ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import type { SettingDialogRuntimeStore } from './context'
@@ -11,6 +11,7 @@ const translateMaybeKey = (message: unknown): string => t(String(message || ''))
 export const useFingerprintLibrary = (runtime: SettingDialogRuntimeStore) => {
   const songFingerprintListLength = ref(0)
   const clearing = ref(false)
+  let clearPending = false
   let mounted = true
 
   const refresh = async () => {
@@ -26,8 +27,14 @@ export const useFingerprintLibrary = (runtime: SettingDialogRuntimeStore) => {
   }
 
   const clear = async () => {
-    if (clearing.value) return
-    clearing.value = true
+    if (clearing.value || clearPending) return
+    const opener =
+      typeof document !== 'undefined' &&
+      typeof HTMLElement !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+    clearPending = true
     try {
       if (runtime.isProgressing) {
         await confirm({
@@ -47,9 +54,11 @@ export const useFingerprintLibrary = (runtime: SettingDialogRuntimeStore) => {
       })
       if (result !== 'confirm' || !mounted) return
 
+      clearing.value = true
       const response = await window.electron.ipcRenderer.invoke('clearTracksFingerprintLibrary')
       if (response && response.success) {
         await refresh()
+        clearing.value = false
         if (!mounted) return
         await confirm({
           title: t('common.setting'),
@@ -57,6 +66,7 @@ export const useFingerprintLibrary = (runtime: SettingDialogRuntimeStore) => {
           confirmShow: false
         })
       } else if (mounted) {
+        clearing.value = false
         await confirm({
           title: t('common.setting'),
           content: [t('fingerprints.clearFailed'), translateMaybeKey(response?.message || '')],
@@ -64,6 +74,7 @@ export const useFingerprintLibrary = (runtime: SettingDialogRuntimeStore) => {
         })
       }
     } catch (error) {
+      clearing.value = false
       if (mounted) {
         await confirm({
           title: t('common.setting'),
@@ -72,7 +83,19 @@ export const useFingerprintLibrary = (runtime: SettingDialogRuntimeStore) => {
         })
       }
     } finally {
+      clearPending = false
       clearing.value = false
+      if (mounted && opener && typeof document !== 'undefined') {
+        await nextTick()
+        if (
+          mounted &&
+          document.activeElement === document.body &&
+          opener.isConnected &&
+          !opener.matches(':disabled')
+        ) {
+          opener.focus({ preventScroll: true })
+        }
+      }
     }
   }
 

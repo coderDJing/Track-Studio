@@ -56,7 +56,7 @@ export const resolveUserGuideTargetIds = (
     case 'horizontal':
       if (beat === 'horizontalWaveforms') return ['horizontal-waveforms']
       if (beat === 'horizontalTransport') return ['horizontal-transport']
-      if (beat === 'horizontalLink') return ['horizontal-link']
+      if (beat === 'horizontalLink') return ['horizontal-link', 'horizontal-fader-toggle']
       if (beat === 'horizontalBeatSync') return ['horizontal-beat-sync']
       if (beat === 'horizontalTools') return ['horizontal-tools']
       if (beat === 'horizontalCues') return ['horizontal-cues']
@@ -125,7 +125,50 @@ const clusterHoles = (holes: UserGuideHole[]): UserGuideHole[] => {
   return clusters
 }
 
-const collectTargetHoles = (targetId: string): UserGuideHole[] => {
+type MeasureUserGuideHoleOptions = {
+  scrollIntoView?: boolean
+  clipToViewport?: boolean
+}
+
+const isOverflowClippedStyle = (value: string) =>
+  value === 'hidden' || value === 'auto' || value === 'scroll' || value === 'clip'
+
+const resolveClippedNodeHole = (node: HTMLElement): UserGuideHole | null => {
+  const rect = node.getBoundingClientRect()
+  if (!isVisibleRect(rect)) return null
+  let left = Math.max(0, rect.left)
+  let top = Math.max(0, rect.top)
+  let right = Math.min(window.innerWidth, rect.right)
+  let bottom = Math.min(window.innerHeight, rect.bottom)
+  let parent = node.parentElement
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    const parentStyle = window.getComputedStyle(parent)
+    if (
+      isOverflowClippedStyle(parentStyle.overflowX) ||
+      isOverflowClippedStyle(parentStyle.overflowY)
+    ) {
+      const parentRect = parent.getBoundingClientRect()
+      if (isOverflowClippedStyle(parentStyle.overflowX)) {
+        left = Math.max(left, parentRect.left)
+        right = Math.min(right, parentRect.right)
+      }
+      if (isOverflowClippedStyle(parentStyle.overflowY)) {
+        top = Math.max(top, parentRect.top)
+        bottom = Math.min(bottom, parentRect.bottom)
+      }
+    }
+    parent = parent.parentElement
+  }
+  const w = right - left
+  const h = bottom - top
+  if (w < 2 || h < 2) return null
+  return { x: left, y: top, w, h }
+}
+
+const collectTargetHoles = (
+  targetId: string,
+  options?: MeasureUserGuideHoleOptions
+): UserGuideHole[] => {
   const holes: UserGuideHole[] = []
   const nodes = document.querySelectorAll(`[${USER_GUIDE_TARGET_ATTR}="${targetId}"]`)
   nodes.forEach((node) => {
@@ -134,7 +177,16 @@ const collectTargetHoles = (targetId: string): UserGuideHole[] => {
     if (style.display === 'none' || style.visibility === 'hidden') return
     const rect = node.getBoundingClientRect()
     if (!isVisibleRect(rect)) return
-    holes.push({ x: rect.left, y: rect.top, w: rect.width, h: rect.height })
+    if (!options?.clipToViewport) {
+      holes.push({ x: rect.left, y: rect.top, w: rect.width, h: rect.height })
+      return
+    }
+    let clipped = resolveClippedNodeHole(node)
+    if (!clipped && options.scrollIntoView && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      clipped = resolveClippedNodeHole(node)
+    }
+    if (clipped) holes.push(clipped)
   })
   return holes
 }
@@ -151,20 +203,21 @@ export const USER_GUIDE_HOLE_WAIT_MS = 1600
 export const measureUserGuideHole = (
   step: UserGuideStepId,
   beat: UserGuideBeatId,
-  isRekordboxUser: boolean
+  isRekordboxUser: boolean,
+  options?: MeasureUserGuideHoleOptions
 ): UserGuideHole | null => {
   const targetIds = resolveUserGuideTargetIds(step, beat, isRekordboxUser)
   const unionRekordboxUsb =
     step === 'rekordboxUsb' ||
     (step === 'browser' && (beat === 'browserRekordboxUsb' || beat === 'browserRekordboxUsbMenu'))
   if (unionRekordboxUsb) {
-    const holes = targetIds.flatMap((targetId) => collectTargetHoles(targetId))
+    const holes = targetIds.flatMap((targetId) => collectTargetHoles(targetId, options))
     if (holes.length === 0) return null
     return holes.reduce(unionHole)
   }
   // 区域再大也框选当前目标，不改去框更小的其它控件
   for (const targetId of targetIds) {
-    const hole = pickTargetHole(collectTargetHoles(targetId))
+    const hole = pickTargetHole(collectTargetHoles(targetId, options))
     if (hole) return hole
   }
   return null

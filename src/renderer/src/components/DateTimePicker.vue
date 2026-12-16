@@ -582,6 +582,7 @@ function openPanel() {
   applyFromModel(props.modelValue)
   isOpen.value = true
   viewMode.value = 'day'
+  void nextTick(() => calendarRef.value?.focus({ preventScroll: true }))
 }
 
 function closePanel() {
@@ -624,7 +625,6 @@ function handleTriggerKeydown(event: KeyboardEvent) {
     event.stopPropagation()
     event.preventDefault()
     openPanel()
-    nextTick(() => calendarRef.value?.focus())
   }
 }
 
@@ -642,6 +642,14 @@ function handlePanelFocusOut(event: FocusEvent) {
 }
 
 function handleDocumentPointerDown(event: PointerEvent) {
+  if (!isOpen.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  if (controlRef.value?.contains(target) || panelRef.value?.contains(target)) return
+  cancelPanel()
+}
+
+function handleDocumentFocusIn(event: FocusEvent) {
   if (!isOpen.value) return
   const target = event.target as Node | null
   if (!target) return
@@ -710,12 +718,14 @@ watch(isOpen, (open) => {
 
 onMounted(() => {
   document.addEventListener('pointerdown', handleDocumentPointerDown, true)
+  document.addEventListener('focusin', handleDocumentFocusIn, true)
   window.addEventListener('keydown', handleGlobalKeydown, true)
 })
 
 onBeforeUnmount(() => {
   if (isOpen.value) utils.delHotkeysScope(hotkeyScope)
   document.removeEventListener('pointerdown', handleDocumentPointerDown, true)
+  document.removeEventListener('focusin', handleDocumentFocusIn, true)
   window.removeEventListener('keydown', handleGlobalKeydown, true)
 })
 </script>

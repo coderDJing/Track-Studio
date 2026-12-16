@@ -1,33 +1,40 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, useTemplateRef } from 'vue'
-import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
+import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { t } from '@renderer/utils/translate'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import utils from '../utils/utils'
 
 defineProps<{ title: string }>()
 const emit = defineEmits<{ close: [] }>()
-const titleId = uuidV4()
 const shell = useTemplateRef<HTMLElement>('shell')
 const body = useTemplateRef<HTMLElement>('body')
-const { keepTabInDialog } = useDialogFocus(shell)
+const bodyScrollable = ref(false)
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 useConfirmDialogPresence()
 const close = () => closeWithAnimation(() => emit('close'))
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close)
+
+let resizeObserver: ResizeObserver | null = null
+const syncBodyScrollable = () => {
+  const el = body.value
+  bodyScrollable.value = Boolean(el && el.scrollHeight > el.clientHeight + 1)
+}
+
 onMounted(() => {
-  body.value?.focus({ preventScroll: true })
-  hotkeys('esc', titleId, (event) => {
-    if (event.repeat || event.isComposing || event.keyCode === 229) return false
-    event.preventDefault()
-    close()
-    return false
+  void nextTick(() => {
+    syncBodyScrollable()
+    if (typeof ResizeObserver !== 'undefined' && body.value) {
+      resizeObserver = new ResizeObserver(syncBodyScrollable)
+      resizeObserver.observe(body.value)
+    }
   })
-  utils.setHotkeysScpoe(titleId)
 })
-onUnmounted(() => utils.delHotkeysScope(titleId))
+
+onUnmounted(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
 </script>
 
 <template>
@@ -45,13 +52,22 @@ onUnmounted(() => utils.delHotkeysScope(titleId))
       :aria-labelledby="titleId"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
       <div :id="titleId" class="dialog-title dialog-header">{{ title }}</div>
-      <div ref="body" class="stats-body" tabindex="0" role="region" :aria-labelledby="titleId">
+      <div
+        ref="body"
+        class="stats-body"
+        :tabindex="bodyScrollable ? 0 : undefined"
+        role="region"
+        :aria-labelledby="titleId"
+      >
         <slot />
       </div>
       <div class="dialog-footer">
-        <button class="button" type="button" @click="close">{{ t('common.close') }}</button>
+        <button class="button button--primary" type="button" @click="close">
+          {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
+        </button>
       </div>
     </div>
   </div>

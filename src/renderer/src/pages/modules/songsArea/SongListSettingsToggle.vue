@@ -6,7 +6,12 @@ const value = defineModel<boolean>({ required: true })
 defineProps<{ hint: string }>()
 </script>
 <template>
-  <bubbleBoxTrigger class="settings-row" :title="hint" @click.stop>
+  <bubbleBoxTrigger
+    class="settings-row"
+    :title="hint"
+    :z-index="'calc(var(--z-context-menu) + 1)'"
+    @click.stop
+  >
     <singleCheckbox v-model="value">{{ t('tracks.independentListSettings') }}</singleCheckbox>
   </bubbleBoxTrigger>
 </template>

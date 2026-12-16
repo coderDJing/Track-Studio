@@ -167,7 +167,7 @@ dd {
 
 .detail-score {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(28px, 21%, 46px) 3ch;
+  grid-template-columns: minmax(0, 1fr) clamp(28px, 21%, 46px) calc(3ch + 6px);
   align-items: center;
   gap: 6px;
   min-height: 21px;
@@ -188,6 +188,7 @@ dd {
   padding-inline-end: 4px;
   text-align: end;
   font-weight: 550;
+  white-space: nowrap;
 }
 
 .detail-score::after {

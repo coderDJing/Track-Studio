@@ -833,24 +833,35 @@ watch(
       />
     </div>
 
-    <div v-if="usb" class="usbViews" role="group" :aria-label="title">
-      <button type="button" :aria-pressed="showingPlaylists" @click="tab = 'playlists'">
+    <div v-if="usb" class="usbViews" role="group" :aria-label="title" :inert="dialogWriting">
+      <button
+        type="button"
+        :disabled="dialogWriting"
+        :aria-pressed="showingPlaylists"
+        @click="tab = 'playlists'"
+      >
         {{ t('pioneer.playlists') }}
       </button>
       <button
         v-if="hasUsbHistoryView"
         type="button"
+        :disabled="dialogWriting"
         :aria-pressed="showingHistory"
         @click="tab = 'history'"
       >
         {{ t('pioneer.history') }}
       </button>
-      <button type="button" :aria-pressed="showingRecordings" @click="tab = 'recordings'">
+      <button
+        type="button"
+        :disabled="dialogWriting"
+        :aria-pressed="showingRecordings"
+        @click="tab = 'recordings'"
+      >
         {{ t('pioneer.recordings') }}
       </button>
     </div>
 
-    <div class="librarySearchWrapper">
+    <div class="librarySearchWrapper" :inert="dialogWriting">
       <div class="searchRow">
         <div class="searchInputWrapper">
           <input
@@ -871,15 +882,16 @@ watch(
       </div>
     </div>
 
-    <PioneerRecordings v-if="showingRecordings" :query="sidebarSearch" />
+    <PioneerRecordings v-if="showingRecordings" :inert="dialogWriting" :query="sidebarSearch" />
     <PioneerHistoryList
       v-if="showingHistory"
+      :inert="dialogWriting"
       :sessions="playHistoryNodes[0]?.children || []"
       :query="sidebarSearch"
       :selected-id="runtime.pioneerDeviceLibrary.selectedPlaylistId"
       @select="selectPlaylist"
     />
-    <div v-show="showingPlaylists" class="unselectable libraryArea">
+    <div v-show="showingPlaylists" class="unselectable libraryArea" :inert="dialogWriting">
       <OverlayScrollbarsComponent
         :options="{
           scrollbars: {
@@ -968,7 +980,7 @@ watch(
         </div>
       </OverlayScrollbarsComponent>
     </div>
-    <DjSavedFilterEntries v-if="showingPlaylists" />
+    <DjSavedFilterEntries v-if="showingPlaylists" :inert="dialogWriting" />
     <RekordboxDesktopWritingOverlay v-if="dialogWriting" />
   </div>
 </template>

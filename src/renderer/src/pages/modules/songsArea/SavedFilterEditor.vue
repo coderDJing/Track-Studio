@@ -25,6 +25,7 @@ import {
 } from '@renderer/utils/songColumnFilterEdit'
 import type { ISongsAreaColumn } from 'src/types/globals'
 import confirm from '@renderer/components/confirmDialog'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import utils from '@renderer/utils/utils'
@@ -55,6 +56,7 @@ const emit = defineEmits<{
   apply: [name: string]
   clearError: []
 }>()
+useConfirmDialogPresence()
 const dialog = useTemplateRef<HTMLElement>('dialog')
 const { keepTabInDialog } = useDialogFocus(dialog)
 const nameInput = useTemplateRef<HTMLInputElement>('nameInput')
@@ -220,9 +222,9 @@ async function addCondition(groupIndex: number, key: string) {
     key === 'key'
       ? form?.querySelector<HTMLElement>('.key-sector.selected, .key-sector') ||
         form?.querySelector<HTMLElement>('.saved-filter-editor__polarity .tag')
-      : form?.querySelector<HTMLElement>(
-          'input:not([type="radio"]):not(:disabled), [role="combobox"], button:not(:disabled)'
-        )
+      : form?.querySelector<HTMLElement>('input:not([type="radio"]):not(:disabled)') ||
+        form?.querySelector<HTMLElement>('[role="combobox"]:not([aria-disabled="true"])') ||
+        form?.querySelector<HTMLElement>('button:not(:disabled)')
   target?.focus({ preventScroll: true })
 }
 

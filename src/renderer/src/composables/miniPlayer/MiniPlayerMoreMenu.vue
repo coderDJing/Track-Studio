@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, useTemplateRef } from 'vue'
+import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { t } from '@renderer/utils/translate'
 import type { MiniPlayerOverlayMenuAction } from '@shared/miniPlayerWindow'
 
@@ -22,14 +22,13 @@ const mixtapeLabel = computed(() =>
   props.isReadOnly ? t('library.addToMixtapeByCopy') : t('library.addToMixtape')
 )
 const menu = useTemplateRef<HTMLDivElement>('menu')
-onMounted(() => menu.value?.querySelector('button')?.focus())
 
 const handleKeydown = (event: KeyboardEvent) => {
   if (
+    event.defaultPrevented ||
     event.altKey ||
     event.ctrlKey ||
     event.metaKey ||
-    event.shiftKey ||
     event.isComposing ||
     event.keyCode === 229
   )
@@ -37,6 +36,19 @@ const handleKeydown = (event: KeyboardEvent) => {
   const buttons = Array.from(menu.value?.querySelectorAll('button') ?? [])
   if (!buttons.length) return
   const index = buttons.findIndex((button) => button === document.activeElement)
+  if (event.key === 'Tab') {
+    event.preventDefault()
+    const nextIndex = event.shiftKey
+      ? index <= 0
+        ? buttons.length - 1
+        : index - 1
+      : index < 0
+        ? 0
+        : (index + 1) % buttons.length
+    buttons[nextIndex]?.focus()
+    return
+  }
+  if (event.shiftKey) return
   switch (event.key.toLowerCase()) {
     case 'arrowdown':
       buttons[index < 0 ? 0 : (index + 1) % buttons.length]?.focus()
@@ -67,10 +79,19 @@ const handleKeydown = (event: KeyboardEvent) => {
   }
   event.preventDefault()
 }
+
+onMounted(() => {
+  menu.value?.querySelector('button')?.focus()
+  window.addEventListener('keydown', handleKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown)
+})
 </script>
 
 <template>
-  <div ref="menu" class="more-menu unselectable" role="menu" @keydown="handleKeydown">
+  <div ref="menu" class="more-menu unselectable" role="menu" tabindex="-1">
     <div class="more-menu__content">
       <div class="more-menu__section">
         <button type="button" role="menuitem" class="menuButton" @click="emit('action', 'export')">
@@ -228,11 +249,13 @@ const handleKeydown = (event: KeyboardEvent) => {
   justify-content: space-between;
   padding: 5px 20px;
   border-radius: 5px;
+  cursor: pointer;
 
   &:hover,
   &:focus-visible {
     background-color: var(--accent);
     color: #ffffff;
+    outline: none;
   }
 }
 

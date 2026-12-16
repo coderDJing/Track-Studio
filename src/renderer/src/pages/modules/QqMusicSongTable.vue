@@ -374,6 +374,7 @@ const { songClick, cancelPendingRepeatSingleClickDeselect, cancelPendingShiftSel
   useKeyboardSelection({
     runtime,
     songsAreaState: paneState,
+    scrollToIndex,
     externalViewportHeight: {
       get value() {
         return host.value?.clientHeight ?? 0
@@ -404,6 +405,7 @@ function navigate(event: KeyboardEvent) {
   if (
     event.defaultPrevented ||
     event.isComposing ||
+    event.keyCode === 229 ||
     runtime.hotkeysScopesHeap.at(-1) !== 'windowGlobal'
   )
     return
@@ -417,6 +419,7 @@ function navigate(event: KeyboardEvent) {
     : order.find((row) => props.checked.has(row.qqMusicOrigin!.mid))
   const index = current ? order.indexOf(current) : -1
   if (event.key === 'Enter') {
+    if (event.repeat) return
     if (current) emit('play', current, order, event.shiftKey)
   } else {
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return

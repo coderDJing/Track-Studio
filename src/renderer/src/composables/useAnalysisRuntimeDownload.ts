@@ -117,6 +117,7 @@ let analysisRuntimeStatusRequestPromise: Promise<AnalysisRuntimeStatusResponse> 
 // 放在实例里等于每个入口各算一套，连续点击仍会叠出多个提示框。
 let analysisRuntimeDownloadHintAt = 0
 let analysisRuntimeDownloadKickoffAt = 0
+let lastShownAnalysisFailureKey = ''
 
 const DOWNLOAD_HINT_THROTTLE_MS = 1200
 /** 确认下载后、主进程把状态切到 downloading 之前的宽限期，这段时间也按“下载中”答复。 */
@@ -361,7 +362,24 @@ export const useAnalysisRuntimeDownload = (options: {
         })
         return 'handled'
       }
-      if (!preferred.downloadable || !preferred.profile) return 'blocked'
+      if (!preferred.downloadable || !preferred.profile) {
+        if (!isFeatureRequest) {
+          await options.confirmDialog({
+            title: options.t('analysisRuntime.unsupportedTitle'),
+            content: [
+              isHelp
+                ? options.t('analysisRuntime.unsupportedHint')
+                : options.t('analysisRuntime.downloadFailedHintGeneric')
+            ],
+            confirmShow: false,
+            textAlign: 'left',
+            innerWidth: 560,
+            innerHeight: 0
+          })
+          return 'handled'
+        }
+        return 'blocked'
+      }
 
       const confirmResult = await options.confirmDialog({
         title: isHelp
@@ -398,14 +416,35 @@ export const useAnalysisRuntimeDownload = (options: {
       if (confirmResult !== 'confirm') return 'handled'
 
       analysisRuntimeDownloadKickoffAt = Date.now()
+      let timedOutWaiting = false
       const downloadTask = window.electron.ipcRenderer.invoke(
         'analysis-runtime:download-preferred',
         feature
       ) as Promise<{ started?: unknown; state?: unknown } | undefined>
-      // 超时后主进程仍在后台下载：先挂个 handler，避免未处理的 rejection。
-      void downloadTask.catch(() => {})
+      // 超时后主进程仍在后台下载：挂接异步异常收尾，清零宽限计时并在未收到失败事件时提示用户。
+      void downloadTask.catch((lateError: unknown) => {
+        if (!timedOutWaiting) return
+        analysisRuntimeDownloadKickoffAt = 0
+        if (options.runtime.analysisRuntime.state.status === 'failed') return
+        const message =
+          lateError instanceof Error ? lateError.message : String(lateError || 'unknown')
+        void options.confirmDialog({
+          title: options.t('common.warning'),
+          content: [
+            isHelp
+              ? options.t('analysisRuntime.downloadFailedHintGeneric')
+              : options.t('analysisRuntime.downloadFailedHint', { feature: featureLabel }),
+            options.t('analysisRuntime.downloadErrorHint', { error: message })
+          ],
+          confirmShow: false,
+          textAlign: 'left',
+          innerWidth: 560,
+          innerHeight: 0
+        })
+      })
       const settled = await waitForSettle(downloadTask, DOWNLOAD_KICKOFF_WAIT_MS)
       if (settled.timedOut) {
+        timedOutWaiting = true
         // 已经交给主进程下载了，别让界面陪着等几分钟；装好/失败都会由状态事件推送。
         return 'started'
       }
@@ -415,13 +454,35 @@ export const useAnalysisRuntimeDownload = (options: {
         state: response?.state
       })
       if (response?.started && next.state.status === 'ready') {
+        analysisRuntimeDownloadKickoffAt = 0
         await refreshAnalysisRuntimeStatusAfterInstall()
         return 'ready'
       }
       if (next.state.status === 'downloading' || next.state.status === 'extracting')
         return 'started'
+      analysisRuntimeDownloadKickoffAt = 0
+      if (!isFeatureRequest) {
+        const content = [
+          isHelp
+            ? options.t('analysisRuntime.downloadFailedHintGeneric')
+            : options.t('analysisRuntime.downloadFailedHint', { feature: featureLabel })
+        ]
+        if (next.state.error) {
+          content.push(options.t('analysisRuntime.downloadErrorHint', { error: next.state.error }))
+        }
+        await options.confirmDialog({
+          title: options.t('common.warning'),
+          content,
+          confirmShow: false,
+          textAlign: 'left',
+          innerWidth: 560,
+          innerHeight: 0
+        })
+        return 'handled'
+      }
       return 'blocked'
     } catch (error) {
+      analysisRuntimeDownloadKickoffAt = 0
       await options.confirmDialog({
         title: options.t('analysisRuntime.unsupportedTitle'),
         content: [
@@ -492,7 +553,15 @@ export const useAnalysisRuntimeDownload = (options: {
       preferred: options.runtime.analysisRuntime.preferred,
       state: payload
     })
+    if (
+      next.state.status === 'ready' ||
+      next.state.status === 'failed' ||
+      next.state.status === 'idle'
+    ) {
+      analysisRuntimeDownloadKickoffAt = 0
+    }
     if (next.state.status === 'ready' && prevStatus !== 'ready' && next.state.title) {
+      lastShownAnalysisFailureKey = ''
       await refreshAnalysisRuntimeStatusAfterInstall()
       await options.confirmDialog({
         title: options.t('common.success'),
@@ -504,7 +573,10 @@ export const useAnalysisRuntimeDownload = (options: {
       })
       return
     }
-    if (next.state.status === 'failed' && prevStatus !== 'failed') {
+    if (next.state.status === 'failed') {
+      const failureKey = `${next.state.updatedAt || 0}:${next.state.error || ''}`
+      if (prevStatus === 'failed' && failureKey === lastShownAnalysisFailureKey) return
+      lastShownAnalysisFailureKey = failureKey
       const content = [options.t('analysisRuntime.downloadFailedHintGeneric')]
       if (next.state.error) {
         content.push(options.t('analysisRuntime.downloadErrorHint', { error: next.state.error }))
@@ -537,4 +609,5 @@ export const resetAnalysisRuntimePromptStateForTests = () => {
   analysisRuntimeStatusRequestPromise = null
   analysisRuntimeDownloadHintAt = 0
   analysisRuntimeDownloadKickoffAt = 0
+  lastShownAnalysisFailureKey = ''
 }

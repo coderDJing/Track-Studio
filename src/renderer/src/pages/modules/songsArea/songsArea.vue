@@ -977,13 +977,15 @@ const { hasClearableFilter, shouldShowEmptyState, emptyTitleText, emptyHintText 
         />
 
         <SongsAreaDragHint
-          :visible="dragHintVisible"
-          :title="dragHintTitle"
-          :description="dragHintDesc"
+          :visible="dragHintVisible || clipboardHintVisible"
+          :title="dragHintVisible ? dragHintTitle : clipboardHintText"
+          :description="dragHintVisible ? dragHintDesc : undefined"
+          :above-floating-actions="
+            showScrollToPlaying || (!savedFilterActive && playlistAnalysisActionVisible)
+          "
         />
-        <SongsAreaDragHint :visible="clipboardHintVisible" :title="clipboardHintText" />
 
-        <!-- Empty State Overlay: 鐙珛浜庢粴鍔ㄥ唴瀹癸紝濮嬬粓灞呬腑鍦ㄥ彲瑙嗗尯鍩?-->
+        <!-- Empty State Overlay: 独立于滚动内容，始终居中在可视区域 -->
         <SongListState
           v-if="shouldShowEmptyState || savedFilterLoadError || savedFilterSourceMissing"
           :title="
@@ -1003,6 +1005,19 @@ const { hasClearableFilter, shouldShowEmptyState, emptyTitleText, emptyHintText 
               : (savedFilter.emptyState.value?.hint ?? emptyHintText)
           "
           :compact="!shouldShowEmptyState"
+          :interactive="
+            Boolean(
+              shouldShowEmptyState &&
+              !imports.subset.value &&
+              !savedFilterActive &&
+              !hasClearableFilter &&
+              songsAreaState.songListUUID !== RECYCLE_BIN_UUID &&
+              songsAreaState.songListUUID !== RECORDING_LIBRARY_UUID
+            )
+          "
+          :reserve-right-space="
+            showScrollToPlaying || (!savedFilterActive && playlistAnalysisActionVisible)
+          "
           :alert="savedFilterLoadError || savedFilterSourceMissing"
           data-user-guide-target="songs-source"
           @click.stop="handleEmptyOverlayClick"
@@ -1019,6 +1034,8 @@ const { hasClearableFilter, shouldShowEmptyState, emptyTitleText, emptyHintText 
               v-if="savedFilterLoadError"
               type="button"
               class="button"
+              :disabled="isRequesting"
+              :aria-busy="isRequesting"
               @click.stop="openSongList({ background: true })"
             >
               {{ t('savedFilters.retry') }}

@@ -269,6 +269,7 @@ onBeforeUnmount(() => {
     tag="button"
     type="button"
     class="title-audio-visualizer canNotDrag"
+    data-native-space-activation
     :title="tooltip"
     :aria-label="tooltip"
     @click.stop="toggleMode"

@@ -762,7 +762,12 @@ function dismissTransferSummary() {
   icloudTransfer.progress = null
 }
 function keydown(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229 || isIcloudInteractiveKeyTarget(event.target))
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    isIcloudInteractiveKeyTarget(event.target)
+  )
     return
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
     event.preventDefault()
@@ -928,6 +933,7 @@ onUnmounted(() => {
     >
       <bubbleBoxTrigger
         tag="button"
+        wrapper-tag="span"
         type="button"
         class="songs-pane-header__button"
         :title="t('icloud.refresh')"

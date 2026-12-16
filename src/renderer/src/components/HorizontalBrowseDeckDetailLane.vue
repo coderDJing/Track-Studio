@@ -135,10 +135,10 @@ defineExpose<HorizontalBrowseRawWaveformDetailExpose>({
   <div
     class="detail-lane drop-zone"
     :class="{ 'is-deck-hover': props.deckHovered }"
-    @dragenter.stop.prevent="emit('region-drag-enter', props.regionId, $event)"
-    @dragover.stop.prevent="emit('region-drag-over', props.regionId, $event)"
-    @dragleave.stop="emit('region-drag-leave', props.regionId, $event)"
-    @drop.stop.prevent="emit('region-drop', props.regionId, $event)"
+    @dragenter="emit('region-drag-enter', props.regionId, $event)"
+    @dragover="emit('region-drag-over', props.regionId, $event)"
+    @dragleave="emit('region-drag-leave', props.regionId, $event)"
+    @drop="emit('region-drop', props.regionId, $event)"
   >
     <HorizontalBrowseRawWaveformDetail
       ref="detailRef"

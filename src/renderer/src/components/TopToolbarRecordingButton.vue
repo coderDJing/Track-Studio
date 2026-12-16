@@ -23,6 +23,8 @@ const emptyStatus = (): HorizontalBrowseTransportRecordingStatus => ({
 const recordingStatus = ref<HorizontalBrowseTransportRecordingStatus>(emptyStatus())
 const busy = ref(false)
 let localErrorSticky = false
+let pendingStopOnModeLeave = false
+let disposed = false
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let durationRafId = 0
 let lastPollFrames = 0
@@ -138,6 +140,7 @@ const refreshRecordingSnapshot = async () => {
   const status = await window.electron.ipcRenderer.invoke(
     'horizontal-browse-transport:recording-snapshot'
   )
+  if (disposed) return
   const normalized = normalizeStatus(status)
   if (localErrorSticky && normalized.state === 'idle' && !normalized.error) {
     return
@@ -155,6 +158,7 @@ const refreshRecordingSnapshot = async () => {
 const startPolling = () => {
   if (pollTimer) return
   pollTimer = setInterval(() => {
+    if (disposed || busy.value) return
     if (!isHorizontalMode.value && !hasRecordingSession.value) return
     void refreshRecordingSnapshot().catch(() => {})
   }, 500)
@@ -194,12 +198,28 @@ const startRecording = async () => {
     'horizontal-browse-transport:recording-start'
   )
   const normalized = normalizeStatus(status)
+  if (disposed) {
+    if (normalized.state === 'armed' || normalized.state === 'recording') {
+      void window.electron.ipcRenderer
+        .invoke('horizontal-browse-transport:recording-stop')
+        .catch(() => {})
+    }
+    return
+  }
   recordingStatus.value = normalized
   if (normalized.state === 'error') {
     localErrorSticky = true
   }
   lastPollFrames = Number(normalized.recordedFrames) || 0
   lastPollTimestamp = Date.now()
+  if (
+    (!isHorizontalMode.value || pendingStopOnModeLeave) &&
+    (normalized.state === 'armed' || normalized.state === 'recording')
+  ) {
+    pendingStopOnModeLeave = false
+    await stopRecording()
+    return
+  }
   startPolling()
 }
 
@@ -209,6 +229,10 @@ const stopRecording = async () => {
     'horizontal-browse-transport:recording-stop'
   )
   const nextStatus = normalizeStatus(status)
+  if (nextStatus.recorded) {
+    emitter.emit(RECORDING_LIBRARY_CHANGED_EVENT, { hasRecordings: true })
+  }
+  if (disposed) return
   recordingStatus.value = nextStatus
   if (nextStatus.state === 'error') {
     localErrorSticky = true
@@ -216,7 +240,6 @@ const stopRecording = async () => {
   lastPollFrames = 0
   lastPollTimestamp = 0
   if (nextStatus.recorded) {
-    emitter.emit(RECORDING_LIBRARY_CHANGED_EVENT, { hasRecordings: true })
     showRecordingSavedDialog(nextStatus)
   }
   if (nextStatus.error) {
@@ -228,7 +251,11 @@ const stopRecording = async () => {
 }
 
 const stopRecordingOnModeLeave = async () => {
-  if (busy.value) return
+  if (busy.value) {
+    pendingStopOnModeLeave = true
+    return
+  }
+  pendingStopOnModeLeave = false
   busy.value = true
   try {
     await stopRecording()
@@ -252,15 +279,26 @@ const toggleRecording = async () => {
       await startRecording()
     }
   } catch (error) {
-    localErrorSticky = true
-    recordingStatus.value = {
-      ...recordingStatus.value,
-      state: 'error',
-      error: error instanceof Error ? error.message : String(error)
+    if (!disposed) {
+      localErrorSticky = true
+      recordingStatus.value = {
+        ...recordingStatus.value,
+        state: 'error',
+        error: error instanceof Error ? error.message : String(error)
+      }
     }
     console.error('[horizontal-browse-recording] toggle failed', error)
   } finally {
     busy.value = false
+    if (!disposed && pendingStopOnModeLeave && !isHorizontalMode.value) {
+      pendingStopOnModeLeave = false
+      if (hasRecordingSession.value) {
+        void stopRecordingOnModeLeave()
+      } else {
+        stopPolling()
+        stopDurationTimer()
+      }
+    }
   }
 }
 
@@ -276,13 +314,14 @@ watch(
   () => runtime.mainWindowBrowseMode,
   (mode) => {
     if (mode === 'horizontal') {
+      pendingStopOnModeLeave = false
       localErrorSticky = false
       void refreshRecordingSnapshot().catch(() => {})
       startPolling()
       return
     }
     localErrorSticky = false
-    if (hasRecordingSession.value) {
+    if (hasRecordingSession.value || busy.value) {
       void stopRecordingOnModeLeave()
     } else {
       stopPolling()
@@ -312,6 +351,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   stopPolling()
   stopDurationTimer()
   window.electron.ipcRenderer.removeListener(

@@ -9,6 +9,7 @@ import MetadataVersionReview from './MetadataVersionReview.vue'
 import MetadataFillConfirmQueue from './MetadataFillConfirmQueue.vue'
 import MetadataFillDiffList from './MetadataFillDiffList.vue'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import type { ISongInfo } from 'src/types/globals'
 import { t } from '@renderer/utils/translate'
 import type { IMetadataAutoFillSummary, IMetadataAutoFillItemResult } from 'src/types/globals'
@@ -21,8 +22,12 @@ const emits = defineEmits(['close'])
 const shell = useTemplateRef<HTMLElement>('shell')
 const versionReviewRef = useTemplateRef<{ isBusy: () => boolean }>('versionReviewRef')
 const confirmQueueRef = useTemplateRef<{ isBusy: () => boolean }>('confirmQueueRef')
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
-const close = () => closeWithAnimation(() => emits('close'))
+const { dialogVisible, closing = ref(false), closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
+const close = () => {
+  if (closing.value) return
+  closeWithAnimation(() => emits('close'))
+}
 
 const queue = ref<IMetadataAutoFillItemResult[]>([])
 const cursor = ref(0)
@@ -30,6 +35,7 @@ const confirming = ref(false)
 const current = computed(() => queue.value[cursor.value])
 
 const handleLayeredClose = () => {
+  if (closing.value) return
   if (current.value && current.value.review) {
     if (versionReviewRef.value?.isBusy()) return
     queue.value = []
@@ -288,7 +294,11 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -296,6 +306,7 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
       role="dialog"
       aria-modal="true"
       :aria-labelledby="titleId"
+      :inert="closing"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
       @keydown.esc="handleEscape"

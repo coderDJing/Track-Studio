@@ -108,10 +108,27 @@ function handleNativeClose() {
   }
   emit('close')
 }
+function keepFocusInDialog() {
+  if (disposed || typeof document === 'undefined' || !dialog.value?.open) return
+  const active = document.activeElement
+  if (active && dialog.value.contains(active)) return
+  if (!saving.value && closeButton.value && !closeButton.value.disabled) {
+    closeButton.value.focus({ preventScroll: true })
+  } else {
+    dialog.value.focus({ preventScroll: true })
+  }
+}
 watch(
   done,
   (value) => {
     if (value !== undefined) closeButton.value?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
+watch(
+  [saving, loading],
+  () => {
+    keepFocusInDialog()
   },
   { flush: 'post' }
 )
@@ -153,6 +170,7 @@ onUnmounted(() => {
     <dialog
       ref="dialog"
       class="comment-import"
+      tabindex="-1"
       aria-labelledby="comment-import-title"
       @cancel.prevent="!saving && emit('close')"
       @close="handleNativeClose"

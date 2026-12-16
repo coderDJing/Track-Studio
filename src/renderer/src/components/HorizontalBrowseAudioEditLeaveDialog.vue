@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
-import hotkeys from 'hotkeys-js'
+import { nextTick, ref, useTemplateRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -20,7 +19,7 @@ const {
   keepTabInDialog,
   handleEscape
 } = useScopedDialogFocus(shell, () => finish('cancel'), { focusShell: false })
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 const saveButtonRef = ref<HTMLButtonElement | null>(null)
 
 watch(dialogVisible, (visible) => {
@@ -28,6 +27,7 @@ watch(dialogVisible, (visible) => {
 })
 
 const finish = (event: 'save' | 'discard' | 'cancel') => {
+  if (closing.value) return
   closeWithAnimation(() => {
     if (event === 'save') emit('save')
     else if (event === 'discard') emit('discard')
@@ -43,14 +43,23 @@ const isInteractiveShortcutTarget = (target: EventTarget | null) =>
     )
   )
 
-onMounted(() => {
-  hotkeys('E,Enter', uuid, (event) => {
-    if (event.repeat || event.isComposing || event.keyCode === 229) return
-    if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
-    event.preventDefault()
-    finish('save')
-  })
-})
+const isTextEntryTarget = (target: EventTarget | null) =>
+  target instanceof Element &&
+  Boolean(
+    target.closest(
+      'input:not([type="checkbox"]):not([type="radio"]), textarea, select, [role="combobox"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
+
+const handleDialogKeydown = (event: KeyboardEvent) => {
+  if (closing.value || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const key = event.key.toLowerCase()
+  if (key === 'e' && !isTextEntryTarget(event.target)) {
+    runDialogShortcut(event, () => finish('save'))
+  } else if (event.key === 'Enter' && !isInteractiveShortcutTarget(event.target)) {
+    runDialogShortcut(event, () => finish('save'))
+  }
+}
 </script>
 
 <template>
@@ -70,12 +79,13 @@ onMounted(() => {
       style="width: 420px; height: auto"
       @keydown.tab.capture="keepTabInDialog"
       @keydown.esc.stop="handleEscape"
+      @keydown="handleDialogKeydown"
     >
       <div class="dialog-title dialog-header">
         <span :id="`${uuid}-title`">{{ t('audioEdit.unsavedTitle') }}</span>
       </div>
       <div class="audio-edit-leave">{{ t('audioEdit.unsavedContent') }}</div>
-      <div class="dialog-footer">
+      <div class="dialog-footer" :inert="closing">
         <button
           type="button"
           class="button button--danger discard"

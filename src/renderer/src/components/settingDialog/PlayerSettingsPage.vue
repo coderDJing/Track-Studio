@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, reactive } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, reactive } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -32,13 +32,32 @@ const seekTimeDraft = reactive<Record<SeekTimeKey, number | string>>({
 
 function commitSeekTime(key: SeekTimeKey) {
   const draft = seekTimeDraft[key]
-  const seconds =
-    typeof draft === 'number' && Number.isFinite(draft) ? Math.floor(draft) : runtime.setting[key]
-  const value = key === 'fastForwardTime' ? Math.max(1, seconds) : Math.min(-1, seconds)
+  const rawSeconds =
+    typeof draft === 'number' && Number.isFinite(draft) ? Math.trunc(draft) : runtime.setting[key]
+  const value =
+    key === 'fastForwardTime'
+      ? Math.max(1, Math.abs(rawSeconds) || 1)
+      : Math.min(-1, rawSeconds > 0 ? -rawSeconds : rawSeconds)
   seekTimeDraft[key] = value
   if (runtime.setting[key] === value) return
   runtime.setting[key] = value
   void setSetting(key)
+}
+
+function handleSeekTimeEnter(key: SeekTimeKey, event: KeyboardEvent) {
+  if (
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return
+  }
+  event.preventDefault()
+  commitSeekTime(key)
 }
 
 const flushSeekTimes = () => {
@@ -61,6 +80,7 @@ const {
   audioOutputSelectOptions,
   selectedAudioOutputId,
   isEnumeratingAudioOutputs,
+  refreshAudioOutputDevices,
   handleAudioOutputChange
 } = useAudioOutputDevices(runtime)
 
@@ -143,6 +163,13 @@ const playbackRangeSectionKindOptions = computed(() => {
 })
 
 const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], checked: boolean) => {
+  const activeBefore =
+    typeof document !== 'undefined' &&
+    typeof HTMLElement !== 'undefined' &&
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+  const checkboxList = activeBefore?.closest('.settings-checkbox-list') ?? null
   const selected = new Set(playbackRangeSelectedSectionKinds.value)
   for (const kind of kinds) {
     if (checked) selected.add(kind)
@@ -153,6 +180,15 @@ const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], check
     selected.has(item)
   )
   void setSetting('playbackRangeSectionKinds')
+  if (checkboxList && typeof document !== 'undefined') {
+    void nextTick(() => {
+      if (document.activeElement === document.body) {
+        checkboxList
+          .querySelector<HTMLInputElement>('input[type="checkbox"]:not(:disabled)')
+          ?.focus({ preventScroll: true })
+      }
+    })
+  }
 }
 </script>
 
@@ -178,10 +214,20 @@ const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], check
           @change="handleAudioOutputChange"
         />
         <template #details>
-          <div v-if="audioOutputError" class="settings-error-text" role="status">
+          <div v-if="audioOutputError" class="settings-error-text" role="alert">
             {{ audioOutputError }}
           </div>
-          <div v-else-if="isEnumeratingAudioOutputs" role="status">
+          <div v-if="audioOutputError && audioOutputSupported" class="settings-button-row">
+            <button
+              type="button"
+              class="settings-inline-button"
+              :disabled="isEnumeratingAudioOutputs"
+              @click="void refreshAudioOutputDevices()"
+            >
+              {{ t('common.retry') }}
+            </button>
+          </div>
+          <div v-else-if="isEnumeratingAudioOutputs" class="settings-hint" role="status">
             {{ t('player.audioOutputRefreshing') }}
           </div>
         </template>
@@ -197,7 +243,7 @@ const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], check
             min="1"
             step="1"
             @change="commitSeekTime('fastForwardTime')"
-            @keydown.enter.prevent="commitSeekTime('fastForwardTime')"
+            @keydown.enter="handleSeekTimeEnter('fastForwardTime', $event)"
             @blur="commitSeekTime('fastForwardTime')"
           />
           <span class="settings-unit">{{ t('player.seconds') }}</span>
@@ -214,7 +260,7 @@ const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], check
             max="-1"
             step="1"
             @change="commitSeekTime('fastBackwardTime')"
-            @keydown.enter.prevent="commitSeekTime('fastBackwardTime')"
+            @keydown.enter="handleSeekTimeEnter('fastBackwardTime', $event)"
             @blur="commitSeekTime('fastBackwardTime')"
           />
           <span class="settings-unit">{{ t('player.seconds') }}</span>

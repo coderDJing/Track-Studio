@@ -88,6 +88,10 @@ const toggleMinimize = () => {
 
 let isExitProgressingConfirmOpen = false
 const toggleClose = async () => {
+  if (!props.controlPrefix) {
+    emit('openDialog', 'menu.exit')
+    return
+  }
   if (runtime.isProgressing) {
     if (isExitProgressingConfirmOpen) return
     isExitProgressingConfirmOpen = true
@@ -97,6 +101,7 @@ const toggleClose = async () => {
         content: [t('import.exitWhileTask'), t('import.exitWhileTaskDetail')],
         confirmText: t('import.exitAndAbandonTask'),
         cancelText: t('common.cancel'),
+        destructive: true,
         innerHeight: 240
       })
       if (result !== 'confirm') return

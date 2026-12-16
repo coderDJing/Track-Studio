@@ -199,6 +199,7 @@ onUnmounted(() => {
 }
 .credentials button:disabled {
   opacity: 0.55;
+  cursor: default;
 }
 .credentials :is(input, button):focus-visible {
   outline: 2px solid var(--brand);

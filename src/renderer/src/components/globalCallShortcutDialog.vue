@@ -52,15 +52,10 @@ const validationError = computed(() => {
 
 const canSave = computed(() => !validationError.value)
 
-function resetToDefault() {
-  if (defaultShortcut.value) {
-    shortcutValue.value = defaultShortcut.value
-  }
-}
-
 const {
   dialog: shortcutDialog,
   dialogVisible,
+  errorDialogOpen,
   locked,
   saving,
   confirm,
@@ -97,6 +92,13 @@ const {
     return result
   }
 })
+
+function resetToDefault() {
+  if (defaultShortcut.value) {
+    shortcutValue.value = defaultShortcut.value
+    focusDialog()
+  }
+}
 </script>
 <template>
   <div
@@ -111,7 +113,7 @@ const {
       class="inner"
       role="dialog"
       aria-modal="true"
-      :inert="runtime.confirmShow"
+      :inert="errorDialogOpen"
       :aria-labelledby="uuid"
       tabindex="-1"
       :aria-busy="saving"

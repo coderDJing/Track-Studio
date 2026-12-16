@@ -4,10 +4,12 @@ const DIALOG_TRANSITION_DURATION = 240
 
 export function useDialogTransition(duration = DIALOG_TRANSITION_DURATION, autoShow = true) {
   const dialogVisible = ref(false)
+  const closing = ref(false)
   let openFrame: number | null = null
   let closeTimer: number | null = null
 
   const show = () => {
+    closing.value = false
     if (openFrame !== null) {
       window.cancelAnimationFrame(openFrame)
     }
@@ -21,6 +23,7 @@ export function useDialogTransition(duration = DIALOG_TRANSITION_DURATION, autoS
   // 这是故意的设计：快速连续触发关闭是异常操作，丢弃回调比执行多次更安全。
   const closeWithAnimation = (afterClose: () => void) => {
     if (closeTimer !== null) return
+    closing.value = true
     if (openFrame !== null) {
       window.cancelAnimationFrame(openFrame)
       openFrame = null
@@ -39,6 +42,7 @@ export function useDialogTransition(duration = DIALOG_TRANSITION_DURATION, autoS
   })
 
   onUnmounted(() => {
+    closing.value = false
     if (openFrame !== null) {
       window.cancelAnimationFrame(openFrame)
       openFrame = null
@@ -51,6 +55,7 @@ export function useDialogTransition(duration = DIALOG_TRANSITION_DURATION, autoS
 
   return {
     dialogVisible,
+    closing,
     closeWithAnimation,
     show
   }

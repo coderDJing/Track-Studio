@@ -30,7 +30,7 @@ const target = computed(() => {
     const song = rows[rowIdx].song
     for (let colIdx = 0; colIdx < columns.length; colIdx++) {
       const colKey = columns[colIdx].key
-      if (colKey === 'cover') continue
+      if (colKey === 'cover' || colKey === 'myTags' || colKey === 'waveformPreview') continue
       if (props.bridge.getCellKey(song, colKey) !== key) continue
       if (
         props.bridge.hasCuratedArtistBadge(song, colKey) ||
@@ -38,14 +38,19 @@ const target = computed(() => {
       ) {
         return null
       }
+      const title = props.bridge.getCellTitle(song, colKey).trim()
+      if (!title) return null
+      const anchor = dom.classList.contains('cell-title--qq-pending')
+        ? (dom.querySelector<HTMLElement>('.playlist-search-text') ?? dom)
+        : dom
       const alwaysShow =
         song.externalSourceKind === 'usb' &&
         ((colKey === 'bpm' && hasDjFrkbAnalysisField(song, 'grid')) ||
           (colKey === 'key' && hasDjFrkbAnalysisField(song, 'key')))
       return {
         key,
-        dom,
-        title: props.bridge.getCellTitle(song, colKey),
+        dom: anchor,
+        title,
         alwaysShow
       }
     }

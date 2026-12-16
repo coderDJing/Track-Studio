@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import { formatAnalysisRuntimeBytes } from '@renderer/utils/analysisRuntimeDownloadUi'
@@ -53,6 +53,7 @@ export const useUltraStemModel = () => {
   const loading = ref(true)
   const loadError = ref(false)
   const removing = ref(false)
+  let removePending = false
   let mounted = false
   let refreshRevision = 0
 
@@ -116,8 +117,14 @@ export const useUltraStemModel = () => {
   }
 
   const remove = async () => {
-    if (!info.value?.alreadyAvailable || removing.value) return
-    removing.value = true
+    if (!info.value?.alreadyAvailable || removing.value || removePending) return
+    const opener =
+      typeof document !== 'undefined' &&
+      typeof HTMLElement !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+    removePending = true
     try {
       const confirmed = await confirm({
         confirmText: t('settings.ultraStemModel.removeButton'),
@@ -136,7 +143,9 @@ export const useUltraStemModel = () => {
       })
       if (confirmed !== 'confirm' || !mounted) return
 
+      removing.value = true
       const result = await window.electron.ipcRenderer.invoke('demucs-model:remove-ultra')
+      removing.value = false
       if (!mounted) return
       if (result?.busy === true) {
         await confirm({
@@ -156,6 +165,7 @@ export const useUltraStemModel = () => {
       }
       await refresh()
     } catch (error) {
+      removing.value = false
       if (mounted) {
         await confirm({
           title: t('common.error'),
@@ -164,7 +174,19 @@ export const useUltraStemModel = () => {
         })
       }
     } finally {
+      removePending = false
       removing.value = false
+      if (mounted && opener && typeof document !== 'undefined') {
+        await nextTick()
+        if (
+          mounted &&
+          document.activeElement === document.body &&
+          opener.isConnected &&
+          !opener.matches(':disabled')
+        ) {
+          opener.focus({ preventScroll: true })
+        }
+      }
     }
   }
 

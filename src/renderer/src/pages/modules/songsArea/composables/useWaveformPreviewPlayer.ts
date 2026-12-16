@@ -10,6 +10,7 @@ import {
 import { createAudioSinkRouter, type AudioSink } from '@renderer/utils/audioSinkRouting'
 import { isNeteasePreviewUrl } from '@shared/netease'
 import emitter from '@renderer/utils/mitt'
+import { icloudOpen } from '@renderer/utils/icloudLibrary'
 import {
   isIcloudWaveformPreviewSource,
   resolveWaveformPreviewPlayUrl,
@@ -647,8 +648,23 @@ export function useWaveformPreviewPlayer() {
       audio.muted = false
     }
 
-    if (audio.readyState >= 1 && Number.isFinite(audio.duration) && audio.duration > 0) {
-      applySeek()
+    if (audio.readyState >= 1) {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        applySeek()
+        return
+      }
+      audio.muted = false
+      const onDurationChange = () => {
+        if (playToken.value !== token) {
+          audio.removeEventListener('durationchange', onDurationChange)
+          return
+        }
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+          audio.removeEventListener('durationchange', onDurationChange)
+          playFromPercent(audio, token, playPath, startPercent)
+        }
+      }
+      audio.addEventListener('durationchange', onDurationChange)
       return
     }
 
@@ -754,11 +770,25 @@ export function useWaveformPreviewPlayer() {
     { immediate: true, flush: 'sync' }
   )
 
+  const resolveActivePreviewSourceIdentity = () => {
+    if (!previewActive.value) return ''
+    if (previewSourceSongListUUID.value === 'song-cart') return 'song-cart'
+    const sourcePane = previewSourcePane.value
+    if (sourcePane === 'single' || sourcePane === 'left' || sourcePane === 'right') {
+      return runtime.songsAreaPanels.panes[sourcePane]?.songListUUID || ''
+    }
+    if (previewSourceLibraryName.value === 'IcloudLibrary') {
+      return icloudOpen.value ? 'icloud-open' : 'icloud-closed'
+    }
+    return runtime.songsArea.songListUUID
+  }
+
   watch(
-    () => runtime.songsArea.songListUUID,
-    (nextValue, prevValue) => {
-      if (nextValue === prevValue) return
-      if (!previewActive.value) return
+    () => [playToken.value, resolveActivePreviewSourceIdentity()] as const,
+    ([nextToken, nextValue], [prevToken, prevValue]) => {
+      if (nextToken !== prevToken) return
+      if (!previewActive.value || nextValue === prevValue) return
+      if (previewSourceSongListUUID.value === 'song-cart') return
       stopWaveformPreview('switch')
     }
   )

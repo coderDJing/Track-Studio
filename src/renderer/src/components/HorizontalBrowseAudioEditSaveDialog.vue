@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
-import hotkeys from 'hotkeys-js'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { t, tLabel } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
 
@@ -31,7 +32,7 @@ const {
   keepTabInDialog,
   handleEscape
 } = useScopedDialogFocus(shell, () => cancel(), { focusShell: false })
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 const target = ref<'overwrite' | 'new-version'>('new-version')
 const format = ref<'original' | 'wav'>('original')
 const footer = ref<InstanceType<typeof DialogActionFooter> | null>(null)
@@ -75,13 +76,16 @@ watch(dialogVisible, (visible) => {
 const willOverwrite = computed(() => effectiveCanOverwrite.value && target.value === 'overwrite')
 
 const confirm = () => {
+  if (closing.value) return
   const nextTarget = willOverwrite.value ? 'overwrite' : 'new-version'
+  const nextFormat = format.value
   closeWithAnimation(() => {
-    emit('confirm', { target: nextTarget, format: format.value })
+    emit('confirm', { target: nextTarget, format: nextFormat })
   })
 }
 
 const cancel = () => {
+  if (closing.value) return
   closeWithAnimation(() => emit('cancel'))
 }
 
@@ -93,14 +97,31 @@ const isInteractiveShortcutTarget = (target: EventTarget | null) =>
     )
   )
 
-onMounted(() => {
-  hotkeys('E,Enter', uuid, (event) => {
-    if (willOverwrite.value || event.repeat || event.isComposing || event.keyCode === 229) return
-    if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
-    event.preventDefault()
-    confirm()
-  })
-})
+const isTextEntryTarget = (target: EventTarget | null) =>
+  target instanceof Element &&
+  Boolean(
+    target.closest(
+      'input:not([type="checkbox"]):not([type="radio"]), textarea, select, [role="combobox"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
+
+const handleDialogKeydown = (event: KeyboardEvent) => {
+  if (
+    closing.value ||
+    willOverwrite.value ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return
+  const key = event.key.toLowerCase()
+  if (key === 'e' && !isTextEntryTarget(event.target)) {
+    runDialogShortcut(event, confirm)
+  } else if (event.key === 'Enter' && !isInteractiveShortcutTarget(event.target)) {
+    runDialogShortcut(event, confirm)
+  }
+}
 </script>
 
 <template>
@@ -121,12 +142,20 @@ onMounted(() => {
       style="display: flex; flex-direction: column; width: 460px; height: auto"
       @keydown.tab.capture="keepTabInDialog"
       @keydown.esc.stop="handleEscape"
+      @keydown="handleDialogKeydown"
     >
       <div class="dialog-title dialog-header">
         <span :id="`${uuid}-title`">{{ t('audioEdit.saveTitle') }}</span>
       </div>
-      <div class="audio-edit-save">
-        <div class="audio-edit-save__song">{{ originalTitle }}</div>
+      <div class="audio-edit-save" :inert="closing">
+        <bubbleBoxTrigger
+          tag="div"
+          class="audio-edit-save__song"
+          :title="originalTitle"
+          only-when-overflow
+        >
+          {{ originalTitle }}
+        </bubbleBoxTrigger>
         <p v-if="pitchSummary" class="audio-edit-save__pitch">{{ pitchSummary }}</p>
         <div class="audio-edit-save__label">{{ tLabel('audioEdit.saveTarget') }}</div>
         <singleRadioGroup
@@ -174,6 +203,9 @@ onMounted(() => {
       </div>
       <DialogActionFooter
         ref="footer"
+        :inert="closing"
+        :action-disabled="closing"
+        :cancel-disabled="closing"
         :action-label="
           t(willOverwrite ? 'audioEdit.confirmOverwrite' : 'audioEdit.confirmNewVersion')
         "

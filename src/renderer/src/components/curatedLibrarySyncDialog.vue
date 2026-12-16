@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
@@ -19,6 +19,20 @@ const startError = ref('')
 const progressTransitionEnabled = ref(true)
 const minimumTerminalUpdatedAt = ref(0)
 const overview = ref<CuratedLibrarySyncOverview | null>(null)
+let disposed = false
+let overviewRevision = 0
+
+onUnmounted(() => {
+  disposed = true
+})
+
+watch(
+  () => status.value.running,
+  (running) => {
+    if (running) engaged.value = true
+  },
+  { immediate: true }
+)
 
 const cancelDialog = () => closeWithAnimation(() => emits('cancel'))
 useConfirmDialogPresence()
@@ -109,10 +123,13 @@ const terminalText = computed(() => {
 })
 
 const refreshOverview = async () => {
+  const revision = ++overviewRevision
   try {
-    overview.value = (await window.electron.ipcRenderer.invoke(
+    const nextOverview = (await window.electron.ipcRenderer.invoke(
       'curatedLibrarySync/getOverview'
     )) as CuratedLibrarySyncOverview
+    if (disposed || revision !== overviewRevision) return
+    overview.value = nextOverview
   } catch {}
 }
 
@@ -122,34 +139,43 @@ const waitForPaint = () =>
   })
 
 const startSync = async () => {
-  if (invoking.value || syncing.value) return
+  if (invoking.value || syncing.value || disposed) return
   invoking.value = true
   startError.value = ''
+  shell.value?.focus({ preventScroll: true })
   try {
     // 先无动画清掉上一次的 100%，避免新任务从旧结果反向过渡到初始阶段。
     progressTransitionEnabled.value = false
     engaged.value = false
     overview.value = null
     await nextTick()
+    if (disposed) return
     await refreshStatus()
+    if (disposed) return
     minimumTerminalUpdatedAt.value = status.value.running ? 0 : status.value.updatedAtMs + 1
     engaged.value = true
     await nextTick()
+    if (disposed) return
     await waitForPaint()
+    if (disposed) return
     progressTransitionEnabled.value = true
 
     // 如果自动同步正在执行，此时直接显示它的当前进度并复用该任务。
     await runCuratedLibrarySyncUi({ trigger: 'manual', allowWhenDisabled: true })
   } catch (error) {
-    startError.value =
-      error instanceof Error && error.message
-        ? error.message
-        : t('cloudSync.curatedLibrary.syncFailed')
+    if (!disposed) {
+      startError.value =
+        error instanceof Error && error.message
+          ? error.message
+          : t('cloudSync.curatedLibrary.syncFailed')
+    }
   } finally {
-    progressTransitionEnabled.value = true
-    await refreshStatus()
-    await refreshOverview()
-    invoking.value = false
+    if (!disposed) {
+      progressTransitionEnabled.value = true
+      await refreshStatus()
+      if (!disposed) await refreshOverview()
+      if (!disposed) invoking.value = false
+    }
   }
 }
 
@@ -196,7 +222,14 @@ watch(
         </div>
         <div class="progress">
           <div class="progress-row">
-            <div class="bar">
+            <div
+              class="bar"
+              role="progressbar"
+              :aria-valuenow="progressPercent"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-label="t('cloudSync.syncCuratedLibrary')"
+            >
               <div
                 class="fill"
                 :class="{
@@ -212,7 +245,7 @@ watch(
             {{ syncing ? activityText : terminalText }}
           </div>
         </div>
-        <div v-if="startError" class="sync-error" role="alert">{{ startError }}</div>
+        <div v-if="startError" class="sync-error selectable" role="alert">{{ startError }}</div>
         <div
           v-if="
             engaged &&
@@ -242,9 +275,17 @@ watch(
         </div>
       </div>
       <DialogActionFooter
-        :action-label="t('cloudSync.startSync')"
+        :action-label="
+          invoking || syncing
+            ? t('cloudSync.curatedLibrary.activityScanning')
+            : t('cloudSync.startSync')
+        "
         action-shortcut=""
         :action-disabled="invoking || syncing"
+        :action-disabled-hint="
+          invoking || syncing ? t('cloudSync.curatedLibrary.activityScanning') : ''
+        "
+        :aria-busy="invoking || syncing"
         :cancel-label="t('common.close')"
         @confirm="startSync"
         @cancel="cancelDialog"
@@ -414,6 +455,12 @@ watch(
   }
   to {
     background-position: 100px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fill.running {
+    animation: none;
   }
 }
 </style>

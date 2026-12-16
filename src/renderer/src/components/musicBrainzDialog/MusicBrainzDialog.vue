@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, useTemplateRef } from 'vue'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useTemplateRef, watch } from 'vue'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -18,8 +18,7 @@ const props = withDefaults(defineProps<MusicBrainzDialogProps>(), {
 })
 
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
-onMounted(() => shell.value?.focus({ preventScroll: true }))
+const acoustIdKeyField = useTemplateRef<HTMLInputElement>('acoustIdKeyField')
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
@@ -81,6 +80,49 @@ const {
     closeWithAnimation(() => props.cancelCallback())
   }
 })
+
+const { keepTabInDialog, handleEscape: scopedHandleEscape } = useScopedDialogFocus(
+  shell,
+  handleEscape
+)
+
+function handleDialogKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return
+  if (showAcoustIdPanel.value || savingAcoustIdKey.value) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('textarea, input, button, a, select, [role="button"], [role="checkbox"]'))
+    return
+  runDialogShortcut(event, () => void handleConfirm())
+}
+
+watch(
+  showAcoustIdPanel,
+  (visible) => {
+    if (visible) {
+      acoustIdKeyField.value?.focus({ preventScroll: true })
+    } else if (typeof document !== 'undefined' && document.activeElement === document.body) {
+      shell.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
+
+watch(
+  [() => state.searching, () => state.fingerprintMatching, savingAcoustIdKey],
+  ([searching, matching, saving]) => {
+    if (
+      !searching &&
+      !matching &&
+      !saving &&
+      typeof document !== 'undefined' &&
+      document.activeElement === document.body
+    ) {
+      shell.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
 </script>
 
 <template>
@@ -98,7 +140,8 @@ const {
       :aria-labelledby="`${queryId}-title`"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
-      @keydown.esc.stop="runDialogShortcut($event, handleEscape)"
+      @keydown.esc="scopedHandleEscape"
+      @keydown="handleDialogKeydown"
     >
       <div :id="`${queryId}-title`" class="dialog-title dialog-header">
         {{ t('metadata.musicbrainzDialogTitle') }}
@@ -196,6 +239,7 @@ const {
                 <p>{{ t('metadata.acoustidSettingDesc3') }}</p>
                 <div class="acoustid-input-row">
                   <input
+                    ref="acoustIdKeyField"
                     v-model="acoustIdKeyInput"
                     :aria-label="t('metadata.acoustidKeyPlaceholder')"
                     :aria-describedby="acoustIdKeyError ? `${queryId}-key-error` : undefined"
@@ -838,5 +882,6 @@ const {
   color: var(--danger-text);
   font-size: 12px;
   margin-top: 6px;
+  user-select: text;
 }
 </style>

@@ -1,4 +1,4 @@
-import { onUnmounted, ref } from 'vue'
+import { nextTick, onUnmounted, ref } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import type { SettingDialogRuntimeStore } from './context'
@@ -9,15 +9,36 @@ const getErrorMessage = (error: unknown): string =>
 export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
   const clearingDirtyData = ref(false)
   const clearingAnalysisRuntime = ref(false)
+  let dirtyDataPending = false
+  let analysisRuntimePending = false
   let mounted = true
+
+  const restoreOpenerFocus = async (opener: HTMLElement | null) => {
+    if (!mounted || !opener || typeof document === 'undefined') return
+    await nextTick()
+    if (
+      mounted &&
+      document.activeElement === document.body &&
+      opener.isConnected &&
+      !opener.matches(':disabled')
+    ) {
+      opener.focus({ preventScroll: true })
+    }
+  }
 
   onUnmounted(() => {
     mounted = false
   })
 
   const clearLibraryDirtyData = async () => {
-    if (clearingDirtyData.value) return
-    clearingDirtyData.value = true
+    if (clearingDirtyData.value || dirtyDataPending) return
+    const opener =
+      typeof document !== 'undefined' &&
+      typeof HTMLElement !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+    dirtyDataPending = true
     try {
       if (runtime.isProgressing) {
         await confirm({
@@ -40,7 +61,9 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
       })
       if (result !== 'confirm' || !mounted) return
 
+      clearingDirtyData.value = true
       const response = await window.electron.ipcRenderer.invoke('library:clear-dirty-data')
+      clearingDirtyData.value = false
       if (!mounted) return
       const sqliteRows = Number(response?.database?.removedRows || 0)
       const libraryItems = Number(response?.libraryCache?.removedCount || 0)
@@ -58,6 +81,7 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
         confirmShow: false
       })
     } catch (error) {
+      clearingDirtyData.value = false
       if (mounted) {
         await confirm({
           title: t('common.error'),
@@ -66,13 +90,21 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
         })
       }
     } finally {
+      dirtyDataPending = false
       clearingDirtyData.value = false
+      await restoreOpenerFocus(opener)
     }
   }
 
   const clearAnalysisRuntime = async () => {
-    if (clearingAnalysisRuntime.value) return
-    clearingAnalysisRuntime.value = true
+    if (clearingAnalysisRuntime.value || analysisRuntimePending) return
+    const opener =
+      typeof document !== 'undefined' &&
+      typeof HTMLElement !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+    analysisRuntimePending = true
     let markedProgressing = false
     try {
       if (runtime.isProgressing) {
@@ -99,6 +131,7 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
       })
       if (result !== 'confirm' || !mounted) return
 
+      clearingAnalysisRuntime.value = true
       runtime.isProgressing = true
       markedProgressing = true
       const response = await window.electron.ipcRenderer.invoke('analysis-runtime:clear-local')
@@ -169,6 +202,7 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
       runtime.analysisRuntime.state = nextState
       runtime.analysisRuntime.available =
         nextPreferred.alreadyAvailable || nextState.status === 'ready'
+      clearingAnalysisRuntime.value = false
 
       if (!mounted) return
       if (response?.success !== true) {
@@ -214,6 +248,7 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
         innerHeight: 0
       })
     } catch (error) {
+      clearingAnalysisRuntime.value = false
       if (mounted) {
         await confirm({
           title: t('common.error'),
@@ -225,8 +260,10 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
         })
       }
     } finally {
+      analysisRuntimePending = false
       if (markedProgressing) runtime.isProgressing = false
       clearingAnalysisRuntime.value = false
+      await restoreOpenerFocus(opener)
     }
   }
 

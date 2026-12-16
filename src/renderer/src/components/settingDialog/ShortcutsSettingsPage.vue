@@ -32,7 +32,7 @@ const seekPercentModifierDisplay = computed(() => {
           tag="button"
           type="button"
           class="settings-shortcut-value"
-          :aria-description="runtime.setting.globalCallShortcut"
+          only-when-overflow
           :title="runtime.setting.globalCallShortcut"
           @click="globalCallShortcutHandle()"
         >
@@ -48,7 +48,7 @@ const seekPercentModifierDisplay = computed(() => {
           tag="button"
           type="button"
           class="settings-shortcut-value"
-          :aria-description="runtime.setting.playerGlobalShortcuts.togglePlayPause"
+          only-when-overflow
           :title="runtime.setting.playerGlobalShortcuts.togglePlayPause"
           @click="playerGlobalShortcutHandle('togglePlayPause')"
         >
@@ -62,7 +62,7 @@ const seekPercentModifierDisplay = computed(() => {
           tag="button"
           type="button"
           class="settings-shortcut-value"
-          :aria-description="runtime.setting.playerGlobalShortcuts.fastForward"
+          only-when-overflow
           :title="runtime.setting.playerGlobalShortcuts.fastForward"
           @click="playerGlobalShortcutHandle('fastForward')"
         >
@@ -76,7 +76,7 @@ const seekPercentModifierDisplay = computed(() => {
           tag="button"
           type="button"
           class="settings-shortcut-value"
-          :aria-description="runtime.setting.playerGlobalShortcuts.fastBackward"
+          only-when-overflow
           :title="runtime.setting.playerGlobalShortcuts.fastBackward"
           @click="playerGlobalShortcutHandle('fastBackward')"
         >
@@ -90,7 +90,7 @@ const seekPercentModifierDisplay = computed(() => {
           tag="button"
           type="button"
           class="settings-shortcut-value"
-          :aria-description="runtime.setting.playerGlobalShortcuts.nextSong"
+          only-when-overflow
           :title="runtime.setting.playerGlobalShortcuts.nextSong"
           @click="playerGlobalShortcutHandle('nextSong')"
         >
@@ -104,7 +104,7 @@ const seekPercentModifierDisplay = computed(() => {
           tag="button"
           type="button"
           class="settings-shortcut-value"
-          :aria-description="runtime.setting.playerGlobalShortcuts.previousSong"
+          only-when-overflow
           :title="runtime.setting.playerGlobalShortcuts.previousSong"
           @click="playerGlobalShortcutHandle('previousSong')"
         >
@@ -118,7 +118,7 @@ const seekPercentModifierDisplay = computed(() => {
           tag="button"
           type="button"
           class="settings-shortcut-value"
-          :aria-description="seekPercentModifierDisplay"
+          only-when-overflow
           :title="seekPercentModifierDisplay"
           @click="playerGlobalShortcutHandle('seekPercentModifier')"
         >

@@ -54,6 +54,8 @@ export type SongCartDropEvaluation = {
 
 export type SongCartDropOptions = {
   presenceOf?: SongCartPresenceResolver
+  /** 调用方若需先弹异步确认框（期间 dragend 会清空会话），可在 drop 同步阶段预评估后透传 */
+  evaluation?: SongCartDropEvaluation
   /** 落在歌单窗格某一行时的插入位置；没有落点（树节点、按其它列排序）时为空 */
   insertIndex?: number | null
   rowKeyOf?: (item: SongCartItem) => string
@@ -172,6 +174,16 @@ export const reportSongCartTarget = (
   return evaluation
 }
 
+/** 选歌车面板内部拖拽排序时上报，防止窗口捕获阶段把幽灵提示误标为无法放置。 */
+export const reportSongCartSelfReorder = (insertIndex: number | null) => {
+  reportedDuringEvent = true
+  const label =
+    typeof insertIndex === 'number'
+      ? t('songCart.action.reorderTo', { index: insertIndex + 1 })
+      : ''
+  setFloatingGhostHint(label, 'ok')
+}
+
 const resolveListSnapshot = (uuid: string, song: ISongInfo): ISongInfo[] => {
   const runtime = useRuntimeStore()
   if (uuid) {
@@ -232,7 +244,7 @@ export const performSongCartDrop = async (
   options: SongCartDropOptions = {}
 ) => {
   const store = useSongCartStore()
-  const evaluation = evaluateSongCartDrop(target, options)
+  const evaluation = options.evaluation ?? evaluateSongCartDrop(target, options)
   if (!evaluation.accepted) return
   const okEntries = evaluation.decisions.filter(({ decision }) => decision.ok)
   const skipped = evaluation.decisions.length - okEntries.length
@@ -253,7 +265,8 @@ export const performSongCartDrop = async (
     return [{ key: item.id, item, action: decision.action }]
   })
   const result = await executeSongTransfers(target, requests)
-  const succeededIds = [...result.succeededKeys, ...reorderItems.map((item) => item.id)]
+  const succeededIds = [...result.succeededKeys]
+  let reorderFailedCount = 0
   const insertIndex = options.insertIndex
   if (options.reorderRows && typeof insertIndex === 'number' && options.rowKeyOf) {
     const presentKeys = reorderItems.map((item) => options.rowKeyOf!(item)).filter(Boolean)
@@ -267,13 +280,21 @@ export const performSongCartDrop = async (
     if (rowKeys.length) {
       try {
         await options.reorderRows(rowKeys, insertIndex)
+        succeededIds.push(...reorderItems.map((item) => item.id))
       } catch (error) {
         console.error('[song-cart] reorder after drop failed', error)
+        reorderFailedCount += reorderItems.length
       }
+    } else if (reorderItems.length) {
+      reorderFailedCount += reorderItems.length
     }
+  } else if (reorderItems.length) {
+    reorderFailedCount += reorderItems.length
   }
   if (store.autoRemoveOnDragOut && succeededIds.length) store.removeItems(succeededIds)
-  summarize(succeededIds.length, skipped + result.failedKeys.size)
+  const failedOrSkipped = skipped + result.failedKeys.size + reorderFailedCount
+  if (result.canceledKeys.size > 0 && succeededIds.length === 0 && failedOrSkipped === 0) return
+  summarize(succeededIds.length, failedOrSkipped)
 }
 
 const cancelMixtapeSession = (delayMs = 0) => {

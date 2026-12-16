@@ -68,7 +68,10 @@ const {
   refreshUltraModelInfo,
   removeUltraModel
 } = useUltraStemModel()
-const { allFormats, audioExt, extChange } = useAudioExtSettings(runtime, setSetting)
+const { allFormats, audioExt, isLastSelectedFormat, extChange } = useAudioExtSettings(
+  runtime,
+  setSetting
+)
 
 const autoFillSkipCompletedModel = computed<boolean>({
   get: () => runtime.setting.autoFillSkipCompleted !== false,
@@ -350,6 +353,7 @@ const onFingerprintModeSelect = async (nextValue: string) => {
             <singleCheckbox
               :id="'setting-checkbox-ext-' + format"
               v-model="audioExt[format]"
+              :disabled="isLastSelectedFormat(format)"
               @change="extChange()"
             />
           </div>

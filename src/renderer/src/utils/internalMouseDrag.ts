@@ -1,5 +1,6 @@
 type MouseDragState = {
   source: HTMLElement
+  host: HTMLElement | null
   startX: number
   startY: number
   point: MouseEvent
@@ -8,12 +9,20 @@ type MouseDragState = {
   target: Element | null
 }
 
+type InternalMouseDragOptions = {
+  /** 源行被虚拟滚动卸载后仍触发收尾时调用（此时源行自身 @dragend 已解绑） */
+  onDetachedEnd?: (event: DragEvent) => void
+}
+
 /** Internal app gestures use the release coordinates, including a single fast movement. */
-export const createInternalMouseDrag = () => {
+export const createInternalMouseDrag = (options: InternalMouseDragOptions = {}) => {
   let state: MouseDragState | null = null
   let suppressClickUntil = 0
   let animationFrame: number | null = null
   const listenerOptions = { capture: true }
+
+  const isAlive = (current: MouseDragState) =>
+    current.host ? current.host.isConnected : current.source.isConnected
 
   const dispatch = (target: EventTarget, type: string, current: MouseDragState): DragEvent => {
     const event = new DragEvent(type, {
@@ -45,7 +54,15 @@ export const createInternalMouseDrag = () => {
     document.documentElement.classList.remove('internal-song-mouse-drag')
     suppressClickUntil = Date.now() + 450
     if (current.target) dispatch(current.target, 'dragleave', current)
-    dispatch(current.source, 'dragend', current)
+    const endEvent = dispatch(current.source, 'dragend', current)
+    if (!current.source.isConnected) {
+      const fallbackTarget: EventTarget =
+        current.host && current.host.isConnected ? current.host : window
+      if (typeof fallbackTarget.dispatchEvent === 'function') {
+        dispatch(fallbackTarget, 'dragend', current)
+      }
+      options.onDetachedEnd?.(endEvent)
+    }
   }
 
   const activate = (current: MouseDragState) => {
@@ -69,7 +86,7 @@ export const createInternalMouseDrag = () => {
     animationFrame = null
     const current = state
     if (!current?.active) return
-    if (!current.source.isConnected) {
+    if (!isAlive(current)) {
       finish()
       return
     }
@@ -95,7 +112,7 @@ export const createInternalMouseDrag = () => {
   function move(event: MouseEvent) {
     const current = state
     if (!current) return
-    if (!(event.buttons & 1) || !current.source.isConnected) {
+    if (!(event.buttons & 1) || !(current.active ? isAlive(current) : current.source.isConnected)) {
       finish()
       return
     }
@@ -113,7 +130,7 @@ export const createInternalMouseDrag = () => {
     if (activate(current)) {
       event.preventDefault()
       event.stopPropagation()
-      if (current.source.isConnected && updateTarget(current) && current.target)
+      if (isAlive(current) && updateTarget(current) && current.target)
         dispatch(current.target, 'drop', current)
     }
     finish()
@@ -143,7 +160,7 @@ export const createInternalMouseDrag = () => {
   }
 
   return {
-    start: (event: MouseEvent, source: HTMLElement) => {
+    start: (event: MouseEvent, source: HTMLElement, host: HTMLElement | null = null) => {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
         return
       if (
@@ -155,6 +172,7 @@ export const createInternalMouseDrag = () => {
       window.addEventListener('click', suppressClick, listenerOptions)
       state = {
         source,
+        host,
         startX: event.clientX,
         startY: event.clientY,
         point: event,

@@ -128,7 +128,11 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
 
 <template>
   <div class="overview__toolbar-row">
-    <div class="overview__toolbar-main" :class="{ 'is-usb-edit': usb }">
+    <div
+      class="overview__toolbar-main"
+      :class="{ 'is-usb-edit': usb }"
+      :data-user-guide-target="props.showGridControls ? 'edit-grid' : undefined"
+    >
       <slot name="leading" />
       <slot name="tools">
         <MixtapeBeatAlignGridAdjustToolbar
@@ -392,7 +396,6 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
 .overview__toolbar-row :deep(.overview__toolbar-group--actions button) {
   height: 20px;
   border-radius: 3px;
-  border-color: transparent;
 }
 
 .overview__toolbar-row :deep(.grid-adjust-toolbar__group--icons button:not(.is-active)),
@@ -400,11 +403,14 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
 .overview__toolbar-row :deep(.overview__tempo-nudge-control button:not(.is-active)),
 .overview__toolbar-row :deep(.overview__toolbar-group--actions button:not(.is-active)) {
   background: transparent;
+  border-color: transparent;
 }
 
-.overview__toolbar-row :deep(.grid-adjust-toolbar__group--icons button:hover:not(:disabled)),
-.overview__toolbar-row :deep(.overview__loop-control button:hover:not(:disabled)),
-.overview__toolbar-row :deep(.overview__tempo-nudge-control button:hover:not(:disabled)),
+.overview__toolbar-row
+  :deep(.grid-adjust-toolbar__group--icons button:not(.is-active):hover:not(:disabled)),
+.overview__toolbar-row :deep(.overview__loop-control button:not(.is-active):hover:not(:disabled)),
+.overview__toolbar-row
+  :deep(.overview__tempo-nudge-control button:not(.is-active):hover:not(:disabled)),
 .overview__toolbar-row
   :deep(.overview__toolbar-group--actions button:not(.is-active):hover:not(:disabled)) {
   background: var(--vscode-btn-hover, var(--hover));
@@ -412,6 +418,15 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
 
 .overview__toolbar-row :deep(.grid-adjust-memory-btn),
 .overview__toolbar-row :deep(.metronome-cycle-btn),
+.overview__toolbar-row :deep(.pitch-trigger),
+.overview__toolbar-row :deep(.deck-move-button__trigger),
+.overview__toolbar-row :deep(.grid-adjust-bpm-input) {
+  height: 24px;
+  border-radius: 4px;
+}
+
+.overview__toolbar-row :deep(.grid-adjust-memory-btn),
+.overview__toolbar-row :deep(.metronome-cycle-btn:not(.is-active)),
 .overview__toolbar-actions
   > .overview__toolbar-group:not(.overview__toolbar-group--actions)
   .overview__transport-btn:not(.is-active) {
@@ -421,11 +436,9 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
   border: 1px solid var(--border);
 }
 
-.overview__toolbar-row :deep(.pitch-trigger),
+.overview__toolbar-row :deep(.pitch-trigger:not(.active)),
 .overview__toolbar-row :deep(.deck-move-button__trigger),
 .overview__toolbar-row :deep(.grid-adjust-bpm-input) {
-  height: 24px;
-  border-radius: 4px;
   background: var(--vscode-input-bg, var(--bg-elev));
   border: 1px solid var(--vscode-input-border, var(--border));
 }
@@ -565,6 +578,12 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
   box-shadow:
     0 0 0 1px var(--shell-active-control-outline, transparent),
     inset 0 1px 0 var(--shell-active-control-inset, transparent);
+}
+
+.overview__tempo-nudge-btn.is-active:focus-visible,
+.overview__transport-btn.is-active:focus-visible {
+  outline: 2px solid var(--shell-active-control-text, #ffffff);
+  outline-offset: -3px;
 }
 
 .overview__transport-btn:disabled {
