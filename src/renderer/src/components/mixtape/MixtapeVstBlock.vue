@@ -138,6 +138,11 @@ function key(e: KeyboardEvent, edge: VstEdge) {
   const edit = change(edge, (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.01 : 0.1))
   if (edit) void v.change(edit)
 }
+function handleEdgeWheel(e: WheelEvent, edge: VstEdge) {
+  if (disabled || drag || v.locked.value || !e.deltaY) return
+  const edit = change(edge, (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 0.01 : 0.1))
+  if (edit) void v.change(edit)
+}
 function focus() {
   const r = block.value
   if (r) v.focusRange(r.start, r.end)
@@ -174,6 +179,7 @@ function focus() {
         @lostpointercapture="cancel"
         @pointercancel="cancel"
         @keydown.stop="key($event, edge)"
+        @wheel.prevent.stop="handleEdgeWheel($event, edge)"
         @dblclick.stop="focus"
       >
         <template v-if="edge === 'move'">{{ label }} · {{ slot?.name }}</template>

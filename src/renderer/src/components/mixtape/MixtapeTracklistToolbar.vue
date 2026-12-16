@@ -12,6 +12,7 @@ export type TracklistMixHealthSummary = {
   harmonicMatches: number
   harmonicTotal: number
   harmonicPct: number | null
+  avgEnergyPct: number | null
 }
 
 export type TracklistStemProgressSummary = {
@@ -275,6 +276,9 @@ defineExpose({
                 total: mixHealthSummary.harmonicTotal,
                 pct: mixHealthSummary.harmonicPct
               })
+            : '',
+          mixHealthSummary.avgEnergyPct !== null
+            ? `${t('mixtape.studio.setJourneyEnergy')} ${mixHealthSummary.avgEnergyPct}%`
             : ''
         ]
           .filter(Boolean)

@@ -242,12 +242,19 @@ const mixHealthSummary = computed(() => {
   const harmonicPct = transitions.length
     ? Math.round((harmonicMatches / transitions.length) * 100)
     : null
+  const energies = entries.value
+    .map((item) => item.track.energyScore)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+  const avgEnergyPct = energies.length
+    ? Math.round((energies.reduce((sum, v) => sum + v, 0) / energies.length) * 100)
+    : null
   return {
     bpmRangeText,
     avgBpmText: bpms.length ? Number(avgBpm.toFixed(1)).toString() : '',
     harmonicMatches,
     harmonicTotal: transitions.length,
-    harmonicPct
+    harmonicPct,
+    avgEnergyPct
   }
 })
 watch(alertCount, (count) => {

@@ -54,6 +54,14 @@ function wheelGain(event: WheelEvent) {
   const step = event.shiftKey ? 1 : 2
   gainDb.value = Math.max(-24, Math.min(24, gainDb.value + (event.deltaY < 0 ? step : -step)))
 }
+const duckChoices = [0, 3, 6, 9, 12, 15, 18, 24, 30, 36] as const
+function wheelDuckDb(event: WheelEvent) {
+  if (phase.value === 'saving' || !event.deltaY) return
+  const index = duckChoices.indexOf(duckDb.value as (typeof duckChoices)[number])
+  if (index < 0) return
+  const next = duckChoices[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next !== undefined) duckDb.value = next
+}
 onMounted(() => {
   void refreshDevices()
   navigator.mediaDevices?.addEventListener('devicechange', refreshDevices)
@@ -138,8 +146,8 @@ onScopeDispose(() => navigator.mediaDevices?.removeEventListener('devicechange',
     </label>
     <label>
       {{ t('mixtape.studio.inputDuck') }}
-      <select v-model="duckDb" :disabled="phase === 'saving'">
-        <option v-for="db in [0, 3, 6, 9, 12, 15, 18, 24, 30, 36]" :key="db" :value="db">
+      <select v-model="duckDb" :disabled="phase === 'saving'" @wheel.prevent="wheelDuckDb">
+        <option v-for="db in duckChoices" :key="db" :value="db">
           {{ db === 0 ? t('mixtape.studio.inputDuckOff') : '−' + db + ' dB' }}
         </option>
       </select>

@@ -333,6 +333,20 @@ function key(event: KeyboardEvent, effect: StudioTransitionEffect, part: Part) {
     )
   )
 }
+function wheelPart(event: WheelEvent, effect: StudioTransitionEffect, part: Part) {
+  if (props.controls.busy || props.disabled || drag || !event.deltaY) return
+  const range = rangeOf(effect)
+  const edge = part === 'end' ? range.end : range.start
+  const next = adjust(
+    range,
+    part,
+    snapped(edge, edge, (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 4 : 1))
+  )
+  const constrained = props.controls.constrainRange?.(effect, next) ?? next
+  if (constrained.start !== range.start || constrained.end !== range.end) {
+    props.controls.setRange(effect, constrained)
+  }
+}
 </script>
 <template>
   <div ref="rows" class="fx-blocks" @mousedown.stop @click.stop>
@@ -381,6 +395,7 @@ function key(event: KeyboardEvent, effect: StudioTransitionEffect, part: Part) {
             part === 'move' && effect !== 'scratch' && canFill(effect) && fill(effect)
           "
           @contextmenu.stop.prevent="menu($event, effect)"
+          @wheel.prevent.stop="wheelPart($event, effect, part)"
           @keydown="key($event, effect, part)"
         >
           {{ part === 'move' ? blockName(effect) : '│' }}
