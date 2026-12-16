@@ -109,6 +109,10 @@ function handleGripKeydown(e: KeyboardEvent) {
   e.stopPropagation()
   step((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 4 : 1))
 }
+function handleGripWheel(e: WheelEvent) {
+  if (props.disabled || drag || !e.deltaY) return
+  step((e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 4 : 1))
+}
 watch([() => props.model, () => props.disabled, () => props.scale], cancel)
 onUnmounted(cancel)
 </script>
@@ -143,6 +147,7 @@ onUnmounted(cancel)
       :aria-valuetext="hint"
       :disabled="disabled"
       @dblclick.stop="resetCenter"
+      @wheel.prevent.stop="handleGripWheel"
       @keydown="handleGripKeydown"
     >
       <svg viewBox="0 0 16 12" aria-hidden="true"><path d="M1 6h14M5 2 1 6l4 4m6-8 4 4-4 4" /></svg

@@ -85,6 +85,10 @@ function resetCenter() {
   const target = nearest ?? Math.min(props.cut.max, Math.max(props.cut.min, mid))
   if (Math.abs(target - props.time) > 0.0002) emit('commit', target)
 }
+function handleWheel(e: WheelEvent) {
+  if (props.disabled || drag || !e.deltaY) return
+  nudge(e.deltaY < 0 ? 1 : -1, e.shiftKey ? 4 : 1)
+}
 watch([() => props.cut, () => props.disabled], cancel)
 onBeforeUnmount(cancel)
 </script>
@@ -103,6 +107,7 @@ onBeforeUnmount(cancel)
     @lostpointercapture="cancel"
     @pointercancel="cancel"
     @dblclick.stop="resetCenter"
+    @wheel.prevent.stop="handleWheel"
     @keydown.esc.stop.prevent="cancel"
     @keydown.home.stop.prevent="resetCenter"
     @keydown.left.stop.prevent="nudge(-1, $event.shiftKey ? 4 : 1)"

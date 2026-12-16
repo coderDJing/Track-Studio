@@ -113,6 +113,10 @@ function handleEdgeKeydown(event: KeyboardEvent) {
   const right = event.key === 'ArrowRight'
   step(right ? (isEnd.value ? 1 : -1) : isEnd.value ? -1 : 1, event.shiftKey ? 4 : 1)
 }
+function handleEdgeWheel(event: WheelEvent) {
+  if (props.disabled || gesture || !event.deltaY) return
+  step(event.deltaY < 0 ? 1 : -1, event.shiftKey ? 4 : 1)
+}
 watch([() => props.row, () => props.scale, () => props.disabled], cancel)
 </script>
 <template>
@@ -135,6 +139,7 @@ watch([() => props.row, () => props.scale, () => props.disabled], cancel)
     @mousedown.stop
     @click.stop
     @dblclick.stop
+    @wheel.prevent.stop="handleEdgeWheel"
     @keydown="handleEdgeKeydown"
   >
     <span class="edge-grip" aria-hidden="true"></span>
