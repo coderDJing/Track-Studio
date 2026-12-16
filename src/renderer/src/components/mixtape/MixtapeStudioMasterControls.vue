@@ -49,6 +49,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const saving = ref(false)
 const plugins = ref(false)
+const onlyModifiedChannels = ref(false)
+const mixerView = ref<InstanceType<typeof MixtapeTrackMixer>>()
 const rackView = ref<InstanceType<typeof MixtapeVstRack>>()
 const rack = useStudioVst(props.mix, props.ui, ref('master'), saving, true)
 watch(
@@ -135,12 +137,19 @@ function clearAllMonitorOverrides() {
   if (m.solo.value !== null) m.select(null)
   if (m.trackSolo.value !== null) m.selectTrack(null)
 }
-const hasModifiedChannels = computed(() => {
+const modifiedChannelCount = computed(() => {
   const tracks = studioMaster.value?.tracks
-  if (!tracks) return false
-  return Object.values(tracks).some(
+  if (!tracks) return 0
+  return Object.values(tracks).filter(
     (ch) => ch && (ch.gain !== 0 || ch.compression !== 0 || ch.balance !== 0)
-  )
+  ).length
+})
+const hasModifiedChannels = computed(() => modifiedChannelCount.value > 0)
+watch(hasModifiedChannels, (has) => {
+  if (!has) onlyModifiedChannels.value = false
+})
+watch(mixer, (open) => {
+  if (!open) onlyModifiedChannels.value = false
 })
 async function resetAllChannels() {
   if (disabled.value || !hasModifiedChannels.value) return
@@ -304,6 +313,37 @@ function text(param: Param) {
         {{ t(isMasterBypassed ? 'mixtape.studio.masterBypassed' : 'mixtape.studio.masterBypass') }}
       </bubbleBoxTrigger>
       <bubbleBoxTrigger
+        v-if="mixer && hasModifiedChannels"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="master-preset-pill"
+        data-master-filter-modified
+        :aria-pressed="onlyModifiedChannels"
+        :title="t('mixtape.studio.channelFilterModifiedHint')"
+        @click="onlyModifiedChannels = !onlyModifiedChannels"
+      >
+        {{ t('mixtape.studio.channelFilterModified') }} · {{ modifiedChannelCount }}
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
+        v-if="mixer && mixerView?.hasPeakHold"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="master-reset-channels"
+        data-master-clear-peaks
+        :title="t('mixtape.studio.channelClearPeaksHint')"
+        @click="mixerView?.resetPeakHold()"
+      >
+        {{
+          t(
+            mixerView?.hasClipped
+              ? 'mixtape.studio.channelClearClips'
+              : 'mixtape.studio.channelClearPeaks'
+          )
+        }}
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
         v-if="mixer && hasMonitorOverrides"
         tag="button"
         wrapper-tag="span"
@@ -329,9 +369,11 @@ function text(param: Param) {
     </nav>
     <MixtapeTrackMixer
       v-if="mixer && monitor"
+      ref="mixerView"
       :mix="mix"
       :selected-track-id="selectedTrackId"
       :disabled="disabled"
+      :only-modified="onlyModifiedChannels"
       @locate="emit('locate', $event)"
       @save="saveChannel"
       @apply-all="applyChannelToAll"
