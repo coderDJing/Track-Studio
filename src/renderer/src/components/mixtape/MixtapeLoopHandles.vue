@@ -58,6 +58,11 @@ function handleGripDblClick(part: LoopPart) {
   const sec = props.region[part].value
   if (sec !== null) emit('seek', sec)
 }
+function handleGripWheel(e: WheelEvent, part: LoopPart) {
+  if (grip.value || !e.deltaY) return
+  const dir = e.deltaY < 0 ? 1 : -1
+  props.region.step(part, dir * (e.shiftKey ? 4 : 1))
+}
 watch(props.region.range, cancel)
 onBeforeUnmount(cancel)
 </script>
@@ -81,6 +86,7 @@ onBeforeUnmount(cancel)
       @pointercancel="cancel"
       @lostpointercapture="cancel"
       @keydown="key($event, part)"
+      @wheel.prevent.stop="handleGripWheel($event, part)"
       @dblclick.stop="handleGripDblClick(part)"
       @click.stop
       @mousedown.stop

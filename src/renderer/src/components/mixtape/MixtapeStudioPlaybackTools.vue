@@ -75,6 +75,18 @@ function handleLoopPointClick(edge: 'start' | 'end', event: MouseEvent) {
   }
   region.setPoint(edge)
 }
+function handleLoopSizeWheel(event: WheelEvent) {
+  if (!region.range.value || !event.deltaY) return
+  const actionId = event.shiftKey
+    ? event.deltaY < 0
+      ? 'previous'
+      : 'next'
+    : event.deltaY < 0
+      ? 'double'
+      : 'half'
+  const action = region.actions.value.find((item) => item.id === actionId)
+  if (action && !action.disabled) region.resize(actionId)
+}
 function nudgeVolume(step: number) {
   metronome.setVolume(metronome.volume.value + step)
   metronome.rememberVolume()
@@ -136,6 +148,7 @@ function handleMetronomeKeydown(event: KeyboardEvent) {
         :aria-label="t('mixtape.studio.loopEdit.length')"
         :title="`${t('mixtape.studio.loopEdit.length')} · ${t('mixtape.studio.loopEdit.zoom')}`"
         @dblclick.stop="zoomLoop"
+        @wheel.prevent="handleLoopSizeWheel"
       >
         {{ formatTransitionTime(region.range.value.end - region.range.value.start) }} ▴
       </BubbleBoxTrigger>
