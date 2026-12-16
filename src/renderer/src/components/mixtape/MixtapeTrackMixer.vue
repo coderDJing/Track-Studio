@@ -222,6 +222,49 @@ function playFromChannel(song: { id: string; startSec: number }) {
   props.mix.transitionAudio.seek(song.startSec)
   if (!props.mix.transportPlaying.value) void props.mix.handleTransportToggle()
 }
+function handleStripTitleKeydown(song: { id: string; startSec: number }, event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    playFromChannel(song)
+  } else if (event.key === 's' || event.key === 'S') {
+    event.preventDefault()
+    event.stopPropagation()
+    toggleSolo(song.id)
+  } else if (event.key === 'm' || event.key === 'M') {
+    event.preventDefault()
+    event.stopPropagation()
+    toggleMute(song.id)
+  } else if (event.key === 'r' || event.key === 'R') {
+    event.preventDefault()
+    event.stopPropagation()
+    resetChannel(song.id)
+  } else if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.key === 'Home' ||
+    event.key === 'End'
+  ) {
+    const root = list.value
+    if (!root) return
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('button.strip-title')]
+    const idx = buttons.indexOf(event.currentTarget as HTMLButtonElement)
+    if (idx < 0) return
+    const targetIdx =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? buttons.length - 1
+          : idx + (event.key === 'ArrowRight' ? 1 : -1)
+    const nextBtn = buttons[targetIdx]
+    if (!nextBtn) return
+    event.preventDefault()
+    event.stopPropagation()
+    nextBtn.focus({ preventScroll: true })
+    nextBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+}
 </script>
 <template>
   <div ref="list" class="track-mixer" @wheel="scroll">
@@ -245,6 +288,7 @@ function playFromChannel(song: { id: string; startSec: number }) {
           :title="`${song.title} · ${t('mixtape.studio.channelPlayHint')}`"
           @click="emit('locate', song.id)"
           @dblclick="playFromChannel(song)"
+          @keydown="handleStripTitleKeydown(song, $event)"
         >
           <b>{{ song.order }}</b
           ><span>{{ song.title }}</span>
@@ -351,6 +395,7 @@ function playFromChannel(song: { id: string; startSec: number }) {
         <output
           :class="{ 'is-modified': current(song.id)[key] !== 0 }"
           @dblclick="save(song.id, key, true)"
+          @wheel.prevent.stop="wheelChannel(song.id, key, $event)"
           >{{ text(song.id, key) }}</output
         >
       </label>

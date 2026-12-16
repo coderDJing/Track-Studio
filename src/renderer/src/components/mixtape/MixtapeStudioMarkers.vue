@@ -92,6 +92,45 @@ async function cycleMarkerColor(marker: StudioMarker, event: WheelEvent) {
     markerColors[(idx + (event.deltaY > 0 ? 1 : -1) + markerColors.length) % markerColors.length]
   if (next !== cur) await markers.edit(marker, { ...marker, color: next })
 }
+function wheelNewMarkerColor(event: WheelEvent) {
+  if (markers.busy.value || !event.deltaY) return
+  const idx = markerColors.indexOf(color.value)
+  if (idx < 0) return
+  color.value =
+    markerColors[(idx + (event.deltaY > 0 ? 1 : -1) + markerColors.length) % markerColors.length]
+}
+function wheelColorFilter(event: WheelEvent) {
+  if (!event.deltaY || usedColors.value.length < 2) return
+  const choices: Array<MarkerColor | ''> = ['', ...usedColors.value.map((entry) => entry.color)]
+  const idx = choices.indexOf(colorFilter.value)
+  const next =
+    choices[(Math.max(0, idx) + (event.deltaY > 0 ? 1 : -1) + choices.length) % choices.length]
+  colorFilter.value = next ?? ''
+}
+function handleMarkerJumpKey(marker: StudioMarker, event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.key === ' ') {
+    if (marker.sec > duration) return
+    event.preventDefault()
+    event.stopPropagation()
+    markers.play(marker)
+    return
+  }
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    const root = menu.value
+    if (!root) return
+    const btns = [
+      ...root.querySelectorAll<HTMLButtonElement>('.marker-row > span:first-child button:enabled')
+    ]
+    const idx = btns.indexOf(event.currentTarget as HTMLButtonElement)
+    const nextBtn = btns[idx + (event.key === 'ArrowDown' ? 1 : -1)]
+    if (!nextBtn) return
+    event.preventDefault()
+    event.stopPropagation()
+    nextBtn.focus({ preventScroll: true })
+    nextBtn.click()
+  }
+}
 
 function reset() {
   fixedTime.value = undefined
@@ -190,6 +229,9 @@ async function rename(marker: StudioMarker, event: Event) {
     :title="t('mixtape.studio.markerHint')"
     :shortcut="markerShortcut"
     aria-haspopup="dialog"
+    @wheel.prevent="
+      sortedMarkers.length && $event.deltaY && jumpRelative($event.deltaY > 0 ? 1 : -1)
+    "
   >
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v12m1-11h8l-2 3 2 3H4" /></svg>
     <b v-if="markers.items.value.length" class="marker-count">{{ markers.items.value.length }}</b>
@@ -283,7 +325,7 @@ async function rename(marker: StudioMarker, event: Event) {
         :aria-label="t('mixtape.studio.markerName')"
         :placeholder="t('mixtape.studio.markerName')"
       />
-      <div class="palette">
+      <div class="palette" @wheel.prevent="wheelNewMarkerColor">
         <button
           v-for="choice in markerColors"
           :key="choice"
@@ -319,7 +361,12 @@ async function rename(marker: StudioMarker, event: Event) {
       {{ t('common.retry') }}
     </button>
     <template v-if="fixedTime === undefined">
-      <div v-if="usedColors.length > 1" class="marker-color-filter" role="group">
+      <div
+        v-if="usedColors.length > 1"
+        class="marker-color-filter"
+        role="group"
+        @wheel.prevent="wheelColorFilter"
+      >
         <button
           v-for="entry in usedColors"
           :key="entry.color"
@@ -358,6 +405,7 @@ async function rename(marker: StudioMarker, event: Event) {
           :title="t('mixtape.studio.jumpMarkerHint')"
           @click="markers.jump(marker)"
           @dblclick="markers.play(marker)"
+          @keydown="handleMarkerJumpKey(marker, $event)"
           >{{ formatTransitionTime(marker.sec) }}</BubbleBoxTrigger
         >
         <BubbleBoxTrigger

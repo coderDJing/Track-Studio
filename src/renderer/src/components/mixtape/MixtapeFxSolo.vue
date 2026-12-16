@@ -46,7 +46,8 @@ function pointer(e: PointerEvent) {
   begin()
 }
 function key(e: KeyboardEvent) {
-  if (e.key !== ' ' && e.key !== 'Enter') return
+  if (e.key !== ' ' && e.key !== 'Enter' && e.key !== 's' && e.key !== 'S') return
+  if (e.ctrlKey || e.metaKey || e.altKey) return
   e.preventDefault()
   e.stopPropagation()
   if (e.type === 'keyup') end()

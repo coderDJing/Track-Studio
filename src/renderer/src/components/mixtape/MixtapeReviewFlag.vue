@@ -2,6 +2,25 @@
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 defineProps<{ marked: boolean; label: string; disabled?: boolean; playback?: boolean }>()
 defineEmits<{ activate: [] }>()
+function handleFlagKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (
+    event.key !== '[' &&
+    event.key !== ']' &&
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight'
+  )
+    return
+  const host = (event.currentTarget as HTMLElement | null)?.parentElement
+  const flags = host ? [...host.querySelectorAll<HTMLButtonElement>('button.review-flag')] : []
+  if (flags.length < 2) return
+  const idx = flags.indexOf(event.currentTarget as HTMLButtonElement)
+  const next = flags[idx + (event.key === ']' || event.key === 'ArrowRight' ? 1 : -1)]
+  if (!next) return
+  event.preventDefault()
+  event.stopPropagation()
+  next.focus({ preventScroll: true })
+}
 </script>
 <template>
   <BubbleBoxTrigger
@@ -16,6 +35,7 @@ defineEmits<{ activate: [] }>()
     @pointerdown.stop
     @mousedown.stop
     @dblclick.stop.prevent
+    @keydown="handleFlagKeydown"
     @click.stop="!disabled && $emit('activate')"
   >
     <svg viewBox="0 0 20 20" aria-hidden="true">

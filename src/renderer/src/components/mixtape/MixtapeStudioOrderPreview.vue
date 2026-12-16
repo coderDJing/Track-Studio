@@ -312,6 +312,36 @@ function onOrderKeyDown(e: KeyboardEvent) {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canSave.value) {
     e.preventDefault()
     void apply()
+    return
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+  if (!e.shiftKey && (e.key === 'h' || e.key === 'H')) {
+    e.preventDefault()
+    order.setHarmony(order.harmony.value === 'fuzzy' ? 'mood' : 'fuzzy')
+  } else if (!e.shiftKey && (e.key === 'e' || e.key === 'E')) {
+    e.preventDefault()
+    const idx = SET_AUTO_ORDER_MODES.indexOf(mode.value)
+    mode.value = SET_AUTO_ORDER_MODES[(idx + 1) % SET_AUTO_ORDER_MODES.length]
+  } else if (!e.shiftKey && (e.key === 'b' || e.key === 'B')) {
+    e.preventDefault()
+    const idx = tempoDirections.indexOf(options.value.tempoDirection ?? 'free')
+    options.value = {
+      ...options.value,
+      tempoDirection: tempoDirections[(idx + 1) % tempoDirections.length]
+    }
+  } else if (e.key === 'j' || e.key === 'J') {
+    const alertRows = previewJourneyItems.value.filter((item) => item.hasAlert)
+    if (!alertRows.length) return
+    e.preventDefault()
+    const curIdx = alertRows.findIndex((item) => item.id === focusedRowId.value)
+    const dir = e.shiftKey ? -1 : 1
+    const nextIdx =
+      curIdx < 0
+        ? dir > 0
+          ? 0
+          : alertRows.length - 1
+        : (curIdx + dir + alertRows.length) % alertRows.length
+    focusPreviewRow(alertRows[nextIdx].id)
   }
 }
 onMounted(() => window.addEventListener('keydown', onOrderKeyDown))

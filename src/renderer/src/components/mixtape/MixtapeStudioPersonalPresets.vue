@@ -177,7 +177,46 @@ function handlePanelKeydown(event: KeyboardEvent) {
       event.preventDefault()
       apply(item)
     }
+    return
   }
+  if (event.shiftKey || event.repeat) return
+  if (playing.value && props.audition.ready.value) {
+    if (event.key === 'a' || event.key === 'A') {
+      event.preventDefault()
+      props.audition.choose('before')
+      return
+    }
+    if (event.key === 'b' || event.key === 'B') {
+      event.preventDefault()
+      props.audition.choose('current')
+      return
+    }
+  }
+  const focusedItem = list.find((entry) => entry.key === focusedKey.value)
+  if (!focusedItem || props.busy) return
+  if (event.key === 'r' || event.key === 'R') {
+    event.preventDefault()
+    startRename(focusedItem)
+  } else if (event.key === 'd' || event.key === 'D') {
+    event.preventDefault()
+    duplicatePreset(focusedItem)
+  } else if (event.key === 'Delete' || event.key === 'Backspace') {
+    event.preventDefault()
+    remove(focusedItem.key)
+  }
+}
+function wheelKindFilter(event: WheelEvent) {
+  if (!event.deltaY) return
+  const modes: Array<'all' | 'stems' | 'fx'> = ['all']
+  if (hasStemPresets.value) modes.push('stems')
+  if (hasFxPresets.value) modes.push('fx')
+  if (modes.length < 2) return
+  const idx = Math.max(0, modes.indexOf(kindFilter.value))
+  kindFilter.value = modes[(idx + (event.deltaY > 0 ? 1 : -1) + modes.length) % modes.length]
+}
+function wheelPresetCompare(event: WheelEvent) {
+  if (!event.deltaY || !props.audition.ready.value) return
+  props.audition.choose(event.deltaY > 0 ? 'current' : 'before')
 }
 const preview = shallowRef<{ key: string; tracks: Map<string, MixtapeTrack> }>()
 const playing = computed(() =>
@@ -465,7 +504,12 @@ onBeforeUnmount(() => {
           @change="onImportPresetsFile"
         />
       </div>
-      <div v-if="showKindFilter" class="preset-kind-filter" role="group">
+      <div
+        v-if="showKindFilter"
+        class="preset-kind-filter"
+        role="group"
+        @wheel.prevent="wheelKindFilter"
+      >
         <button
           type="button"
           class="preset-io-btn"
@@ -655,6 +699,7 @@ onBeforeUnmount(() => {
         class="preset-compare"
         role="group"
         :aria-label="t('mixtape.audition.compare')"
+        @wheel.prevent="wheelPresetCompare"
       >
         <span v-if="!audition.ready.value" role="status">{{ tr('presetRendering') }}</span>
         <template v-else>

@@ -375,6 +375,19 @@ function toggleMenuReview() {
   mixtape.closeTrackContextMenu()
   if (ids) void reviews.toggle(ids)
 }
+function handleRulerMarkerKey(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (!['ArrowLeft', 'ArrowRight', '[', ']'].includes(event.key)) return
+  const host = (event.currentTarget as HTMLElement | null)?.parentElement
+  const buttons = host ? [...host.querySelectorAll<HTMLButtonElement>('.studio-ruler-marker')] : []
+  const idx = buttons.indexOf(event.currentTarget as HTMLButtonElement)
+  const next = buttons[idx + (event.key === 'ArrowRight' || event.key === ']' ? 1 : -1)]
+  if (!next) return
+  event.preventDefault()
+  event.stopPropagation()
+  next.focus({ preventScroll: true })
+  next.click()
+}
 </script>
 <template>
   <div
@@ -540,7 +553,10 @@ function toggleMenuReview() {
                     @contextmenu.stop.prevent="markerMenu?.openAt(marker.sec, marker)"
                     @pointerdown.stop
                     @mousedown.stop
-                    @click.stop="projectMarkers.jump(marker)"
+                    @keydown="handleRulerMarkerKey"
+                    @click.stop="
+                      $event.shiftKey ? projectMarkers.play(marker) : projectMarkers.jump(marker)
+                    "
                     @dblclick.stop="projectMarkers.play(marker)"
                     >{{ marker.name }}</bubbleBoxTrigger
                   >

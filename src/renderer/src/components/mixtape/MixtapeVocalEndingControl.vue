@@ -14,6 +14,7 @@ const { t } = useI18n()
     :title="t('mixtape.libraryFit.vocalEndingHint')"
     @pointerdown.stop
     @keydown.space.stop
+    @wheel.prevent="!busy && $event.deltaY && emit('change', !enabled)"
   >
     <singleCheckbox
       size="compact"

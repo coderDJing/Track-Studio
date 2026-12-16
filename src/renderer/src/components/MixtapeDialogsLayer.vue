@@ -4,7 +4,8 @@ import type { useMixtapeStudioSourceMenu } from '@renderer/composables/mixtape/u
 import type { SampleKind } from '@shared/mixtapeSampleClips'
 import MixtapeScratchInsert from './mixtape/MixtapeScratchInsert.vue'
 import ContextMenuIcon from './ContextMenuIcon.vue'
-import { computed, ref, toRef, inject, watch } from 'vue'
+import { computed, nextTick, ref, toRef, inject, watch } from 'vue'
+import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import { studioPointMenuKey, studioPointOptions } from '../composables/mixtape/studioPointMenu'
 import { studioExportDurationKey } from '../composables/mixtape/useMixtapePageUi'
 import { formatTransitionTime } from '@shared/playerTime'
@@ -148,31 +149,124 @@ watch(
     choosingPoint.value = false
   }
 )
+const { formatChord } = useMixtapeShortcutLabels()
 const trackMenu = ref<HTMLElement>()
 watch(
-  choosingPoint,
+  () => props.autoGainDialogVisible,
   (open, _, cleanup) => {
     if (!open) return
+    function onAutoGainKey(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || props.autoGainBusy) return
+      if (e.key === 'Escape' && !props.autoGainColumnMenuVisible) {
+        e.preventDefault()
+        e.stopPropagation()
+        props.handleAutoGainDialogCancelClick()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === 'Enter') {
+        if (!props.autoGainReferenceTrackId) return
+        e.preventDefault()
+        e.stopPropagation()
+        props.handleAutoGainDialogConfirmClick()
+        return
+      }
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        props.autoGainDialogSongs.length >= 2
+      ) {
+        if (e.code === 'KeyL') {
+          e.preventDefault()
+          e.stopPropagation()
+          props.handleAutoGainSelectLoudestReferenceClick()
+        } else if (e.code === 'KeyQ') {
+          e.preventDefault()
+          e.stopPropagation()
+          props.handleAutoGainSelectQuietestReferenceClick()
+        }
+      }
+    }
+    window.addEventListener('keydown', onAutoGainKey, true)
+    cleanup(() => window.removeEventListener('keydown', onAutoGainKey, true))
+  }
+)
+watch(
+  () => props.bpmAnalysisFailed && !props.bpmAnalysisActive,
+  (failed, _, cleanup) => {
+    if (!failed) return
+    function onBpmFailedKey(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        props.dismissBpmAnalysisFailure()
+      }
+    }
+    window.addEventListener('keydown', onBpmFailedKey, true)
+    cleanup(() => window.removeEventListener('keydown', onBpmFailedKey, true))
+  }
+)
+watch(
+  () => [props.trackContextMenuVisible, choosingPoint.value] as const,
+  ([visible, open], _, cleanup) => {
+    if (!visible) return
     const target = trackMenu.value
     if (!target) return
-    const options = () => Array.from(target.querySelectorAll<HTMLButtonElement>('button:enabled'))
-    options()[1]?.focus({ preventScroll: true })
+    const options = () =>
+      Array.from(
+        target.querySelectorAll<HTMLButtonElement>('button.mixtape-track-menu__item:enabled')
+      )
+    void nextTick(() => {
+      const btns = options()
+      ;(open ? (btns[1] ?? btns[0]) : btns[0])?.focus({ preventScroll: true })
+    })
     function shortcut(e: KeyboardEvent) {
       if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)
         return
-      const choice = studioPointOptions.find((item) => e.code === 'Key' + item.key)
-      if (!choice && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return
-      e.stopImmediatePropagation()
-      e.preventDefault()
-      const buttons = options()
-      if (choice) {
-        if (!e.repeat) buttons.find((b) => b.dataset.pointAdd === choice.param)?.click()
-        return
-      }
-      if (e.key === 'ArrowLeft') {
+      if (document.querySelector('[data-scratch-menu]:popover-open')) return
+      if (open && e.key === 'Escape') {
+        e.stopImmediatePropagation()
+        e.preventDefault()
         choosingPoint.value = false
         return
       }
+      const choice = open
+        ? studioPointOptions.find((item) => e.code === 'Key' + item.key)
+        : undefined
+      if (
+        !choice &&
+        !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)
+      )
+        return
+      const buttons = options()
+      if (choice) {
+        e.stopImmediatePropagation()
+        e.preventDefault()
+        if (!e.repeat) buttons.find((b) => b.dataset.pointAdd === choice.param)?.click()
+        return
+      }
+      if (open && e.key === 'ArrowLeft') {
+        e.stopImmediatePropagation()
+        e.preventDefault()
+        choosingPoint.value = false
+        return
+      }
+      if (!open && e.key === 'ArrowRight') {
+        if (
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement.hasAttribute('data-track-automation')
+        ) {
+          e.stopImmediatePropagation()
+          e.preventDefault()
+          choosingPoint.value = true
+        }
+        return
+      }
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
+      e.stopImmediatePropagation()
+      e.preventDefault()
       const i = buttons.findIndex((b) => b === document.activeElement)
       const n = buttons.length
       if (n)
@@ -181,8 +275,12 @@ watch(
             ? 0
             : e.key === 'End'
               ? n - 1
-              : (i + n + (e.key === 'ArrowUp' ? -1 : 1)) % n
-        ].focus()
+              : i < 0
+                ? e.key === 'ArrowUp'
+                  ? n - 1
+                  : 0
+                : (i + n + (e.key === 'ArrowUp' ? -1 : 1)) % n
+        ]?.focus({ preventScroll: true })
     }
     window.addEventListener('keydown', shortcut, true)
     cleanup(() => window.removeEventListener('keydown', shortcut, true))
@@ -237,22 +335,16 @@ const menuStyle = computed(() =>
         {{ t('mixtape.bpmAnalyzeFailedReasonHint', { reason: bpmAnalysisFailedReason }) }}
       </div>
       <div class="bpm-loading-actions">
-        <div
-          class="button bpm-loading-action-btn"
-          role="button"
-          tabindex="0"
-          @click="retryBpmAnalysis"
-        >
+        <button type="button" class="button bpm-loading-action-btn" @click="retryBpmAnalysis">
           {{ t('common.retry') }}
-        </div>
-        <div
+        </button>
+        <button
+          type="button"
           class="button bpm-loading-action-btn"
-          role="button"
-          tabindex="0"
           @click="dismissBpmAnalysisFailure"
         >
           {{ t('common.close') }}
-        </div>
+        </button>
       </div>
     </div>
   </div>
@@ -271,7 +363,13 @@ const menuStyle = computed(() =>
     :percent="outputProgressPercent"
     @cancel="handleOutputCancelRunning"
   />
-  <div v-if="autoGainDialogVisible" class="mixtape-auto-gain-dialog">
+  <div
+    v-if="autoGainDialogVisible"
+    class="mixtape-auto-gain-dialog"
+    role="dialog"
+    aria-modal="true"
+    :aria-label="t('mixtape.autoGainDialogTitle')"
+  >
     <div class="mixtape-auto-gain-dialog__card">
       <div class="mixtape-auto-gain-dialog__title">{{ t('mixtape.autoGainDialogTitle') }}</div>
       <div class="mixtape-auto-gain-dialog__hint">{{ t('mixtape.autoGainDialogHint') }}</div>
@@ -346,7 +444,7 @@ const menuStyle = computed(() =>
           {{ t('mixtape.autoGainSelectQuietestAction') }}
         </button>
         <button type="button" :disabled="autoGainBusy" @click="handleAutoGainDialogCancelClick">
-          {{ t('common.cancel') }}
+          {{ t('common.cancel') }} <kbd aria-hidden="true">Esc</kbd>
         </button>
         <button
           type="button"
@@ -355,6 +453,7 @@ const menuStyle = computed(() =>
           @click="handleAutoGainDialogConfirmClick"
         >
           {{ t('mixtape.applyGain') }}
+          <kbd aria-hidden="true">{{ formatChord('Mod+Enter') }}</kbd>
         </button>
       </div>
       <div v-if="autoGainBusy" class="mixtape-auto-gain-dialog__busy-mask">

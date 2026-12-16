@@ -15,6 +15,13 @@ import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
 import MixtapePickerPlay from './MixtapePickerPlay.vue'
 import { useOrderTrackPreview } from '../../composables/mixtape/useOrderTrackPreview'
+import {
+  filterNextTrackSuggestions,
+  stepSuggestBpmLimit,
+  stepSuggestEnergyDir,
+  type SuggestBpmLimit,
+  type SuggestEnergyDir
+} from '../../composables/mixtape/nextTrackSuggestFilters'
 
 const props = defineProps<{
   mix: ReturnType<typeof useMixtape>
@@ -40,8 +47,8 @@ const addingPath = ref('')
 const addedPaths = ref(new Set<string>())
 const query = ref('')
 const onlyHarmonic = ref(false)
-const bpmLimit = ref<0 | 3 | 6>(0)
-const energyDir = ref<'all' | 'up' | 'steady' | 'down'>('all')
+const bpmLimit = ref<SuggestBpmLimit>(0)
+const energyDir = ref<SuggestEnergyDir>('all')
 const autoChain = ref(true)
 const suggestions = ref<NextTrackSuggestion[]>([])
 const focusedPath = ref('')
@@ -73,23 +80,16 @@ const hasEnergyFilter = computed(
     suggestions.value.some((item) => typeof item.energyScore === 'number')
 )
 
-const filtered = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  const refEnergy = refTrack.value?.energyScore
-  return suggestions.value.filter((item) => {
-    if (onlyHarmonic.value && (item.move === 'distant' || item.move === 'unknown')) return false
-    if (bpmLimit.value > 0 && Math.abs(item.bpmPercent) > bpmLimit.value) return false
-    if (energyDir.value !== 'all' && typeof refEnergy === 'number') {
-      if (typeof item.energyScore !== 'number') return false
-      if (energyDir.value === 'up' && item.energyScore < refEnergy + 0.04) return false
-      if (energyDir.value === 'down' && item.energyScore > refEnergy - 0.04) return false
-      if (energyDir.value === 'steady' && Math.abs(item.energyScore - refEnergy) > 0.08)
-        return false
-    }
-    if (!q) return true
-    return `${item.title} ${item.artist} ${item.key} ${item.bpm}`.toLowerCase().includes(q)
+const filtered = computed(() =>
+  filterNextTrackSuggestions({
+    suggestions: suggestions.value,
+    onlyHarmonic: onlyHarmonic.value,
+    bpmLimit: bpmLimit.value,
+    energyDir: energyDir.value,
+    refEnergy: refTrack.value?.energyScore,
+    query: query.value
   })
-})
+)
 
 async function fetchSuggestions() {
   const track = refTrack.value
@@ -259,6 +259,22 @@ function onKeyDown(event: KeyboardEvent) {
       event.stopPropagation()
       void appendTrack(focusedItem)
     }
+    return
+  }
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    if (event.key === 'h' || event.key === 'H') {
+      event.preventDefault()
+      onlyHarmonic.value = !onlyHarmonic.value
+    } else if (event.key === 'b' || event.key === 'B') {
+      event.preventDefault()
+      bpmLimit.value = stepSuggestBpmLimit(bpmLimit.value, 1)
+    } else if ((event.key === 'e' || event.key === 'E') && hasEnergyFilter.value) {
+      event.preventDefault()
+      energyDir.value = stepSuggestEnergyDir(energyDir.value, 1)
+    } else if (event.key === 'c' || event.key === 'C') {
+      event.preventDefault()
+      autoChain.value = !autoChain.value
+    }
   }
 }
 onMounted(() => {
@@ -302,6 +318,7 @@ onBeforeUnmount(() => {
           :aria-pressed="onlyHarmonic"
           :title="t('mixtape.studio.suggestHarmonicOnlyHint')"
           @click="onlyHarmonic = !onlyHarmonic"
+          @wheel.prevent="onlyHarmonic = !onlyHarmonic"
         >
           {{ t('mixtape.studio.suggestHarmonicOnly') }}
         </BubbleBoxTrigger>
@@ -313,7 +330,8 @@ onBeforeUnmount(() => {
           data-suggest-bpm-limit
           :aria-pressed="bpmLimit > 0"
           :title="t('mixtape.studio.suggestBpmLimitHint')"
-          @click="bpmLimit = bpmLimit === 0 ? 3 : bpmLimit === 3 ? 6 : 0"
+          @click="bpmLimit = stepSuggestBpmLimit(bpmLimit, $event.shiftKey ? -1 : 1)"
+          @wheel.prevent="bpmLimit = stepSuggestBpmLimit(bpmLimit, $event.deltaY > 0 ? 1 : -1)"
         >
           {{ bpmLimit > 0 ? `±${bpmLimit}% BPM` : t('mixtape.studio.suggestBpmAny') }}
         </BubbleBoxTrigger>
@@ -326,16 +344,8 @@ onBeforeUnmount(() => {
           data-suggest-energy-dir
           :aria-pressed="energyDir !== 'all'"
           :title="t('mixtape.studio.suggestEnergyDirHint')"
-          @click="
-            energyDir =
-              energyDir === 'all'
-                ? 'up'
-                : energyDir === 'up'
-                  ? 'steady'
-                  : energyDir === 'steady'
-                    ? 'down'
-                    : 'all'
-          "
+          @click="energyDir = stepSuggestEnergyDir(energyDir, $event.shiftKey ? -1 : 1)"
+          @wheel.prevent="energyDir = stepSuggestEnergyDir(energyDir, $event.deltaY > 0 ? 1 : -1)"
         >
           {{ t('mixtape.studio.suggestEnergy_' + energyDir) }}
         </BubbleBoxTrigger>
@@ -348,6 +358,7 @@ onBeforeUnmount(() => {
           :aria-pressed="autoChain"
           :title="t('mixtape.studio.suggestAutoChainHint')"
           @click="autoChain = !autoChain"
+          @wheel.prevent="autoChain = !autoChain"
         >
           {{ t('mixtape.studio.suggestAutoChain') }}
         </BubbleBoxTrigger>
@@ -358,6 +369,10 @@ onBeforeUnmount(() => {
           :placeholder="t('mixtape.studio.trackSearch')"
           :aria-label="t('mixtape.studio.trackSearch')"
           @keydown.stop
+          @keydown.enter.prevent="($event.currentTarget as HTMLElement | null)?.blur()"
+          @keydown.esc.prevent="
+            query ? (query = '') : ($event.currentTarget as HTMLElement | null)?.blur()
+          "
         />
         <button type="button" class="suggest-close" @click="emit('close')">
           {{ t('common.close') }}

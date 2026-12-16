@@ -471,6 +471,33 @@ function dropSide(targetId: string): 'before' | 'after' | '' {
   if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return ''
   return fromIndex > toIndex ? 'before' : 'after'
 }
+function handleJoinKeydown(card: (typeof cards.value)[number], event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !card.link) return
+  if (event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    props.studio.auditionStudioTransition(card.link)
+    return
+  }
+  if (event.key === 'l' || event.key === 'L') {
+    if (props.lockBusy || props.studio.presetBusy.value || props.mix.outputRunning.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    void props.studio.toggleStudioPairLock(card.link)
+    return
+  }
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    const el = viewport.value
+    if (!el) return
+    const joins = [...el.querySelectorAll<HTMLButtonElement>('button.join-button')]
+    const idx = joins.indexOf(event.currentTarget as HTMLButtonElement)
+    const nextBtn = joins[idx + (event.key === 'ArrowRight' ? 1 : -1)]
+    if (!nextBtn) return
+    event.preventDefault()
+    event.stopPropagation()
+    nextBtn.focus({ preventScroll: true })
+  }
+}
 async function navigate(event: KeyboardEvent) {
   const button = (event.target as HTMLElement).closest<HTMLElement>('[data-cover-index]')
   if (!button) return
@@ -497,6 +524,39 @@ async function navigate(event: KeyboardEvent) {
       void props.studio.trackOrder.move(order.value[i].id, order.value[target].id)
     }
     return
+  }
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    const song = order.value[i]
+    if (song && event.key === ' ') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (playingTrackIds.value.has(song.id)) props.mix.handleTransportStop()
+      else playFromCard(song.id, song.start)
+      return
+    }
+    if (song && (event.key === 't' || event.key === 'T')) {
+      const card = cards.value.find((entry) => entry.song.id === song.id)
+      if (card?.link && card.next) {
+        event.preventDefault()
+        event.stopPropagation()
+        openTransition(card.link, card.next.id)
+      }
+      return
+    }
+    if (song && (event.key === 'g' || event.key === 'G')) {
+      if (!song.item.track.fileMissing && !props.mix.outputRunning.value) {
+        event.preventDefault()
+        event.stopPropagation()
+        props.mix.openBeatAlignDialog(song.id)
+      }
+      return
+    }
+    if (song && (event.key === 'r' || event.key === 'R')) {
+      event.preventDefault()
+      event.stopPropagation()
+      void props.studio.replacement.start(song.id)
+      return
+    }
   }
   const next =
     event.key === 'ArrowLeft'
@@ -692,6 +752,7 @@ async function navigate(event: KeyboardEvent) {
                 :aria-label="t('mixtape.studio.carousel.edit', { names: card.names })"
                 @click="openTransition(card.link, card.next.id)"
                 @dblclick="studio.auditionStudioTransition(card.link)"
+                @keydown="handleJoinKeydown(card, $event)"
                 @contextmenu.prevent.stop="openTransitionMenu(card.link, card.next.id, $event)"
               >
                 <svg v-if="card.locked" viewBox="0 0 18 18" aria-hidden="true">

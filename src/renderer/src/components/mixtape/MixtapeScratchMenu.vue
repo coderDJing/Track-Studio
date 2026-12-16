@@ -74,6 +74,26 @@ function onKey(e: KeyboardEvent) {
     }
     return
   }
+  if (
+    !e.repeat &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    (e.key === 'f' || e.key === 'F' || e.key === 'p' || e.key === 'P')
+  ) {
+    const activeChoice = (document.activeElement as HTMLElement | null)?.getAttribute(
+      'data-scratch-choice'
+    )
+    const item = activeChoice
+      ? builtIn.value.find((entry) => entry.key === activeChoice)
+      : undefined
+    if (item) {
+      e.preventDefault()
+      togglePin(item.value.pattern)
+    }
+    return
+  }
   const choices = Array.from(panel.value.querySelectorAll<HTMLButtonElement>('button[data-choice]'))
   if (!choices.length) return
   const index = choices.indexOf(document.activeElement as HTMLButtonElement)
@@ -151,7 +171,7 @@ onMounted(() => {
       <span>{{ item.name }}</span>
     </BubbleBoxTrigger>
     <small>{{ tr('fxLibraryStarter') }}</small>
-    <div v-for="item in builtIn" :key="item.key">
+    <div v-for="(item, idx) in builtIn" :key="item.key">
       <button
         type="button"
         data-choice
@@ -161,6 +181,7 @@ onMounted(() => {
       >
         <MixtapeScratchGraph :value="item.value" />
         <span>{{ item.name }}</span>
+        <kbd v-if="idx < 9" class="scratch-hotkey">{{ idx + 1 }}</kbd>
       </button>
       <BubbleBoxTrigger
         tag="button"
@@ -245,5 +266,11 @@ svg {
   width: 27px;
   flex: none;
   justify-content: center;
+}
+.scratch-hotkey {
+  margin-left: auto;
+  color: var(--text-weak);
+  font-size: 10px;
+  font-family: inherit;
 }
 </style>

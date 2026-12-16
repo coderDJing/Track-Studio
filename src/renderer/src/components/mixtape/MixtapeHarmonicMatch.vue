@@ -151,14 +151,45 @@ function onPanelKeydown(event: KeyboardEvent) {
     close()
     return
   }
-  if (
-    (event.code === 'Space' || event.key === ' ') &&
-    canAudition.value &&
-    !(event.target instanceof Element && event.target.closest('button,input,select,textarea'))
-  ) {
+  const inInteractive =
+    event.target instanceof Element && event.target.closest('button,input,select,textarea')
+  if ((event.code === 'Space' || event.key === ' ') && canAudition.value && !inInteractive) {
     event.preventDefault()
     if (!event.repeat) toggleAudition()
+    return
   }
+  if (event.shiftKey || event.repeat) return
+  if ((event.key === 'e' || event.key === 'E') && props.canEdit) {
+    event.preventDefault()
+    emit('edit')
+  } else if (event.key === 'h' || event.key === 'H') {
+    event.preventDefault()
+    order.setHarmony(order.harmony.value === 'fuzzy' ? 'mood' : 'fuzzy')
+  }
+}
+function onPitchListKeydown(
+  side: NonNullable<typeof pair.value>['sides'][number],
+  event: KeyboardEvent
+) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.key === '0' || event.key === 'Home') {
+    if (disabled.value || side.track.masterTempo === false || side.missing || !side.key) return
+    event.preventDefault()
+    event.stopPropagation()
+    void pitch.shiftTrack(side.id, 0)
+    return
+  }
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  const host = event.currentTarget as HTMLElement | null
+  if (!host) return
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button[data-match-shift]:enabled')]
+  const idx = buttons.indexOf(event.target as HTMLButtonElement)
+  if (idx < 0) return
+  const nextBtn = buttons[idx + (event.key === 'ArrowRight' ? 1 : -1)]
+  if (!nextBtn) return
+  event.preventDefault()
+  event.stopPropagation()
+  nextBtn.focus({ preventScroll: true })
 }
 function onPitchWheel(side: NonNullable<typeof pair.value>['sides'][number], event: WheelEvent) {
   if (
@@ -304,7 +335,11 @@ watch(pair, (v) => {
             /><span v-if="!side.compatible.length">—</span>
           </div>
           <small>{{ t('mixtape.studio.pairShift') }}</small>
-          <div class="pitch-list" @wheel.prevent="onPitchWheel(side, $event)">
+          <div
+            class="pitch-list"
+            @wheel.prevent="onPitchWheel(side, $event)"
+            @keydown="onPitchListKeydown(side, $event)"
+          >
             <BubbleBoxTrigger
               v-for="option in side.choices"
               :key="option.shift"

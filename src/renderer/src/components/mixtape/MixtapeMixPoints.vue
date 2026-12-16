@@ -65,6 +65,18 @@ function nudgePointBars(
   if (next === current) return
   mix.value = { ...mix.value, [field]: next }
 }
+function handlePointBarsKey(
+  field: 'fromEnd' | 'fromStart' | 'skipTail' | 'skipHead',
+  min: number,
+  event: KeyboardEvent
+) {
+  if (props.busy || !event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown'))
+    return
+  event.preventDefault()
+  const current = Number(mix.value[field]) || min
+  const next = Math.max(min, Math.min(128, current + (event.key === 'ArrowUp' ? 4 : -4)))
+  if (next !== current) mix.value = { ...mix.value, [field]: next }
+}
 const lines = computed(() => [
   studioMixGraph(mix.value.style, 'outgoing', mix.value.personal),
   studioMixGraph(mix.value.style, 'incoming', mix.value.personal)
@@ -138,6 +150,29 @@ function onPreviewKeyDown(e: KeyboardEvent) {
     .map((entry, idx) => (entry.row.join ? idx : -1))
     .filter((idx) => idx >= 0)
   if (!audibleIndices.length) return
+  if (e.key === 'Escape' && active.value !== null) {
+    e.preventDefault()
+    toggle(active.value)
+    return
+  }
+  const digit = Number.parseInt(e.key, 10)
+  if (digit >= 1 && digit <= 9) {
+    const pairIdx = digit - 1
+    if (audibleIndices.includes(pairIdx)) {
+      e.preventDefault()
+      toggle(pairIdx)
+      scrollPairIntoView(pairIdx)
+    }
+    return
+  }
+  if (e.key === 'Home' || e.key === 'End') {
+    e.preventDefault()
+    const targetIdx =
+      e.key === 'Home' ? audibleIndices[0] : audibleIndices[audibleIndices.length - 1]
+    if (active.value !== targetIdx) toggle(targetIdx)
+    scrollPairIntoView(targetIdx)
+    return
+  }
   if (e.key === ' ') {
     e.preventDefault()
     const targetIdx = active.value !== null ? active.value : audibleIndices[0]
@@ -211,6 +246,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
               min="1"
               max="128"
               @wheel.prevent="nudgePointBars('fromEnd', 1, $event)"
+              @keydown="handlePointBarsKey('fromEnd', 1, $event)"
           /></label>
           <label
             >{{ tr('fromStart')
@@ -221,6 +257,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
               min="1"
               max="128"
               @wheel.prevent="nudgePointBars('fromStart', 1, $event)"
+              @keydown="handlePointBarsKey('fromStart', 1, $event)"
           /></label>
         </template>
         <template v-else>
@@ -233,6 +270,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
               min="0"
               max="128"
               @wheel.prevent="nudgePointBars('skipTail', 0, $event)"
+              @keydown="handlePointBarsKey('skipTail', 0, $event)"
           /></label>
           <label
             >{{ tr('head')
@@ -243,6 +281,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
               min="0"
               max="128"
               @wheel.prevent="nudgePointBars('skipHead', 0, $event)"
+              @keydown="handlePointBarsKey('skipHead', 0, $event)"
           /></label>
         </template>
       </div>
