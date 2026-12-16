@@ -125,6 +125,44 @@ const handleEnded = () => {
 
 const pause = () => audio.value?.pause()
 
+const seekBySeconds = (deltaSec: number) => {
+  const element = audio.value
+  if (!element || !Number.isFinite(element.duration) || element.duration <= 0) return
+  element.currentTime = clamp(element.currentTime + deltaSec, 0, element.duration)
+  syncPlayedRatio()
+}
+
+const onWaveformWheel = (event: WheelEvent) => {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const step = event.shiftKey ? 0.5 : 2
+  seekBySeconds(delta > 0 ? step : -step)
+}
+
+const onWaveformKeydown = (event: KeyboardEvent) => {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key === ' ') {
+    event.preventDefault()
+    togglePlayback()
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    const step = event.shiftKey ? 5 : 2
+    seekBySeconds(event.key === 'ArrowRight' ? step : -step)
+  } else if (event.key === 'Home' || event.key === '0') {
+    event.preventDefault()
+    if (audio.value) {
+      audio.value.currentTime = 0
+      syncPlayedRatio()
+    }
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    if (audio.value && Number.isFinite(audio.value.duration) && audio.value.duration > 0) {
+      audio.value.currentTime = audio.value.duration
+      syncPlayedRatio()
+    }
+  }
+}
+
 watch(
   () => [props.peaks, props.loading],
   () => void nextTick(drawWaveform),
@@ -142,7 +180,7 @@ watch(
   }
 )
 
-defineExpose({ pause })
+defineExpose({ pause, togglePlayback })
 
 onUnmounted(() => {
   resizeObserver?.disconnect()
@@ -198,10 +236,13 @@ const bindCanvas = (element: HTMLCanvasElement | null) => {
       :title="t('stemSeparation.seekPreview')"
       :aria-label="t('stemSeparation.seekPreviewForStem', { stem: props.stemLabel })"
       @click="seekAndPlay"
+      @dblclick.stop="play(true)"
+      @wheel.prevent="onWaveformWheel"
+      @keydown="onWaveformKeydown"
     >
       <canvas :ref="bindCanvas" class="stem-waveform-preview__canvas" />
       <span
-        v-if="isPlaying"
+        v-if="isPlaying || playedRatio > 0"
         class="stem-waveform-preview__playhead"
         :style="{ left: `${playedRatio * 100}%` }"
       />

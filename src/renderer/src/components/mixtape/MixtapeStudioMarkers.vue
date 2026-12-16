@@ -107,6 +107,26 @@ function wheelColorFilter(event: WheelEvent) {
     choices[(Math.max(0, idx) + (event.deltaY > 0 ? 1 : -1) + choices.length) % choices.length]
   colorFilter.value = next ?? ''
 }
+function onNameFieldKeydown(event: KeyboardEvent) {
+  if (!event.altKey || event.ctrlKey || event.metaKey || markers.busy.value) return
+  if (event.key >= '1' && event.key <= String(markerColors.length)) {
+    const picked = markerColors[Number(event.key) - 1]
+    if (picked) {
+      event.preventDefault()
+      color.value = picked
+    }
+  } else if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    const idx = Math.max(0, markerColors.indexOf(color.value))
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    color.value = markerColors[(idx + dir + markerColors.length) % markerColors.length]!
+  }
+}
 function handleMarkerJumpKey(marker: StudioMarker, event: KeyboardEvent) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
   if (event.key === ' ') {
@@ -116,15 +136,54 @@ function handleMarkerJumpKey(marker: StudioMarker, event: KeyboardEvent) {
     markers.play(marker)
     return
   }
-  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+  if (!event.repeat && (event.key === 'Delete' || event.key === 'Backspace')) {
+    if (markers.busy.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    void markers.edit(marker, null)
+    return
+  }
+  if (!event.repeat && event.code === 'KeyE') {
+    if (markers.busy.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    openAt(marker.sec, marker)
+    return
+  }
+  if (!event.repeat && event.code === 'KeyM') {
+    if (markers.busy.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    void markers.edit(marker, { ...marker, sec: markers.atCursor() })
+    return
+  }
+  if (
+    event.key === 'ArrowUp' ||
+    event.key === 'ArrowDown' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']' ||
+    event.key === 'Home' ||
+    event.key === 'End'
+  ) {
     const root = menu.value
     if (!root) return
     const btns = [
       ...root.querySelectorAll<HTMLButtonElement>('.marker-row > span:first-child button:enabled')
     ]
     const idx = btns.indexOf(event.currentTarget as HTMLButtonElement)
-    const nextBtn = btns[idx + (event.key === 'ArrowDown' ? 1 : -1)]
-    if (!nextBtn) return
+    const nextIdx =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? btns.length - 1
+          : idx +
+            (event.key === 'ArrowDown' || event.code === 'BracketRight' || event.key === ']'
+              ? 1
+              : -1)
+    const nextBtn = btns[nextIdx]
+    if (!nextBtn || nextIdx === idx) return
     event.preventDefault()
     event.stopPropagation()
     nextBtn.focus({ preventScroll: true })
@@ -324,6 +383,7 @@ async function rename(marker: StudioMarker, event: Event) {
         :disabled="markers.busy.value"
         :aria-label="t('mixtape.studio.markerName')"
         :placeholder="t('mixtape.studio.markerName')"
+        @keydown="onNameFieldKeydown"
       />
       <div class="palette" @wheel.prevent="wheelNewMarkerColor">
         <button

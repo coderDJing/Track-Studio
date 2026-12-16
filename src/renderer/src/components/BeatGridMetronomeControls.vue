@@ -45,6 +45,19 @@ const metronomeTitle = computed(() => {
     : t('mixtape.metronomeOff')
   return `${stateTitle} · ${t('mixtape.metronomeCycleHint')} · ${t('mixtape.metronomeNotRecorded')}`
 })
+
+const onMetronomeKeydown = (event: KeyboardEvent) => {
+  if (!props.canToggleMetronome || event.ctrlKey || event.metaKey || event.altKey) return
+  if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    emit('cycle-metronome-state')
+  }
+}
 </script>
 
 <template>
@@ -55,12 +68,14 @@ const metronomeTitle = computed(() => {
       class="metronome-cycle-btn"
       type="button"
       :class="{ 'is-active': metronomeEnabled }"
+      :aria-pressed="metronomeEnabled"
       :disabled="!canToggleMetronome"
       :shortcut="shortcut || undefined"
       :title="metronomeTitle"
       :aria-label="metronomeTitle"
       @click="emit('cycle-metronome-state')"
       @wheel.prevent="canToggleMetronome && emit('cycle-metronome-state')"
+      @keydown="onMetronomeKeydown"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
         <path d="M4.5 2h7l-1.2 11h-4.6L4.5 2Z"></path>
@@ -87,8 +102,8 @@ const metronomeTitle = computed(() => {
   }
 
   &:focus-visible {
-    outline: none;
-    box-shadow: none;
+    outline: 1px solid var(--focus-border, var(--accent));
+    outline-offset: 1px;
   }
 }
 

@@ -38,7 +38,10 @@ const starting = ref(false)
 const closing = ref(false)
 const exportingStem = ref<'all' | StemId | ''>('')
 const exportMessage = ref('')
-type StemWaveformPreviewController = { pause: () => void }
+type StemWaveformPreviewController = {
+  pause: () => void
+  togglePlayback?: () => void
+}
 const stemPreviewById = new Map<StemId, StemWaveformPreviewController>()
 const stemWaveforms = ref<Partial<Record<StemId, number[]>>>({})
 const loadingStemWaveforms = ref(false)
@@ -282,7 +285,11 @@ const startSeparation = async () => {
 const setStemPreviewRef = (stemId: StemId, value: unknown) => {
   if (isRecord(value) && typeof value.pause === 'function') {
     const pause = value.pause
-    stemPreviewById.set(stemId, { pause: () => pause() })
+    const togglePlayback =
+      typeof value.togglePlayback === 'function'
+        ? () => (value.togglePlayback as () => void)()
+        : undefined
+    stemPreviewById.set(stemId, { pause: () => pause(), togglePlayback })
   } else {
     stemPreviewById.delete(stemId)
   }
@@ -409,6 +416,35 @@ const handleStemStatusUpdated = (_event: unknown, payload: unknown) => {
   applySnapshot(payload)
 }
 
+const onProfileWheel = (event: WheelEvent) => {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  void selectProfile(delta > 0 ? 'ultra' : 'quality')
+}
+
+const onWindowKeydown = (event: KeyboardEvent) => {
+  if (!dialogVisible.value || event.defaultPrevented || event.isComposing) return
+  if (document.querySelector('.confirm-dialog, [data-confirm-dialog]')) return
+  const mod = event.ctrlKey || event.metaKey
+  if (mod && !event.altKey && !event.shiftKey && event.key === 'Enter') {
+    if (!primaryActionDisabled.value) {
+      event.preventDefault()
+      void runPrimaryAction()
+    }
+    return
+  }
+  if (mod || event.altKey || event.shiftKey || event.repeat) return
+  if (event.target instanceof Element && event.target.closest('input, select, textarea')) return
+  if (hasReadyStems.value && event.key >= '1' && event.key <= '4') {
+    const stem = stemRows.value[Number(event.key) - 1]
+    const controller = stem ? stemPreviewById.get(stem.id) : undefined
+    if (controller?.togglePlayback) {
+      event.preventDefault()
+      controller.togglePlayback()
+    }
+  }
+}
+
 watch(
   () => stemRows.value.map((stem) => stem.path || '').join('\u0000'),
   () => void loadStemWaveforms()
@@ -417,11 +453,13 @@ watch(
 onMounted(() => {
   window.electron.ipcRenderer.on('library-stem-status-updated', handleStemStatusUpdated)
   window.electron.ipcRenderer.on('demucs-model-download-state', handleUltraModelDownloadState)
+  window.addEventListener('keydown', onWindowKeydown)
   void Promise.all([refreshStatus(), refreshUltraModelInfo()])
 })
 
 onUnmounted(() => {
   disposed = true
+  window.removeEventListener('keydown', onWindowKeydown)
   window.electron.ipcRenderer.removeListener('library-stem-status-updated', handleStemStatusUpdated)
   window.electron.ipcRenderer.removeListener(
     'demucs-model-download-state',
@@ -462,6 +500,7 @@ onUnmounted(() => {
           <div
             class="library-stem-dialog__profile-picker"
             :aria-label="t('stemSeparation.profileLabel')"
+            @wheel.prevent="onProfileWheel"
           >
             <button
               class="library-stem-dialog__profile-option"

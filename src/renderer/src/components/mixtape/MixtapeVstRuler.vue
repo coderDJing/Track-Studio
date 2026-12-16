@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { formatTransitionTime } from '@shared/playerTime'
 import { useI18n } from 'vue-i18n'
 import type { useStudioVst } from '../../composables/mixtape/useStudioVst'
@@ -11,7 +11,17 @@ const emit = defineEmits<{ seek: [sec: number] }>()
 const { t } = useI18n()
 const { cursor, view, timeline } = model
 const drag = ref<{ id: number; time: number }>()
-const position = computed(() => drag.value?.time ?? cursor.value)
+const flashTime = ref<number>()
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+function triggerFlash(time: number) {
+  clearTimeout(flashTimer)
+  flashTime.value = time
+  flashTimer = setTimeout(() => {
+    flashTime.value = undefined
+  }, 800)
+}
+onBeforeUnmount(() => clearTimeout(flashTimer))
+const position = computed(() => drag.value?.time ?? flashTime.value ?? cursor.value)
 const fraction = computed(() => (position.value - view.value.left) / view.value.width)
 const at = (ratio: number) => view.value.left + view.value.width * ratio
 const local = (time: number) => {
@@ -39,22 +49,28 @@ function finish(e: PointerEvent) {
   drag.value = undefined
 }
 function key(e: KeyboardEvent) {
-  if (e.key === 'Escape') drag.value = undefined
-  if (disabled || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+  if (e.key === 'Escape') {
+    drag.value = undefined
+    return
+  }
+  if (disabled || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
+  const isLeft = e.key === 'ArrowLeft' || e.code === 'BracketLeft' || e.key === '['
+  const isRight = e.key === 'ArrowRight' || e.code === 'BracketRight' || e.key === ']'
+  const isHome = e.key === 'Home' || e.key === '0'
+  const isEnd = e.key === 'End'
+  if (!isLeft && !isRight && !isHome && !isEnd) return
   e.preventDefault()
   const delta = e.shiftKey ? 0.1 : 1
-  const next =
-    e.key === 'Home'
-      ? at(0)
-      : e.key === 'End'
-        ? at(1)
-        : cursor.value + (e.key === 'ArrowLeft' ? -delta : delta)
-  emit('seek', local(Math.min(at(1), Math.max(at(0), next))))
+  const next = isHome ? at(0) : isEnd ? at(1) : cursor.value + (isLeft ? -delta : delta)
+  const clamped = Math.min(at(1), Math.max(at(0), next))
+  triggerFlash(clamped)
+  emit('seek', local(clamped))
 }
 function onWheel(e: WheelEvent) {
   if (disabled || drag.value || !e.deltaY) return
   const delta = (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 0.1 : 1)
   const next = Math.min(at(1), Math.max(at(0), cursor.value + delta))
+  triggerFlash(next)
   emit('seek', local(next))
 }
 </script>
@@ -75,6 +91,7 @@ function onWheel(e: WheelEvent) {
     @pointerup.stop="finish"
     @lostpointercapture="drag = undefined"
     @pointercancel="drag = undefined"
+    @dblclick.stop="!disabled && emit('seek', local(at(0)))"
     @wheel.prevent.stop="onWheel"
     @keydown.stop="key"
   >
@@ -82,9 +99,11 @@ function onWheel(e: WheelEvent) {
       label(at((i - 1) / 4))
     }}</span>
     <i v-if="fraction >= 0 && fraction <= 1" :style="{ left: fraction * 100 + '%' }" />
-    <b v-if="drag" :style="{ left: 'clamp(33px,' + fraction * 100 + '%,100% - 33px)' }">{{
-      label(position)
-    }}</b>
+    <b
+      v-if="drag || flashTime !== undefined"
+      :style="{ left: 'clamp(33px,' + fraction * 100 + '%,100% - 33px)' }"
+      >{{ label(position) }}</b
+    >
   </div>
 </template>
 <style scoped>

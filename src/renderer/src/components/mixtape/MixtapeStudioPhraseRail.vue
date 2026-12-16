@@ -97,9 +97,21 @@ function handlePhraseKeyDown(event: KeyboardEvent, index: number) {
     openMenuAtPhrase(current)
     return
   }
+  if (current && event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('select', track.id, current)
+    return
+  }
   let nextIndex: number
-  if (event.key === 'ArrowRight') nextIndex = Math.min(phrases.value.length - 1, index + 1)
-  else if (event.key === 'ArrowLeft') nextIndex = Math.max(0, index - 1)
+  if (event.key >= '1' && event.key <= '9') {
+    const picked = Number(event.key) - 1
+    if (picked >= phrases.value.length) return
+    nextIndex = picked
+  } else if (event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']')
+    nextIndex = Math.min(phrases.value.length - 1, index + 1)
+  else if (event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '[')
+    nextIndex = Math.max(0, index - 1)
   else if (event.key === 'Home') nextIndex = 0
   else if (event.key === 'End') nextIndex = phrases.value.length - 1
   else return

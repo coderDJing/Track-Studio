@@ -186,6 +186,38 @@ watch(
           e.stopPropagation()
           props.handleAutoGainSelectQuietestReferenceClick()
         }
+        return
+      }
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        props.autoGainDialogSongs.length > 0 &&
+        !(e.target instanceof Element && e.target.closest('button, input, select, textarea')) &&
+        (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End')
+      ) {
+        const list = props.autoGainDialogSongs
+        const curKey = props.autoGainSelectedRowKeys[0] ?? ''
+        const curIdx = list.findIndex((song) =>
+          [song.mixtapeItemId, song.filePath].includes(curKey)
+        )
+        const nextIdx =
+          e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? list.length - 1
+              : curIdx < 0
+                ? e.key === 'ArrowDown'
+                  ? 0
+                  : list.length - 1
+                : Math.max(0, Math.min(list.length - 1, curIdx + (e.key === 'ArrowDown' ? 1 : -1)))
+        const nextSong = list[nextIdx]
+        if (nextSong) {
+          e.preventDefault()
+          e.stopPropagation()
+          props.handleAutoGainSongClick(new MouseEvent('click'), nextSong)
+        }
       }
     }
     window.addEventListener('keydown', onAutoGainKey, true)
@@ -202,6 +234,10 @@ watch(
         e.preventDefault()
         e.stopPropagation()
         props.dismissBpmAnalysisFailure()
+      } else if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyR') {
+        e.preventDefault()
+        e.stopPropagation()
+        props.retryBpmAnalysis()
       }
     }
     window.addEventListener('keydown', onBpmFailedKey, true)
@@ -235,8 +271,43 @@ watch(
       const choice = open
         ? studioPointOptions.find((item) => e.code === 'Key' + item.key)
         : undefined
+      if (!open && !e.repeat) {
+        if (
+          e.code === 'KeyA' &&
+          pointMenu &&
+          pointMenu.time.value !== undefined &&
+          !pointMenu.disabled.value
+        ) {
+          e.stopImmediatePropagation()
+          e.preventDefault()
+          choosingPoint.value = true
+          return
+        }
+        if (e.code === 'KeyE' && props.canCheckTransition) {
+          e.stopImmediatePropagation()
+          e.preventDefault()
+          emit('edit-transition')
+          return
+        }
+        if (e.code === 'KeyG') {
+          e.stopImmediatePropagation()
+          e.preventDefault()
+          props.handleTrackMenuAdjustGrid()
+          return
+        }
+        if (e.code === 'KeyM') {
+          e.stopImmediatePropagation()
+          e.preventDefault()
+          props.handleTrackMenuToggleMasterTempo()
+          return
+        }
+      }
+      const isBracketUp = e.code === 'BracketLeft' || e.key === '['
+      const isBracketDown = e.code === 'BracketRight' || e.key === ']'
       if (
         !choice &&
+        !isBracketUp &&
+        !isBracketDown &&
         !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)
       )
         return
@@ -264,9 +335,15 @@ watch(
         }
         return
       }
-      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
+      if (
+        !isBracketUp &&
+        !isBracketDown &&
+        !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)
+      )
+        return
       e.stopImmediatePropagation()
       e.preventDefault()
+      const up = e.key === 'ArrowUp' || isBracketUp
       const i = buttons.findIndex((b) => b === document.activeElement)
       const n = buttons.length
       if (n)
@@ -276,10 +353,10 @@ watch(
             : e.key === 'End'
               ? n - 1
               : i < 0
-                ? e.key === 'ArrowUp'
+                ? up
                   ? n - 1
                   : 0
-                : (i + n + (e.key === 'ArrowUp' ? -1 : 1)) % n
+                : (i + n + (up ? -1 : 1)) % n
         ]?.focus({ preventScroll: true })
     }
     window.addEventListener('keydown', shortcut, true)

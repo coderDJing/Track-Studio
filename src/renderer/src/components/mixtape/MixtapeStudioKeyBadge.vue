@@ -14,6 +14,21 @@ const emit = defineEmits<{ edit: [event: MouseEvent] }>()
 const { t } = useI18n()
 const camelot = computed(() => normalizeCamelotKey(props.musicalKey))
 const hue = computed(() => (Number.parseInt(camelot.value, 10) * 30 + 210) % 360)
+function triggerEditFromKeyboard(event: KeyboardEvent) {
+  if (props.disabled) return
+  if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    const target = event.currentTarget as HTMLElement | null
+    const rect = target?.getBoundingClientRect()
+    const synth = new MouseEvent('click', {
+      clientX: rect ? rect.left + rect.width / 2 : 0,
+      clientY: rect ? rect.bottom : 0
+    })
+    Object.defineProperty(synth, 'currentTarget', { value: target })
+    emit('edit', synth)
+  }
+}
 </script>
 
 <template>
@@ -24,6 +39,7 @@ const hue = computed(() => (Number.parseInt(camelot.value, 10) * 30 + 210) % 360
     wrapper-class="studio-clip-pitch-anchor"
     type="button"
     class="studio-key-badge studio-clip-pitch"
+    :data-key-camelot="camelot || undefined"
     :class="{ 'has-no-key': !camelot }"
     :style="camelot ? { '--studio-key-hue': hue } : undefined"
     :title="t('mixtape.trackPitch.open')"
@@ -33,6 +49,7 @@ const hue = computed(() => (Number.parseInt(camelot.value, 10) * 30 + 210) % 360
     :disabled="disabled"
     @mousedown.stop
     @click.stop="emit('edit', $event)"
+    @keydown="triggerEditFromKeyboard"
   >
     <span>{{ camelot ? musicalKey : '—' }}</span>
     <svg viewBox="0 0 10 10" aria-hidden="true"><path d="m2 4 3 3 3-3" /></svg>

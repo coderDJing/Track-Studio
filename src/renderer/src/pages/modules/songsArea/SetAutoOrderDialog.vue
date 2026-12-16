@@ -1,15 +1,8 @@
-<script lang="ts">
-import type { SetAutoOrderUndo } from '@shared/setAutoOrder'
-
-const undoByPlaylist = new Map<string, SetAutoOrderUndo>()
-</script>
-
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
 import hotkeys from 'hotkeys-js'
 import { useFixedVirtualList } from '@renderer/components/customFileSelector/useFixedVirtualList'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import confirm from '@renderer/components/confirmDialog'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import utils from '@renderer/utils/utils'
@@ -22,13 +15,9 @@ import type { HarmonyMode } from '@shared/mixtapeHarmony'
 import MixtapeHarmonyMode from '@renderer/components/mixtape/MixtapeHarmonyMode.vue'
 import {
   type SetAutoOrderPlans,
-  type SetAutoOrderView,
-  buildSetAutoOrderPlans,
   getSetAutoOrderEnergy,
   SET_AUTO_ORDER_MODES,
   type SetAutoOrderMode,
-  type SetAutoOrderRequest,
-  type SetAutoOrderResult,
   type SetAutoOrderSong
 } from '@shared/setAutoOrder'
 import {
@@ -39,6 +28,15 @@ import {
   type SetOrderBlock
 } from '@shared/setOrderBlocks'
 import { useSetOrderGhostDrag } from './SetAutoOrderDialog/useSetOrderGhostDrag'
+import { useSetAutoOrderSession } from './SetAutoOrderDialog/useSetAutoOrderSession'
+import {
+  buildReorderedSetPreviewIds,
+  buildSetPreviewBlockRows,
+  rangeSetPreviewIdsBetween,
+  stepSetAutoOrderMode,
+  stepSetPreviewOrder,
+  stepSetPreviewSelection
+} from './SetAutoOrderDialog/setAutoOrderInteraction'
 
 const props = defineProps<{
   playlistUuid: string
@@ -47,8 +45,6 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; locate: [rowKey: string] }>()
 const runtime = useConfirmDialogPresence()
 const scope = 'setAutoOrderDialog'
-const undoKey = JSON.stringify([runtime.libraryTree.uuid, props.playlistUuid])
-const undo = shallowRef(undoByPlaylist.get(undoKey))
 const mode = ref<SetAutoOrderMode>('steady')
 const harmonyMode = ref<HarmonyMode>('fuzzy')
 const tracks = shallowRef<SetAutoOrderSong[]>([])
@@ -208,169 +204,45 @@ const displayKey = (song: SetAutoOrderSong) =>
     runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
   ) || '—'
 
-const invoke = (
-  request:
-    | { action: 'preview' }
-    | Omit<Extract<SetAutoOrderRequest, { action: 'set-blocks' }>, 'playlistUuid'>
-    | Omit<Extract<SetAutoOrderRequest, { action: 'remember-view' }>, 'playlistUuid'>
-    | Omit<Extract<SetAutoOrderRequest, { action: 'apply' }>, 'playlistUuid'>
-    | Omit<Extract<SetAutoOrderRequest, { action: 'undo' }>, 'playlistUuid'>
-): Promise<SetAutoOrderResult> =>
-  window.electron.ipcRenderer.invoke('setList:auto-order', {
+const { undo, loadPreview, close, locate, apply, restore, chooseMode, chooseHarmonyMode } =
+  useSetAutoOrderSession({
     playlistUuid: props.playlistUuid,
-    ...request
+    libraryTreeUuid: runtime.libraryTree.uuid,
+    rowHeight,
+    dialogVisible,
+    closeWithAnimation,
+    onClose: () => emit('close'),
+    onLocate: (rowKey) => emit('locate', rowKey),
+    panel,
+    viewport,
+    syncViewportMetrics,
+    mode,
+    harmonyMode,
+    tracks,
+    blocks,
+    selectedIds,
+    selectionAnchor,
+    previewOrderIds,
+    draggingIds,
+    blocksDirty,
+    plans,
+    loading,
+    busy,
+    confirmingDiscard,
+    notice,
+    previewError,
+    virtual,
+    changed,
+    hasUnsavedManualEdits,
+    preview,
+    tableRows
   })
-
-async function loadPreview(message = '') {
-  let viewToRestore = captureView()
-  loading.value = true
-  previewError.value = null
-  notice.value = message
-  try {
-    const result = await invoke({ action: 'preview' })
-    if (result.status !== 'preview') {
-      previewError.value = 'retry'
-      notice.value = t(
-        result.status === 'conflict'
-          ? 'playlist.setAutoOrderPreviewConflict'
-          : 'playlist.setAutoOrderPreviewFailed'
-      )
-      return
-    }
-    if (!result.plans || !Object.hasOwn(result, 'savedView')) {
-      previewError.value = 'restart'
-      notice.value = t('playlist.setAutoOrderRestartRequired')
-      return
-    }
-    plans.value = result.plans
-    tracks.value = result.tracks
-    blocks.value = result.blocks ?? []
-    blocksDirty.value = false
-    previewOrderIds.value = null
-    draggingIds.value = []
-    selectedIds.value = selectedIds.value.filter((id) =>
-      result.tracks.some((song) => song.setItemId === id)
-    )
-    viewToRestore ??= result.savedView ?? undefined
-    if (viewToRestore) mode.value = viewToRestore.mode
-  } catch (error) {
-    console.error('[setList] load auto-order preview failed', error)
-    previewError.value = 'retry'
-    notice.value = t('playlist.setAutoOrderPreviewFailed')
-  } finally {
-    loading.value = false
-  }
-  if (viewToRestore) {
-    await nextTick()
-    await restorePreviewPosition(viewToRestore)
-  }
-}
-
-function captureView(selectedRow?: HTMLTableRowElement): SetAutoOrderView | undefined {
-  const host = viewport.value
-  if (!host || !plans.value || loading.value || previewError.value) return
-  const contentTop = host.scrollTop + (host.querySelector('thead')?.offsetHeight ?? 0)
-  const row =
-    selectedRow ??
-    Array.from(host.querySelectorAll<HTMLTableRowElement>('tr[data-set-item-id]')).find(
-      (item) => item.offsetTop + item.offsetHeight > contentTop
-    )
-  return {
-    mode: mode.value,
-    rowKey: row?.dataset.setItemId ?? '',
-    rowOffset: row ? row.offsetTop - host.scrollTop : 0,
-    scrollTop: host.scrollTop,
-    scrollLeft: host.scrollLeft
-  }
-}
-
-function finish(view?: SetAutoOrderView, locateKey?: string) {
-  if (busy.value || !dialogVisible.value) return
-  busy.value = true
-  if (view) {
-    void invoke({ action: 'remember-view', view })
-      .then((result) => {
-        if (result.status !== 'remembered') throw new Error(result.status)
-      })
-      .catch((error) => {
-        console.error('[setList] save auto-order view failed', error)
-        emitter.emit('songsArea/clipboardHint', {
-          message: t('playlist.setAutoOrderViewSaveFailed')
-        })
-      })
-  }
-  closeWithAnimation(() => (locateKey ? emit('locate', locateKey) : emit('close')))
-}
-
-async function confirmDiscardIfNeeded(reason: 'leave' | 'switchMode'): Promise<boolean> {
-  if (reason === 'leave' && !hasUnsavedManualEdits.value) return true
-  if (reason === 'switchMode' && previewOrderIds.value === null) return true
-  if (confirmingDiscard.value) return false
-  confirmingDiscard.value = true
-  try {
-    const result = await confirm({
-      title: t('playlist.setAutoOrderDiscardTitle'),
-      content: [
-        t(
-          reason === 'switchMode'
-            ? 'playlist.setAutoOrderDiscardModeContent'
-            : 'playlist.setAutoOrderDiscardLeaveContent'
-        )
-      ],
-      confirmText: t('playlist.setAutoOrderDiscardConfirm'),
-      cancelText: t('playlist.setAutoOrderContinueEdit'),
-      confirmOnEnter: false,
-      destructive: true
-    })
-    return result === 'confirm'
-  } finally {
-    confirmingDiscard.value = false
-    await nextTick()
-    if (!busy.value) panel.value?.focus({ preventScroll: true })
-  }
-}
-
-const close = async () => {
-  if (busy.value || !dialogVisible.value || confirmingDiscard.value) return
-  if (!(await confirmDiscardIfNeeded('leave'))) return
-  finish(captureView())
-}
 
 const handleEscape = (event: KeyboardEvent) => {
   if (event.isComposing || event.keyCode === 229 || event.repeat) return
   event.preventDefault()
   event.stopPropagation()
   void close()
-}
-
-async function restorePreviewPosition(view: SetAutoOrderView) {
-  const host = viewport.value
-  const table = host?.querySelector('table')
-  if (!host || !table) return
-  const selector = `tr[data-set-item-id="${CSS.escape(view.rowKey)}"]`
-  let top = view.scrollTop
-  if (virtual.value) {
-    const index = tableRows.value.findIndex(
-      (row) => !row.isHint && row.song.setItemId === view.rowKey
-    )
-    if (index >= 0) top = (table.tHead?.offsetHeight ?? 0) + index * rowHeight - view.rowOffset
-  } else {
-    const row = table.querySelector<HTMLTableRowElement>(selector)
-    if (row) top = row.offsetTop - view.rowOffset
-  }
-  host.scrollLeft = view.scrollLeft
-  host.scrollTop = top
-  syncViewportMetrics()
-  await nextTick()
-  table.querySelector<HTMLButtonElement>(selector + ' button')?.focus({ preventScroll: true })
-}
-
-async function locate(song: SetAutoOrderSong, event: MouseEvent) {
-  const row = event.currentTarget instanceof HTMLElement ? event.currentTarget.closest('tr') : null
-  if (!row || busy.value || confirmingDiscard.value) return
-  const view = captureView(row)
-  if (!(await confirmDiscardIfNeeded('leave'))) return
-  finish(view, song.setItemId)
 }
 
 function auxiliaryScore(song: SetAutoOrderSong, field: 'highEnergyCoverageScore' | 'drivingScore') {
@@ -380,65 +252,6 @@ function auxiliaryScore(song: SetAutoOrderSong, field: 'highEnergyCoverageScore'
     Number.isFinite(score)
     ? score
     : '—'
-}
-
-async function save(request: Extract<Parameters<typeof invoke>[0], { action: 'apply' | 'undo' }>) {
-  if (busy.value || loading.value) return
-  const view = captureView()
-  busy.value = true
-  notice.value = ''
-  try {
-    const result = await invoke({ ...request, view })
-    if (result.status === 'ordered' || result.status === 'restored') {
-      if (result.status === 'ordered') undoByPlaylist.set(undoKey, result.undo)
-      else undoByPlaylist.delete(undoKey)
-      emitter.emit('setList/itemsChanged', { uuids: [props.playlistUuid] })
-      emitter.emit('songsArea/clipboardHint', {
-        message: t(
-          result.status === 'ordered'
-            ? 'playlist.setAutoOrderDone'
-            : 'playlist.setAutoOrderRestored'
-        )
-      })
-      busy.value = false
-      finish()
-    } else if (result.status === 'conflict' || result.status === 'unchanged') {
-      if (request.action === 'undo') {
-        undoByPlaylist.delete(undoKey)
-        undo.value = undefined
-      }
-      await loadPreview(
-        t(
-          request.action === 'undo'
-            ? 'playlist.setAutoOrderUndoConflict'
-            : 'playlist.setAutoOrderConflict'
-        )
-      )
-    } else {
-      notice.value = t('playlist.setAutoOrderFailed')
-    }
-  } catch (error) {
-    console.error('[setList] save auto-order failed', error)
-    notice.value = t('playlist.setAutoOrderFailed')
-  } finally {
-    busy.value = false
-  }
-}
-
-const apply = () => {
-  if (!changed.value || previewError.value) return
-  void save({
-    action: 'apply',
-    mode: mode.value,
-    order: {
-      previousIds: tracks.value.map((song) => song.setItemId),
-      orderedIds: preview.value.map(({ song }) => song.setItemId)
-    },
-    blocks: blocks.value.map((block) => ({ id: block.id, itemIds: [...block.itemIds] }))
-  })
-}
-const restore = () => {
-  if (undo.value) void save({ action: 'undo', undo: undo.value })
 }
 
 function currentPreviewIds() {
@@ -474,10 +287,7 @@ function selectPreviewRow(event: MouseEvent, position: number) {
 }
 
 function previewBlockRows() {
-  return preview.value.map(({ song }) => ({
-    id: song.setItemId,
-    blockId: blockByItem.value.get(song.setItemId)
-  }))
+  return buildSetPreviewBlockRows(currentPreviewIds(), blockByItem.value)
 }
 
 const rowKeys = () =>
@@ -506,21 +316,7 @@ function trackIndexToRowIndex(trackIndex: number) {
 
 /** 按当前预览顺序算出移动后的曲目顺序；顺序不变时返回 null。 */
 function buildReorderedIds(sourceIds: readonly string[], targetIndex: number) {
-  const ids = currentPreviewIds()
-  const moving = expandBlockMemberIds(
-    ids.map((id) => ({ id, blockId: blockByItem.value.get(id) })),
-    sourceIds
-  )
-  const movingSet = new Set(moving)
-  const remaining = ids.filter((id) => !movingSet.has(id))
-  const beforeCount = ids.slice(0, targetIndex).filter((id) => !movingSet.has(id)).length
-  const next = [
-    ...remaining.slice(0, beforeCount),
-    ...ids.filter((id) => movingSet.has(id)),
-    ...remaining.slice(beforeCount)
-  ]
-  if (next.length !== ids.length || next.every((id, index) => id === ids[index])) return null
-  return { next, movingSet }
+  return buildReorderedSetPreviewIds(currentPreviewIds(), blockByItem.value, sourceIds, targetIndex)
 }
 
 function reorderPreview(sourceIds: readonly string[], targetIndex: number) {
@@ -595,36 +391,112 @@ function onRowDragEnd() {
   suppressRowClickUntil.value = Date.now() + 400
 }
 
-async function chooseMode(next: SetAutoOrderMode) {
-  if (next === mode.value || busy.value || loading.value || confirmingDiscard.value) return
-  if (!(await confirmDiscardIfNeeded('switchMode'))) return
-  const keepBlocks = blocks.value
-  mode.value = next
-  if (blocksDirty.value || previewOrderIds.value) {
-    plans.value = buildSetAutoOrderPlans(tracks.value, keepBlocks, harmonyMode.value)
-    previewOrderIds.value = null
-  }
-  selectedIds.value = []
-  selectionAnchor.value = -1
-}
-
-function chooseHarmonyMode(next: HarmonyMode) {
-  if (next === harmonyMode.value || busy.value || loading.value) return
-  harmonyMode.value = next
-  if (tracks.value.length) {
-    plans.value = buildSetAutoOrderPlans(tracks.value, blocks.value, next)
-    previewOrderIds.value = null
-  }
-  selectedIds.value = []
-  selectionAnchor.value = -1
-}
-
 function rangeIdsBetween(a: string, b: string) {
+  return rangeSetPreviewIdsBetween(currentPreviewIds(), a, b)
+}
+
+function onModesWheel(event: WheelEvent) {
+  if (busy.value || loading.value || confirmingDiscard.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  void chooseMode(stepSetAutoOrderMode(mode.value, delta > 0 ? 1 : -1))
+}
+
+function scrollPositionIntoView(position: number) {
+  const host = viewport.value
+  if (!host) return
+  const rowIdx = trackIndexToRowIndex(position)
+  const top = (host.querySelector('thead')?.offsetHeight ?? 0) + rowIdx * rowHeight
+  if (top < host.scrollTop) host.scrollTop = top
+  else if (top + rowHeight > host.scrollTop + host.clientHeight) {
+    host.scrollTop = top + rowHeight - host.clientHeight
+  }
+  syncViewportMetrics()
+}
+
+function onPanelKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    handleEscape(event)
+    return
+  }
+  if (event.key === 'Tab') {
+    keepTabWithinDialog(event)
+    return
+  }
+  if (event.defaultPrevented || event.isComposing || busy.value || loading.value) return
+  const mod = event.ctrlKey || event.metaKey
+  if (mod && !event.altKey && !event.shiftKey && event.key === 'Enter') {
+    if (changed.value && !previewError.value) {
+      event.preventDefault()
+      apply()
+    }
+    return
+  }
+  if (mod && !event.altKey && !event.shiftKey && event.code === 'KeyZ' && undo.value) {
+    event.preventDefault()
+    restore()
+    return
+  }
+  if (event.target instanceof Element && event.target.closest('button, input, select, textarea'))
+    return
   const ids = currentPreviewIds()
-  const start = ids.indexOf(a)
-  const end = ids.indexOf(b)
-  if (start < 0 || end < 0) return []
-  return ids.slice(Math.min(start, end), Math.max(start, end) + 1)
+  if (!ids.length) return
+  if (mod && !event.altKey && !event.shiftKey && event.code === 'KeyA') {
+    event.preventDefault()
+    selectedIds.value = [...ids]
+    selectionAnchor.value = 0
+    return
+  }
+  if (
+    event.altKey &&
+    !mod &&
+    !event.shiftKey &&
+    (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+  ) {
+    const moved = stepSetPreviewOrder(
+      ids,
+      blockByItem.value,
+      selectedIds.value,
+      event.key === 'ArrowUp' ? -1 : 1
+    )
+    if (moved) {
+      event.preventDefault()
+      previewOrderIds.value = moved.next
+      selectedIds.value = moved.next.filter((id) => moved.movingSet.has(id))
+      const firstMoved = moved.next.findIndex((id) => moved.movingSet.has(id))
+      if (firstMoved >= 0) scrollPositionIntoView(firstMoved)
+    }
+    return
+  }
+  if (!mod && !event.altKey && !event.shiftKey && !event.repeat && event.code === 'KeyL') {
+    if (blockAction.value) {
+      event.preventDefault()
+      applyPreviewBlockEdit(blockAction.value, selectedIds.value)
+    }
+    return
+  }
+  if (
+    !mod &&
+    !event.altKey &&
+    (event.key === 'ArrowUp' ||
+      event.key === 'ArrowDown' ||
+      event.key === 'Home' ||
+      event.key === 'End')
+  ) {
+    const next = stepSetPreviewSelection(
+      ids,
+      selectedIds.value,
+      selectionAnchor.value,
+      event.key,
+      event.shiftKey
+    )
+    if (next) {
+      event.preventDefault()
+      selectedIds.value = next.selectedIds
+      selectionAnchor.value = next.anchorIndex
+      scrollPositionIntoView(next.focusIndex)
+    }
+  }
 }
 
 function applyPreviewBlockEdit(op: 'lock' | 'unlock', itemIds: readonly string[]) {
@@ -779,8 +651,7 @@ onUnmounted(() => {
       :inert="confirmingDiscard"
       aria-labelledby="set-auto-order-title"
       tabindex="-1"
-      @keydown.esc="handleEscape"
-      @keydown.tab="keepTabWithinDialog"
+      @keydown="onPanelKeydown"
     >
       <header id="set-auto-order-title" class="dialog-title dialog-header">
         {{ t('playlist.setAutoOrder') }}
@@ -800,6 +671,7 @@ onUnmounted(() => {
               class="set-auto-order-modes"
               role="group"
               aria-labelledby="set-auto-order-energy-label"
+              @wheel.prevent="onModesWheel"
             >
               <button
                 v-for="option in SET_AUTO_ORDER_MODES"
@@ -926,6 +798,7 @@ onUnmounted(() => {
                     'is-ghost-slot': isGhostSlotRow('track:' + song.setItemId)
                   }"
                   @click="selectPreviewRow($event, position)"
+                  @dblclick="locate(song, $event)"
                   @contextmenu.prevent="onPreviewContextMenu($event, position)"
                   @dragstart="onRowDragStart($event, position)"
                   @dragend="onRowDragEnd"

@@ -27,6 +27,31 @@ function onGainWheel(event: WheelEvent) {
   if (event.deltaY < 0 && props.canIncrease) emit('adjust', 1)
   else if (event.deltaY > 0 && props.canDecrease) emit('adjust', -1)
 }
+function onGainKeydown(event: KeyboardEvent) {
+  if (props.busy || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (
+    (event.key === '-' ||
+      event.key === 'ArrowDown' ||
+      event.code === 'BracketLeft' ||
+      event.key === '[') &&
+    props.canDecrease
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('adjust', -1)
+  } else if (
+    (event.key === '=' ||
+      event.key === '+' ||
+      event.key === 'ArrowUp' ||
+      event.code === 'BracketRight' ||
+      event.key === ']') &&
+    props.canIncrease
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('adjust', 1)
+  }
+}
 </script>
 
 <template>
@@ -36,6 +61,7 @@ function onGainWheel(event: WheelEvent) {
     :aria-label="t('mixtape.projectGainAction')"
     :aria-busy="busy"
     @wheel.prevent="onGainWheel"
+    @keydown="onGainKeydown"
   >
     <div class="project-gain-buttons__label">
       <span>{{ t('mixtape.projectGainAction') }}</span>

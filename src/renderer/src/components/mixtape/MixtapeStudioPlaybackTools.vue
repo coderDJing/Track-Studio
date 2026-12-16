@@ -153,17 +153,39 @@ function handleMetronomeWheel(event: WheelEvent) {
   nudgeVolume(direction * (event.shiftKey ? 1 : 5))
 }
 function handleMetronomeKeydown(event: KeyboardEvent) {
-  if (event.key === 'Home') {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key === 'Home' || event.key === '0' || (!event.repeat && event.code === 'KeyR')) {
     event.preventDefault()
     event.stopPropagation()
     metronome.setVolume(60)
     metronome.rememberVolume()
     return
   }
-  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  if (
+    event.key !== 'ArrowUp' &&
+    event.key !== 'ArrowDown' &&
+    event.code !== 'BracketLeft' &&
+    event.code !== 'BracketRight' &&
+    event.key !== '[' &&
+    event.key !== ']'
+  )
+    return
   event.preventDefault()
   event.stopPropagation()
-  nudgeVolume((event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 1 : 5))
+  const up = event.key === 'ArrowUp' || event.code === 'BracketRight' || event.key === ']'
+  nudgeVolume((up ? 1 : -1) * (event.shiftKey ? 1 : 5))
+}
+function handleLoopSizeKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    event.preventDefault()
+    event.stopPropagation()
+    region.clear()
+  } else if (!event.repeat && event.code === 'KeyZ') {
+    event.preventDefault()
+    event.stopPropagation()
+    zoomLoop()
+  }
 }
 </script>
 <template>
@@ -198,6 +220,7 @@ function handleMetronomeKeydown(event: KeyboardEvent) {
         (region[edge].value === null ? '' : ' · ' + formatPlayerTime(region[edge].value!))
       "
       @click="handleLoopPointClick(edge, $event)"
+      @dblclick.stop="jumpLoopPoint(edge)"
       @contextmenu.prevent.stop="jumpLoopPoint(edge)"
       >{{ edge === 'start' ? 'IN' : 'OUT' }}</BubbleBoxTrigger
     >
@@ -211,6 +234,7 @@ function handleMetronomeKeydown(event: KeyboardEvent) {
         :title="`${t('mixtape.studio.loopEdit.length')} · ${t('mixtape.studio.loopEdit.zoom')}`"
         @dblclick.stop="zoomLoop"
         @wheel.prevent="handleLoopSizeWheel"
+        @keydown="handleLoopSizeKeydown"
       >
         {{ formatTransitionTime(region.range.value.end - region.range.value.start) }} ▴
       </BubbleBoxTrigger>

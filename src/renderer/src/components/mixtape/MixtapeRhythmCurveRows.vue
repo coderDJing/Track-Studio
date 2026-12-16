@@ -43,6 +43,9 @@ const rows = computed(() =>
     type="button"
     class="rhythm-row"
     :title="t('mixtape.rhythmFx.' + row.field + 'Hint')"
+    :aria-label="
+      t('mixtape.rhythmFx.' + row.field) + ' · ' + t('mixtape.rhythmFx.' + row.field + 'Hint')
+    "
     @click="$emit('edit')"
   >
     <span>{{ t('mixtape.rhythmFx.' + row.field) }}</span>
@@ -63,6 +66,14 @@ const rows = computed(() =>
   color: var(--text-weak);
   border: 0;
   background: transparent;
+}
+.rhythm-row:hover,
+.rhythm-row:focus-visible {
+  color: var(--text);
+}
+.rhythm-row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .rhythm-row span {
   width: 52px;

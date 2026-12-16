@@ -166,23 +166,69 @@ function handleTransitionClick(row: TransitionDirectoryRow, event: MouseEvent) {
   emit('select', row)
   if (event.altKey) emit('zoom', row)
 }
+function handleTransitionWheel(row: TransitionDirectoryRow, event: WheelEvent) {
+  if (!event.altKey || props.busy || !event.deltaY) return
+  event.preventDefault()
+  event.stopPropagation()
+  slide.step(row, event.deltaY < 0 ? 1 : -1)
+}
 function handleTransitionKeydown(row: TransitionDirectoryRow, event: KeyboardEvent) {
+  if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault()
+      event.stopPropagation()
+      slide.step(row, event.key === 'ArrowRight' ? 1 : -1)
+    }
+    return
+  }
+  const mod = event.ctrlKey || event.metaKey
+  if (mod && !event.altKey && !event.shiftKey && !event.repeat) {
+    if (event.code === 'KeyC' && canCopyStudioTransition(row, props.sourceDurationOf)) {
+      event.preventDefault()
+      event.stopPropagation()
+      const names = row.items.map(({ track }) => props.titleOf(track)).join(' → ')
+      copyStudioTransition(row, props.sourceDurationOf, names)
+      return
+    }
+    if (
+      event.code === 'KeyV' &&
+      !props.busy &&
+      !props.locked(row) &&
+      canPasteStudioTransition(row, props.sourceDurationOf)
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      const plan = planPasteStudioTransition(row, props.sourceDurationOf)
+      if (plan && (plan.changes.length || plan.fx)) {
+        props.studio.selectStudioTransition(row)
+        props.studio.applySavedCurves(plan.changes, plan.fx)
+      }
+    }
+    return
+  }
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
   if (
     event.key === 'ArrowLeft' ||
     event.key === 'ArrowRight' ||
     event.key === '[' ||
-    event.key === ']'
+    event.key === ']' ||
+    event.key === 'Home' ||
+    event.key === 'End'
   ) {
     const bar = (event.currentTarget as HTMLElement | null)?.closest('.studio-transition-bar')
     if (!bar) return
     const buttons = [...bar.querySelectorAll<HTMLButtonElement>('.studio-transition-button')]
     const idx = buttons.indexOf(event.currentTarget as HTMLButtonElement)
     if (idx < 0) return
-    const dir = event.key === 'ArrowRight' || event.key === ']' ? 1 : -1
-    const nextBtn = buttons[idx + dir]
-    const nextEntry = visible.value[idx + dir]
-    if (!nextBtn || !nextEntry) return
+    const targetIdx =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? buttons.length - 1
+          : idx + (event.key === 'ArrowRight' || event.key === ']' ? 1 : -1)
+    const nextBtn = buttons[targetIdx]
+    const nextEntry = visible.value[targetIdx]
+    if (!nextBtn || !nextEntry || targetIdx === idx) return
     event.preventDefault()
     event.stopPropagation()
     emit('select', nextEntry.row)
@@ -304,8 +350,7 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
         :aria-label="t('mixtape.studio.editTransitionNamed', { number: index + 1, names })"
         :aria-pressed="active === row"
         @pointerdown="slide.begin(row, $event)"
-        @keydown.shift.left.stop.prevent="slide.step(row, -1)"
-        @keydown.shift.right.stop.prevent="slide.step(row, 1)"
+        @wheel="handleTransitionWheel(row, $event)"
         @keydown="handleTransitionKeydown(row, $event)"
         @click="handleTransitionClick(row, $event)"
         @dblclick="emit('audition', row)"

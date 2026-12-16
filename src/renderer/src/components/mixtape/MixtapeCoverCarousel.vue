@@ -472,7 +472,37 @@ function dropSide(targetId: string): 'before' | 'after' | '' {
   return fromIndex > toIndex ? 'before' : 'after'
 }
 function handleJoinKeydown(card: (typeof cards.value)[number], event: KeyboardEvent) {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !card.link) return
+  if (!card.link) return
+  const mod = event.ctrlKey || event.metaKey
+  if (mod && !event.altKey && !event.shiftKey && !event.repeat) {
+    if (
+      event.code === 'KeyC' &&
+      canCopyStudioTransition(card.link, props.mix.resolveTrackSourceDurationSeconds)
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      const names = card.link.items
+        .map(({ track }) => props.mix.resolveTrackTitle(track))
+        .join(' → ')
+      copyStudioTransition(card.link, props.mix.resolveTrackSourceDurationSeconds, names)
+    } else if (
+      event.code === 'KeyV' &&
+      !disabled.value &&
+      !card.locked &&
+      card.next &&
+      canPasteStudioTransition(card.link, props.mix.resolveTrackSourceDurationSeconds)
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      const plan = planPasteStudioTransition(card.link, props.mix.resolveTrackSourceDurationSeconds)
+      if (plan && (plan.changes.length || plan.fx)) {
+        props.studio.selectStudioTransition(card.link, card.next.id)
+        props.studio.applySavedCurves(plan.changes, plan.fx)
+      }
+    }
+    return
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
   if (event.key === ' ') {
     event.preventDefault()
     event.stopPropagation()
@@ -486,13 +516,45 @@ function handleJoinKeydown(card: (typeof cards.value)[number], event: KeyboardEv
     void props.studio.toggleStudioPairLock(card.link)
     return
   }
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+  if ((event.key === 's' || event.key === 'S') && card.next) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.studio.selectStudioTransition(card.link, card.next.id)
+    props.studio.selectStudioCategory('stems')
+    return
+  }
+  if ((event.key === 'e' || event.key === 'E') && card.next) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.studio.selectStudioTransition(card.link, card.next.id)
+    props.studio.selectStudioCategory('effects')
+    return
+  }
+  if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']' ||
+    event.key === 'Home' ||
+    event.key === 'End'
+  ) {
     const el = viewport.value
     if (!el) return
     const joins = [...el.querySelectorAll<HTMLButtonElement>('button.join-button')]
     const idx = joins.indexOf(event.currentTarget as HTMLButtonElement)
-    const nextBtn = joins[idx + (event.key === 'ArrowRight' ? 1 : -1)]
-    if (!nextBtn) return
+    const nextIdx =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? joins.length - 1
+          : idx +
+            (event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+              ? 1
+              : -1)
+    const nextBtn = joins[nextIdx]
+    if (!nextBtn || nextIdx === idx) return
     event.preventDefault()
     event.stopPropagation()
     nextBtn.focus({ preventScroll: true })
@@ -559,9 +621,9 @@ async function navigate(event: KeyboardEvent) {
     }
   }
   const next =
-    event.key === 'ArrowLeft'
+    event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
       ? i - 1
-      : event.key === 'ArrowRight'
+      : event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
         ? i + 1
         : event.key === 'Home'
           ? 0

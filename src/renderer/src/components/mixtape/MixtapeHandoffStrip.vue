@@ -132,6 +132,29 @@ function onStripKeydown(event: KeyboardEvent) {
   } else if (event.code === 'KeyD' || event.code === 'KeyE') {
     event.preventDefault()
     emit('details')
+  } else if (!custom.value && !props.disabled) {
+    if (event.key >= '1' && event.key <= '9') {
+      const choice = methodChoices[Number(event.key) - 1]
+      if (!choice) return
+      event.preventDefault()
+      if (choice === 'volumeSwap') emit('switchVolume')
+      else emit('apply', choice, props.method?.strength ?? 100)
+    } else if (event.key === '-' || event.key === '=' || event.key === '+') {
+      const enabled = controls.value.filter((item) => !item.disabled)
+      const index = enabled.findIndex((item) => item.n === current.value)
+      const next = enabled[index + (event.key === '-' ? -1 : 1)]
+      if (index >= 0 && next) {
+        event.preventDefault()
+        next.apply()
+      }
+    } else if (event.key === '0' || event.key === 'Home' || event.code === 'KeyR') {
+      const def = props.swap ? 0 : 100
+      const targetCtrl = controls.value.find((item) => item.n === def && !item.disabled)
+      if (targetCtrl && current.value !== def) {
+        event.preventDefault()
+        targetCtrl.apply()
+      }
+    }
   }
 }
 </script>

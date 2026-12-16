@@ -66,6 +66,37 @@ function onClockWheel(event: WheelEvent) {
   const next = list[(idx + (delta > 0 ? 1 : -1) + list.length) % list.length]
   if (next) clockMode.value = next
 }
+function onClockKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  const list = availableClockModes()
+  if (event.key === 'Home' || event.key === '0' || (!event.repeat && event.code === 'KeyR')) {
+    event.preventDefault()
+    clockMode.value = 'elapsed'
+  } else if (event.key >= '1' && event.key <= '3') {
+    const picked = list[Number(event.key) - 1]
+    if (picked) {
+      event.preventDefault()
+      clockMode.value = picked
+    }
+  } else if (
+    list.length >= 2 &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    const idx = Math.max(0, list.indexOf(clockMode.value))
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    clockMode.value = list[(idx + dir + list.length) % list.length]!
+  }
+}
+function onTransitionNavWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  if (delta > 0 && props.canNext) emit('jump', 'next')
+  else if (delta < 0 && props.canPrevious) emit('jump', 'previous')
+}
 const panelHint = computed(() =>
   t(props.panelExpanded ? 'mixtape.studio.workspace.collapse' : 'mixtape.studio.workspace.expand')
 )
@@ -99,6 +130,7 @@ const nextTransitionHint = computed(() => {
         @click="toggleClockMode"
         @dblclick.stop="clockMode = 'elapsed'"
         @wheel.prevent="onClockWheel"
+        @keydown="onClockKeydown"
       >
         <strong>{{ displayedClock }}</strong
         ><span>/ {{ displayedDuration }}</span>
@@ -142,6 +174,7 @@ const nextTransitionHint = computed(() => {
         :aria-label="t('mixtape.previousTransition')"
         :shortcut="canPrevious ? formatChord(transportKeys.previous) : ''"
         @click="emit('jump', 'previous')"
+        @wheel.prevent="onTransitionNavWheel"
       >
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4.5v11M14 5.5 8 10l6 4.5" /></svg>
       </bubbleBoxTrigger>
@@ -173,6 +206,7 @@ const nextTransitionHint = computed(() => {
         :aria-label="t('mixtape.nextTransition')"
         :shortcut="canNext ? formatChord(transportKeys.next) : ''"
         @click="emit('jump', 'next')"
+        @wheel.prevent="onTransitionNavWheel"
       >
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15 4.5v11M6 5.5l6 4.5-6 4.5" /></svg>
       </bubbleBoxTrigger>

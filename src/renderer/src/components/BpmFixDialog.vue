@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
@@ -166,6 +166,92 @@ const dismissOnEscape = () => {
 }
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, dismissOnEscape)
 const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-folder', path)
+
+const onBatchTargetWheel = (event: WheelEvent) => {
+  if (!editable.value || !event.deltaY) return
+  const base =
+    typeof applyTarget.value === 'number' && Number.isFinite(applyTarget.value)
+      ? applyTarget.value
+      : (focused.value && target(focused.value)) || 128
+  const step = (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 0.1 : 1)
+  applyTarget.value = Math.min(300, Math.max(30, Number((base + step).toFixed(2))))
+}
+
+const onRowTargetWheel = (track: BpmFixTrack, event: WheelEvent) => {
+  if (!editable.value || track.status !== 'ready' || !draft.tracks[track.id] || !event.deltaY)
+    return
+  const base = target(track) || 128
+  const step = (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 0.1 : 1)
+  draft.tracks[track.id].targetBpm = Math.min(300, Math.max(30, Number((base + step).toFixed(2))))
+}
+
+const onWindowKeydown = (event: KeyboardEvent) => {
+  if (!dialogVisible.value || !snapshot.value || event.defaultPrevented || event.isComposing) return
+  const mod = event.ctrlKey || event.metaKey
+  if (mod && !event.altKey && !event.shiftKey && event.key === 'Enter') {
+    if (
+      canStart.value &&
+      !((snapshot.value.status === 'ready' && !selected.value) || submitting.value)
+    ) {
+      event.preventDefault()
+      void start()
+    }
+    return
+  }
+  if (mod || event.altKey || event.shiftKey) return
+  if (
+    event.target instanceof Element &&
+    event.target.closest('input, select, textarea, [role="combobox"]')
+  )
+    return
+  const list = snapshot.value.tracks
+  if (!list.length) return
+  if (
+    event.key === 'ArrowUp' ||
+    event.key === 'ArrowDown' ||
+    event.key === 'Home' ||
+    event.key === 'End'
+  ) {
+    const curIdx = list.findIndex((item) => item.id === focused.value?.id)
+    const nextIdx =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? list.length - 1
+          : curIdx < 0
+            ? 0
+            : Math.max(0, Math.min(list.length - 1, curIdx + (event.key === 'ArrowDown' ? 1 : -1)))
+    const nextTrack = list[nextIdx]
+    if (nextTrack) {
+      event.preventDefault()
+      focusedId.value = nextTrack.id
+      shell.value
+        ?.querySelector<HTMLElement>(`tr[data-bpm-fix-id="${CSS.escape(nextTrack.id)}"]`)
+        ?.scrollIntoView({ block: 'nearest' })
+    }
+  } else if (
+    !event.repeat &&
+    event.key === ' ' &&
+    advanced.value &&
+    editable.value &&
+    !(event.target instanceof Element && event.target.closest('button'))
+  ) {
+    const cur = focused.value
+    const settings = cur ? draft.tracks[cur.id] : undefined
+    if (
+      cur &&
+      settings &&
+      cur.status === 'ready' &&
+      ((cur.analysis?.confidence || 0) >= 0.5 || settings.allowLowConfidence)
+    ) {
+      event.preventDefault()
+      settings.enabled = !settings.enabled
+    }
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onWindowKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onWindowKeydown))
 </script>
 
 <template>
@@ -242,6 +328,7 @@ const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-
                 step="0.01"
                 :placeholder="t('bpmFix.auto')"
                 :aria-label="t('bpmFix.target')"
+                @wheel.prevent="onBatchTargetWheel"
               />
             </label>
             <button type="button" class="button" @click="applyToSelection">
@@ -270,6 +357,7 @@ const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-
                 <tr
                   v-for="track in snapshot.tracks"
                   :key="track.id"
+                  :data-bpm-fix-id="track.id"
                   :class="{ focused: focused?.id === track.id }"
                   @click="focusedId = track.id"
                 >
@@ -338,6 +426,7 @@ const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-
                       :disabled="!editable || track.status !== 'ready'"
                       :aria-label="t('bpmFix.target')"
                       @input="setTarget(track.id, $event)"
+                      @wheel.prevent="onRowTargetWheel(track, $event)"
                     />
                     <span v-else>{{
                       track.summary?.targetBpm ?? (track.analysis ? target(track) : '—')

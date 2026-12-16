@@ -11,8 +11,15 @@ const props = defineProps<{
   marked: boolean
   disabled: boolean
 }>()
-defineEmits<{ open: [] }>()
+const emit = defineEmits<{ open: [] }>()
 const { t } = useI18n()
+function onEntryKeydown(event: KeyboardEvent) {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!props.disabled) emit('open')
+  }
+}
 const length = computed(() => {
   const beats = props.entry.beats
   const bars = Math.round(beats / 4)
@@ -59,10 +66,9 @@ const hint = computed(() =>
     @mousedown.stop
     @dragstart.stop.prevent
     @dblclick.stop
-    @keydown.enter.stop
-    @keydown.space.stop
+    @keydown="onEntryKeydown"
     @keyup.space.stop
-    @click.stop="!disabled && $emit('open')"
+    @click.stop="!disabled && emit('open')"
   >
     <small v-if="showPrevious" class="entry-source">{{
       t('mixtape.harmonicOrder.entryFrom', { title: entry.previous.title })
@@ -99,6 +105,9 @@ const hint = computed(() =>
 .entry:focus-visible {
   color: var(--accent);
   background: var(--hover);
+}
+.entry:focus-visible {
+  outline: 1px solid var(--focus-border, var(--accent));
 }
 .entry[aria-disabled='true'] {
   opacity: 0.5;

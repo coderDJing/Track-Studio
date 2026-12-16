@@ -23,6 +23,21 @@ const soloHint = computed(
     ' · ' +
     item.track.title
 )
+function onSoloClick(event: MouseEvent) {
+  if (event.altKey && soloed.value) {
+    listening.bypass()
+    return
+  }
+  listening.toggleTrackSolo(item.track.id)
+}
+function onSoloWheel(event: WheelEvent) {
+  if (listening.blocked.value || !event.deltaY) return
+  if (!soloed.value) {
+    listening.toggleTrackSolo(item.track.id)
+    return
+  }
+  if (listening.canCycle.value) listening.cycle()
+}
 </script>
 <template>
   <BubbleBoxTrigger
@@ -57,7 +72,8 @@ const soloHint = computed(
     :aria-pressed="soloed"
     @pointerdown.stop
     @mousedown.stop
-    @click.stop="listening.toggleTrackSolo(item.track.id)"
+    @click.stop="onSoloClick"
+    @wheel.prevent.stop="onSoloWheel"
     >S</BubbleBoxTrigger
   >
 </template>
@@ -80,6 +96,13 @@ const soloHint = computed(
 .clip-mute:enabled:hover {
   color: var(--text);
   background: var(--hover);
+}
+.clip-mute:focus-visible {
+  outline: 1px solid var(--studio-amber);
+  outline-offset: 1px;
+}
+.clip-solo:focus-visible {
+  outline: 1px solid var(--accent);
 }
 .clip-mute:disabled {
   cursor: default;
