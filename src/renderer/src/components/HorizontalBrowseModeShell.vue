@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import HorizontalBrowseDeckControlRow from '@renderer/components/HorizontalBrowseDeckControlRow.vue'
 import HorizontalBrowseEditDeckControls from '@renderer/components/HorizontalBrowseEditDeckControls.vue'
@@ -37,7 +37,7 @@ import { useHorizontalBrowseDeckQuantize } from '@renderer/composables/horizonta
 import { useHorizontalBrowseDeckSongSync } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSongSync'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { isHarmonicMixCompatible } from '@shared/keyDisplay'
-import emitter from '@renderer/utils/mitt'
+import { useHorizontalBrowseShellLifecycle } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseShellLifecycle'
 import { useHorizontalBrowseDeckAssignment } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckAssignment'
 import { createHorizontalBrowseDeckAssigner } from '@renderer/composables/horizontalBrowse/horizontalBrowseDeckAssignment'
 import { useHorizontalBrowseTransportController } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseTransportController'
@@ -61,7 +61,6 @@ import { useHorizontalBrowseModePlaybackHandoff } from '@renderer/composables/ho
 import { useHorizontalBrowseAudioEditShell } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseAudioEditShell'
 import { useHorizontalBrowseModeShellHotkeys } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseModeShellHotkeys'
 import { useHorizontalBrowseVolumeSync } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseVolumeSync'
-import { MAIN_WINDOW_PLAYBACK_SNAPSHOT_REQUEST_EVENT } from '@renderer/utils/mainWindowPlaybackHandoff'
 import { useHorizontalBrowseWaveformPresentationCoordinator } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformPresentationCoordinator'
 import { createHorizontalBrowseWaveformPresentationShellBridge } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveformPresentationShellBridge'
 import { createHorizontalBrowseModeShellDetailTransactions } from '@renderer/composables/horizontalBrowse/horizontalBrowseModeShellDetailTransactions'
@@ -924,68 +923,36 @@ const waveformStackModel: HorizontalBrowseModeShellWaveformStackModel = {
   handleDeckMemoryCueDelete
 }
 
-onMounted(() => {
-  startSnapshotSync()
-  void nativeTransport.reset().finally(() => {
-    faderPanelRef.value?.syncCrossfaderValue(0)
-    syncCurrentVolume()
-    markPlaybackHandoffReady()
-  })
-  startRenderSyncLoop(handleDeckLoopPlaybackTick)
-  window.addEventListener('drop', handleGlobalDragFinish, true)
-  window.addEventListener('dragend', handleGlobalDragFinish, true)
-  window.addEventListener('pointerup', handleWindowDeckCuePointerUp)
-  window.addEventListener('pointercancel', handleWindowDeckCuePointerUp)
-  window.addEventListener('blur', stopAllDeckCuePreview)
-  emitter.on(MAIN_WINDOW_PLAYBACK_SNAPSHOT_REQUEST_EVENT, handleMainWindowPlaybackSnapshotRequest)
-  emitter.on('horizontalBrowse/load-song', handleExternalDeckSongLoad)
-  emitter.on('songsRemoved', handleSongsRemoved)
-  emitter.on('horizontalBrowse/shared-grid-batch-updated', handleSharedGridBatchUpdated)
-  window.electron.ipcRenderer.on('song-grid-batch-updated', handleSongGridBatchUpdated)
-  window.electron.ipcRenderer.on('song-grid-updated', handleSongGridUpdated)
-  window.electron.ipcRenderer.on('song-key-updated', handleSongKeyUpdated)
-  window.electron.ipcRenderer.on('song-structure-updated', handleSongStructureUpdated)
-  window.electron.ipcRenderer.on('song-hot-cues-updated', handleSongHotCuesUpdated)
-  window.electron.ipcRenderer.on('song-memory-cues-updated', handleSongMemoryCuesUpdated)
-})
-
-onUnmounted(() => {
-  stopAllDeckCuePreview()
-  stopAllDeckTempoNudge()
-  clearPlaybackHandoffRuntimeState()
-  stopSnapshotSync()
-  void nativeTransport.reset().catch((error) => {
-    console.error('[horizontal-browse] reset transport failed on exit', error)
-  })
-  stopRenderSyncLoop()
-  clearDeckRecentInteractionTimer('top')
-  clearDeckRecentInteractionTimer('bottom')
-  window.removeEventListener('drop', handleGlobalDragFinish, true)
-  window.removeEventListener('dragend', handleGlobalDragFinish, true)
-  window.removeEventListener('pointerup', handleWindowDeckCuePointerUp)
-  window.removeEventListener('pointercancel', handleWindowDeckCuePointerUp)
-  window.removeEventListener('blur', stopAllDeckCuePreview)
-  disposeSongSync()
-  emitter.off(MAIN_WINDOW_PLAYBACK_SNAPSHOT_REQUEST_EVENT, handleMainWindowPlaybackSnapshotRequest)
-  emitter.off('horizontalBrowse/load-song', handleExternalDeckSongLoad)
-  emitter.off('songsRemoved', handleSongsRemoved)
-  emitter.off('horizontalBrowse/shared-grid-batch-updated', handleSharedGridBatchUpdated)
-  window.electron.ipcRenderer.removeListener('song-grid-batch-updated', handleSongGridBatchUpdated)
-  window.electron.ipcRenderer.removeListener('song-grid-updated', handleSongGridUpdated)
-  window.electron.ipcRenderer.removeListener('song-key-updated', handleSongKeyUpdated)
-  window.electron.ipcRenderer.removeListener('song-structure-updated', handleSongStructureUpdated)
-  window.electron.ipcRenderer.removeListener('song-hot-cues-updated', handleSongHotCuesUpdated)
-  window.electron.ipcRenderer.removeListener(
-    'song-memory-cues-updated',
-    handleSongMemoryCuesUpdated
-  )
-  syncDeckDataToPlayingData()
-  runtime.horizontalBrowseDecks.topSong = null
-  runtime.horizontalBrowseDecks.bottomSong = null
-  runtime.horizontalBrowseDecks.leaderDeck = null
-  runtime.horizontalBrowseDecks.topPlaying = false
-  runtime.horizontalBrowseDecks.bottomPlaying = false
-  clearAllDeckSongListSources()
+useHorizontalBrowseShellLifecycle({
+  runtime,
+  startSnapshotSync,
+  stopSnapshotSync,
+  resetTransport: () => nativeTransport.reset(),
+  syncCrossfaderOnReset: () => faderPanelRef.value?.syncCrossfaderValue(0),
+  syncCurrentVolume,
+  markPlaybackHandoffReady,
+  startRenderSyncLoop,
+  stopRenderSyncLoop,
+  handleDeckLoopPlaybackTick,
+  stopAllDeckCuePreview,
+  stopAllDeckTempoNudge,
+  clearPlaybackHandoffRuntimeState,
+  clearDeckRecentInteractionTimer,
+  handleGlobalDragFinish,
+  handleWindowDeckCuePointerUp,
+  disposeSongSync,
+  syncDeckDataToPlayingData,
+  clearAllDeckSongListSources,
+  handleMainWindowPlaybackSnapshotRequest,
+  handleExternalDeckSongLoad,
+  handleSongsRemoved,
+  handleSharedGridBatchUpdated,
+  handleSongGridBatchUpdated,
+  handleSongGridUpdated,
+  handleSongKeyUpdated,
+  handleSongStructureUpdated,
+  handleSongHotCuesUpdated,
+  handleSongMemoryCuesUpdated
 })
 </script>
 
