@@ -95,6 +95,15 @@ const tempoJoins = computed(
 )
 const reversals = computed(() => tempoJoins.value.filter((join) => join?.reversed).length)
 const overGap = computed(() => tempoJoins.value.filter((join) => join?.excess).length)
+const trackEnergyById = computed(() => {
+  const map = new Map<string, number>()
+  for (const track of mix.tracks.value) {
+    if (typeof track.energyScore === 'number' && Number.isFinite(track.energyScore)) {
+      map.set(track.id, Math.round(track.energyScore * 100))
+    }
+  }
+  return map
+})
 const previewJourneyItems = computed(() => {
   const rows = plan.value?.rows
   if (!rows || rows.length < 2) return []
@@ -260,6 +269,12 @@ function onOrderKeyDown(e: KeyboardEvent) {
     choice.value = (choice.value + delta + proposals.value.length) % proposals.value.length
     return
   }
+  if ((e.key === 'Home' || e.key === 'End') && plan.value?.rows.length) {
+    e.preventDefault()
+    const rows = plan.value.rows
+    focusPreviewRow(e.key === 'Home' ? rows[0].id : rows[rows.length - 1].id)
+    return
+  }
   if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && plan.value?.rows.length) {
     e.preventDefault()
     const rows = plan.value.rows
@@ -273,6 +288,26 @@ function onOrderKeyDown(e: KeyboardEvent) {
         : Math.max(0, Math.min(rows.length - 1, currentIndex + delta))
     focusPreviewRow(rows[nextIndex].id)
     return
+  }
+  if (
+    harmonize &&
+    step.value !== 2 &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    (e.key === ' ' || e.key === 'Enter') &&
+    !target?.closest('button') &&
+    result.value?.plan
+  ) {
+    const rows = plan.value?.rows ?? []
+    const focused = focusedRowId.value
+    const fallbackRow = rows.find((_, idx) => idx > 0 && result.value?.mix.rows[idx]?.join)
+    const targetId = focused || fallbackRow?.id
+    if (targetId) {
+      e.preventDefault()
+      playPreviewRow(targetId)
+      return
+    }
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canSave.value) {
     e.preventDefault()
@@ -561,7 +596,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onOrderKeyDown))
             <BubbleBoxTrigger
               tag="span"
               class="order-title"
-              :title="row.title"
+              :title="
+                trackEnergyById.has(row.id)
+                  ? `${row.title} · ${t('mixtape.studio.setJourneyEnergy')} ${trackEnergyById.get(row.id)}%`
+                  : row.title
+              "
               only-when-overflow
               >{{ row.title }}</BubbleBoxTrigger
             >
