@@ -230,7 +230,25 @@ function resetCenter() {
   }
 }
 function handleStepKeydown(event: KeyboardEvent, edge?: HandoffEdge) {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.ctrlKey || event.metaKey || event.isComposing) return
+  if (event.altKey && fadeSpan.value && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    const host = root.value
+    if (!host) return
+    const order = [
+      host.querySelector<HTMLButtonElement>('[data-handoff-edge="start"]'),
+      host.querySelector<HTMLButtonElement>('.stem-handoff__grip'),
+      host.querySelector<HTMLButtonElement>('[data-handoff-edge="end"]')
+    ].filter((el): el is HTMLButtonElement => !!el)
+    const idx = order.indexOf(event.currentTarget as HTMLButtonElement)
+    const nextEl = order[idx + (event.key === 'ArrowRight' ? 1 : -1)]
+    if (idx >= 0 && nextEl) {
+      event.preventDefault()
+      event.stopPropagation()
+      nextEl.focus({ preventScroll: true })
+    }
+    return
+  }
+  if (event.altKey) return
   if (!event.repeat && (event.code === 'Space' || event.key === ' ')) {
     event.preventDefault()
     event.stopPropagation()
@@ -244,6 +262,12 @@ function handleStepKeydown(event: KeyboardEvent, edge?: HandoffEdge) {
     event.preventDefault()
     event.stopPropagation()
     resetCenter()
+    return
+  }
+  if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    step(event.key === 'PageUp', edge, 4)
     return
   }
   if (

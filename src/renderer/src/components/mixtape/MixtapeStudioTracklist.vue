@@ -30,7 +30,12 @@ import {
   type TransitionTailState
 } from '../../composables/mixtape/studioTransitionTrim'
 import { summarizeTrackGainBadge } from '../../composables/mixtape/trackGainSummary'
-import { hasStudioStemAssets } from '../../composables/mixtape/mixtapeStudioStem'
+import {
+  computeTracklistMixHealthSummary,
+  computeTracklistStemProgressSummary,
+  findAdjacentAlertTrackId,
+  resolveTracklistRowStepIndex
+} from '../../composables/mixtape/tracklistSummaryMetrics'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { harmonyMove } from '@shared/mixtapeHarmony'
 import MixtapeHarmonyIcon from './MixtapeHarmonyIcon.vue'
@@ -165,38 +170,12 @@ const unmutedTrimTargets = computed(() =>
   collectUnmutedTransitionTrimTargets(rows, mix.resolveTrackDurationSeconds)
 )
 const preparingAllStems = ref(false)
-const stemProgressSummary = computed(() => {
-  const valid = entries.value.map((e) => e.track).filter((track) => !track.fileMissing)
-  if (!valid.length) return null
-  const missing = valid.filter((track) => !hasStudioStemAssets(track))
-  const pending = missing.filter(
-    (track) => track.stemStatus === 'pending' || track.stemStatus === 'running'
+const stemProgressSummary = computed(() =>
+  computeTracklistStemProgressSummary(
+    entries.value.map((e) => e.track),
+    mix.stemRuntimeProgressByTrackId.value
   )
-  const progressMap = mix.stemRuntimeProgressByTrackId.value
-  const percent =
-    pending.length > 0
-      ? Math.floor(
-          valid.reduce(
-            (sum, track) =>
-              sum + (hasStudioStemAssets(track) ? 100 : (progressMap[track.id]?.percent ?? 0)),
-            0
-          ) / valid.length
-        )
-      : 0
-  return {
-    total: valid.length,
-    missingCount: missing.length,
-    pendingCount: pending.length,
-    percent,
-    idlePaths: [
-      ...new Set(
-        missing
-          .filter((track) => track.stemStatus !== 'pending' && track.stemStatus !== 'running')
-          .map((track) => track.filePath)
-      )
-    ]
-  }
-})
+)
 async function prepareAllMissingStems() {
   const summary = stemProgressSummary.value
   if (!summary || !summary.idlePaths.length || preparingAllStems.value || mix.outputRunning.value)
@@ -225,38 +204,7 @@ const journeyItems = computed(() =>
     playing: isRowPlaying(item)
   }))
 )
-const mixHealthSummary = computed(() => {
-  const bpms = entries.value
-    .map((item) => Number(item.track.originalBpm ?? item.track.bpm))
-    .filter((value) => Number.isFinite(value) && value > 0)
-  const minBpm = bpms.length ? Math.min(...bpms) : 0
-  const maxBpm = bpms.length ? Math.max(...bpms) : 0
-  const avgBpm = bpms.length ? bpms.reduce((sum, v) => sum + v, 0) / bpms.length : 0
-  const bpmRangeText = !bpms.length
-    ? ''
-    : Math.abs(maxBpm - minBpm) < 0.1
-      ? `${Number(minBpm.toFixed(1))} BPM`
-      : `${Number(minBpm.toFixed(1))}–${Number(maxBpm.toFixed(1))} BPM`
-  const transitions = entries.value.slice(1).filter((item) => item.move)
-  const harmonicMatches = transitions.filter((item) => item.move !== 'distant').length
-  const harmonicPct = transitions.length
-    ? Math.round((harmonicMatches / transitions.length) * 100)
-    : null
-  const energies = entries.value
-    .map((item) => item.track.energyScore)
-    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
-  const avgEnergyPct = energies.length
-    ? Math.round((energies.reduce((sum, v) => sum + v, 0) / energies.length) * 100)
-    : null
-  return {
-    bpmRangeText,
-    avgBpmText: bpms.length ? Number(avgBpm.toFixed(1)).toString() : '',
-    harmonicMatches,
-    harmonicTotal: transitions.length,
-    harmonicPct,
-    avgEnergyPct
-  }
-})
+const mixHealthSummary = computed(() => computeTracklistMixHealthSummary(entries.value))
 watch(alertCount, (count) => {
   if (!count) onlyClashes.value = false
 })
@@ -386,6 +334,20 @@ function onTableKeydown(event: KeyboardEvent) {
     return
   }
   if (event.altKey) return
+  if (!event.ctrlKey && !event.metaKey && !event.repeat && event.code === 'KeyJ') {
+    const curId =
+      focusId.value || (visibleSelection.value.size === 1 ? [...visibleSelection.value][0] : '')
+    const nextAlertId = findAdjacentAlertTrackId(filtered.value, curId, event.shiftKey ? -1 : 1)
+    if (!nextAlertId) return
+    event.preventDefault()
+    event.stopPropagation()
+    selection.value = new Set([nextAlertId])
+    anchor.value = nextAlertId
+    focusId.value = nextAlertId
+    emit('locate', nextAlertId)
+    scrollRowIntoView(nextAlertId)
+    return
+  }
   if (event.shiftKey && !event.ctrlKey && !event.metaKey) {
     if (!filtered.value.length) return
     const ids = filtered.value.map((item) => item.track.id)
@@ -442,44 +404,32 @@ function onTableKeydown(event: KeyboardEvent) {
     return
   }
   if (event.ctrlKey || event.metaKey) return
+  if (event.key === '/') {
+    event.preventDefault()
+    event.stopPropagation()
+    toolbarRef.value?.focusSearch()
+    return
+  }
   if (event.key === 'Escape' && selection.value.size > 0) {
     event.preventDefault()
     event.stopPropagation()
     selection.value = new Set()
     return
   }
-  if (event.key === 'Home' || event.key === 'End') {
-    if (!filtered.value.length) return
-    const targetRow = event.key === 'Home' ? filtered.value[0] : filtered.value.at(-1)
-    if (!targetRow) return
-    event.preventDefault()
-    event.stopPropagation()
-    selection.value = new Set([targetRow.track.id])
-    anchor.value = targetRow.track.id
-    focusId.value = targetRow.track.id
-    emit('locate', targetRow.track.id)
-    scrollRowIntoView(targetRow.track.id)
-    return
-  }
-  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-    if (!filtered.value.length) return
-    const currentId =
-      focusId.value && filtered.value.some((item) => item.track.id === focusId.value)
-        ? focusId.value
-        : visibleSelection.value.size === 1
-          ? [...visibleSelection.value][0]
-          : ''
-    const idx = filtered.value.findIndex((item) => item.track.id === currentId)
-    const nextIdx =
-      idx < 0
-        ? event.key === 'ArrowDown'
-          ? 0
-          : filtered.value.length - 1
-        : Math.max(
-            0,
-            Math.min(filtered.value.length - 1, idx + (event.key === 'ArrowDown' ? 1 : -1))
-          )
-    const nextRow = filtered.value[nextIdx]
+  const currentId =
+    focusId.value && filtered.value.some((item) => item.track.id === focusId.value)
+      ? focusId.value
+      : visibleSelection.value.size === 1
+        ? [...visibleSelection.value][0]
+        : ''
+  const nextStepIdx = resolveTracklistRowStepIndex({
+    total: filtered.value.length,
+    currentIdx: filtered.value.findIndex((item) => item.track.id === currentId),
+    key: event.key,
+    code: event.code
+  })
+  if (nextStepIdx !== null) {
+    const nextRow = filtered.value[nextStepIdx]
     if (!nextRow) return
     event.preventDefault()
     event.stopPropagation()
@@ -488,6 +438,17 @@ function onTableKeydown(event: KeyboardEvent) {
     focusId.value = nextRow.track.id
     emit('locate', nextRow.track.id)
     scrollRowIntoView(nextRow.track.id)
+    return
+  }
+  if (!event.repeat && event.key === ' ') {
+    if (visibleSelection.value.size !== 1) return
+    const [selectedId] = visibleSelection.value
+    const row = filtered.value.find((item) => item.track.id === selectedId)
+    if (!row) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (mix.transportPlaying.value) void mix.handleTransportToggle()
+    else playFromRow(row)
     return
   }
   if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -681,6 +642,32 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
   if (grip.isConnected) {
     grip.focus({ preventScroll: true })
     grip.scrollIntoView({ block: 'nearest' })
+  }
+}
+function onGripKeydown(event: KeyboardEvent, group: string) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    void step(event, group, event.key === 'ArrowUp' ? -1 : 1)
+  } else if (event.key === 'Home' || event.key === 'End') {
+    const dest = event.key === 'Home' ? groups.value[0] : groups.value.at(-1)
+    if (
+      !dest ||
+      dest === group ||
+      search.value.trim() ||
+      onlyClashes.value ||
+      !order.available.value
+    )
+      return
+    event.preventDefault()
+    const grip = event.currentTarget as HTMLElement
+    void order.move(group, dest).then(async () => {
+      await nextTick()
+      if (grip.isConnected) {
+        grip.focus({ preventScroll: true })
+        grip.scrollIntoView({ block: 'nearest' })
+      }
+    })
   }
 }
 </script>
@@ -992,8 +979,7 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
             @click.stop
             @dragstart.stop="startDrag($event, item.group)"
             @dragend.stop="clearDrag"
-            @keydown.up.stop.prevent="step($event, item.group, -1)"
-            @keydown.down.stop.prevent="step($event, item.group, 1)"
+            @keydown.stop="onGripKeydown($event, item.group)"
           >
             <svg v-if="item.linked" viewBox="0 0 16 16" aria-hidden="true">
               <rect x="3.5" y="7" width="9" height="7" rx="1.5" />

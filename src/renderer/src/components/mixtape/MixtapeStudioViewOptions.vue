@@ -108,15 +108,45 @@ function onPopoverKeydown(event: KeyboardEvent) {
     return
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return
-  if (!event.shiftKey && (event.key === 'r' || event.key === 'R') && hasCustomDisplay.value) {
-    event.preventDefault()
-    resetDisplayDefaults()
-    return
+  const inSelect = document.activeElement instanceof HTMLSelectElement
+  if (!event.shiftKey && !event.repeat && !inSelect) {
+    if ((event.key === 'r' || event.key === 'R') && hasCustomDisplay.value) {
+      event.preventDefault()
+      resetDisplayDefaults()
+      return
+    }
+    if (event.key >= '1' && event.key <= '3') {
+      const picked = studioCurveViews[Number(event.key) - 1]
+      if (picked) {
+        event.preventDefault()
+        view.value = picked
+      }
+      return
+    }
+    if (event.code === 'KeyG' || event.code === 'KeyB') {
+      event.preventDefault()
+      showGrid.value = !showGrid.value
+      return
+    }
+    if (event.code === 'KeyM') {
+      event.preventDefault()
+      markers.value = !markers.value
+      return
+    }
+    if (event.code === 'KeyC') {
+      event.preventDefault()
+      cues.value = !cues.value
+      return
+    }
+    if (event.code === 'KeyP') {
+      event.preventDefault()
+      phrases.value = !phrases.value
+      return
+    }
   }
-  if (
-    (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
-    !(document.activeElement instanceof HTMLSelectElement)
-  ) {
+  const down = event.key === 'ArrowDown' || event.code === 'BracketRight' || event.key === ']'
+  const up = event.key === 'ArrowUp' || event.code === 'BracketLeft' || event.key === '['
+  if ((down || up || event.key === 'Home' || event.key === 'End') && !inSelect) {
     const el = panel.value
     if (!el) return
     const items = [
@@ -125,9 +155,16 @@ function onPopoverKeydown(event: KeyboardEvent) {
     if (!items.length) return
     event.preventDefault()
     const idx = items.indexOf(document.activeElement as HTMLElement)
-    const dir = event.key === 'ArrowDown' ? 1 : -1
     const nextIdx =
-      idx < 0 ? (dir > 0 ? 0 : items.length - 1) : (idx + dir + items.length) % items.length
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : idx < 0
+            ? down
+              ? 0
+              : items.length - 1
+            : (idx + (down ? 1 : -1) + items.length) % items.length
     items[nextIdx]?.focus({ preventScroll: true })
   }
 }

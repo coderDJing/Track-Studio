@@ -35,6 +35,8 @@ function initial(): [number, number] {
 const ids = ref(initial())
 const selected = computed(() => ids.value.map((id) => params.find((p) => p.id === id)!))
 const pointer = ref<number>()
+const padHovered = ref(false)
+const padFocused = ref(false)
 const disabled = computed(() => pending || v.locked.value)
 const curves = computed(() =>
   selected.value.map(
@@ -166,6 +168,19 @@ function nudge(e: KeyboardEvent) {
       return
     }
   }
+  if (!e.ctrlKey && !e.metaKey && (e.key === 'PageUp' || e.key === 'PageDown')) {
+    e.preventDefault()
+    const axisIdx = e.altKey ? 0 : 1
+    const p = selected.value[axisIdx]
+    const delta = p.steps ? Math.max(1 / p.steps, 0.1) : 0.1
+    focus(axisIdx)
+    gestures.input(
+      Math.max(0, Math.min(1, values.value[axisIdx] + (e.key === 'PageUp' ? delta : -delta))),
+      p.id
+    )
+    void gestures.lift([p.id])
+    return
+  }
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
   e.preventDefault()
   const i = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? 0 : 1
@@ -191,6 +206,10 @@ function nudge(e: KeyboardEvent) {
       :class="{ recording }"
       :style="{ '--x': values[0] * 100 + '%', '--y': (1 - values[1]) * 100 + '%' }"
       @pointerdown.prevent="start"
+      @pointerenter="padHovered = true"
+      @pointerleave="padHovered = false"
+      @focus="padFocused = true"
+      @blur="padFocused = false"
       @pointermove="move"
       @pointerup="finish"
       @pointercancel="finish"
@@ -203,6 +222,9 @@ function nudge(e: KeyboardEvent) {
         <polyline :points="path" vector-effect="non-scaling-stroke" />
       </svg>
       <i />
+      <output v-if="pointer !== undefined || padHovered || padFocused" class="xy-readout">
+        {{ Math.round(values[0] * 100) }}% · {{ Math.round(values[1] * 100) }}%
+      </output>
     </div>
     <div class="axes">
       <div v-for="(axis, i) in axes" :key="axis" class="axis">
@@ -303,6 +325,21 @@ i {
   transform: translate(-50%, -50%);
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent);
   z-index: 1;
+}
+.xy-readout {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  width: auto;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--bg-elev) 84%, transparent);
+  color: var(--text);
+  font-size: 9px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  z-index: 2;
 }
 .axes {
   display: grid;

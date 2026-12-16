@@ -108,17 +108,25 @@ function key(e: KeyboardEvent) {
     cancel()
     return
   }
-  if (!['ArrowUp', 'ArrowDown', 'Home'].includes(e.key) || drag.value) return
+  if (drag.value || e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key === 'Home' || (!e.shiftKey && (e.key === '0' || e.code === 'KeyR'))) {
+    e.preventDefault()
+    e.stopPropagation()
+    setGain(0)
+    return
+  }
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'PageUp' && e.key !== 'PageDown')
+    return
   e.preventDefault()
   e.stopPropagation()
-  const step = (e.shiftKey ? 0.1 : 1) * (e.key === 'ArrowUp' ? 1 : -1)
+  const up = e.key === 'ArrowUp' || e.key === 'PageUp'
+  const mag = e.key === 'PageUp' || e.key === 'PageDown' ? 3 : e.shiftKey ? 0.1 : 1
+  const step = mag * (up ? 1 : -1)
   setGain(
-    e.key === 'Home'
-      ? 0
-      : Math.min(
-          SAMPLE_GAIN_MAX_DB,
-          Math.max(SAMPLE_GAIN_MIN_DB, Number((level.value + step).toFixed(1)))
-        )
+    Math.min(
+      SAMPLE_GAIN_MAX_DB,
+      Math.max(SAMPLE_GAIN_MIN_DB, Number((level.value + step).toFixed(1)))
+    )
   )
 }
 function handleGainWheel(e: WheelEvent) {
@@ -143,7 +151,17 @@ function handleLoopKey(e: KeyboardEvent) {
     return
   }
   if (props.busy || drag.value || e.ctrlKey || e.metaKey || e.altKey) return
-  if (e.key === 'ArrowRight' || e.key === '+' || e.key === '=') {
+  if (!e.shiftKey && !e.repeat && e.key >= '1' && e.key <= '4') {
+    e.preventDefault()
+    e.stopPropagation()
+    repeat(Math.min(Number(e.key), MAX_SAMPLE_COPIES))
+  } else if (
+    e.key === 'ArrowRight' ||
+    e.code === 'BracketRight' ||
+    e.key === ']' ||
+    e.key === '+' ||
+    e.key === '='
+  ) {
     e.preventDefault()
     e.stopPropagation()
     repeat(e.shiftKey ? Math.min(4, MAX_SAMPLE_COPIES) : 1)

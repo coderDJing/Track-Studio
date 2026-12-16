@@ -126,10 +126,38 @@ function resetFx() {
 function onPickerResetKeydown(event: KeyboardEvent, kind: 'curve' | 'fx') {
   if (props.busy || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
   if (event.target instanceof Element && event.target.closest('input, textarea')) return
-  if (event.key === 'Home' || event.key === '0') {
+  if (
+    event.key === 'Home' ||
+    event.key === '0' ||
+    (!event.shiftKey && !event.repeat && event.code === 'KeyR')
+  ) {
     event.preventDefault()
     if (kind === 'curve') resetCurve()
     else resetFx()
+  } else if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    if (kind === 'curve') {
+      const list = curveOptions.value
+      const idx = list.findIndex((opt) => opt.value === curveValue.value)
+      const next = list[idx + dir]
+      if (idx >= 0 && next) {
+        event.preventDefault()
+        changeCurve(next.value)
+      }
+    } else {
+      const list = effectOptions.value
+      const idx = list.findIndex((opt) => opt.value === effectValue.value)
+      const next = list[idx + dir]
+      if (idx >= 0 && next) {
+        event.preventDefault()
+        changeFx(next.value)
+      }
+    }
   }
 }
 </script>

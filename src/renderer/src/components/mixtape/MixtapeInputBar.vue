@@ -71,6 +71,17 @@ function wheelDevice(event: WheelEvent) {
     ids[Math.max(0, Math.min(ids.length - 1, (idx < 0 ? 0 : idx) + (event.deltaY > 0 ? 1 : -1)))]
   if (next !== undefined && next !== device.value) device.value = next
 }
+function onGainSliderKeydown(event: KeyboardEvent) {
+  if (phase.value === 'saving' || phase.value === 'failed') return
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || (!event.shiftKey && (event.key === '0' || event.code === 'KeyR'))) {
+    event.preventDefault()
+    gainDb.value = 0
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    gainDb.value = Math.max(-24, Math.min(24, gainDb.value + (event.key === 'PageUp' ? 6 : -6)))
+  }
+}
 function onInputBarKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
   if (event.key === 'Escape') {
@@ -83,12 +94,31 @@ function onInputBarKeydown(event: KeyboardEvent) {
     }
     return
   }
+  const targetEl = event.target instanceof HTMLElement ? event.target : null
+  if (event.shiftKey || targetEl?.closest('select, input, textarea')) return
   if (
-    event.shiftKey ||
-    (event.target instanceof HTMLElement && event.target.closest('select, input, textarea'))
-  )
-    return
-  if (
+    (event.code === 'Space' || event.key === ' ') &&
+    !targetEl?.closest('button') &&
+    phase.value !== 'saving' &&
+    (active.value || !props.disabled)
+  ) {
+    event.preventDefault()
+    toggle()
+  } else if (
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']') &&
+    phase.value !== 'saving'
+  ) {
+    const idx = duckChoices.indexOf(duckDb.value as (typeof duckChoices)[number])
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const next = duckChoices[idx + dir]
+    if (idx >= 0 && next !== undefined) {
+      event.preventDefault()
+      duckDb.value = next
+    }
+  } else if (
     (event.key === '0' || event.code === 'KeyR') &&
     phase.value !== 'saving' &&
     phase.value !== 'failed'
@@ -177,7 +207,7 @@ onScopeDispose(() => navigator.mediaDevices?.removeEventListener('devicechange',
         :disabled="phase === 'saving' || phase === 'failed'"
         @wheel.prevent="wheelGain"
         @dblclick="gainDb = 0"
-        @keydown.home.prevent="gainDb = 0"
+        @keydown="onGainSliderKeydown"
       />
       <span
         class="gain-readout"

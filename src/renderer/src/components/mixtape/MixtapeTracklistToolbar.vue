@@ -73,6 +73,22 @@ function handleSearchEsc() {
   if (props.search) emit('update:search', '')
   else searchInput.value?.blur()
 }
+function onSearchKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    searchInput.value?.blur()
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    handleSearchEsc()
+  } else if (event.key === 'ArrowDown' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    const listEl = document.querySelector<HTMLElement>('.studio-tracklist')
+    if (listEl) {
+      event.preventDefault()
+      listEl.focus({ preventScroll: true })
+    }
+  }
+}
 function onToolbarKeydown(event: KeyboardEvent) {
   if (
     event.target instanceof HTMLElement &&
@@ -85,7 +101,10 @@ function onToolbarKeydown(event: KeyboardEvent) {
     searchInput.value?.select()
     return
   }
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const navForward =
+    event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  const navBackward = event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
+  if (!navForward && !navBackward && event.key !== 'Home' && event.key !== 'End') return
   const host = event.currentTarget as HTMLElement | null
   if (!host) return
   const buttons = [...host.querySelectorAll<HTMLButtonElement>('button:enabled')]
@@ -97,7 +116,7 @@ function onToolbarKeydown(event: KeyboardEvent) {
       ? 0
       : event.key === 'End'
         ? buttons.length - 1
-        : (idx + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
+        : (idx + (navForward ? 1 : -1) + buttons.length) % buttons.length
   buttons[nextIdx]?.focus({ preventScroll: true })
 }
 
@@ -202,6 +221,7 @@ defineExpose({
       :aria-pressed="onlyClashes"
       :title="t('mixtape.studio.clashFilterHint')"
       @click="emit('update:onlyClashes', !onlyClashes)"
+      @wheel.prevent="$event.deltaY && emit('update:onlyClashes', $event.deltaY < 0)"
     >
       {{ t('mixtape.studio.clashFilter') }} · {{ alertCount }}
     </BubbleBoxTrigger>
@@ -355,9 +375,7 @@ defineExpose({
       :aria-label="t('mixtape.studio.trackSearch')"
       :placeholder="t('mixtape.studio.trackSearch')"
       @input="emit('update:search', ($event.target as HTMLInputElement).value)"
-      @keydown.stop
-      @keydown.enter.prevent="searchInput?.blur()"
-      @keydown.esc.prevent="handleSearchEsc"
+      @keydown.stop="onSearchKeydown"
     />
   </div>
 </template>

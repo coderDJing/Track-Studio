@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, shallowRef, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatTransitionTime } from '@shared/playerTime'
 import { GRID_BEAT_LINE_ZOOM } from '../../composables/mixtape/constants'
@@ -72,8 +72,22 @@ type Drag = {
   at: number
 }
 const drag = shallowRef<Drag>()
+const flashPreview = shallowRef<{ left: number; at: number }>()
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+function showFlashPreview(edge: Edge, at: number) {
+  const left =
+    edge.right.left +
+    ((at - edge.right.start) * edge.right.width) / (edge.right.end - edge.right.start)
+  flashPreview.value = { left, at }
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => {
+    flashPreview.value = undefined
+  }, 850)
+}
+onBeforeUnmount(() => clearTimeout(flashTimer))
 watch(edges, () => {
   drag.value = undefined
+  flashPreview.value = undefined
 })
 watch(
   () => !!drag.value,
@@ -144,16 +158,30 @@ function nudgeEdge(edge: Edge, sign: -1 | 1, shiftKey: boolean, altKey: boolean)
   const at = altKey
     ? start + sign * (shiftKey ? 0.05 : 0.01)
     : candidates[Math.min(candidates.length, count) - 1]
-  if (at !== undefined && at > grid.min && at < grid.max) commit(edge, grid.source(at))
+  if (at !== undefined && at > grid.min && at < grid.max) {
+    showFlashPreview(edge, at)
+    commit(edge, grid.source(at))
+  }
 }
 function onKey(event: KeyboardEvent, edge: Edge) {
   if (event.ctrlKey || event.metaKey) return
-  if (!event.altKey && !event.shiftKey && (event.key === '[' || event.key === ']')) {
+  const navForward = event.code === 'BracketRight' || event.key === ']'
+  const navBackward = event.code === 'BracketLeft' || event.key === '['
+  if (
+    !event.altKey &&
+    !event.shiftKey &&
+    (navForward || navBackward || event.key === 'Home' || event.key === 'End')
+  ) {
     const container = (event.currentTarget as HTMLElement | null)?.closest('.phrase-edges')
     const sliders = container ? [...container.querySelectorAll<HTMLElement>('[role="slider"]')] : []
     const idx = sliders.indexOf(event.currentTarget as HTMLElement)
-    const target = sliders[idx + (event.key === ']' ? 1 : -1)]
-    if (target) {
+    const target =
+      event.key === 'Home'
+        ? sliders[0]
+        : event.key === 'End'
+          ? sliders.at(-1)
+          : sliders[idx + (navForward ? 1 : -1)]
+    if (target && target !== event.currentTarget) {
       event.preventDefault()
       event.stopPropagation()
       target.focus({ preventScroll: true })
@@ -170,10 +198,12 @@ function onKey(event: KeyboardEvent, edge: Edge) {
     emit('menuEdge', edge.right)
     return
   }
-  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+  if (!['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(event.key)) return
   event.preventDefault()
   event.stopPropagation()
-  nudgeEdge(edge, event.key === 'ArrowRight' ? 1 : -1, event.shiftKey, event.altKey)
+  const sign = event.key === 'ArrowRight' || event.key === 'PageUp' ? 1 : -1
+  const coarse = event.shiftKey || event.key === 'PageUp' || event.key === 'PageDown'
+  nudgeEdge(edge, sign, coarse, event.altKey)
 }
 function onWheel(event: WheelEvent, edge: Edge) {
   nudgeEdge(edge, event.deltaY < 0 ? 1 : -1, event.shiftKey, event.altKey)
@@ -217,8 +247,14 @@ const position = computed(() => {
       @keydown="onKey($event, edge)"
       @contextmenu.stop.prevent="emit('menu', $event, edge.right)"
     />
-    <div v-if="drag" class="edge-preview" :style="{ left: 100 * position + '%' }">
-      <b :class="{ before: position > 0.5 }">{{ formatTransitionTime(origin + drag.at) }}</b>
+    <div
+      v-if="drag || flashPreview"
+      class="edge-preview"
+      :style="{ left: 100 * (drag ? position : flashPreview!.left) + '%' }"
+    >
+      <b :class="{ before: (drag ? position : flashPreview!.left) > 0.5 }">{{
+        formatTransitionTime(origin + (drag ? drag.at : flashPreview!.at))
+      }}</b>
     </div>
   </div>
 </template>

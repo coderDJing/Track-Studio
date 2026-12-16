@@ -73,8 +73,10 @@ function onWorkspaceKeydown(event: KeyboardEvent) {
   const idx = buttons.indexOf(event.target as HTMLButtonElement)
   if (idx < 0) return
   let nextIdx = -1
-  if (event.key === 'ArrowLeft') nextIdx = (idx + buttons.length - 1) % buttons.length
-  else if (event.key === 'ArrowRight') nextIdx = (idx + 1) % buttons.length
+  if (event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '[')
+    nextIdx = (idx + buttons.length - 1) % buttons.length
+  else if (event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']')
+    nextIdx = (idx + 1) % buttons.length
   else if (event.key === 'Home') nextIdx = 0
   else if (event.key === 'End') nextIdx = buttons.length - 1
   if (nextIdx < 0) return
@@ -98,6 +100,25 @@ function handleWorkspaceShortcut(event: KeyboardEvent) {
       event.target.closest('input,select,textarea,[contenteditable="true"]'))
   )
     return
+  if (
+    !props.empty &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    const curIdx = Math.max(
+      0,
+      modes.findIndex((m) => m.id === activeWorkspaceId())
+    )
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const nextMode = modes[(curIdx + dir + modes.length) % modes.length]
+    if (nextMode) {
+      event.preventDefault()
+      switchView(nextMode)
+    }
+    return
+  }
   const mode =
     event.code === 'Digit1'
       ? modes[0]

@@ -107,6 +107,50 @@ function wheelColorFilter(event: WheelEvent) {
     choices[(Math.max(0, idx) + (event.deltaY > 0 ? 1 : -1) + choices.length) % choices.length]
   colorFilter.value = next ?? ''
 }
+function onMarkerPopoverKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    menu.value?.hidePopover()
+    return
+  }
+  const inField =
+    event.target instanceof HTMLElement &&
+    !!event.target.closest('input, select, textarea, [contenteditable="true"]')
+  if (
+    !inField &&
+    ((!event.ctrlKey && !event.metaKey && !event.altKey && event.key === '/') ||
+      ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f'))
+  ) {
+    const searchEl =
+      menu.value?.querySelector<HTMLInputElement>('[data-marker-search]') ?? field.value
+    if (searchEl) {
+      event.preventDefault()
+      searchEl.focus({ preventScroll: true })
+      searchEl.select()
+    }
+  }
+}
+function onPaletteKeydown(event: KeyboardEvent) {
+  if (markers.busy.value || event.ctrlKey || event.metaKey || event.altKey) return
+  const forward = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  const backward = event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
+  if (!forward && !backward && event.key !== 'Home' && event.key !== 'End') return
+  event.preventDefault()
+  const idx = Math.max(0, markerColors.indexOf(color.value))
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? markerColors.length - 1
+        : (idx + (forward ? 1 : -1) + markerColors.length) % markerColors.length
+  const picked = markerColors[nextIdx]
+  if (!picked) return
+  color.value = picked
+  const host = event.currentTarget as HTMLElement | null
+  host?.querySelector<HTMLButtonElement>(`[data-marker-color="${picked}"]`)?.focus({
+    preventScroll: true
+  })
+}
 function onNameFieldKeydown(event: KeyboardEvent) {
   if (!event.altKey || event.ctrlKey || event.metaKey || markers.busy.value) return
   if (event.key >= '1' && event.key <= String(markerColors.length)) {
@@ -306,8 +350,7 @@ async function rename(marker: StudioMarker, event: Event) {
         if ($event.newState === 'closed') reset()
       }
     "
-    @keydown.stop
-    @keydown.esc.prevent="menu?.hidePopover()"
+    @keydown.stop="onMarkerPopoverKeydown"
   >
     <header>
       <strong>{{ t('mixtape.studio.markers') }}</strong>
@@ -385,7 +428,7 @@ async function rename(marker: StudioMarker, event: Event) {
         :placeholder="t('mixtape.studio.markerName')"
         @keydown="onNameFieldKeydown"
       />
-      <div class="palette" @wheel.prevent="wheelNewMarkerColor">
+      <div class="palette" @wheel.prevent="wheelNewMarkerColor" @keydown="onPaletteKeydown">
         <button
           v-for="choice in markerColors"
           :key="choice"

@@ -63,8 +63,12 @@ export type BeatAlignShortcutAction =
   | 'save'
   | 'toggle-playback'
   | 'stop-to-start'
+  | 'jump-to-end'
   | 'cycle-metronome'
   | 'tap-bpm'
+  | 'half-bpm'
+  | 'double-bpm'
+  | 'reset-grid'
   | 'set-downbeat'
   | 'select-whole'
   | 'split-after'
@@ -78,6 +82,8 @@ export type BeatAlignShortcutAction =
   | 'shift-right-large'
   | 'nudge-left'
   | 'nudge-right'
+  | 'nudge-bar-left'
+  | 'nudge-bar-right'
 
 export interface BeatAlignShortcutContext {
   editable: boolean
@@ -118,11 +124,23 @@ export const resolveBeatAlignShortcutAction = (
   if (event.key === 'Home') {
     return !event.repeat && ctx.canStopPlayback ? 'stop-to-start' : null
   }
+  if (event.key === 'End') {
+    return !event.repeat && ctx.canStopPlayback ? 'jump-to-end' : null
+  }
   if (event.code === 'KeyM') {
     return !event.repeat && ctx.canToggleMetronome ? 'cycle-metronome' : null
   }
   if (event.code === 'KeyT') {
     return !event.repeat && ctx.canAdjustGrid ? 'tap-bpm' : null
+  }
+  if (event.code === 'KeyH' && !event.shiftKey) {
+    return !event.repeat && ctx.canAdjustGrid ? 'half-bpm' : null
+  }
+  if (event.code === 'KeyX' && !event.shiftKey) {
+    return !event.repeat && ctx.canAdjustGrid ? 'double-bpm' : null
+  }
+  if (event.code === 'KeyR' && !event.shiftKey) {
+    return !event.repeat && ctx.canAdjustGrid ? 'reset-grid' : null
   }
   if (event.code === 'KeyD') {
     return !event.repeat && ctx.canAdjustGrid && !ctx.gridControlsDisabled ? 'set-downbeat' : null
@@ -155,5 +173,7 @@ export const resolveBeatAlignShortcutAction = (
   }
   if (event.code === 'ArrowLeft') return 'nudge-left'
   if (event.code === 'ArrowRight') return 'nudge-right'
+  if (event.key === 'PageUp') return 'nudge-bar-left'
+  if (event.key === 'PageDown') return 'nudge-bar-right'
   return null
 }

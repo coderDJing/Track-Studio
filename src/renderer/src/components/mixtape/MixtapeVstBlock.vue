@@ -36,6 +36,15 @@ const position = computed(() => {
   return { left: 'min(' + 100 * left + '%, 100% - 28px)', width: 100 * (right - left) + '%' }
 })
 let drag: { id: number; edge: VstEdge; origin: number; slotId: string } | undefined
+const nudgeFlash = ref(false)
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+function flashReadout() {
+  nudgeFlash.value = true
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => {
+    nudgeFlash.value = false
+  }, 850)
+}
 function time(e: PointerEvent) {
   const snap = timeline.value!.snap
   const box = bar.value!.getBoundingClientRect()
@@ -49,7 +58,10 @@ function cancel() {
   drag = undefined
 }
 watch([slot, () => v.locked.value, () => disabled], cancel, { flush: 'sync' })
-onBeforeUnmount(cancel)
+onBeforeUnmount(() => {
+  clearTimeout(flashTimer)
+  cancel()
+})
 function begin(e: PointerEvent, edge: VstEdge) {
   if (
     !slot.value?.range ||
@@ -151,16 +163,55 @@ function key(e: KeyboardEvent, edge: VstEdge) {
     if (!e.repeat) focus()
     return
   }
+  if (e.code === 'KeyS' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    if (!canEdit()) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat) nameRequest.value++
+    return
+  }
+  if (
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    (e.code === 'BracketLeft' || e.code === 'BracketRight' || e.key === '[' || e.key === ']')
+  ) {
+    const idx = edges.indexOf(edge)
+    const dir = e.code === 'BracketRight' || e.key === ']' ? 1 : -1
+    const nextEdge = edges[(idx + dir + edges.length) % edges.length]
+    const btn = bar.value?.querySelector<HTMLButtonElement>(`[data-vst-edge="${nextEdge}"]`)
+    if (btn) {
+      e.preventDefault()
+      e.stopPropagation()
+      btn.focus({ preventScroll: true })
+    }
+    return
+  }
   if (e.key === 'Escape') return cancel()
-  if (!['ArrowLeft', 'ArrowRight'].includes(e.key) || disabled || drag || v.locked.value) return
+  if (
+    !['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.key) ||
+    disabled ||
+    drag ||
+    v.locked.value
+  )
+    return
   e.preventDefault()
-  const edit = change(edge, (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.01 : 0.1))
-  if (edit) void v.change(edit)
+  const sign = e.key === 'ArrowLeft' || e.key === 'PageDown' ? -1 : 1
+  const step = e.key === 'PageUp' || e.key === 'PageDown' ? 0.5 : e.shiftKey ? 0.01 : 0.1
+  const edit = change(edge, sign * step)
+  if (edit) {
+    flashReadout()
+    void v.change(edit)
+  }
 }
 function handleEdgeWheel(e: WheelEvent, edge: VstEdge) {
   if (disabled || drag || v.locked.value || !e.deltaY) return
   const edit = change(edge, (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 0.01 : 0.1))
-  if (edit) void v.change(edit)
+  if (edit) {
+    flashReadout()
+    void v.change(edit)
+  }
 }
 function focus() {
   const r = block.value
@@ -204,7 +255,11 @@ function focus() {
         <template v-if="edge === 'move'">{{ label }} · {{ slot?.name }}</template>
       </BubbleBoxTrigger>
     </div>
-    <output v-if="blockDraft && position" class="vst-drag-readout" :style="{ left: position.left }">
+    <output
+      v-if="(blockDraft || nudgeFlash) && position"
+      class="vst-drag-readout"
+      :style="{ left: position.left }"
+    >
       {{ label }}
     </output>
   </div>

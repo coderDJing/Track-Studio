@@ -13,7 +13,7 @@ import {
 import { fadeRoles, type FadeRole, type VirtualDjFadeSelection } from '@shared/mixtapeVirtualDj'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
 
-defineProps<{ busy: boolean }>()
+const props = defineProps<{ busy: boolean }>()
 const { t } = useI18n()
 const readRows = inject(virtualDjFadeRows, () => [])
 const rows = computed(readRows)
@@ -63,6 +63,44 @@ function focusAdjacentRowInput(event: KeyboardEvent, role: FadeRole) {
     next.select()
   } else {
     input.blur()
+  }
+}
+function onFadeInputKeydown(row: FadeRow, role: FadeRole, event: KeyboardEvent) {
+  if (event.isComposing || event.ctrlKey || event.metaKey) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    ;(event.target as HTMLInputElement).blur()
+    return
+  }
+  if (event.key === 'Enter' && !event.altKey) {
+    event.preventDefault()
+    focusAdjacentRowInput(event, role)
+    return
+  }
+  if (props.busy || !enabled.value) return
+  if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    const tr = (event.currentTarget as HTMLElement | null)?.closest('tr')
+    const rowInputs = tr ? [...tr.querySelectorAll<HTMLInputElement>('input[data-vdj-role]')] : []
+    const curIdx = rowInputs.indexOf(event.currentTarget as HTMLInputElement)
+    const nextInput = rowInputs[curIdx + (event.key === 'ArrowRight' ? 1 : -1)]
+    if (curIdx >= 0 && nextInput) {
+      event.preventDefault()
+      nextInput.focus()
+      nextInput.select()
+    }
+    return
+  }
+  if (event.altKey) return
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    const step = (event.shiftKey ? 0.1 : 1) * (event.key === 'ArrowUp' ? 1 : -1)
+    stepFadeField(row, role, step)
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    stepFadeField(row, role, event.key === 'PageUp' ? 5 : -5)
+  } else if (event.key === 'Home' && !event.shiftKey) {
+    event.preventDefault()
+    resetFadeField(row, role)
   }
 }
 function invalid(row: FadeRow) {
@@ -160,13 +198,7 @@ defineExpose({ valid, selection })
                   :aria-invalid="invalid(row)"
                   @input="edit(row, role, $event)"
                   @wheel.prevent="!busy && wheelFadeField(row, role, $event)"
-                  @keydown.up.exact.prevent="!busy && stepFadeField(row, role, 1)"
-                  @keydown.down.exact.prevent="!busy && stepFadeField(row, role, -1)"
-                  @keydown.shift.up.prevent="!busy && stepFadeField(row, role, 0.1)"
-                  @keydown.shift.down.prevent="!busy && stepFadeField(row, role, -0.1)"
-                  @keydown.home.prevent="!busy && resetFadeField(row, role)"
-                  @keydown.enter.prevent="focusAdjacentRowInput($event, role)"
-                  @keydown.esc.prevent="($event.target as HTMLInputElement).blur()"
+                  @keydown="onFadeInputKeydown(row, role, $event)"
                   @dblclick="!busy && resetFadeField(row, role)"
                 />
               </td>

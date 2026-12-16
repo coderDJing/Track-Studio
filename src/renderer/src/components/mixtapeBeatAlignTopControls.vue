@@ -31,6 +31,18 @@ defineProps({
   canToggleMetronome: {
     type: Boolean,
     default: false
+  },
+  clockText: {
+    type: String,
+    default: ''
+  },
+  canZoom: {
+    type: Boolean,
+    default: false
+  },
+  canResetGrid: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -38,7 +50,17 @@ const emit = defineEmits<{
   (event: 'toggle-playback'): void
   (event: 'stop-to-start'): void
   (event: 'cycle-metronome-state'): void
+  (event: 'zoom-in'): void
+  (event: 'zoom-out'): void
+  (event: 'zoom-reset'): void
+  (event: 'reset-grid'): void
 }>()
+
+const handleZoomWheel = (event: WheelEvent) => {
+  if (!event.deltaY) return
+  if (event.deltaY < 0) emit('zoom-in')
+  else emit('zoom-out')
+}
 </script>
 
 <template>
@@ -106,6 +128,63 @@ const emit = defineEmits<{
         shortcut="M"
         @cycle-metronome-state="emit('cycle-metronome-state')"
       />
+      <span v-if="clockText" class="preview-clock">{{ clockText }}</span>
+    </div>
+    <div class="preview-tools preview-tools--trailing">
+      <div class="preview-zoom-group" @wheel.prevent="canZoom && handleZoomWheel($event)">
+        <bubbleBoxTrigger
+          wrapper-tag="span"
+          tag="button"
+          class="playback-icon-btn"
+          type="button"
+          :disabled="!canZoom"
+          shortcut="-"
+          :title="t('mixtape.zoomOut')"
+          :aria-label="t('mixtape.zoomOut')"
+          @click="emit('zoom-out')"
+        >
+          −
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          wrapper-tag="span"
+          tag="button"
+          class="playback-icon-btn playback-icon-btn--text"
+          type="button"
+          :disabled="!canZoom"
+          shortcut="0"
+          :title="t('mixtape.gridAdjustWholeAdjustment')"
+          :aria-label="t('mixtape.gridAdjustWholeAdjustment')"
+          @click="emit('zoom-reset')"
+        >
+          1×
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          wrapper-tag="span"
+          tag="button"
+          class="playback-icon-btn"
+          type="button"
+          :disabled="!canZoom"
+          shortcut="+"
+          :title="t('mixtape.zoomIn')"
+          :aria-label="t('mixtape.zoomIn')"
+          @click="emit('zoom-in')"
+        >
+          +
+        </bubbleBoxTrigger>
+      </div>
+      <bubbleBoxTrigger
+        v-if="canResetGrid"
+        wrapper-tag="span"
+        tag="button"
+        class="playback-icon-btn playback-icon-btn--text"
+        type="button"
+        shortcut="R"
+        :title="t('mixtape.studio.gridReset')"
+        :aria-label="t('mixtape.studio.gridReset')"
+        @click="emit('reset-grid')"
+      >
+        ↺
+      </bubbleBoxTrigger>
     </div>
   </div>
 </template>
@@ -114,6 +193,7 @@ const emit = defineEmits<{
 .preview-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
 }
 
@@ -122,6 +202,33 @@ const emit = defineEmits<{
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.preview-tools--trailing {
+  margin-left: auto;
+  gap: 6px;
+}
+
+.preview-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.preview-clock {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.playback-icon-btn--text {
+  width: auto;
+  min-width: 24px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .playback-icon-btn {

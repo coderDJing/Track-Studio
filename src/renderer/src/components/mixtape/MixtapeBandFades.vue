@@ -117,6 +117,17 @@ function onBandKeydown(event: KeyboardEvent) {
     event.stopPropagation()
     if (timing && timing.gap !== 0) emit('swap', param, withSwapGap(timing.beat, 0))
     else if (active.value && fades?.[active.value] !== 100) emit('apply', param, active.value, 100)
+  } else if (!event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    const host = event.currentTarget as HTMLElement | null
+    if (!host) return
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('button:enabled')]
+    const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    if (idx < 0 || buttons.length < 2) return
+    event.preventDefault()
+    event.stopPropagation()
+    const next =
+      buttons[(idx + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length]
+    next?.focus({ preventScroll: true })
   }
 }
 </script>

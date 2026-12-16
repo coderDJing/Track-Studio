@@ -94,6 +94,19 @@ function onKey(e: KeyboardEvent) {
     }
     return
   }
+  if (
+    !props.insert &&
+    !e.repeat &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    e.code === 'KeyE'
+  ) {
+    e.preventDefault()
+    edit()
+    return
+  }
   const choices = Array.from(panel.value.querySelectorAll<HTMLButtonElement>('button[data-choice]'))
   if (!choices.length) return
   const index = choices.indexOf(document.activeElement as HTMLButtonElement)
@@ -102,9 +115,9 @@ function onKey(e: KeyboardEvent) {
       ? 0
       : e.key === 'End'
         ? choices.length - 1
-        : e.key === 'ArrowUp'
+        : e.key === 'ArrowUp' || e.code === 'BracketLeft' || e.key === '['
           ? index - 1
-          : e.key === 'ArrowDown'
+          : e.key === 'ArrowDown' || e.code === 'BracketRight' || e.key === ']'
             ? index + 1
             : undefined
   if (next === undefined) return

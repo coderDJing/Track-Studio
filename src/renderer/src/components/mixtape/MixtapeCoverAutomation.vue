@@ -147,6 +147,21 @@ function toolChange(value: string) {
   const tool = tools.find((k) => k === value)
   if (tool) editor.setEnvelopeTool(tool)
 }
+function onCoverWetKeydown(event: KeyboardEvent) {
+  if (props.disabled || !fx.value || fx.value.busy || !effectEnabled.value) return
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || (!event.shiftKey && (event.key === '0' || event.code === 'KeyR'))) {
+    event.preventDefault()
+    saveWet(100)
+  } else if (!event.shiftKey && !event.repeat && event.code === 'KeyM') {
+    event.preventDefault()
+    saveWet(wet.value === 0 ? 100 : 0)
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    const next = Math.max(0, Math.min(100, wet.value + (event.key === 'PageUp' ? 20 : -20)))
+    if (next !== wet.value) saveWet(next)
+  }
+}
 function onCoverKeydown(event: KeyboardEvent) {
   if (
     props.disabled ||
@@ -159,7 +174,22 @@ function onCoverKeydown(event: KeyboardEvent) {
   )
     return
   if (event.target instanceof HTMLElement && event.target.closest('select, input, textarea')) return
-  if (!effects.value && /^[1-4]$/.test(event.key)) {
+  if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    const opts = [...lanes.value.map((l) => l.id), ...(fx.value ? ['effects'] : [])]
+    if (opts.length < 2) return
+    const idx = Math.max(0, opts.indexOf(parameter.value))
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const next = opts[(idx + dir + opts.length) % opts.length]
+    if (next && next !== parameter.value) {
+      event.preventDefault()
+      chooseLane(next)
+    }
+  } else if (!effects.value && /^[1-4]$/.test(event.key)) {
     event.preventDefault()
     toolChange(tools[Number(event.key) - 1])
   } else if (effects.value && fx.value && !fx.value.busy && event.code === 'KeyP') {
@@ -229,7 +259,7 @@ function onCoverKeydown(event: KeyboardEvent) {
           @pointercancel="mixDraft = undefined"
           @wheel.prevent="wheelCoverWet"
           @dblclick="saveWet(100)"
-          @keydown.home.prevent="saveWet(100)"
+          @keydown="onCoverWetKeydown"
         />
         <output @wheel.prevent="wheelCoverWet" @dblclick="saveWet(100)">{{ wet }}%</output>
       </label>

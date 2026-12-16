@@ -83,13 +83,26 @@ function onClockKeydown(event: KeyboardEvent) {
     (event.code === 'BracketLeft' ||
       event.code === 'BracketRight' ||
       event.key === '[' ||
-      event.key === ']')
+      event.key === ']' ||
+      event.key === 'ArrowUp' ||
+      event.key === 'ArrowDown')
   ) {
     event.preventDefault()
     const idx = Math.max(0, list.indexOf(clockMode.value))
-    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const dir =
+      event.code === 'BracketRight' || event.key === ']' || event.key === 'ArrowDown' ? 1 : -1
     clockMode.value = list[(idx + dir + list.length) % list.length]!
   }
+}
+function onVolumeWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const step = event.shiftKey ? 0.01 : 0.05
+  const next = Math.max(
+    0,
+    Math.min(1, Number((props.volume + (delta < 0 ? step : -step)).toFixed(2)))
+  )
+  if (next !== props.volume) emit('volume', next)
 }
 function onTransitionNavWheel(event: WheelEvent) {
   const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
@@ -254,7 +267,7 @@ const nextTransitionHint = computed(() => {
           <path d="M10 3v3m0 8v3M3 10h3m8 0h3" />
         </svg>
       </bubbleBoxTrigger>
-      <span class="dock-volume" @dblclick.stop="emit('volume', 1)"
+      <span class="dock-volume" @dblclick.stop="emit('volume', 1)" @wheel.prevent="onVolumeWheel"
         ><WindowVolumeDial
           :model-value="volume"
           :size="26"

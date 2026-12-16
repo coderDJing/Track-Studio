@@ -19,8 +19,6 @@ import MixtapeFxPresets from './MixtapeFxPresets.vue'
 import MixtapeFxPad from './MixtapeFxPad.vue'
 import { useI18n } from 'vue-i18n'
 import {
-  STUDIO_FILTER_MIN_Q as lo,
-  STUDIO_FILTER_MAX_Q as hi,
   studioFxGroups,
   defaultDelaySettings,
   delayDivisions,
@@ -33,6 +31,14 @@ import {
   type StudioFxRange,
   type StudioTransitionEffect
 } from '@shared/mixtapeStudioTransitionFx'
+import {
+  STUDIO_FX_QUICK_SHAPES,
+  STUDIO_FX_QUICK_SHAPE_META,
+  buildQuickFxShapeCurve,
+  formatStudioFxAxisValue,
+  stepClampedPercent,
+  type StudioFxQuickShape
+} from '../../composables/mixtape/studioFxQuickShapes'
 import { transGatePath } from '../../composables/mixtape/studioFxGrid'
 import { useStudioFxFavorites } from '../../composables/mixtape/useStudioFxFavorites'
 import { defaultFxCurve } from '../../composables/mixtape/studioTransitionFxPlan'
@@ -121,10 +127,41 @@ function wheelMix(event: WheelEvent) {
   const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
   if (!dir) return
   const cur = mix.value
-  const next = Math.min(100, Math.max(0, cur + dir * (event.shiftKey ? 1 : 5)))
+  const next = stepClampedPercent(cur, dir * (event.shiftKey ? 1 : 5), 100, 0)
   if (next === cur) return
   mixDraft.value = undefined
   adjustSettings({ mix: next / 100 })
+}
+function onFeedbackKeydown(event: KeyboardEvent) {
+  if (surface.value?.busy || props.fx.busy || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || (!event.shiftKey && (event.key === '0' || event.code === 'KeyR'))) {
+    event.preventDefault()
+    updateDelay('feedback', defaultDelaySettings(selected.value).feedback)
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    const cur = feedbackDraft.value ?? Math.round(delay.value.feedback * 100)
+    const next = stepClampedPercent(cur, event.key === 'PageUp' ? 15 : -15, 80, 0)
+    if (next !== cur) updateDelay('feedback', next / 100)
+  }
+}
+function onMixKeydown(event: KeyboardEvent) {
+  if (surface.value?.busy || props.fx.busy || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || (!event.shiftKey && (event.key === '0' || event.code === 'KeyR'))) {
+    event.preventDefault()
+    mixDraft.value = undefined
+    adjustSettings({ mix: 1 })
+  } else if (!event.shiftKey && !event.repeat && event.code === 'KeyM') {
+    event.preventDefault()
+    mixDraft.value = undefined
+    adjustSettings({ mix: mix.value === 0 ? 1 : 0 })
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    const next = stepClampedPercent(mix.value, event.key === 'PageUp' ? 20 : -20, 100, 0)
+    if (next !== mix.value) {
+      mixDraft.value = undefined
+      adjustSettings({ mix: next / 100 })
+    }
+  }
 }
 const active = ref<number>()
 const scratch = computed(() => selected.value === 'scratch')
@@ -311,15 +348,16 @@ function applyCurve(points: EditorPoint[]) {
   apply({ ...range.value, curve })
 }
 const percent = (v: number) =>
-  secondary.value
-    ? bipolar.value
-      ? 'Q ' + (lo + (hi - lo) * v).toFixed(2)
-      : pitch.value
-        ? (24 * v - 12).toFixed(2) + ' ' + t('mixtape.studio.pitchAxis')
-        : Math.round(v * (trans.value ? 1 : delay.value.feedback) * 100) + '%'
-    : bipolar.value
-      ? t('mixtape.studio.deckFilterValue', { value: Math.round((v - 0.5) * 200) })
-      : Math.round(v * 100) + '%'
+  formatStudioFxAxisValue({
+    value: v,
+    secondary: secondary.value,
+    bipolar: bipolar.value,
+    pitch: pitch.value,
+    trans: trans.value,
+    delayFeedback: delay.value.feedback,
+    pitchAxisLabel: t('mixtape.studio.pitchAxis'),
+    formatDeckFilter: (value) => t('mixtape.studio.deckFilterValue', { value })
+  })
 const fixed = (v: number) => Number(v.toFixed(5))
 const clamp = (v: number, min = 0, max = 1) => Math.min(max, Math.max(min, v))
 function favorite(effect: StudioTransitionEffect) {
@@ -498,6 +536,16 @@ function key(e: KeyboardEvent, i: number) {
     cancel()
     return
   }
+  if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'Home' || e.key === 'End')) {
+    const targetIdx = e.key === 'Home' ? 0 : points.value.length - 1
+    const btn = pad.value?.querySelector<HTMLButtonElement>(`[data-fx-point="${targetIdx}"]`)
+    if (btn) {
+      e.preventDefault()
+      active.value = targetIdx
+      btn.focus({ preventScroll: true })
+    }
+    return
+  }
   if (
     !e.ctrlKey &&
     !e.metaKey &&
@@ -522,6 +570,30 @@ function key(e: KeyboardEvent, i: number) {
     resetPoint(i)
     return
   }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'End' || e.code === 'KeyM')) {
+    e.preventDefault()
+    const list = points.value.slice()
+    const p = list[i]
+    const targetAmount = e.key === 'End' ? 1 : 0
+    if (p && p.amount !== targetAmount) {
+      list[i] = { ...p, amount: targetAmount }
+      applyCurve(list)
+    }
+    return
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'PageUp' || e.key === 'PageDown')) {
+    e.preventDefault()
+    const list = points.value.slice()
+    const p = list[i]
+    if (p) {
+      const nextAmount = fixed(clamp(p.amount + (e.key === 'PageUp' ? 0.2 : -0.2)))
+      if (nextAmount !== p.amount) {
+        list[i] = { ...p, amount: nextAmount }
+        applyCurve(list)
+      }
+    }
+    return
+  }
   if (e.key === 'Delete' || e.key === 'Backspace') {
     e.preventDefault()
     remove(i)
@@ -543,10 +615,9 @@ function onPadKeydown(e: KeyboardEvent) {
     return
   }
   if (props.fx.busy || group.key(e) || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
-  const quickShapes = ['rampUp', 'arch', 'valley', 'hold', 'rampDown'] as const
   if (!secondary.value && e.key >= '1' && e.key <= '5') {
     e.preventDefault()
-    applyQuickFxShape(quickShapes[Number(e.key) - 1])
+    applyQuickFxShape(STUDIO_FX_QUICK_SHAPES[Number(e.key) - 1])
   } else if (e.code === 'KeyF' && points.value.length >= 2) {
     e.preventDefault()
     apply({ ...range.value, curve: flipFxCurvePoints(sourcePoints.value) })
@@ -556,6 +627,15 @@ function onPadKeydown(e: KeyboardEvent) {
   } else if ((e.key === '0' || e.code === 'KeyR') && hasCustomFxParameters(range.value)) {
     e.preventDefault()
     apply(resetFxRangeParameters(range.value))
+  } else if (e.code === 'KeyS' && (bipolar.value || isDelay.value || pitch.value || trans.value)) {
+    e.preventDefault()
+    secondary.value = !secondary.value
+  } else if (e.code === 'KeyX' && props.transport) {
+    e.preventDefault()
+    xy.value = true
+  } else if (e.code === 'KeyP' && !surface.value?.recording && !surface.value?.busy) {
+    e.preventDefault()
+    presets.value = !presets.value
   }
 }
 const padHover = ref<{ at: number; amount: number } | null>(null)
@@ -571,70 +651,9 @@ function updatePadHover(event: PointerEvent) {
   const raw = Math.max(0, Math.min(1, 1 - (event.clientY - rect.top) / rect.height))
   padHover.value = { at, amount: raw }
 }
-function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'valley' | 'hold' | 'rampDown') {
+function applyQuickFxShape(shape: StudioFxQuickShape) {
   if (props.fx.busy || secondary.value) return
-  const curve: StudioFxPoint[] = bipolar.value
-    ? shape === 'rampUp'
-      ? [
-          { at: 0, amount: 0 },
-          { at: 0.94, amount: 0.85 },
-          { at: 1, amount: 0 }
-        ]
-      : shape === 'arch'
-        ? [
-            { at: 0, amount: 0 },
-            { at: 0.5, amount: -0.8 },
-            { at: 1, amount: 0 }
-          ]
-        : shape === 'valley'
-          ? [
-              { at: 0, amount: 0.75 },
-              { at: 0.5, amount: 0 },
-              { at: 1, amount: 0.75 }
-            ]
-          : shape === 'hold'
-            ? [
-                { at: 0, amount: 0 },
-                { at: 0.05, amount: 0.8 },
-                { at: 0.95, amount: 0.8 },
-                { at: 1, amount: 0 }
-              ]
-            : [
-                { at: 0, amount: 0 },
-                { at: 0.06, amount: 0.85 },
-                { at: 1, amount: 0 }
-              ]
-    : shape === 'rampUp'
-      ? [
-          { at: 0, amount: 0 },
-          { at: 0.96, amount: 1 },
-          { at: 1, amount: 0 }
-        ]
-      : shape === 'arch'
-        ? [
-            { at: 0, amount: 0 },
-            { at: 0.5, amount: 1 },
-            { at: 1, amount: 0 }
-          ]
-        : shape === 'valley'
-          ? [
-              { at: 0, amount: 1 },
-              { at: 0.5, amount: 0 },
-              { at: 1, amount: 1 }
-            ]
-          : shape === 'hold'
-            ? [
-                { at: 0, amount: 0 },
-                { at: 0.04, amount: 1 },
-                { at: 0.96, amount: 1 },
-                { at: 1, amount: 0 }
-              ]
-            : [
-                { at: 0, amount: 0 },
-                { at: 0.04, amount: 1 },
-                { at: 1, amount: 0 }
-              ]
-  apply({ ...range.value, curve })
+  apply({ ...range.value, curve: buildQuickFxShapeCurve(shape, bipolar.value) })
 }
 </script>
 <template>
@@ -732,64 +751,18 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'valley' | 'hold' | 'rampD
         </button>
         <template v-if="!secondary">
           <BubbleBoxTrigger
+            v-for="shapeItem in STUDIO_FX_QUICK_SHAPE_META"
+            :key="shapeItem.id"
             tag="button"
             wrapper-tag="span"
             type="button"
-            data-fx-shape="rampUp"
+            :data-fx-shape="shapeItem.id"
             :disabled="fx.busy"
-            :title="t('mixtape.studio.fxShapeRampUp')"
-            :aria-label="t('mixtape.studio.fxShapeRampUp')"
-            @click="applyQuickFxShape('rampUp')"
+            :title="t(shapeItem.labelKey)"
+            :aria-label="t(shapeItem.labelKey)"
+            @click="applyQuickFxShape(shapeItem.id)"
           >
-            ↗
-          </BubbleBoxTrigger>
-          <BubbleBoxTrigger
-            tag="button"
-            wrapper-tag="span"
-            type="button"
-            data-fx-shape="arch"
-            :disabled="fx.busy"
-            :title="t('mixtape.studio.fxShapeArch')"
-            :aria-label="t('mixtape.studio.fxShapeArch')"
-            @click="applyQuickFxShape('arch')"
-          >
-            ⌒
-          </BubbleBoxTrigger>
-          <BubbleBoxTrigger
-            tag="button"
-            wrapper-tag="span"
-            type="button"
-            data-fx-shape="valley"
-            :disabled="fx.busy"
-            :title="t('mixtape.studio.fxShapeValley')"
-            :aria-label="t('mixtape.studio.fxShapeValley')"
-            @click="applyQuickFxShape('valley')"
-          >
-            ⌣
-          </BubbleBoxTrigger>
-          <BubbleBoxTrigger
-            tag="button"
-            wrapper-tag="span"
-            type="button"
-            data-fx-shape="hold"
-            :disabled="fx.busy"
-            :title="t('mixtape.studio.fxShapeHold')"
-            :aria-label="t('mixtape.studio.fxShapeHold')"
-            @click="applyQuickFxShape('hold')"
-          >
-            ⊓
-          </BubbleBoxTrigger>
-          <BubbleBoxTrigger
-            tag="button"
-            wrapper-tag="span"
-            type="button"
-            data-fx-shape="rampDown"
-            :disabled="fx.busy"
-            :title="t('mixtape.studio.fxShapeRampDown')"
-            :aria-label="t('mixtape.studio.fxShapeRampDown')"
-            @click="applyQuickFxShape('rampDown')"
-          >
-            ↘
+            {{ shapeItem.icon }}
           </BubbleBoxTrigger>
         </template>
         <BubbleBoxTrigger
@@ -983,7 +956,7 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'valley' | 'hold' | 'rampD
             "
             @dblclick="updateDelay('feedback', defaultDelaySettings(selected).feedback)"
             @wheel.prevent.stop="wheelFeedback"
-            @keydown.home.prevent="updateDelay('feedback', defaultDelaySettings(selected).feedback)"
+            @keydown="onFeedbackKeydown"
           />
         </label>
       </div>
@@ -1002,7 +975,7 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'valley' | 'hold' | 'rampD
           @change="changeMix"
           @dblclick="adjustSettings({ mix: 1 })"
           @wheel.prevent.stop="wheelMix"
-          @keydown.home.prevent="adjustSettings({ mix: 1 })"
+          @keydown="onMixKeydown"
         />
       </label>
       <div class="reset-row">

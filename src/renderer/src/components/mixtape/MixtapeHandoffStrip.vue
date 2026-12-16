@@ -105,6 +105,24 @@ function handleTabWheel(event: WheelEvent) {
   if (!delta) return
   custom.value = delta > 0
 }
+function onButtonGroupKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const group = event.currentTarget as HTMLElement | null
+  if (!group) return
+  const buttons = [...group.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  if (idx < 0 || buttons.length < 2) return
+  event.preventDefault()
+  event.stopPropagation()
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? buttons.length - 1
+        : (idx + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
+  buttons[nextIdx]?.focus({ preventScroll: true })
+}
 function onStripKeydown(event: KeyboardEvent) {
   if (
     event.isComposing ||
@@ -171,6 +189,7 @@ function onStripKeydown(event: KeyboardEvent) {
       class="handoff-nav"
       role="group"
       @wheel.prevent="handleNavWheel"
+      @keydown="onButtonGroupKeydown"
     >
       <BubbleBoxTrigger
         tag="button"
@@ -205,6 +224,7 @@ function onStripKeydown(event: KeyboardEvent) {
       role="group"
       :aria-label="t('mixtape.studio.handoff.method')"
       @wheel.prevent="handleTabWheel"
+      @keydown="onButtonGroupKeydown"
     >
       <button type="button" data-cover-quick :aria-pressed="!custom" @click="custom = false">
         {{ t('mixtape.studio.fxPresets') }}
@@ -236,6 +256,7 @@ function onStripKeydown(event: KeyboardEvent) {
           role="group"
           :aria-label="t('mixtape.studio.handoff.method')"
           @wheel.prevent="handleMethodWheel"
+          @keydown="onButtonGroupKeydown"
         >
           <button
             v-for="style in quickStyles"
@@ -273,7 +294,12 @@ function onStripKeydown(event: KeyboardEvent) {
             {{ item.label }}
           </option>
         </select>
-        <div role="group" :aria-label="label" @wheel.prevent="handleAmountWheel">
+        <div
+          role="group"
+          :aria-label="label"
+          @wheel.prevent="handleAmountWheel"
+          @keydown="onButtonGroupKeydown"
+        >
           <button
             v-for="item in controls"
             :key="item.n"

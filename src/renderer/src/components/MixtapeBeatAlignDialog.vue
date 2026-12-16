@@ -39,28 +39,22 @@ import {
   PREVIEW_BPM_MAX,
   PREVIEW_BPM_MIN,
   PREVIEW_BPM_STEP,
-  PREVIEW_BPM_TAP_MAX_COUNT,
-  PREVIEW_BPM_TAP_MAX_DELTA_MS,
-  PREVIEW_BPM_TAP_MIN_DELTA_MS,
-  PREVIEW_BPM_TAP_RESET_MS,
   PREVIEW_SHORTCUT_FALLBACK_BPM,
   PREVIEW_WARMUP_DELAY_MS,
   PREVIEW_WARMUP_EAGER_DELAY_MS,
-  formatPreviewBpm,
   isEditableEventTarget,
   normalizeBeatOffset,
   normalizePathKey,
-  normalizePreviewBpm,
-  parsePreviewBpmInput,
   resolveBeatAlignShortcutAction,
   resolveBeatAlignShortcutBeats
 } from '@renderer/components/MixtapeBeatAlignDialog.constants'
-import type { RawWaveformData } from '@renderer/composables/mixtape/types'
 import {
-  createSongBeatGridMapV2FromFixedGrid,
-  projectSongBeatGridMapV2ToFixedGrid,
-  type SongBeatGridMapV2
-} from '@shared/songBeatGridMapV2'
+  buildSavedBeatGridMap,
+  formatBeatAlignClockSec,
+  useMixtapeBeatAlignBpmState
+} from '@renderer/components/mixtapeBeatAlignBpmState'
+import type { RawWaveformData } from '@renderer/composables/mixtape/types'
+import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 
 const props = defineProps({
   trackTitle: {
@@ -129,113 +123,33 @@ const previewDownbeatBeatOffset = ref(0)
 const previewFirstBeatMs = ref(0)
 const previewTimeBasisOffsetMs = ref(0)
 const previewBeatGridMap = ref<SongBeatGridMapV2 | null>(null)
-const previewBpm = ref(128)
-const previewBpmInput = ref('128.00')
-const bpmTapTimestamps = ref<number[]>([])
 
 let previewLoadSequence = 0
 let previewWarmupTimer: ReturnType<typeof setTimeout> | null = null
-let bpmTapResetTimer: ReturnType<typeof setTimeout> | null = null
 let overviewClockRaf = 0
 let applyDynamicPreviewBpm = (_bpm: number) => false
+let canAdjustGridGetter = () => false
 
-const bpmDisplay = computed(() => {
-  const bpmValue = Number(previewBpm.value)
-  if (!Number.isFinite(bpmValue) || bpmValue <= 0) return 'N/A'
-  return formatPreviewBpm(bpmValue)
+const {
+  previewBpm,
+  previewBpmInput,
+  trackMetaDisplay,
+  trackNameTitle,
+  resetPreviewBpmTap,
+  syncPreviewBpmFromProps,
+  handlePreviewBpmInputUpdate,
+  handlePreviewBpmInputBlur,
+  handleScalePreviewDensity,
+  handlePreviewBpmTap
+} = useMixtapeBeatAlignBpmState({
+  getPropBpm: () => props.bpm,
+  getTrackTitle: () => props.trackTitle,
+  getTrackKey: () => props.trackKey,
+  bpmLabel: () => t('mixtape.bpm'),
+  keyLabel: () => t('columns.key'),
+  canAdjustGrid: () => canAdjustGridGetter(),
+  applyDynamicBpm: (bpm) => applyDynamicPreviewBpm(bpm)
 })
-
-const trackKeyDisplay = computed(() => {
-  const raw = String(props.trackKey || '').trim()
-  if (!raw) return ''
-  return raw.toLowerCase() === 'o' ? '-' : raw
-})
-
-const trackMetaDisplay = computed(() => {
-  const chunks = [`${t('mixtape.bpm')} ${bpmDisplay.value}`]
-  if (trackKeyDisplay.value) {
-    chunks.push(`${t('columns.key')} ${trackKeyDisplay.value}`)
-  }
-  return chunks.join(' · ')
-})
-
-const trackNameTitle = computed(() => {
-  const title = String(props.trackTitle || '').trim()
-  const meta = trackMetaDisplay.value
-  if (!title) return meta
-  return meta ? `${title} · ${meta}` : title
-})
-
-const syncPreviewBpmFromProps = () => {
-  previewBpm.value = normalizePreviewBpm(props.bpm)
-  previewBpmInput.value = formatPreviewBpm(previewBpm.value)
-  resetPreviewBpmTap()
-}
-
-const handlePreviewBpmInputUpdate = (value: string) => {
-  const parsed = parsePreviewBpmInput(value)
-  if (parsed === null) {
-    previewBpmInput.value = formatPreviewBpm(previewBpm.value)
-    return
-  }
-  if (applyDynamicPreviewBpm(parsed)) return
-  previewBpm.value = parsed
-  previewBpmInput.value = formatPreviewBpm(parsed)
-  resetPreviewBpmTap()
-}
-
-const handlePreviewBpmInputBlur = () => {
-  previewBpmInput.value = formatPreviewBpm(previewBpm.value)
-}
-
-const clearBpmTapResetTimer = () => {
-  if (!bpmTapResetTimer) return
-  clearTimeout(bpmTapResetTimer)
-  bpmTapResetTimer = null
-}
-
-const resetPreviewBpmTap = () => {
-  clearBpmTapResetTimer()
-  bpmTapTimestamps.value = []
-}
-
-const schedulePreviewBpmTapReset = () => {
-  clearBpmTapResetTimer()
-  bpmTapResetTimer = setTimeout(() => {
-    bpmTapResetTimer = null
-    bpmTapTimestamps.value = []
-  }, PREVIEW_BPM_TAP_RESET_MS)
-}
-
-const handlePreviewBpmTap = () => {
-  if (!canAdjustGrid.value) return
-  const now = Date.now()
-  const lastTap = bpmTapTimestamps.value[bpmTapTimestamps.value.length - 1]
-  if (lastTap && now - lastTap > PREVIEW_BPM_TAP_RESET_MS) {
-    bpmTapTimestamps.value = []
-  }
-  bpmTapTimestamps.value.push(now)
-  if (bpmTapTimestamps.value.length > PREVIEW_BPM_TAP_MAX_COUNT) {
-    bpmTapTimestamps.value = bpmTapTimestamps.value.slice(-PREVIEW_BPM_TAP_MAX_COUNT)
-  }
-  schedulePreviewBpmTapReset()
-
-  if (bpmTapTimestamps.value.length < 2) return
-  const deltas: number[] = []
-  for (let i = 1; i < bpmTapTimestamps.value.length; i += 1) {
-    const delta = bpmTapTimestamps.value[i] - bpmTapTimestamps.value[i - 1]
-    if (delta > PREVIEW_BPM_TAP_MIN_DELTA_MS && delta < PREVIEW_BPM_TAP_MAX_DELTA_MS) {
-      deltas.push(delta)
-    }
-  }
-  if (!deltas.length) return
-  const avgMs = deltas.reduce((sum, delta) => sum + delta, 0) / deltas.length
-  if (!Number.isFinite(avgMs) || avgMs <= 0) return
-  const tappedBpm = 60000 / avgMs
-  if (applyDynamicPreviewBpm(tappedBpm)) return
-  previewBpm.value = normalizePreviewBpm(tappedBpm)
-  previewBpmInput.value = formatPreviewBpm(previewBpm.value)
-}
 
 const closeDialog = () => {
   stopPreviewPlayback({ syncPosition: false })
@@ -245,23 +159,14 @@ const closeDialog = () => {
 const cancel = () => closeDialog()
 
 const save = () => {
-  const dynamicProjection = projectSongBeatGridMapV2ToFixedGrid(previewBeatGridMap.value)
-  const beatGridMap =
-    previewBeatGridMap.value ??
-    createSongBeatGridMapV2FromFixedGrid({
-      bpm: dynamicProjection?.bpm ?? normalizePreviewBpm(previewBpm.value),
-      firstBeatMs:
-        dynamicProjection?.firstBeatMs ??
-        (Number.isFinite(Number(previewFirstBeatMs.value)) ? Number(previewFirstBeatMs.value) : 0),
-      downbeatBeatOffset:
-        dynamicProjection?.downbeatBeatOffset ??
-        normalizeBeatOffset(previewDownbeatBeatOffset.value, PREVIEW_DOWNBEAT_BEAT_INTERVAL),
-      source: 'manual'
-    })
-  if (!beatGridMap) return
-  emit('save-grid-definition', {
-    beatGridMap
+  const beatGridMap = buildSavedBeatGridMap({
+    previewBeatGridMap: previewBeatGridMap.value,
+    previewBpm: previewBpm.value,
+    previewFirstBeatMs: previewFirstBeatMs.value,
+    previewDownbeatBeatOffset: previewDownbeatBeatOffset.value
   })
+  if (!beatGridMap) return
+  emit('save-grid-definition', { beatGridMap })
   closeDialog()
 }
 
@@ -642,6 +547,44 @@ const {
   downbeatBeatInterval: PREVIEW_DOWNBEAT_BEAT_INTERVAL,
   dynamicGridEdit
 })
+canAdjustGridGetter = () => canAdjustGrid.value
+
+const previewClockText = computed(() => {
+  const dur = resolvePreviewDurationSec()
+  if (!(dur > 0)) return ''
+  return `${formatBeatAlignClockSec(overviewCurrentSec.value)} / ${formatBeatAlignClockSec(dur)}`
+})
+
+const hasDraftGridEdits = computed(() => {
+  const initFirst = Number.isFinite(Number(props.firstBeatMs)) ? Number(props.firstBeatMs) : 0
+  const initOffset = normalizeBeatOffset(props.downbeatBeatOffset, PREVIEW_DOWNBEAT_BEAT_INTERVAL)
+  return (
+    Math.abs(Number(previewBpm.value) - Number(props.bpm)) > 0.005 ||
+    Math.abs(Number(previewFirstBeatMs.value) - initFirst) > 0.5 ||
+    previewDownbeatBeatOffset.value !== initOffset
+  )
+})
+
+const handleResetToOriginalGrid = () => {
+  if (!canAdjustGrid.value) return
+  syncPreviewBpmFromProps()
+  previewFirstBeatMs.value = Number.isFinite(Number(props.firstBeatMs))
+    ? Number(props.firstBeatMs)
+    : 0
+  previewDownbeatBeatOffset.value = normalizeBeatOffset(
+    props.downbeatBeatOffset,
+    PREVIEW_DOWNBEAT_BEAT_INTERVAL
+  )
+  dynamicGridEdit.syncFromSong()
+  resetGridRenderer()
+  schedulePreviewDraw()
+}
+
+const handlePreviewJumpToEnd = () => {
+  const duration = resolvePreviewDurationSec()
+  if (!(duration > 0)) return
+  handleOverviewSeek(Math.max(0, duration - Math.min(16, duration * 0.15)))
+}
 
 const clearPreviewWarmupTimer = () => {
   if (!previewWarmupTimer) return
@@ -847,8 +790,12 @@ const handleWindowKeydown = (event: KeyboardEvent) => {
   }
   if (action === 'toggle-playback') return handlePreviewPlaybackToggle()
   if (action === 'stop-to-start') return handlePreviewStopToStart()
+  if (action === 'jump-to-end') return handlePreviewJumpToEnd()
   if (action === 'cycle-metronome') return handleMetronomeStateCycle()
   if (action === 'tap-bpm') return handlePreviewBpmTap()
+  if (action === 'half-bpm') return handleScalePreviewDensity('half')
+  if (action === 'double-bpm') return handleScalePreviewDensity('double')
+  if (action === 'reset-grid') return handleResetToOriginalGrid()
   if (action === 'set-downbeat') return handleSetDownbeatLineAtPlayhead()
   if (action === 'select-whole') return handleSelectWholeDynamicAdjustment()
   if (action === 'split-after') return handleCreateDynamicBoundaryAfterPlayhead()
@@ -863,8 +810,13 @@ const handleWindowKeydown = (event: KeyboardEvent) => {
   const bpmValue = Number(previewBpm.value)
   const safeBpm =
     Number.isFinite(bpmValue) && bpmValue > 0 ? bpmValue : PREVIEW_SHORTCUT_FALLBACK_BPM
-  const deltaSec = (60 / safeBpm) * resolveBeatAlignShortcutBeats(event.shiftKey)
-  void nudgePreviewBySec(action === 'nudge-left' ? -deltaSec : deltaSec)
+  const beatCount =
+    action === 'nudge-bar-left' || action === 'nudge-bar-right'
+      ? 16
+      : resolveBeatAlignShortcutBeats(event.shiftKey)
+  const deltaSec = (60 / safeBpm) * beatCount
+  const backward = action === 'nudge-left' || action === 'nudge-bar-left'
+  void nudgePreviewBySec(backward ? -deltaSec : deltaSec)
 }
 
 watch(
@@ -1006,9 +958,16 @@ onBeforeUnmount(() => {
           :metronome-enabled="metronomeEnabled"
           :metronome-volume-level="metronomeVolumeLevel"
           :can-toggle-metronome="canToggleMetronome"
+          :clock-text="previewClockText"
+          :can-zoom="!!previewMixxxData && !previewLoading"
+          :can-reset-grid="canAdjustGrid && hasDraftGridEdits"
           @toggle-playback="handlePreviewPlaybackToggle"
           @stop-to-start="handlePreviewStopToStart"
           @cycle-metronome-state="handleMetronomeStateCycle"
+          @zoom-in="stepPreviewZoom(1.25)"
+          @zoom-out="stepPreviewZoom(0.8)"
+          @zoom-reset="stepPreviewZoom('reset')"
+          @reset-grid="handleResetToOriginalGrid"
         />
         <div
           ref="previewWrapRef"
@@ -1058,6 +1017,8 @@ onBeforeUnmount(() => {
           :bpm-step="PREVIEW_BPM_STEP"
           :bpm-min="PREVIEW_BPM_MIN"
           :bpm-max="PREVIEW_BPM_MAX"
+          :show-spacing-buttons="true"
+          :on-scale-density="handleScalePreviewDensity"
           :show-split-after-playhead="true"
           :show-delete-boundary="dynamicBoundarySelected"
           :grid-adjust-scope="dynamicGridAdjustScope"

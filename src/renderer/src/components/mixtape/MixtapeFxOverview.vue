@@ -174,25 +174,28 @@ async function open(e: MouseEvent, items: Span[]) {
   el.style.top = Math.max(6, Math.min(innerHeight - el.offsetHeight - 6, rect.bottom + 2)) + 'px'
   el.querySelector('button')?.focus({ preventScroll: true })
 }
-function onTagKeydown(e: KeyboardEvent) {
-  if (
-    e.ctrlKey ||
-    e.metaKey ||
-    e.altKey ||
-    (!['ArrowLeft', 'ArrowRight', 'BracketLeft', 'BracketRight', '[', ']'].includes(e.code) &&
-      e.key !== '[' &&
-      e.key !== ']')
-  )
+function onTagKeydown(e: KeyboardEvent, items: Span[]) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (!e.shiftKey && !e.repeat && (e.code === 'Space' || e.key === ' ')) {
+    if (items[0]) {
+      e.preventDefault()
+      e.stopPropagation()
+      void mix.startTransportFrom(items[0].start)
+    }
     return
+  }
+  const forward = e.key === 'ArrowRight' || e.code === 'BracketRight' || e.key === ']'
+  const backward = e.key === 'ArrowLeft' || e.code === 'BracketLeft' || e.key === '['
+  if (!forward && !backward && e.key !== 'Home' && e.key !== 'End') return
   const current = e.currentTarget as HTMLButtonElement | null
   const parent = current?.parentElement
   if (!current || !parent) return
   const all = [...parent.querySelectorAll<HTMLButtonElement>('button.fx-overview')]
   const idx = all.indexOf(current)
   if (idx < 0) return
-  const forward = e.key === 'ArrowRight' || e.code === 'BracketRight' || e.key === ']'
-  const next = all[idx + (forward ? 1 : -1)]
-  if (!next) return
+  const next =
+    e.key === 'Home' ? all[0] : e.key === 'End' ? all.at(-1) : all[idx + (forward ? 1 : -1)]
+  if (!next || next === current) return
   e.preventDefault()
   e.stopPropagation()
   next.focus({ preventScroll: true })
@@ -221,8 +224,11 @@ function key(e: KeyboardEvent) {
     }
     return
   }
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+  const down = e.key === 'ArrowDown' || e.code === 'BracketRight' || e.key === ']'
+  const up = e.key === 'ArrowUp' || e.code === 'BracketLeft' || e.key === '['
+  if (!down && !up && e.key !== 'Home' && e.key !== 'End') return
   const buttons = Array.from(chooser.value?.querySelectorAll('button') ?? [])
+  if (!buttons.length) return
   const i = buttons.findIndex((el) => el === document.activeElement)
   e.preventDefault()
   const n =
@@ -230,7 +236,7 @@ function key(e: KeyboardEvent) {
       ? 0
       : e.key === 'End'
         ? buttons.length - 1
-        : (i + buttons.length + (e.key === 'ArrowDown' ? 1 : -1)) % buttons.length
+        : (i + buttons.length + (down ? 1 : -1)) % buttons.length
   buttons[n]?.focus()
 }
 </script>
@@ -254,7 +260,7 @@ function key(e: KeyboardEvent) {
     :style="{ left: tag.left + 'px', width: tag.end - tag.left + 'px', top: tag.top + 'px' }"
     @pointerdown.stop
     @mousedown.stop
-    @keydown="onTagKeydown"
+    @keydown="onTagKeydown($event, tag.items)"
     @click.stop="open($event, tag.items)"
   >
     <span>{{ nameOf(tag.item) }}</span

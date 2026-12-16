@@ -35,12 +35,23 @@ const spectrumBars = [
 
 function onFrameKeydown(event: KeyboardEvent) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
-  if (event.key === 'Enter' || event.key === ' ') {
+  if (event.key === 'Enter' || event.key === ' ' || (!event.repeat && event.code === 'KeyV')) {
     event.preventDefault()
     emit('cycleVisualizer')
   } else if (!event.repeat && (event.code === 'KeyA' || event.code === 'KeyR')) {
     event.preventDefault()
     emit('cycleAspect')
+  } else if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    const forward = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+    emit('wheelTheme', new WheelEvent('wheel', { deltaY: forward ? 100 : -100 }))
   }
 }
 </script>

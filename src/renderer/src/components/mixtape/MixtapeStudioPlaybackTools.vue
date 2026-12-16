@@ -51,6 +51,14 @@ function handleLoopPopoverKeydown(event: KeyboardEvent) {
     event.preventDefault()
     region.clear()
     loopPopover.value?.hidePopover()
+  } else if (event.key >= '1' && event.key <= '4') {
+    const orderedIds = ['previous', 'half', 'double', 'next'] as const
+    const actionId = orderedIds[Number(event.key) - 1]
+    const action = region.actions.value.find((item) => item.id === actionId)
+    if (action && !action.disabled) {
+      event.preventDefault()
+      region.resize(action.id)
+    }
   } else if (
     event.code === 'BracketLeft' ||
     event.code === 'BracketRight' ||
@@ -152,13 +160,36 @@ function handleMetronomeWheel(event: WheelEvent) {
   if (!direction) return
   nudgeVolume(direction * (event.shiftKey ? 1 : 5))
 }
+function resetMetronomeVolume() {
+  if (!metronome.available.value) return
+  metronome.setVolume(60)
+  metronome.rememberVolume()
+}
 function handleMetronomeKeydown(event: KeyboardEvent) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
   if (event.key === 'Home' || event.key === '0' || (!event.repeat && event.code === 'KeyR')) {
     event.preventDefault()
     event.stopPropagation()
-    metronome.setVolume(60)
+    resetMetronomeVolume()
+    return
+  }
+  if (!event.repeat && event.key === 'End') {
+    event.preventDefault()
+    event.stopPropagation()
+    metronome.setVolume(100)
     metronome.rememberVolume()
+    return
+  }
+  if (!event.repeat && event.code === 'KeyM') {
+    event.preventDefault()
+    event.stopPropagation()
+    metronome.toggle()
+    return
+  }
+  if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    nudgeVolume(event.key === 'PageUp' ? 15 : -15)
     return
   }
   if (
@@ -310,6 +341,7 @@ function handleLoopSizeKeydown(event: KeyboardEvent) {
       :aria-label="t('mixtape.studio.metronome') + ' · ' + metronome.volume.value + '%'"
       :style="{ '--click-level': metronome.volume.value + '%' }"
       @click="toggleClick"
+      @contextmenu.prevent.stop="resetMetronomeVolume"
       @pointerdown="beginVolume"
       @pointermove="adjustVolume"
       @pointerup="endVolume"

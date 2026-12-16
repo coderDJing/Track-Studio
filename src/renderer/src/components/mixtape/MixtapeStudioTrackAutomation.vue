@@ -157,10 +157,21 @@ const stemRows = computed(() =>
 )
 function handleStemRowKeydown(e: KeyboardEvent, currentStem: MixtapeEnvelopeParamId) {
   if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
-  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+  if (e.key === 'Home' || e.key === 'End') {
+    const target = e.key === 'Home' ? studioStemParams[0] : studioStemParams.at(-1)
+    if (target && target !== currentStem) {
+      e.preventDefault()
+      e.stopPropagation()
+      emit('selectCurve', target)
+    }
+    return
+  }
+  const down = e.key === 'ArrowDown' || e.code === 'BracketRight' || e.key === ']'
+  const up = e.key === 'ArrowUp' || e.code === 'BracketLeft' || e.key === '['
+  if (down || up) {
     const idx = studioStemParams.indexOf(currentStem as (typeof studioStemParams)[number])
     if (idx < 0) return
-    const next = studioStemParams[idx + (e.key === 'ArrowDown' ? 1 : -1)]
+    const next = studioStemParams[idx + (down ? 1 : -1)]
     if (!next) return
     e.preventDefault()
     e.stopPropagation()

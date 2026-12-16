@@ -64,6 +64,24 @@ describe('MixtapeBeatAlignDialog shortcuts', () => {
     expect(resolveBeatAlignShortcutAction(keyEvent({ key: 'Home', code: 'Home' }), baseCtx)).toBe(
       'stop-to-start'
     )
+    expect(resolveBeatAlignShortcutAction(keyEvent({ key: 'End', code: 'End' }), baseCtx)).toBe(
+      'jump-to-end'
+    )
+    expect(resolveBeatAlignShortcutAction(keyEvent({ key: 'h', code: 'KeyH' }), baseCtx)).toBe(
+      'half-bpm'
+    )
+    expect(resolveBeatAlignShortcutAction(keyEvent({ key: 'x', code: 'KeyX' }), baseCtx)).toBe(
+      'double-bpm'
+    )
+    expect(resolveBeatAlignShortcutAction(keyEvent({ key: 'r', code: 'KeyR' }), baseCtx)).toBe(
+      'reset-grid'
+    )
+    expect(
+      resolveBeatAlignShortcutAction(keyEvent({ key: 'PageUp', code: 'PageUp' }), baseCtx)
+    ).toBe('nudge-bar-left')
+    expect(
+      resolveBeatAlignShortcutAction(keyEvent({ key: 'PageDown', code: 'PageDown' }), baseCtx)
+    ).toBe('nudge-bar-right')
     expect(resolveBeatAlignShortcutAction(keyEvent({ key: 'm', code: 'KeyM' }), baseCtx)).toBe(
       'cycle-metronome'
     )

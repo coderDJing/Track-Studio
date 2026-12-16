@@ -207,14 +207,10 @@ function handleTransitionKeydown(row: TransitionDirectoryRow, event: KeyboardEve
     return
   }
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-  if (
-    event.key === 'ArrowLeft' ||
-    event.key === 'ArrowRight' ||
-    event.key === '[' ||
-    event.key === ']' ||
-    event.key === 'Home' ||
-    event.key === 'End'
-  ) {
+  const forwardNav =
+    event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  const backwardNav = event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
+  if (forwardNav || backwardNav || event.key === 'Home' || event.key === 'End') {
     const bar = (event.currentTarget as HTMLElement | null)?.closest('.studio-transition-bar')
     if (!bar) return
     const buttons = [...bar.querySelectorAll<HTMLButtonElement>('.studio-transition-button')]
@@ -225,7 +221,7 @@ function handleTransitionKeydown(row: TransitionDirectoryRow, event: KeyboardEve
         ? 0
         : event.key === 'End'
           ? buttons.length - 1
-          : idx + (event.key === 'ArrowRight' || event.key === ']' ? 1 : -1)
+          : idx + (forwardNav ? 1 : -1)
     const nextBtn = buttons[targetIdx]
     const nextEntry = visible.value[targetIdx]
     if (!nextBtn || !nextEntry || targetIdx === idx) return
@@ -239,6 +235,10 @@ function handleTransitionKeydown(row: TransitionDirectoryRow, event: KeyboardEve
     event.preventDefault()
     event.stopPropagation()
     if (!props.busy) emit('audition', row)
+  } else if (event.key === 'Enter') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('select', row)
   } else if (event.key === 'z' || event.key === 'Z') {
     event.preventDefault()
     event.stopPropagation()
@@ -248,6 +248,12 @@ function handleTransitionKeydown(row: TransitionDirectoryRow, event: KeyboardEve
     event.preventDefault()
     event.stopPropagation()
     emit('toggleLock', row)
+  } else if (event.key === 'c' || event.key === 'C') {
+    if (props.busy) return
+    event.preventDefault()
+    event.stopPropagation()
+    props.studio.selectStudioTransition(row)
+    props.studio.selectStudioCategory('curves')
   } else if (event.key === 's' || event.key === 'S') {
     if (props.busy || row.items.length !== 2) return
     event.preventDefault()

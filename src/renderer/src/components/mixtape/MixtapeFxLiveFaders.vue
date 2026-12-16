@@ -124,6 +124,36 @@ function onAxisKeydown(item: (typeof sliders.value)[number], event: KeyboardEven
   ) {
     event.preventDefault()
     resetAxis(item.axis, item.neutral)
+  } else if (!event.shiftKey && !event.repeat && event.key === 'End') {
+    event.preventDefault()
+    props.surface.slide(item.axis, item.high)
+    props.surface.stopSlide()
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    const delta = (event.key === 'PageUp' ? 1 : -1) * item.step * 10
+    const next = Math.min(item.high, Math.max(item.low, Number((item.value + delta).toFixed(4))))
+    if (next !== item.value) {
+      props.surface.slide(item.axis, next)
+      props.surface.stopSlide()
+    }
+  } else if (
+    !event.shiftKey &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    const container = (event.currentTarget as HTMLElement | null)?.closest('.live-faders')
+    const inputs = container
+      ? [...container.querySelectorAll<HTMLInputElement>('input[type="range"]:enabled')]
+      : []
+    const idx = inputs.indexOf(event.currentTarget as HTMLInputElement)
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const nextInput = inputs[(idx + dir + inputs.length) % inputs.length]
+    if (idx >= 0 && nextInput && inputs.length > 1) {
+      event.preventDefault()
+      nextInput.focus({ preventScroll: true })
+    }
   }
 }
 function wheelAxis(item: (typeof sliders.value)[number], event: WheelEvent) {

@@ -58,6 +58,21 @@ function onPanelKeydown(event: KeyboardEvent) {
     return
   }
   if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    const sliders = [...(panel.value?.querySelectorAll<HTMLElement>('[role="slider"]') ?? [])]
+    if (sliders.length > 1) {
+      const idx = Math.max(0, sliders.indexOf(document.activeElement as HTMLElement))
+      const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+      event.preventDefault()
+      sliders[(idx + dir + sliders.length) % sliders.length]?.focus({ preventScroll: true })
+    }
+    return
+  }
+  if (
     (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
     event.target instanceof HTMLButtonElement &&
     event.target.classList.contains('band-kill')
@@ -127,7 +142,12 @@ onUnmounted(() => {
         </BubbleBoxTrigger>
       </header>
       <div class="controls">
-        <div v-for="(band, index) in monitorBands" :key="band" class="band">
+        <div
+          v-for="(band, index) in monitorBands"
+          :key="band"
+          class="band"
+          @wheel.prevent="wheelBand(band, $event)"
+        >
           <BubbleBoxTrigger
             tag="button"
             type="button"
