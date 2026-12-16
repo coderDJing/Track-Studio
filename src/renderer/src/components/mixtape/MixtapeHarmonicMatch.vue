@@ -234,7 +234,6 @@ watch(pair, (v) => {
             v-if="canAudition"
             tag="button"
             type="button"
-            wrapper-tag="span"
             class="audition-btn"
             :class="{ active: isAuditioning }"
             data-match-audition

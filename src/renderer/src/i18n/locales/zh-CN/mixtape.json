@@ -51,7 +51,9 @@
       "preview": "仅用于时间线监听，导出沿用工程包络。",
       "flat": "归零",
       "band": "{name} EQ",
-      "lane": "第 {lane} 轨"
+      "lane": "第 {lane} 轨",
+      "killHint": "点击或按数字键切换频段静音（Kill）",
+      "resetBandHint": "双击归零该频段"
     },
     "midi": {
       "knobMode": "旋钮模式",

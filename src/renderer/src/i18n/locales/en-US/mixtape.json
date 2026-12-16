@@ -51,7 +51,9 @@
       "preview": "Timeline monitoring only. Exports use the project envelopes.",
       "flat": "Reset EQ",
       "band": "{name} EQ",
-      "lane": "Lane {lane}"
+      "lane": "Lane {lane}",
+      "killHint": "Click or press 1–3 to toggle band kill",
+      "resetBandHint": "Double-click to reset band to 0 dB"
     },
     "midi": {
       "knobMode": "Knob mode",

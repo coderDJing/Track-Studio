@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import WindowVolumeDial from '../WindowVolumeDial.vue'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import {
   monitorBands,
   monitorBandLabel,
@@ -22,6 +23,29 @@ function resetBand(band: MonitorBand) {
 function escapePanel() {
   emit('close')
   props.anchor.focus({ preventScroll: true })
+}
+function onPanelKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    escapePanel()
+    return
+  }
+  if (event.repeat) return
+  if (event.key === '1' || event.key === '2' || event.key === '3') {
+    const band = monitorBands[Number(event.key) - 1]
+    if (band) {
+      event.preventDefault()
+      toggleBandKill(band)
+    }
+    return
+  }
+  if (event.key === '0' || event.key === 'r' || event.key === 'R') {
+    if (!monitorBands.every((b) => props.eq[b] === 0.5)) {
+      event.preventDefault()
+      emit('reset')
+    }
+  }
 }
 function place() {
   const el = panel.value
@@ -59,29 +83,35 @@ onUnmounted(() => {
       role="dialog"
       :aria-label="t('mixtape.laneEq.title', { lane: lane + 1 })"
       @toggle="!panel?.matches(':popover-open') && emit('close')"
-      @keydown.stop
-      @keydown.esc.stop.prevent="escapePanel"
+      @keydown.stop="onPanelKeydown"
     >
       <header>
         <strong>{{ t('mixtape.laneEq.title', { lane: lane + 1 }) }}</strong
-        ><button
+        ><BubbleBoxTrigger
+          tag="button"
           type="button"
+          wrapper-tag="span"
+          :title="t('mixtape.laneEq.flat')"
+          shortcut="0"
           :disabled="monitorBands.every((b) => eq[b] === 0.5)"
           @click="emit('reset')"
         >
           {{ t('mixtape.laneEq.flat') }}
-        </button>
+        </BubbleBoxTrigger>
       </header>
       <div class="controls">
-        <div v-for="band in monitorBands" :key="band" class="band">
-          <button
+        <div v-for="(band, index) in monitorBands" :key="band" class="band">
+          <BubbleBoxTrigger
+            tag="button"
             type="button"
             class="band-kill"
+            :title="t('mixtape.laneEq.killHint')"
+            :shortcut="String(index + 1)"
             :aria-pressed="eq[band] === 0"
             @click="toggleBandKill(band)"
           >
             {{ t('mixtape.laneNames.' + band) }}
-          </button>
+          </BubbleBoxTrigger>
           <WindowVolumeDial
             :model-value="eq[band]"
             :size="34"
@@ -91,9 +121,13 @@ onUnmounted(() => {
             @update:model-value="emit('change', band, $event)"
             @dblclick.stop="resetBand(band)"
           />
-          <output class="band-output" @dblclick.stop="resetBand(band)">{{
-            monitorBandLabel(eq[band])
-          }}</output>
+          <BubbleBoxTrigger
+            tag="output"
+            class="band-output"
+            :title="t('mixtape.laneEq.resetBandHint')"
+            @dblclick.stop="resetBand(band)"
+            >{{ monitorBandLabel(eq[band]) }}</BubbleBoxTrigger
+          >
         </div>
       </div>
       <small>{{ t('mixtape.laneEq.preview') }}</small>
@@ -127,7 +161,7 @@ header strong {
   font-size: 13px;
   font-weight: 600;
 }
-header button {
+header :deep(button) {
   border: 0;
   padding: 3px 5px;
   border-radius: 3px;
@@ -136,10 +170,10 @@ header button {
   font: inherit;
   cursor: pointer;
 }
-header button:hover:enabled {
+header :deep(button:hover:enabled) {
   background: var(--hover);
 }
-header button:disabled {
+header :deep(button:disabled) {
   color: var(--text-weak);
   cursor: default;
 }
