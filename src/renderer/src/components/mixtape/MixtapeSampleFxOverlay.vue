@@ -41,6 +41,7 @@ defineProps<{
         :scale="pxPerSec"
         :disabled="busy || fxPanel.recorder.active.value"
         sample
+        @pointerdown.capture="strip.key !== fxSample.selectedKey && fxSample.choose(strip.key)"
         @keydown.stop
         @contextmenu.stop
       />
@@ -87,11 +88,22 @@ defineProps<{
 .separate {
   pointer-events: none;
 }
+.separate:not(.chosen) :deep(.fx-block) {
+  opacity: 0.66;
+  transition: opacity 0.12s ease;
+}
+.separate:not(.chosen) :deep(.fx-block:hover) {
+  opacity: 0.96;
+}
 .separate:not(.chosen) :deep(.fx-block.focused) {
   outline: none;
 }
 .separate.chosen {
   z-index: 6;
+}
+.separate.chosen :deep(.fx-block) {
+  border-color: var(--studio-amber);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--studio-amber) 38%, transparent);
 }
 .sample-fx-envelope {
   position: absolute;

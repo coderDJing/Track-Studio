@@ -109,7 +109,7 @@ const props = defineProps<{
   handleExportResolveClashes?: () => void
   handleExportCloseGaps?: () => void
   handleExportPrepareStems?: () => void
-  handleExportLocateIssue?: (issue: MixtapeFlightCheckIssue) => void
+  handleExportLocateIssue?: (issue: MixtapeFlightCheckIssue, play: boolean) => void
   chapterDialogVisible: boolean
   chapterText: string
   handleChapterDialogClose: () => void
@@ -572,7 +572,7 @@ const menuStyle = computed(() =>
     @resolve-clashes="handleExportResolveClashes?.()"
     @close-gaps="handleExportCloseGaps?.()"
     @prepare-stems="handleExportPrepareStems?.()"
-    @locate="handleExportLocateIssue?.($event)"
+    @locate="(issue, play) => handleExportLocateIssue?.(issue, play)"
     @confirm="handleOutputDialogConfirm"
     @cancel="handleOutputDialogCancel"
   />

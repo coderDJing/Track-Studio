@@ -85,6 +85,35 @@ describe('mixtapeExportFlightCheck', () => {
     )
   })
 
+  it('suppresses false-positive gap warnings when a voiceover/sample clip bridges consecutive tracks and detects global BPM envelope ramps', () => {
+    const t1 = makeTrack('a', 0, { bpm: 120, originalBpm: 120 })
+    const t2 = makeTrack('b', 1, { bpm: 120, originalBpm: 120 })
+
+    const report = buildMixtapeExportFlightCheck({
+      tracks: [t1, t2],
+      layoutItems: [
+        { track: t1, startSec: 0 }, // 0..60
+        { track: t2, startSec: 68 } // 68..128 (8s track interval bridged by voiceover 58..70)
+      ],
+      sampleSpans: [{ startSec: 58, endSec: 70 }],
+      globalBpmEnvelope: [
+        { sec: 0, bpm: 120 },
+        { sec: 100, bpm: 136 } // +13.3% > 8% during t2!
+      ],
+      studioRows: [],
+      resolveTrackDurationSeconds: () => 60,
+      resolveTrackSourceDurationSeconds: () => 60
+    })
+
+    expect(report.gapCount).toBe(0)
+    expect(report.stretchCount).toBe(1)
+    expect(report.issues).toHaveLength(1)
+    expect(report.issues[0]).toMatchObject({
+      kind: 'bpmStretch',
+      trackId: 'b'
+    })
+  })
+
   it('returns zero issues for a clean ready project', () => {
     const t1 = makeTrack('a', 0, {
       stemStatus: 'ready',

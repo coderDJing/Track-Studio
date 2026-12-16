@@ -33,6 +33,8 @@ export type BuildMixtapeExportFlightCheckInput = {
   tracks: readonly MixtapeTrack[]
   layoutItems: readonly Pick<TimelineTrackLayout, 'track' | 'startSec'>[]
   studioRows: readonly TransitionDirectoryRow[]
+  sampleSpans?: readonly { startSec: number; endSec: number }[]
+  globalBpmEnvelope?: readonly { sec: number; bpm: number }[]
   isStemMixMode?: boolean
   resolveTrackDurationSeconds: (track: MixtapeTrack) => number
   resolveTrackSourceDurationSeconds: (track: MixtapeTrack) => number
@@ -46,26 +48,108 @@ function defaultTrackTitle(track: MixtapeTrack): string {
   return String(track.title || track.filePath || track.id).trim() || track.id
 }
 
+export function sampleEnvelopeBpmsInWindow(
+  envelope: readonly { sec: number; bpm: number }[] | undefined,
+  startSec: number,
+  endSec: number
+): number[] {
+  if (!envelope?.length || !(endSec >= startSec)) return []
+  const pts = envelope
+    .filter((p) => Number.isFinite(p.sec) && Number.isFinite(p.bpm) && p.bpm > 0)
+    .slice()
+    .sort((a, b) => a.sec - b.sec)
+  if (!pts.length) return []
+
+  const evalAt = (sec: number): number => {
+    if (sec <= pts[0].sec) return pts[0].bpm
+    const last = pts[pts.length - 1]
+    if (sec >= last.sec) return last.bpm
+    for (let i = 1; i < pts.length; i++) {
+      const right = pts[i]
+      if (sec <= right.sec) {
+        const left = pts[i - 1]
+        const span = right.sec - left.sec
+        if (span <= 0.0001) return right.bpm
+        return left.bpm + ((sec - left.sec) / span) * (right.bpm - left.bpm)
+      }
+    }
+    return last.bpm
+  }
+
+  const values = [evalAt(startSec), evalAt(endSec)]
+  for (const pt of pts) {
+    if (pt.sec > startSec && pt.sec < endSec) values.push(pt.bpm)
+  }
+  return values
+}
+
 export function resolveTrackMaxTempoStretch(
-  track: MixtapeTrack
+  track: MixtapeTrack,
+  extraCandidateBpms?: readonly number[]
 ): { signedRatio: number; origBpm: number; targetBpm: number } | null {
   const origBpm = Number(track.originalBpm)
-  const targetBpm = Number(track.bpm)
-  if (
-    !Number.isFinite(origBpm) ||
-    !(origBpm > 0) ||
-    !Number.isFinite(targetBpm) ||
-    !(targetBpm > 0)
-  ) {
-    return null
+  if (!Number.isFinite(origBpm) || !(origBpm > 0)) return null
+
+  const candidates: number[] = []
+  if (extraCandidateBpms && extraCandidateBpms.length > 0) {
+    for (const bpm of extraCandidateBpms) {
+      if (Number.isFinite(bpm) && bpm > 0) candidates.push(bpm)
+    }
   }
-  const maxAbs = Math.abs(targetBpm - origBpm) / origBpm
+  if (!candidates.length) {
+    const targetBpm = Number(track.bpm)
+    if (Number.isFinite(targetBpm) && targetBpm > 0) candidates.push(targetBpm)
+  }
+  if (!candidates.length) return null
+
+  let extremeBpm = candidates[0]
+  let maxAbs = Math.abs(extremeBpm - origBpm) / origBpm
+  for (const bpm of candidates.slice(1)) {
+    const abs = Math.abs(bpm - origBpm) / origBpm
+    if (abs > maxAbs) {
+      maxAbs = abs
+      extremeBpm = bpm
+    }
+  }
   if (maxAbs <= MAX_RECOMMENDED_TEMPO_STRETCH_RATIO) return null
   return {
-    signedRatio: (targetBpm - origBpm) / origBpm,
+    signedRatio: (extremeBpm - origBpm) / origBpm,
     origBpm,
-    targetBpm
+    targetBpm: extremeBpm
   }
+}
+
+export function findUncoveredSilenceGaps(
+  gapStart: number,
+  gapEnd: number,
+  sampleSpans: readonly { startSec: number; endSec: number }[] | undefined,
+  minGapSec = 0.2
+): { start: number; end: number }[] {
+  if (gapEnd - gapStart < minGapSec) return []
+  if (!sampleSpans?.length) return [{ start: gapStart, end: gapEnd }]
+
+  const clipped = sampleSpans
+    .map((s) => ({
+      start: Math.max(gapStart, s.startSec),
+      end: Math.min(gapEnd, s.endSec)
+    }))
+    .filter((s) => s.end > s.start)
+    .sort((a, b) => a.start - b.start || a.end - b.end)
+
+  if (!clipped.length) return [{ start: gapStart, end: gapEnd }]
+
+  const gaps: { start: number; end: number }[] = []
+  let cursor = gapStart
+  for (const span of clipped) {
+    if (span.start - cursor >= minGapSec) {
+      gaps.push({ start: cursor, end: span.start })
+    }
+    if (span.end > cursor) cursor = span.end
+  }
+  if (gapEnd - cursor >= minGapSec) {
+    gaps.push({ start: cursor, end: gapEnd })
+  }
+  return gaps
 }
 
 export function buildMixtapeExportFlightCheck(
@@ -75,6 +159,8 @@ export function buildMixtapeExportFlightCheck(
     tracks,
     layoutItems,
     studioRows,
+    sampleSpans,
+    globalBpmEnvelope,
     isStemMixMode = false,
     resolveTrackDurationSeconds,
     resolveTrackSourceDurationSeconds,
@@ -121,7 +207,8 @@ export function buildMixtapeExportFlightCheck(
       continue
     }
 
-    const stretch = resolveTrackMaxTempoStretch(track)
+    const envelopeBpms = sampleEnvelopeBpmsInWindow(globalBpmEnvelope, span.startSec, span.endSec)
+    const stretch = resolveTrackMaxTempoStretch(track, envelopeBpms)
     if (stretch) {
       stretchCount++
       const pct = stretch.signedRatio * 100
@@ -211,20 +298,22 @@ export function buildMixtapeExportFlightCheck(
     let covered = orderedSpans[0]
     for (let i = 1; i < orderedSpans.length; i++) {
       const cur = orderedSpans[i]
-      const gapSec = cur.start - covered.end
-      if (gapSec >= 0.2) {
-        gapCount++
-        issues.push({
-          id: `gap:${covered.track.id}:${cur.track.id}:${covered.end.toFixed(2)}`,
-          kind: 'gap',
-          severity: 'warn',
-          startSec: covered.end,
-          endSec: cur.start,
-          trackId: cur.track.id,
-          trackTitle: resolveTrackTitle(covered.track),
-          nextTrackTitle: resolveTrackTitle(cur.track),
-          detailValue: `${gapSec.toFixed(1)}s`
-        })
+      if (cur.start - covered.end >= 0.2) {
+        const uncovered = findUncoveredSilenceGaps(covered.end, cur.start, sampleSpans, 0.2)
+        for (const sub of uncovered) {
+          gapCount++
+          issues.push({
+            id: `gap:${covered.track.id}:${cur.track.id}:${sub.start.toFixed(2)}`,
+            kind: 'gap',
+            severity: 'warn',
+            startSec: sub.start,
+            endSec: sub.end,
+            trackId: cur.track.id,
+            trackTitle: resolveTrackTitle(covered.track),
+            nextTrackTitle: resolveTrackTitle(cur.track),
+            detailValue: `${(sub.end - sub.start).toFixed(1)}s`
+          })
+        }
       }
       if (cur.end > covered.end) covered = cur
     }

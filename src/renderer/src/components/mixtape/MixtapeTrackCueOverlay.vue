@@ -46,6 +46,7 @@ const markers = computed(() =>
           : emit('seek', item.startSec + marker.localSec)
       "
       @dblclick.stop="emit('play', item.startSec + marker.localSec)"
+      @contextmenu.stop.prevent="emit('play', item.startSec + marker.localSec)"
     >
       <HotCueMarkersLayer
         v-if="marker.hotCue"
@@ -83,6 +84,13 @@ const markers = computed(() =>
   width: 0;
   border-left: 1px solid var(--cue-color);
   filter: drop-shadow(0 0 1px var(--waveform-bg));
+  transition: filter 0.12s ease;
+}
+
+.mixtape-track-cue:hover {
+  z-index: 2;
+  border-left-width: 1.5px;
+  filter: drop-shadow(0 0 2px var(--cue-color));
 }
 
 .mixtape-track-cue--memory {

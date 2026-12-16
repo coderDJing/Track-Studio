@@ -520,19 +520,20 @@ function handleSampleRowKeydown(
         <BubbleBoxTrigger
           tag="button"
           type="button"
+          class="sample-row-main"
           :title="t('mixtape.studio.locateSample')"
           @click="revealSample(sample.start, sample.end, sample.lane)"
           @dblclick="playSampleFromStart(sample.start)"
           @keydown="handleSampleRowKeydown(sample, $event)"
         >
-          <span v-if="sample.lane !== undefined">{{
+          <span v-if="sample.lane !== undefined" class="sample-row-meta">{{
             sample.lane === STUDIO_INPUT_LANE
               ? t('mixtape.studio.inputLane')
               : t('mixtape.studio.sampleLane', { lane: sample.lane + 1 })
           }}</span>
-          <span>{{ formatPlayerTime(sample.start) }}</span
+          <span class="sample-row-time">{{ formatPlayerTime(sample.start) }}</span
           ><strong>{{ sample.name }}</strong>
-          <span>{{ t('mixtape.sampleSources.' + sample.kind) }}</span>
+          <span class="sample-row-meta">{{ t('mixtape.sampleSources.' + sample.kind) }}</span>
           <span v-if="sample.gainDb !== 0" class="sample-gain-pill"
             >{{ sample.gainDb > 0 ? '+' : '' }}{{ sample.gainDb.toFixed(1) }} dB</span
           >
@@ -541,7 +542,7 @@ function handleSampleRowKeydown(
           tag="button"
           wrapper-tag="span"
           type="button"
-          class="open-sample-fx"
+          class="sample-row-icon-btn"
           :data-sample-play="sample.id"
           :title="t('mixtape.studio.samplePlayHint')"
           :aria-label="t('mixtape.studio.samplePlayHint')"
@@ -552,7 +553,7 @@ function handleSampleRowKeydown(
           tag="button"
           wrapper-tag="span"
           type="button"
-          class="open-sample-fx"
+          class="sample-row-icon-btn"
           :data-sample-zoom="sample.id"
           :title="t('mixtape.studio.sampleZoomHint')"
           :aria-label="t('mixtape.studio.sampleZoomHint')"
@@ -563,7 +564,7 @@ function handleSampleRowKeydown(
           tag="button"
           wrapper-tag="span"
           type="button"
-          class="open-sample-fx"
+          class="sample-row-icon-btn"
           :data-sample-move-playhead="sample.id"
           :disabled="ui.sampleClipProps.value.busy || mix.outputRunning.value"
           :title="t('mixtape.studio.sampleMovePlayheadHint')"
@@ -575,7 +576,7 @@ function handleSampleRowKeydown(
           tag="button"
           wrapper-tag="span"
           type="button"
-          class="open-sample-fx"
+          class="sample-row-icon-btn"
           :data-sample-dup-playhead="sample.id"
           :disabled="ui.sampleClipProps.value.busy || mix.outputRunning.value"
           :title="t('mixtape.studio.sampleDupPlayheadHint')"
@@ -587,8 +588,9 @@ function handleSampleRowKeydown(
           tag="button"
           wrapper-tag="span"
           type="button"
-          class="open-sample-fx"
+          class="sample-row-icon-btn"
           :data-sample-autofit="sample.id"
+          shortcut="A"
           :disabled="!commit || ui.sampleClipProps.value.busy || mix.outputRunning.value"
           :title="t('mixtape.studio.voiceoverAutoFitHint')"
           :aria-label="t('mixtape.studio.voiceoverAutoFitHint')"
@@ -608,7 +610,7 @@ function handleSampleRowKeydown(
           tag="button"
           wrapper-tag="span"
           type="button"
-          class="remove-sample-btn"
+          class="sample-row-icon-btn remove-sample-btn"
           :data-sample-remove="sample.id"
           :disabled="ui.sampleClipProps.value.busy || mix.outputRunning.value"
           :title="t('mixtape.sampleRemove')"

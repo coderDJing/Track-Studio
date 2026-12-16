@@ -215,6 +215,35 @@
     background: var(--bg-elev);
   }
 }
+.sample-clip__duck {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  select {
+    height: 19px;
+    border: 1px solid var(--mixtape-panel-border-soft);
+    border-radius: 3px;
+    padding-inline: 3px;
+    color: var(--text);
+    background: var(--bg-elev);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+}
+.sample-clip__duck-pill {
+  flex: none;
+  margin-inline-start: 4px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--studio-amber) 22%, var(--waveform-bg));
+  color: var(--studio-amber);
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 12px;
+}
 .sample-clip__link {
   display: grid;
   place-items: center;

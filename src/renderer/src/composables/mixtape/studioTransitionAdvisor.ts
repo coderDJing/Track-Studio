@@ -12,6 +12,8 @@ export type TransitionAdviceReason =
   | 'energyCool'
   | 'smoothHarmonic'
 
+export type TransitionAdvisorTone = 'warn' | 'lift' | 'cool' | 'match'
+
 export type TransitionPrescription = {
   preset: StudioTransitionPreset
   category: Extract<StudioTransitionCategory, 'curves' | 'stems'>
@@ -26,6 +28,27 @@ export type TransitionAdvisorInput = {
   hasUnresolvedVocalClash: boolean
   hasUnresolvedBassClash: boolean
   stemsReady: boolean
+  maxAvailableBars?: 2 | 4 | 8 | 16
+}
+
+export type TransitionAdvisorReport = {
+  primaryReason: TransitionAdviceReason
+  bpmGapPct: number
+  tone: TransitionAdvisorTone
+  prescriptions: TransitionPrescription[]
+}
+
+const ADVISOR_BAR_STEPS = [2, 4, 8, 16] as const
+
+export function clampAdvisorBars(
+  desired: 2 | 4 | 8 | 16,
+  maxAvailableBars?: 2 | 4 | 8 | 16
+): 2 | 4 | 8 | 16 {
+  if (!maxAvailableBars || desired <= maxAvailableBars) return desired
+  for (let i = ADVISOR_BAR_STEPS.length - 1; i >= 0; i--) {
+    if (ADVISOR_BAR_STEPS[i] <= maxAvailableBars) return ADVISOR_BAR_STEPS[i]
+  }
+  return 2
 }
 
 export function computeTransitionBpmGapRatio(bpms: readonly (number | null | undefined)[]): number {
@@ -37,17 +60,34 @@ export function computeTransitionBpmGapRatio(bpms: readonly (number | null | und
   return minBpm > 0 ? Math.abs(valid[1] - valid[0]) / minBpm : 0
 }
 
-export function recommendTransitionPrescriptions(
-  input: TransitionAdvisorInput
-): TransitionPrescription[] {
+function resolveTone(reason: TransitionAdviceReason): TransitionAdvisorTone {
+  if (
+    reason === 'vocalClashStem' ||
+    reason === 'vocalClashFilter' ||
+    reason === 'bassClash' ||
+    reason === 'largeBpmGap' ||
+    reason === 'keyClash'
+  ) {
+    return 'warn'
+  }
+  if (reason === 'energyLift') return 'lift'
+  if (reason === 'energyCool') return 'cool'
+  return 'match'
+}
+
+export function diagnoseTransitionAdvisor(input: TransitionAdvisorInput): TransitionAdvisorReport {
   const candidates: TransitionPrescription[] = []
   const push = (item: TransitionPrescription) => {
     if (!candidates.some((existing) => existing.preset === item.preset)) {
-      candidates.push(item)
+      candidates.push({
+        ...item,
+        bars: clampAdvisorBars(item.bars, input.maxAvailableBars)
+      })
     }
   }
 
   const bpmGap = computeTransitionBpmGapRatio(input.bpms)
+  const bpmGapPct = Math.round(bpmGap * 1000) / 10
 
   if (input.hasUnresolvedVocalClash) {
     if (input.stemsReady) {
@@ -90,5 +130,18 @@ export function recommendTransitionPrescriptions(
   push({ preset: 'hpfSweep', category: 'curves', bars: 8, reason: 'smoothHarmonic' })
   push({ preset: 'crossfade', category: 'curves', bars: 8, reason: 'smoothHarmonic' })
 
-  return candidates.slice(0, 3)
+  const prescriptions = candidates.slice(0, 3)
+  const primaryReason = prescriptions[0]?.reason ?? 'smoothHarmonic'
+  return {
+    primaryReason,
+    bpmGapPct,
+    tone: resolveTone(primaryReason),
+    prescriptions
+  }
+}
+
+export function recommendTransitionPrescriptions(
+  input: TransitionAdvisorInput
+): TransitionPrescription[] {
+  return diagnoseTransitionAdvisor(input).prescriptions
 }

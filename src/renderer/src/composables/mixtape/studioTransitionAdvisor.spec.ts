@@ -1,51 +1,73 @@
 import { describe, expect, it } from 'vitest'
 import {
   computeTransitionBpmGapRatio,
+  diagnoseTransitionAdvisor,
   recommendTransitionPrescriptions
 } from './studioTransitionAdvisor'
 
 describe('studioTransitionAdvisor', () => {
-  it('prioritizes stemSwap when vocal clash exists and stems are ready', () => {
-    const recs = recommendTransitionPrescriptions({
-      bpms: [126, 126],
+  it('prioritizes stemSwap when vocal clash is unresolved and stems are ready', () => {
+    const list = recommendTransitionPrescriptions({
+      bpms: [128, 128],
       compatible: true,
       energyTrend: 'steady',
       hasUnresolvedVocalClash: true,
       hasUnresolvedBassClash: false,
       stemsReady: true
     })
-    expect(recs[0]).toEqual({
+    expect(list).toHaveLength(3)
+    expect(list[0]).toEqual({
       preset: 'stemSwap',
       category: 'stems',
       bars: 8,
       reason: 'vocalClashStem'
     })
-    expect(recs).toHaveLength(3)
   })
 
-  it('recommends short echoOut and brakeStop transitions for >8% BPM jumps', () => {
-    expect(computeTransitionBpmGapRatio([100, 128])).toBeCloseTo(0.28)
-    const recs = recommendTransitionPrescriptions({
-      bpms: [100, 128],
+  it('recommends short echoOut and brakeStop on large BPM gaps (>8%)', () => {
+    expect(computeTransitionBpmGapRatio([100, 125])).toBeCloseTo(0.25)
+    const list = recommendTransitionPrescriptions({
+      bpms: [100, 125],
       compatible: true,
       energyTrend: 'steady',
       hasUnresolvedVocalClash: false,
       hasUnresolvedBassClash: false,
       stemsReady: false
     })
-    expect(recs.map((r) => r.preset).slice(0, 2)).toEqual(['echoOut', 'brakeStop'])
-    expect(recs[0].bars).toBe(4)
+    expect(list[0]).toMatchObject({ preset: 'echoOut', bars: 4, reason: 'largeBpmGap' })
+    expect(list[1]).toMatchObject({ preset: 'brakeStop', bars: 2, reason: 'largeBpmGap' })
   })
 
-  it('recommends energy-aware and smooth harmonic recipes when no clashes exist', () => {
-    const liftRecs = recommendTransitionPrescriptions({
-      bpms: [124, 126],
+  it('suggests 16-bar smooth harmonic blends when tracks are compatible and clash-free', () => {
+    const list = recommendTransitionPrescriptions({
+      bpms: [126, 128],
       compatible: true,
-      energyTrend: 'lift',
+      energyTrend: 'steady',
       hasUnresolvedVocalClash: false,
       hasUnresolvedBassClash: false,
-      stemsReady: false
+      stemsReady: true
     })
-    expect(liftRecs[0]).toMatchObject({ preset: 'rollDrop', bars: 4, reason: 'energyLift' })
+    expect(list[0]).toEqual({
+      preset: 'stemBlend',
+      category: 'stems',
+      bars: 16,
+      reason: 'smoothHarmonic'
+    })
+  })
+
+  it('exposes live diagnosis tone/BPM delta and clamps recommended bars to available track headroom', () => {
+    const report = diagnoseTransitionAdvisor({
+      bpms: [126, 128],
+      compatible: true,
+      energyTrend: 'steady',
+      hasUnresolvedVocalClash: false,
+      hasUnresolvedBassClash: false,
+      stemsReady: true,
+      maxAvailableBars: 4
+    })
+    expect(report.primaryReason).toBe('smoothHarmonic')
+    expect(report.tone).toBe('match')
+    expect(report.bpmGapPct).toBe(1.6)
+    expect(report.prescriptions.every((rec) => rec.bars <= 4)).toBe(true)
   })
 })

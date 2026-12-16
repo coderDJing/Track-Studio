@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { formatPlayerTime } from '@shared/playerTime'
 import { t } from '@renderer/utils/translate'
 import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type {
   MixtapeExportPreflight,
-  MixtapeFlightCheckIssue
+  MixtapeFlightCheckIssue,
+  MixtapeFlightCheckIssueKind
 } from '@renderer/composables/mixtape/mixtapeExportFlightCheck'
 
 const props = defineProps<{
@@ -17,10 +18,19 @@ const emit = defineEmits<{
   resolveClashes: []
   closeGaps: []
   prepareStems: []
-  locate: [issue: MixtapeFlightCheckIssue]
+  locate: [issue: MixtapeFlightCheckIssue, play: boolean]
 }>()
 
 const expanded = ref(false)
+const activeFilter = ref<'all' | MixtapeFlightCheckIssueKind>('all')
+
+watch(
+  () => props.preflight.missingCount > 0,
+  (hasFatal) => {
+    if (hasFatal) expanded.value = true
+  },
+  { immediate: true }
+)
 
 const summaryBadges = computed(() => {
   const p = props.preflight
@@ -46,8 +56,50 @@ const summaryBadges = computed(() => {
   return items
 })
 
+const filterOptions = computed(() => {
+  const counts = new Map<MixtapeFlightCheckIssueKind, number>()
+  for (const issue of props.preflight.issues) {
+    counts.set(issue.kind, (counts.get(issue.kind) ?? 0) + 1)
+  }
+  if (counts.size < 2) return []
+  const order: MixtapeFlightCheckIssueKind[] = [
+    'missing',
+    'clash',
+    'gap',
+    'unreadyStem',
+    'bpmStretch',
+    'reviewFlag'
+  ]
+  return [
+    { id: 'all' as const, count: props.preflight.issues.length },
+    ...order.filter((k) => (counts.get(k) ?? 0) > 0).map((id) => ({ id, count: counts.get(id)! }))
+  ]
+})
+
+watch(filterOptions, (opts) => {
+  if (activeFilter.value !== 'all' && !opts.some((opt) => opt.id === activeFilter.value)) {
+    activeFilter.value = 'all'
+  }
+})
+
+const visibleIssues = computed(() =>
+  activeFilter.value === 'all'
+    ? props.preflight.issues
+    : props.preflight.issues.filter((issue) => issue.kind === activeFilter.value)
+)
+
 const hasError = computed(() => props.preflight.missingCount > 0)
 const hasIssues = computed(() => summaryBadges.value.length > 0)
+
+function onFilterWheel(event: WheelEvent) {
+  const opts = filterOptions.value
+  if (opts.length < 2) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = opts.findIndex((o) => o.id === activeFilter.value)
+  const next = opts[((idx < 0 ? 0 : idx) + (delta > 0 ? 1 : -1) + opts.length) % opts.length]
+  if (next) activeFilter.value = next.id
+}
 
 function formatIssueLabel(issue: MixtapeFlightCheckIssue): string {
   switch (issue.kind) {
@@ -171,13 +223,31 @@ function onListKeydown(event: KeyboardEvent) {
       </div>
     </div>
     <div
-      v-if="expanded && preflight.issues.length > 0"
+      v-if="expanded && filterOptions.length > 1"
+      class="export-preflight__filters"
+      role="group"
+      @wheel.prevent="onFilterWheel"
+    >
+      <button
+        v-for="opt in filterOptions"
+        :key="opt.id"
+        type="button"
+        class="export-preflight__filter"
+        :data-flight-filter="opt.id"
+        :aria-pressed="activeFilter === opt.id"
+        @click="activeFilter = opt.id"
+      >
+        {{ t('mixtape.studio.flightFilter_' + opt.id) }} · {{ opt.count }}
+      </button>
+    </div>
+    <div
+      v-if="expanded && visibleIssues.length > 0"
       class="export-preflight__list"
       role="list"
       @keydown="onListKeydown"
     >
       <BubbleBoxTrigger
-        v-for="issue in preflight.issues"
+        v-for="issue in visibleIssues"
         :key="issue.id"
         tag="button"
         type="button"
@@ -185,8 +255,8 @@ function onListKeydown(event: KeyboardEvent) {
         :class="{ 'is-error': issue.severity === 'error' }"
         :data-flight-issue="issue.id"
         :title="t('mixtape.studio.exportPreflightLocateHint')"
-        @click="emit('locate', issue)"
-        @keydown.enter.stop.prevent="emit('locate', issue)"
+        @click="emit('locate', issue, $event.shiftKey)"
+        @keydown.enter.stop.prevent="emit('locate', issue, $event.shiftKey)"
       >
         <span class="export-preflight__issue-time">{{ formatPlayerTime(issue.startSec) }}</span>
         <span class="export-preflight__issue-label">{{ formatIssueLabel(issue) }}</span>
@@ -270,6 +340,42 @@ function onListKeydown(event: KeyboardEvent) {
   cursor: default;
 }
 
+.export-preflight__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.export-preflight__filter {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.export-preflight__filter:hover,
+.export-preflight__filter:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+  border-color: var(--accent);
+  outline: none;
+}
+
+.export-preflight__filter[aria-pressed='true'] {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg-elev));
+}
+
 .export-preflight__list {
   display: flex;
   flex-direction: column;
@@ -278,6 +384,11 @@ function onListKeydown(event: KeyboardEvent) {
   overflow-y: auto;
   padding-top: 4px;
   border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.export-preflight__filters + .export-preflight__list {
+  border-top: 0;
+  padding-top: 0;
 }
 
 .export-preflight__issue {

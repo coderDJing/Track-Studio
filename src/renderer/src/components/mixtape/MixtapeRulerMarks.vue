@@ -115,10 +115,11 @@ defineProps<{
   position: absolute;
   top: 1px;
   left: 4px;
-  padding: 1px 4px;
+  padding: 1px 5px;
   border-radius: 2px;
   background: var(--bg-elev);
   border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: 0 1px 3px color-mix(in srgb, #000 18%, transparent);
   color: var(--text);
   font-size: 9px;
   line-height: 11px;

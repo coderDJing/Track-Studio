@@ -1,11 +1,19 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { StudioTransitionPreset } from '../../composables/mixtape/clubCraftTransitionPresets'
-import type { TransitionPrescription } from '../../composables/mixtape/studioTransitionAdvisor'
+import type {
+  TransitionAdviceReason,
+  TransitionAdvisorTone,
+  TransitionPrescription
+} from '../../composables/mixtape/studioTransitionAdvisor'
 
 const props = defineProps<{
   prescriptions: readonly TransitionPrescription[]
+  primaryReason?: TransitionAdviceReason
+  bpmGapPct?: number
+  tone?: TransitionAdvisorTone
   activePreset: StudioTransitionPreset | null
   disabled: boolean
 }>()
@@ -15,15 +23,16 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const hostRef = ref<HTMLElement>()
 
 function onAdvisorKeydown(event: KeyboardEvent) {
   if (props.disabled || event.ctrlKey || event.metaKey || event.altKey) return
-  if (!event.shiftKey && /^[1-3]$/.test(event.key)) {
+  if (/^[1-3]$/.test(event.key)) {
     const rec = props.prescriptions[Number(event.key) - 1]
     if (rec) {
       event.preventDefault()
       event.stopPropagation()
-      emit('apply', rec, false)
+      emit('apply', rec, event.shiftKey)
     }
     return
   }
@@ -44,18 +53,57 @@ function onAdvisorKeydown(event: KeyboardEvent) {
         : ((idx < 0 ? 0 : idx) + (forward ? 1 : -1) + buttons.length) % buttons.length
   buttons[nextIdx]?.focus({ preventScroll: true })
 }
+
+function onAdvisorWheel(event: WheelEvent) {
+  if (props.disabled || props.prescriptions.length < 2) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const host = hostRef.value
+  const buttons = [
+    ...(host?.querySelectorAll<HTMLButtonElement>('button.advisor-chip:enabled') ?? [])
+  ]
+  if (buttons.length < 2) return
+  const focusedIdx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  const activeIdx = props.prescriptions.findIndex((rec) => rec.preset === props.activePreset)
+  const baseIdx = focusedIdx >= 0 ? focusedIdx : activeIdx >= 0 ? activeIdx : 0
+  const nextIdx = (baseIdx + (delta > 0 ? 1 : -1) + buttons.length) % buttons.length
+  buttons[nextIdx]?.focus({ preventScroll: true })
+  if (event.altKey) {
+    const rec = props.prescriptions[nextIdx]
+    if (rec) emit('apply', rec, event.shiftKey)
+  }
+}
+
+function onChipKeydown(rec: TransitionPrescription, event: KeyboardEvent) {
+  if (props.disabled) return
+  if ((event.key === 'Enter' || event.key === ' ') && event.shiftKey) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('apply', rec, true)
+  }
+}
 </script>
 
 <template>
   <div
     v-if="prescriptions.length"
+    ref="hostRef"
     class="transition-advisor"
     role="group"
     data-transition-advisor
     :aria-label="t('mixtape.studio.advisor.label')"
     @keydown="onAdvisorKeydown"
+    @wheel.prevent="onAdvisorWheel"
   >
     <span class="advisor-label">★ {{ t('mixtape.studio.advisor.label') }}</span>
+    <span
+      v-if="primaryReason"
+      class="advisor-diagnosis"
+      data-advisor-diagnosis
+      :data-tone="tone ?? 'match'"
+    >
+      {{ t('mixtape.studio.advisor.tag_' + primaryReason, { pct: (bpmGapPct ?? 0).toFixed(0) }) }}
+    </span>
     <BubbleBoxTrigger
       v-for="(rec, idx) in prescriptions"
       :key="rec.preset"
@@ -67,6 +115,7 @@ function onAdvisorKeydown(event: KeyboardEvent) {
       :data-advisor-preset="rec.preset"
       :aria-pressed="activePreset === rec.preset"
       :disabled="disabled"
+      :shortcut="String(idx + 1)"
       :title="
         t('mixtape.studio.advisor.reason_' + rec.reason, {
           preset: t('mixtape.audition.' + rec.preset),
@@ -74,6 +123,7 @@ function onAdvisorKeydown(event: KeyboardEvent) {
         })
       "
       @click="emit('apply', rec, $event.shiftKey)"
+      @keydown="onChipKeydown(rec, $event)"
     >
       <span class="advisor-chip__name">{{ t('mixtape.audition.' + rec.preset) }}</span>
       <em class="advisor-chip__bars">{{ t('mixtape.transitionSize.bars', { n: rec.bars }) }}</em>
@@ -97,7 +147,37 @@ function onAdvisorKeydown(event: KeyboardEvent) {
   font-weight: 600;
   color: var(--studio-amber);
   white-space: nowrap;
+  margin-inline-end: 1px;
+}
+.advisor-diagnosis {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 9px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   margin-inline-end: 2px;
+  color: var(--studio-sample);
+  background: color-mix(in srgb, var(--studio-sample) 14%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--studio-sample) 38%, var(--border));
+}
+.advisor-diagnosis[data-tone='warn'] {
+  color: var(--studio-amber);
+  background: color-mix(in srgb, var(--studio-amber) 14%, var(--bg));
+  border-color: color-mix(in srgb, var(--studio-amber) 42%, var(--border));
+}
+.advisor-diagnosis[data-tone='lift'] {
+  color: var(--studio-deck-b, var(--accent));
+  background: color-mix(in srgb, var(--studio-deck-b, var(--accent)) 14%, var(--bg));
+  border-color: color-mix(in srgb, var(--studio-deck-b, var(--accent)) 40%, var(--border));
+}
+.advisor-diagnosis[data-tone='cool'] {
+  color: var(--studio-deck-a, var(--text-secondary));
+  background: color-mix(in srgb, var(--studio-deck-a, var(--text-secondary)) 14%, var(--bg));
+  border-color: color-mix(in srgb, var(--studio-deck-a, var(--text-secondary)) 38%, var(--border));
 }
 .advisor-chip {
   display: inline-flex;
@@ -116,9 +196,11 @@ function onAdvisorKeydown(event: KeyboardEvent) {
 .advisor-chip.is-top {
   border-color: color-mix(in srgb, var(--studio-amber) 48%, var(--border));
 }
-.advisor-chip:hover:enabled {
+.advisor-chip:hover:enabled,
+.advisor-chip:focus-visible {
   border-color: var(--studio-amber);
   background: var(--hover);
+  outline: none;
 }
 .advisor-chip[aria-pressed='true'] {
   border-color: var(--studio-amber);

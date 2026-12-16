@@ -49,6 +49,7 @@ async function showProject() {
   align-items: center;
   gap: 4px;
   border: 0;
+  border-radius: 3px;
   background: transparent;
   color: var(--text-secondary);
   padding: 2px 6px;
@@ -56,9 +57,18 @@ async function showProject() {
   font-size: 11px;
   cursor: pointer;
 }
-.studio-show-project:hover {
+.studio-show-project:hover:not(:disabled) {
   color: var(--text);
-  background: var(--bg-hover);
+  background: var(--hover);
+}
+.studio-show-project:focus-visible {
+  color: var(--text);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.studio-show-project:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 svg {
   width: 14px;

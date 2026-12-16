@@ -92,7 +92,7 @@ const emit = defineEmits<{
   (event: 'resolveClashes'): void
   (event: 'closeGaps'): void
   (event: 'prepareStems'): void
-  (event: 'locate', issue: MixtapeFlightCheckIssue): void
+  (event: 'locate', issue: MixtapeFlightCheckIssue, play: boolean): void
 }>()
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
@@ -475,7 +475,7 @@ onUnmounted(() => {
           @resolve-clashes="emit('resolveClashes')"
           @close-gaps="emit('closeGaps')"
           @prepare-stems="emit('prepareStems')"
-          @locate="emit('locate', $event)"
+          @locate="(issue, play) => emit('locate', issue, play)"
         />
         <div v-if="!sample" class="form-row">
           <div class="form-label">{{ tLabel('mixtape.studio.exportPreset.label') }}</div>

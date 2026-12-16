@@ -7,7 +7,7 @@ import MixtapeStudioInspectorMetaBar from './MixtapeStudioInspectorMetaBar.vue'
 import MixtapeTransitionAdvisorBar from './MixtapeTransitionAdvisorBar.vue'
 import { hasStudioStemAssets } from '../../composables/mixtape/mixtapeStudioStem'
 import {
-  recommendTransitionPrescriptions,
+  diagnoseTransitionAdvisor,
   type TransitionPrescription
 } from '../../composables/mixtape/studioTransitionAdvisor'
 import type { OverlapFade, OverlapPreview } from '../../composables/mixtape/transitionLengthFade'
@@ -372,17 +372,22 @@ const stemsReadyForPair = computed(
     !props.stemPreparation &&
     props.row.items.every(({ track }) => hasStudioStemAssets(track))
 )
-const advisorPrescriptions = computed(() =>
+const maxAdvisorBars = computed<2 | 4 | 8 | 16>(() => {
+  if (props.row.items.length !== 2) return 8
+  return ([16, 8, 4, 2] as const).find((bars) => !props.previewOverlap(bars, 'keep').reason) ?? 2
+})
+const advisorReport = computed(() =>
   props.row.items.length === 2
-    ? recommendTransitionPrescriptions({
+    ? diagnoseTransitionAdvisor({
         bpms: props.row.bpms,
         compatible: transitionMeta.value.compatible,
         energyTrend: transitionMeta.value.energyTrend,
         hasUnresolvedVocalClash: Boolean(transitionClash.value && !transitionClash.value.resolved),
         hasUnresolvedBassClash: Boolean(bassClash.value && !bassClash.value.resolved),
-        stemsReady: stemsReadyForPair.value
+        stemsReady: stemsReadyForPair.value,
+        maxAvailableBars: maxAdvisorBars.value
       })
-    : []
+    : null
 )
 function applyAdvisorPrescription(rec: TransitionPrescription, presetOnly: boolean) {
   if (props.presetBusy || props.lockBusy || props.locked) return
@@ -658,8 +663,11 @@ function applyAdvisorPrescription(rec: TransitionPrescription, presetOnly: boole
       ><slot name="handoff-options"
     /></MixtapeOverlapControls>
     <MixtapeTransitionAdvisorBar
-      v-if="row.items.length === 2 && category !== 'effects'"
-      :prescriptions="advisorPrescriptions"
+      v-if="advisorReport && category !== 'effects'"
+      :prescriptions="advisorReport.prescriptions"
+      :primary-reason="advisorReport.primaryReason"
+      :bpm-gap-pct="advisorReport.bpmGapPct"
+      :tone="advisorReport.tone"
       :active-preset="lastAppliedPreset"
       :disabled="presetBusy || lockBusy || locked"
       @apply="applyAdvisorPrescription"
