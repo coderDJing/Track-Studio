@@ -165,6 +165,22 @@ function onPanelKeydown(event: KeyboardEvent) {
   } else if (event.key === 'h' || event.key === 'H') {
     event.preventDefault()
     order.setHarmony(order.harmony.value === 'fuzzy' ? 'mood' : 'fuzzy')
+  } else if ((event.code === 'KeyA' || event.code === 'KeyB') && pair.value) {
+    event.preventDefault()
+    const targetId = event.code === 'KeyA' ? pair.value.a.id : pair.value.b.id
+    close()
+    mix.locateTrackOnTimeline(targetId)
+  } else if (
+    pair.value?.match === 'distant' &&
+    !disabled.value &&
+    order.available.value &&
+    /^[1-3]$/.test(event.key)
+  ) {
+    const picked = routes.value[Number(event.key) - 1]
+    if (picked) {
+      event.preventDefault()
+      void applyRoute(picked.map((song) => song.id))
+    }
   }
 }
 function onPitchListKeydown(
@@ -179,13 +195,22 @@ function onPitchListKeydown(
     void pitch.shiftTrack(side.id, 0)
     return
   }
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  const isLeft = event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
+  const isRight = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  if (!isLeft && !isRight && event.key !== 'End') return
   const host = event.currentTarget as HTMLElement | null
   if (!host) return
   const buttons = [...host.querySelectorAll<HTMLButtonElement>('button[data-match-shift]:enabled')]
+  if (!buttons.length) return
+  if (event.key === 'End') {
+    event.preventDefault()
+    event.stopPropagation()
+    buttons[buttons.length - 1]?.focus({ preventScroll: true })
+    return
+  }
   const idx = buttons.indexOf(event.target as HTMLButtonElement)
   if (idx < 0) return
-  const nextBtn = buttons[idx + (event.key === 'ArrowRight' ? 1 : -1)]
+  const nextBtn = buttons[idx + (isRight ? 1 : -1)]
   if (!nextBtn) return
   event.preventDefault()
   event.stopPropagation()

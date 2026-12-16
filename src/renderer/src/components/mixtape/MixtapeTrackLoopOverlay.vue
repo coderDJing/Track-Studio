@@ -30,6 +30,39 @@ const handleRepeatWheel = (event: WheelEvent) => {
   props.handleTrackLoopRepeatStep(props.item, step)
 }
 
+const handleGridLineKeydown = (
+  line: TrackLoopOverlayViewModel['gridLines'][number],
+  event: KeyboardEvent
+) => {
+  if (!props.loopEditMode || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    props.handleTrackLoopGridLineClick(props.item, line.baseSec, line.displaySec, line.disabled)
+    return
+  }
+  const isPrev = event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
+  const isNext = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  if (!isPrev && !isNext && event.key !== 'Home' && event.key !== 'End') return
+  const host = (event.currentTarget as HTMLElement | null)?.closest('.mixtape-track-loop')
+  if (!host) return
+  const nodes = [
+    ...host.querySelectorAll<HTMLElement>('.mixtape-track-loop__grid-line[tabindex="0"]')
+  ]
+  if (!nodes.length) return
+  const idx = nodes.indexOf(event.currentTarget as HTMLElement)
+  const targetIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? nodes.length - 1
+        : Math.max(0, Math.min(nodes.length - 1, (idx < 0 ? 0 : idx) + (isNext ? 1 : -1)))
+  if (targetIdx === idx) return
+  event.preventDefault()
+  event.stopPropagation()
+  nodes[targetIdx]?.focus({ preventScroll: true })
+}
+
 const handleRepeatKeydown = (event: KeyboardEvent) => {
   const control = props.overlay?.repeatControl
   if (!control || control.pending || event.ctrlKey || event.metaKey || event.altKey) return
@@ -42,11 +75,19 @@ const handleRepeatKeydown = (event: KeyboardEvent) => {
     event.key === 'ArrowUp' ||
     event.key === 'ArrowRight' ||
     event.key === '+' ||
-    event.key === '='
+    event.key === '=' ||
+    event.code === 'BracketRight' ||
+    event.key === ']'
   ) {
     event.preventDefault()
     if (control.canIncrease) props.handleTrackLoopRepeatStep(props.item, 1)
-  } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === '-') {
+  } else if (
+    event.key === 'ArrowDown' ||
+    event.key === 'ArrowLeft' ||
+    event.key === '-' ||
+    event.code === 'BracketLeft' ||
+    event.key === '['
+  ) {
     event.preventDefault()
     if (control.canDecrease) props.handleTrackLoopRepeatStep(props.item, -1)
   }
@@ -304,16 +345,7 @@ const resolveStatusMetaStyle = (tone: 'info' | 'error' | undefined): CSSProperti
       @focus="hoveredGridKey = line.disabled ? '' : line.key"
       @blur="hoveredGridKey === line.key && (hoveredGridKey = '')"
       @mousedown.stop.prevent
-      @keydown.enter.stop.prevent="
-        loopEditMode
-          ? props.handleTrackLoopGridLineClick(item, line.baseSec, line.displaySec, line.disabled)
-          : undefined
-      "
-      @keydown.space.stop.prevent="
-        loopEditMode
-          ? props.handleTrackLoopGridLineClick(item, line.baseSec, line.displaySec, line.disabled)
-          : undefined
-      "
+      @keydown="handleGridLineKeydown(line, $event)"
       @click.stop.prevent="
         loopEditMode
           ? props.handleTrackLoopGridLineClick(item, line.baseSec, line.displaySec, line.disabled)

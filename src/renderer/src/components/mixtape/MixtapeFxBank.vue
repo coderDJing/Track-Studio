@@ -162,6 +162,12 @@ async function onBankKeyDown(event: KeyboardEvent) {
     emit('favorite', selected.value)
     return
   }
+  if (event.code === 'KeyP' && !event.repeat) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.fx.toggle(selected.value)
+    return
+  }
   const index = items.indexOf(selected.value)
   let nextIndex: number
   if (event.key === 'ArrowDown')
@@ -181,8 +187,31 @@ async function onBankKeyDown(event: KeyboardEvent) {
 async function onPluginKeyDown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
     return
+  if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    stepBankCategory(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+    return
+  }
   const uids = ['', ...installed.value.map((p) => p.uid)]
   if (!uids.length) return
+  if (/^[0-9]$/.test(event.key) && !event.repeat) {
+    const targetIdx = Number(event.key)
+    if (targetIdx < uids.length) {
+      event.preventDefault()
+      event.stopPropagation()
+      filterUid.value = uids[targetIdx]
+      await nextTick()
+      const row = pluginList.value?.children.item(targetIdx)
+      row?.querySelector<HTMLElement>('.name')?.focus({ preventScroll: true })
+    }
+    return
+  }
   const index = Math.max(0, uids.indexOf(filterUid.value))
   let nextIndex: number
   if (event.key === 'ArrowDown') nextIndex = Math.min(uids.length - 1, index + 1)

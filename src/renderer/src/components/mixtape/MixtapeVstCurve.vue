@@ -143,6 +143,12 @@ function cancel() {
   brush.value = undefined
 }
 const hover = ref<{ time: string; pct: string } | null>(null)
+function showPointReadout(pt: VstPoint | undefined) {
+  if (props.overlay || !pt || !timeline.value) return
+  const line = timeline.value
+  const sec = line.start + line.snap.timeMap.mapSourceToLocal(pt[0])
+  hover.value = { time: formatTransitionTime(sec), pct: `${(pt[1] * 100).toFixed(1)}%` }
+}
 function updateHover(e: PointerEvent) {
   if (props.overlay || !el.value || !timeline.value) return
   const box = el.value.getBoundingClientRect()
@@ -312,6 +318,26 @@ function key(e: KeyboardEvent, i?: number) {
       sec,
       selected(idx) ? target : val
     ])
+    showPointReadout(next[selection.value.first])
+    void setCurve(next, selection.value)
+    return
+  }
+  if (
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    e.code === 'KeyM' &&
+    selection.value &&
+    param.value
+  ) {
+    e.preventDefault()
+    const target = vstStep(0, steps())
+    const next: VstPoint[] = points.value.map(([sec, val], idx) => [
+      sec,
+      selected(idx) ? target : val
+    ])
+    showPointReadout(next[selection.value.first])
     void setCurve(next, selection.value)
     return
   }
@@ -322,6 +348,7 @@ function key(e: KeyboardEvent, i?: number) {
       sec,
       selected(idx) ? target : val
     ])
+    showPointReadout(next[selection.value.first])
     void setCurve(next, selection.value)
     return
   }
@@ -376,14 +403,22 @@ function key(e: KeyboardEvent, i?: number) {
       }
     }
   }
-  if (!selection.value || !e.key.startsWith('Arrow')) return
+  if (
+    !selection.value ||
+    (!e.key.startsWith('Arrow') && e.key !== 'PageUp' && e.key !== 'PageDown')
+  )
+    return
   e.preventDefault()
+  const isPage = e.key === 'PageUp' || e.key === 'PageDown'
   const dx =
     (e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0) * (e.shiftKey ? 0.01 : 0.1)
-  const dy =
-    (e.key === 'ArrowDown' ? -1 : e.key === 'ArrowUp' ? 1 : 0) *
-    (steps() ? 1 / steps() : e.shiftKey ? 0.001 : 0.01)
+  const dy = isPage
+    ? (e.key === 'PageUp' ? 1 : -1) *
+      (steps() ? Math.max(1, Math.round(steps() / 10)) / steps() : 0.1)
+    : (e.key === 'ArrowDown' ? -1 : e.key === 'ArrowUp' ? 1 : 0) *
+      (steps() ? 1 / steps() : e.shiftKey ? 0.001 : 0.01)
   const result = moveVstPoints(points.value, selection.value, dx, dy, duration(), steps())
+  showPointReadout(result.points[result.selection.first])
   void setCurve(result.points, result.selection)
 }
 async function menu(e: MouseEvent) {

@@ -32,7 +32,7 @@ const selectedTrackIds = computed(() =>
 const selectedSampleIds = computed(() =>
   [...props.selection].filter((id) => id.startsWith('sample:')).map((id) => id.slice(7))
 )
-const selectionSpanLabel = computed(() => {
+const selectionBounds = computed<{ minStart: number; maxEnd: number } | null>(() => {
   let minStart = Infinity
   let maxEnd = -Infinity
   for (const id of selectedTrackIds.value) {
@@ -54,9 +54,21 @@ const selectionSpanLabel = computed(() => {
       if (clip.startSec + dur > maxEnd) maxEnd = clip.startSec + dur
     }
   }
-  if (!Number.isFinite(minStart) || !(maxEnd > minStart)) return ''
-  return formatPlayerTime(Math.round(maxEnd - minStart))
+  if (!Number.isFinite(minStart) || !(maxEnd > minStart)) return null
+  return { minStart, maxEnd }
 })
+const selectionSpanLabel = computed(() =>
+  selectionBounds.value
+    ? formatPlayerTime(Math.round(selectionBounds.value.maxEnd - selectionBounds.value.minStart))
+    : ''
+)
+function focusSelectionOnTimeline() {
+  const bounds = selectionBounds.value
+  const duration = props.mix.timelineDurationSec.value
+  if (!bounds || !(duration > 0)) return
+  const centerSec = (bounds.minStart + bounds.maxEnd) / 2
+  props.mix.scrollTimelineToRatio(Math.max(0, Math.min(1, centerSec / duration)))
+}
 const countLabel = computed(() => {
   const trackCount = selectedTrackIds.value.length
   const sampleCount = selectedSampleIds.value.length
@@ -144,11 +156,31 @@ function onToolbarKeydown(event: KeyboardEvent) {
     clearSelection()
     return
   }
-  if (props.busy || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.code === 'KeyA' &&
+    canSelectAllTracks.value
+  ) {
     event.preventDefault()
     event.stopPropagation()
-    nudgeSelection(event.key === 'ArrowRight' ? 1 : -1, event)
+    emit('selectAll')
+    return
+  }
+  if (props.busy || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+  if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    const forward = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+    nudgeSelection(forward ? 1 : -1, event)
   } else if (
     (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
     props.trackPitch &&
@@ -172,6 +204,10 @@ function onToolbarKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     toggleBatchKeyLock()
+  } else if (!event.repeat && !event.shiftKey && event.code === 'KeyL') {
+    event.preventDefault()
+    event.stopPropagation()
+    focusSelectionOnTimeline()
   } else if (
     !event.repeat &&
     (event.key === 'Delete' || event.key === 'Backspace') &&
@@ -195,7 +231,7 @@ function onToolbarKeydown(event: KeyboardEvent) {
     @mousedown.stop
     @keydown="onToolbarKeydown"
   >
-    <span class="selection-bar__count">{{ countLabel }}</span>
+    <span class="selection-bar__count" @dblclick="focusSelectionOnTimeline">{{ countLabel }}</span>
     <span class="selection-bar__sep" aria-hidden="true" />
     <span class="selection-bar__group" @wheel.prevent="onNudgeWheel">
       <BubbleBoxTrigger
@@ -339,6 +375,7 @@ function onToolbarKeydown(event: KeyboardEvent) {
   color: var(--accent);
   padding: 0 4px;
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
 }
 
 .selection-bar__group {

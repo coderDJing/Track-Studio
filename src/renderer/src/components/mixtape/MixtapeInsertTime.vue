@@ -79,25 +79,33 @@ watch([count, bars], () => {
   error.value = ''
 })
 const presetChoices = computed(() => (bars.value ? [1, 2, 4, 8, 16, 32] : [0.5, 1, 2, 5, 10, 30]))
-function stepCount(dir: 1 | -1, shift: boolean) {
+function stepCount(dir: 1 | -1, mode: 'fine' | 'normal' | 'coarse') {
   if (busy.value) return
   const base = Number(count.value)
   const safe = Number.isFinite(base) && base > 0 ? base : bars.value ? 4 : 1
-  const step = bars.value ? (shift ? 4 : 1) : shift ? 0.1 : 1
+  const step = bars.value
+    ? mode === 'coarse'
+      ? 8
+      : mode === 'fine'
+        ? 4
+        : 1
+    : mode === 'coarse'
+      ? 5
+      : mode === 'fine'
+        ? 0.1
+        : 1
   count.value = Number(Math.max(bars.value ? 1 : 0.1, safe + dir * step).toFixed(2))
 }
 function wheelCount(event: WheelEvent) {
   if (!event.deltaY) return
-  stepCount(event.deltaY < 0 ? 1 : -1, event.shiftKey)
+  stepCount(event.deltaY < 0 ? 1 : -1, event.shiftKey ? 'fine' : 'normal')
 }
 function wheelUnit(event: WheelEvent) {
   if (busy.value || !event.deltaY) return
   bars.value = event.deltaY < 0
 }
-function wheelPresets(event: WheelEvent) {
+function stepPresetChoice(direction: 1 | -1) {
   if (busy.value) return
-  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-  if (!delta) return
   const list = presetChoices.value
   let bestIdx = 0
   let bestDist = Infinity
@@ -109,8 +117,33 @@ function wheelPresets(event: WheelEvent) {
       bestIdx = i
     }
   }
-  const next = list[Math.max(0, Math.min(list.length - 1, bestIdx + (delta > 0 ? 1 : -1)))]
+  const next = list[Math.max(0, Math.min(list.length - 1, bestIdx + direction))]
   if (next !== undefined) count.value = next
+}
+function wheelPresets(event: WheelEvent) {
+  if (busy.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  stepPresetChoice(delta > 0 ? 1 : -1)
+}
+function onCountInputKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home') {
+    event.preventDefault()
+    count.value = bars.value ? 4 : 1
+    return
+  }
+  if (
+    event.key === 'ArrowUp' ||
+    event.key === 'ArrowDown' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown'
+  ) {
+    event.preventDefault()
+    const isCoarse = event.key === 'PageUp' || event.key === 'PageDown'
+    const dir = event.key === 'ArrowUp' || event.key === 'PageUp' ? 1 : -1
+    stepCount(dir, isCoarse ? 'coarse' : event.shiftKey ? 'fine' : 'normal')
+  }
 }
 function onFormKeydown(event: KeyboardEvent) {
   event.stopPropagation()
@@ -128,6 +161,17 @@ function onFormKeydown(event: KeyboardEvent) {
   } else if (event.code === 'KeyS') {
     event.preventDefault()
     bars.value = false
+  } else if (event.code === 'KeyU') {
+    event.preventDefault()
+    bars.value = !bars.value
+  } else if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    stepPresetChoice(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
   } else if (/^[1-6]$/.test(event.key)) {
     const pick = presetChoices.value[Number(event.key) - 1]
     if (pick !== undefined) {
@@ -274,10 +318,8 @@ async function apply() {
         step="any"
         :disabled="busy"
         :aria-label="t('mixtape.studio.gapDuration')"
-        @keydown.up.exact.prevent="stepCount(1, false)"
-        @keydown.down.exact.prevent="stepCount(-1, false)"
-        @keydown.shift.up.prevent="stepCount(1, true)"
-        @keydown.shift.down.prevent="stepCount(-1, true)"
+        @keydown="onCountInputKeydown"
+        @dblclick="count = bars ? 4 : 1"
         @wheel.prevent="wheelCount"
       />
       <div class="gap-units" @wheel.prevent="wheelUnit">

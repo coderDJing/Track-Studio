@@ -173,7 +173,54 @@ function wheelKeyGlide(e: WheelEvent) {
     ]
   if (next !== undefined && next !== glide.value) setTiming({ glide: next })
 }
+function handleModeRowKeydown(e: KeyboardEvent) {
+  if (props.locked || props.busy || e.ctrlKey || e.metaKey || e.altKey) return
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+  const host = e.currentTarget as HTMLElement | null
+  if (!host) return
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button[data-key-mode]:enabled')]
+  if (buttons.length < 2) return
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  e.preventDefault()
+  e.stopPropagation()
+  const nextIdx =
+    e.key === 'Home'
+      ? 0
+      : e.key === 'End'
+        ? buttons.length - 1
+        : ((idx < 0 ? 0 : idx) + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) %
+          buttons.length
+  const nextBtn = buttons[nextIdx]
+  const modeVal = nextBtn?.dataset.keyMode as 'off' | 'swap' | 'manual' | undefined
+  if (modeVal) choose(modeVal)
+  nextBtn?.focus({ preventScroll: true })
+}
+function handlePivotKeydown(e: KeyboardEvent) {
+  if (props.locked || props.busy || !saved.value || e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key === 'Home' || (!e.shiftKey && (e.key === '0' || e.code === 'KeyR'))) {
+    e.preventDefault()
+    setTiming({ pivot: 0.5 })
+  } else if (e.key === 'End') {
+    e.preventDefault()
+    setTiming({ pivot: 1 })
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+    e.preventDefault()
+    moveBy(e.shiftKey ? -4 : -1)
+  } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    moveBy(e.shiftKey ? 4 : 1)
+  } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+    e.preventDefault()
+    moveBy(e.key === 'PageUp' ? 4 : -4)
+  }
+}
 function handlePanelKeydown(e: KeyboardEvent) {
+  e.stopPropagation()
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    closeFromKeyboard()
+    return
+  }
   if (props.locked || props.busy || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
   if (e.target instanceof HTMLElement && e.target.closest('input,select,textarea')) return
   if (!e.shiftKey && (e.key === '1' || e.key === '2' || e.key === '3')) {
@@ -233,10 +280,9 @@ function handlePanelKeydown(e: KeyboardEvent) {
     :aria-label="t('mixtape.studio.keyControl')"
     :style="panelStyle"
     @toggle="!panel?.matches(':popover-open') && (open = false)"
-    @keydown.stop="handlePanelKeydown"
-    @keydown.esc.prevent="closeFromKeyboard"
+    @keydown="handlePanelKeydown"
   >
-    <div class="key-modes" @wheel.prevent="wheelKeyMode">
+    <div class="key-modes" @wheel.prevent="wheelKeyMode" @keydown="handleModeRowKeydown">
       <button
         v-for="option in options"
         :key="option"
@@ -331,11 +377,7 @@ function handlePanelKeydown(e: KeyboardEvent) {
         @input="!busy && (drag = readSlider($event))"
         @change="release"
         @pointercancel="drag = undefined"
-        @keydown.left.prevent="moveBy($event.shiftKey ? -4 : -1)"
-        @keydown.right.prevent="moveBy($event.shiftKey ? 4 : 1)"
-        @keydown.up.prevent="moveBy($event.shiftKey ? 4 : 1)"
-        @keydown.down.prevent="moveBy($event.shiftKey ? -4 : -1)"
-        @keydown.home.prevent="setTiming({ pivot: 0.5 })"
+        @keydown="handlePivotKeydown"
         @wheel.prevent="wheelPivot"
         @dblclick="setTiming({ pivot: 0.5 })"
       />

@@ -226,6 +226,23 @@ function key(event: KeyboardEvent) {
     if (drag) cancel()
     return
   }
+  if (
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    visible.value.length > 0 &&
+    (event.key === 'Home' || event.key === 'End')
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    const targetIdx = event.key === 'Home' ? 0 : visible.value.length - 1
+    active.value = targetIdx
+    stage.value
+      ?.querySelector<HTMLButtonElement>(`[data-volume-point="${targetIdx}"]`)
+      ?.focus({ preventScroll: true })
+    return
+  }
   const handle = event.target instanceof HTMLElement ? event.target.dataset.volumePoint : undefined
   const i = handle === undefined ? active.value : Number(handle)
   if (
@@ -249,16 +266,25 @@ function key(event: KeyboardEvent) {
       ?.focus({ preventScroll: true })
     return
   }
-  if (i === undefined || props.busy || drag) return
-  const next = points.value.map((p) => ({ ...p }))
-  const p = next[i]
-  if (!p) return
   if (event.key === 'Delete' || event.key === 'Backspace') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (i === undefined || props.busy || drag) return
+    const next = points.value.map((p) => ({ ...p }))
+    const p = next[i]
+    if (!p) return
     if (i > 0 && i < next.length - 1) next.splice(i, 1)
     else p.db = 0
     active.value = undefined
     stage.value?.focus({ preventScroll: true })
-  } else if (
+    write(next)
+    return
+  }
+  if (i === undefined || props.busy || drag) return
+  const next = points.value.map((p) => ({ ...p }))
+  const p = next[i]
+  if (!p) return
+  if (
     event.key === 'Home' ||
     (!event.ctrlKey &&
       !event.metaKey &&
@@ -272,6 +298,15 @@ function key(event: KeyboardEvent) {
     !event.metaKey &&
     !event.altKey &&
     !event.shiftKey &&
+    event.key === 'End'
+  ) {
+    if (p.db === high.value) return
+    p.db = high.value
+  } else if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
     event.code === 'KeyM'
   ) {
     if (p.db === low.value) return
@@ -280,12 +315,26 @@ function key(event: KeyboardEvent) {
     if (!i || i === next.length - 1) return
     const delta = (event.shiftKey ? 0.001 : 0.01) * (event.key === 'ArrowRight' ? 1 : -1)
     p.sec = Math.min(next[i + 1].sec - 0.0001, Math.max(next[i - 1].sec + 0.0001, p.sec + delta))
-  } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-    const step = isSend(props.channel) ? (event.shiftKey ? 1 : 5) : event.shiftKey ? 0.5 : 1
-    p.db = Math.max(
-      low.value,
-      Math.min(high.value, Number((p.db + (event.key === 'ArrowUp' ? step : -step)).toFixed(1)))
-    )
+  } else if (
+    event.key === 'ArrowUp' ||
+    event.key === 'ArrowDown' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown'
+  ) {
+    const isPage = event.key === 'PageUp' || event.key === 'PageDown'
+    const step = isSend(props.channel)
+      ? isPage
+        ? 15
+        : event.shiftKey
+          ? 1
+          : 5
+      : isPage
+        ? 3
+        : event.shiftKey
+          ? 0.5
+          : 1
+    const dir = event.key === 'ArrowUp' || event.key === 'PageUp' ? 1 : -1
+    p.db = Math.max(low.value, Math.min(high.value, Number((p.db + dir * step).toFixed(1))))
   } else return
   event.preventDefault()
   event.stopPropagation()
@@ -318,8 +367,6 @@ watch(
     @contextmenu.stop.prevent
     @mousedown.stop
     @keydown="key"
-    @keydown.delete.stop.prevent
-    @keydown.backspace.stop.prevent
   >
     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       <polyline

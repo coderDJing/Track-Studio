@@ -206,11 +206,16 @@ const handleBpmInputEnter = (event: KeyboardEvent) => {
   target?.blur()
 }
 
-const stepBpmByDirection = (direction: 1 | -1, fine: boolean, target: HTMLInputElement | null) => {
+const stepBpmByDirection = (
+  direction: 1 | -1,
+  mode: 'fine' | 'normal' | 'coarse',
+  target: HTMLInputElement | null
+) => {
   if (bpmInputDisabled.value || bpmDragPointerId !== null) return
   const current = resolveBpmDragStartValue(target)
   const fineStep = resolveBpmStep()
-  const deltaStep = fine ? fineStep : Math.max(1, fineStep)
+  const deltaStep =
+    mode === 'fine' ? fineStep : mode === 'coarse' ? Math.max(5, fineStep) : Math.max(1, fineStep)
   const nextValue = clampDraggedBpmValue(snapDraggedBpmValue(current + direction * deltaStep))
   if (nextValue === current) return
   const formatted = formatDraggedBpmValue(nextValue)
@@ -222,19 +227,63 @@ const stepBpmByDirection = (direction: 1 | -1, fine: boolean, target: HTMLInputE
 const handleBpmWheel = (event: WheelEvent) => {
   stepBpmByDirection(
     event.deltaY < 0 ? 1 : -1,
-    event.shiftKey,
+    event.shiftKey ? 'fine' : 'normal',
     event.currentTarget as HTMLInputElement | null
   )
 }
 
 const handleBpmKeydown = (event: KeyboardEvent) => {
-  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    handleBpmInputEnter(event)
+    return
+  }
+  if (
+    event.key !== 'ArrowUp' &&
+    event.key !== 'ArrowDown' &&
+    event.key !== 'PageUp' &&
+    event.key !== 'PageDown'
+  )
+    return
   event.preventDefault()
+  const isCoarse = event.key === 'PageUp' || event.key === 'PageDown'
+  const direction: 1 | -1 = event.key === 'ArrowUp' || event.key === 'PageUp' ? 1 : -1
   stepBpmByDirection(
-    event.key === 'ArrowUp' ? 1 : -1,
-    event.shiftKey,
+    direction,
+    isCoarse ? 'coarse' : event.shiftKey ? 'fine' : 'normal',
     event.currentTarget as HTMLInputElement | null
   )
+}
+
+const handleShiftGroupWheel = (event: WheelEvent) => {
+  if (controlsDisabled.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const forward = delta < 0
+  const large = event.shiftKey && props.showLargeShiftButtons
+  if (forward) {
+    emitShift(large ? 'shift-right-large' : 'shift-right-small')
+  } else {
+    emitShift(large ? 'shift-left-large' : 'shift-left-small')
+  }
+}
+
+const handleSpacingGroupWheel = (event: WheelEvent) => {
+  if (controlsDisabled.value || bpmInputDisabled.value || !(Number(props.bpmInputValue) > 0)) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  adjustSpacing(delta < 0 ? 1 : -1)
+}
+
+const handleScopeGroupWheel = (event: WheelEvent) => {
+  if (props.disabled) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  if (delta > 0 && props.gridAdjustScope !== 'after') {
+    emit('split-after-playhead')
+  } else if (delta < 0 && props.gridAdjustScope === 'after') {
+    emit('select-whole-adjustment')
+  }
 }
 
 const resolveBpmStep = () => {
@@ -396,7 +445,10 @@ onBeforeUnmount(() => {
 <template>
   <div class="grid-adjust-toolbar" :class="{ 'grid-adjust-toolbar--bpm-first': bpmInputFirst }">
     <template v-if="showGridControls">
-      <div class="grid-adjust-toolbar__group grid-adjust-toolbar__group--icons">
+      <div
+        class="grid-adjust-toolbar__group grid-adjust-toolbar__group--icons"
+        @wheel.prevent="handleShiftGroupWheel"
+      >
         <bubbleBoxTrigger
           v-if="showLargeShiftButtons"
           wrapper-tag="span"
@@ -507,6 +559,7 @@ onBeforeUnmount(() => {
       <div
         v-if="showSpacingButtons"
         class="grid-adjust-toolbar__group grid-adjust-toolbar__group--icons"
+        @wheel.prevent="handleSpacingGroupWheel"
       >
         <bubbleBoxTrigger
           v-for="size in onScaleDensity ? (['half', 'double'] as const) : []"
@@ -541,6 +594,7 @@ onBeforeUnmount(() => {
       <div
         v-if="showSplitAfterPlayhead"
         class="grid-adjust-toolbar__group grid-adjust-toolbar__group--icons"
+        @wheel.prevent="handleScopeGroupWheel"
       >
         <bubbleBoxTrigger
           wrapper-tag="span"
@@ -629,7 +683,6 @@ onBeforeUnmount(() => {
         @input="handleBpmInput"
         @blur="emit('blur-bpm-input')"
         @keydown="handleBpmKeydown"
-        @keydown.enter.prevent="handleBpmInputEnter"
       />
     </div>
     <bubbleBoxTrigger

@@ -66,9 +66,13 @@ function update(kind: StudioPhrase['kind']) {
   if (draft.value.endSec > Math.max(props.duration, current.endSec)) return null
   return plan({ action: 'update', value: { ...draft.value, kind } })
 }
-function stepTimeField(field: 'startSec' | 'endSec', dir: 1 | -1, fine: boolean) {
+function stepTimeField(
+  field: 'startSec' | 'endSec',
+  dir: 1 | -1,
+  mode: 'fine' | 'normal' | 'coarse'
+) {
   if (blocked.value) return
-  const step = fine ? 0.01 : 0.1
+  const step = mode === 'fine' ? 0.01 : mode === 'coarse' ? 1 : 0.1
   const maxSec = Math.max(props.duration, current.endSec)
   const currentVal = Number(draft.value[field]) || 0
   draft.value[field] = Math.max(
@@ -78,12 +82,12 @@ function stepTimeField(field: 'startSec' | 'endSec', dir: 1 | -1, fine: boolean)
 }
 function nudgeTimeWheel(field: 'startSec' | 'endSec', event: WheelEvent) {
   if (!event.deltaY) return
-  stepTimeField(field, event.deltaY < 0 ? 1 : -1, event.shiftKey)
+  stepTimeField(field, event.deltaY < 0 ? 1 : -1, event.shiftKey ? 'fine' : 'normal')
 }
-function stepVariant(dir: 1 | -1) {
+function stepVariant(dir: 1 | -1, stepSize = 1) {
   if (blocked.value) return
   const currentVal = Number(draft.value.variant) || 0
-  draft.value.variant = Math.max(0, currentVal + dir)
+  draft.value.variant = Math.max(0, currentVal + dir * stepSize)
 }
 function nudgeVariantWheel(event: WheelEvent) {
   if (!event.deltaY) return
@@ -105,17 +109,37 @@ function keys(event: KeyboardEvent) {
       void apply(update(current.kind))
       return
     }
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      const dir = event.key === 'ArrowUp' ? 1 : -1
+    if (event.key === 'Home') {
       if (event.target.hasAttribute('data-phrase-start')) {
         event.preventDefault()
-        stepTimeField('startSec', dir, event.shiftKey)
+        draft.value.startSec = current.startSec
       } else if (event.target.hasAttribute('data-phrase-end')) {
         event.preventDefault()
-        stepTimeField('endSec', dir, event.shiftKey)
+        draft.value.endSec = current.endSec
       } else if (event.target.hasAttribute('data-phrase-variant')) {
         event.preventDefault()
-        stepVariant(dir)
+        draft.value.variant = current.variant
+      }
+      return
+    }
+    if (
+      event.key === 'ArrowUp' ||
+      event.key === 'ArrowDown' ||
+      event.key === 'PageUp' ||
+      event.key === 'PageDown'
+    ) {
+      const isCoarse = event.key === 'PageUp' || event.key === 'PageDown'
+      const dir = event.key === 'ArrowUp' || event.key === 'PageUp' ? 1 : -1
+      const mode = isCoarse ? 'coarse' : event.shiftKey ? 'fine' : 'normal'
+      if (event.target.hasAttribute('data-phrase-start')) {
+        event.preventDefault()
+        stepTimeField('startSec', dir, mode)
+      } else if (event.target.hasAttribute('data-phrase-end')) {
+        event.preventDefault()
+        stepTimeField('endSec', dir, mode)
+      } else if (event.target.hasAttribute('data-phrase-variant')) {
+        event.preventDefault()
+        stepVariant(dir, isCoarse ? 5 : 1)
       }
     }
     return
@@ -162,18 +186,28 @@ function keys(event: KeyboardEvent) {
       }
     }
   }
-  if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
-  const buttons = Array.from(panel.value!.querySelectorAll('button:not(:disabled)'))
-  const index = buttons.indexOf(event.target as Element)
+  const isPrevKey =
+    ['ArrowLeft', 'ArrowUp', '['].includes(event.key) || event.code === 'BracketLeft'
+  const isNextKey =
+    ['ArrowRight', 'ArrowDown', ']'].includes(event.key) || event.code === 'BracketRight'
+  if (!isPrevKey && !isNextKey && event.key !== 'Home' && event.key !== 'End') return
+  const buttons = Array.from(panel.value!.querySelectorAll<HTMLElement>('button:not(:disabled)'))
+  if (!buttons.length) return
+  if (event.key === 'Home' || event.key === 'End') {
+    event.preventDefault()
+    buttons[event.key === 'Home' ? 0 : buttons.length - 1]?.focus()
+    return
+  }
+  const index = buttons.indexOf(event.target as HTMLElement)
   if (index < 0) return
   event.preventDefault()
-  const direction = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1
+  const direction = isPrevKey ? -1 : 1
   const step =
     index < PLAYBACK_RANGE_SECTION_OPTIONS.length && ['ArrowUp', 'ArrowDown'].includes(event.key)
       ? 2
       : 1
   const next = (index + direction * step + buttons.length) % buttons.length
-  if (buttons[next] instanceof HTMLElement) buttons[next].focus()
+  buttons[next]?.focus()
 }
 onMounted(() => {
   const el = panel.value!

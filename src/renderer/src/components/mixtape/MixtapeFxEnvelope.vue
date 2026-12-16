@@ -280,6 +280,22 @@ function nudgePointWheel(index: number, e: WheelEvent) {
 function key(e: KeyboardEvent, i: number) {
   if (e.key === 'Escape') return cancel()
   if (
+    e.altKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.shiftKey &&
+    points.value.length > 0 &&
+    (e.key === 'Home' || e.key === 'End')
+  ) {
+    const targetIdx = e.key === 'Home' ? 0 : points.value.length - 1
+    const btn = root.value?.querySelector<HTMLButtonElement>(`[data-line-point="${targetIdx}"]`)
+    if (btn) {
+      e.preventDefault()
+      btn.focus({ preventScroll: true })
+    }
+    return
+  }
+  if (
     !e.ctrlKey &&
     !e.metaKey &&
     !e.altKey &&
@@ -302,21 +318,39 @@ function key(e: KeyboardEvent, i: number) {
     resetPoint(i)
     return
   }
+  if (
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    (e.code === 'KeyM' || e.key === 'End')
+  ) {
+    e.preventDefault()
+    const target = e.key === 'End' ? 1 : bipolar.value ? -1 : 0
+    if (Math.abs((base.value[i]?.amount ?? target) - target) < 0.0001) return
+    const list = base.value.map((p) => ({ ...p }))
+    list[i].amount = target
+    apply(list)
+    return
+  }
   if (e.key === 'Delete' || e.key === 'Backspace') {
     e.preventDefault()
     if (!e.repeat) remove(i)
     return
   }
-  if (!e.key.startsWith('Arrow')) return
+  const isPage = e.key === 'PageUp' || e.key === 'PageDown'
+  if (!e.key.startsWith('Arrow') && !isPage) return
   e.preventDefault()
   const list = base.value.map((p) => ({ ...p })),
     p = list[i]
-  if (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || isPage) {
+    const dir = e.key === 'ArrowUp' || e.key === 'PageUp' ? 1 : -1
+    const stepAmt = isPage ? 0.2 : group.step(e)
     p.amount = Math.max(
       bipolar.value ? -1 : 0,
-      Math.min(1, p.amount + (e.key === 'ArrowUp' ? 1 : -1) * group.step(e))
+      Math.min(1, Number((p.amount + dir * stepAmt).toFixed(4)))
     )
-  else if (i > 0 && i < list.length - 1) {
+  } else if (i > 0 && i < list.length - 1) {
     const at = p.at + (e.key === 'ArrowLeft' ? -1 : 1) / bounds.value.length
     if (at <= list[i - 1].at || at >= list[i + 1].at) return
     p.at = at

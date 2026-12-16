@@ -124,6 +124,7 @@ function onKnobModeWheel(action: MidiAction, event: WheelEvent) {
   if (next && next !== currentMode) props.midi.knobOptions(action, { mode: next })
 }
 const rowsContainer = ref<HTMLElement>()
+const searchInputRef = ref<HTMLInputElement>()
 function onDeviceWheel(event: WheelEvent) {
   if (learning.value !== undefined || deviceOptions.value.length < 2) return
   const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
@@ -152,19 +153,37 @@ function focusBindRowAt(targetIndex: number) {
 function onRowsKeydown(event: KeyboardEvent) {
   if (event.ctrlKey || event.metaKey || event.altKey) return
   const active = document.activeElement
-  if (
-    (event.key === 'Delete' || event.key === 'Backspace') &&
-    active instanceof HTMLButtonElement &&
-    active.classList.contains('bind')
-  ) {
+  if (active instanceof HTMLButtonElement && active.classList.contains('bind')) {
     const action = active.dataset.action as MidiAction | undefined
-    if (action && bindings.value[action]) {
-      event.preventDefault()
-      props.midi.saveBinding(action)
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (action && bindings.value[action]) {
+        event.preventDefault()
+        props.midi.saveBinding(action)
+      }
+      return
     }
-    return
+    if (
+      !event.shiftKey &&
+      !event.repeat &&
+      action &&
+      continuousMidiAction(action) &&
+      bindings.value[action]
+    ) {
+      if (event.code === 'KeyI') {
+        event.preventDefault()
+        props.midi.knobOptions(action, { invert: !bindings.value[action]?.invert })
+        return
+      }
+      if (event.code === 'KeyK' && bindings.value[action]?.control.startsWith('CC:')) {
+        event.preventDefault()
+        const curMode = (bindings.value[action]?.mode ?? 'absolute') as KnobMode
+        const nextMode = knobModes[(knobModes.indexOf(curMode) + 1) % knobModes.length]
+        if (nextMode) props.midi.knobOptions(action, { mode: nextMode })
+        return
+      }
+    }
   }
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(event.key)) return
   const buttons = [
     ...(rowsContainer.value?.querySelectorAll<HTMLButtonElement>('button.bind:enabled') ?? [])
   ]
@@ -173,7 +192,17 @@ function onRowsKeydown(event: KeyboardEvent) {
   event.preventDefault()
   if (event.key === 'Home') focusBindRowAt(0)
   else if (event.key === 'End') focusBindRowAt(buttons.length - 1)
-  else focusBindRowAt((idx < 0 ? 0 : idx) + (event.key === 'ArrowDown' ? 1 : -1))
+  else {
+    const step =
+      event.key === 'PageDown'
+        ? 5
+        : event.key === 'PageUp'
+          ? -5
+          : event.key === 'ArrowDown'
+            ? 1
+            : -1
+    focusBindRowAt((idx < 0 ? 0 : idx) + step)
+  }
 }
 function handleDialogEscape(event?: Event) {
   if (learning.value !== undefined) {
@@ -195,10 +224,44 @@ function onDialogKeydown(event: KeyboardEvent) {
     handleDialogEscape(event)
     return
   }
-  if (event.isComposing || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.isComposing || event.repeat) return
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.code === 'KeyF' &&
+    device.value.id
+  ) {
+    event.preventDefault()
+    searchInputRef.value?.focus({ preventScroll: true })
+    searchInputRef.value?.select()
+    return
+  }
+  if (
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    device.value.id &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    changeSection(event.code === 'BracketRight' || event.key === ']' ? 'lanes' : 'transport')
+    return
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return
   const target = event.target as HTMLElement | null
   if (target?.closest('input, select, textarea, [role="combobox"]')) return
   if (!device.value.id) return
+  if (!event.shiftKey && event.key === '/') {
+    event.preventDefault()
+    searchInputRef.value?.focus({ preventScroll: true })
+    searchInputRef.value?.select()
+    return
+  }
   if (event.key === '1') {
     event.preventDefault()
     changeSection('transport')
@@ -370,6 +433,7 @@ onMounted(() => dialog.value?.showModal())
       </div>
       <div class="midi-filter">
         <input
+          ref="searchInputRef"
           v-model="filterQuery"
           type="search"
           class="midi-filter__input"
@@ -386,6 +450,7 @@ onMounted(() => dialog.value?.showModal())
           :aria-pressed="onlyMapped"
           data-midi-only-mapped
           @click="onlyMapped = !onlyMapped"
+          @wheel.prevent="onlyMapped = !onlyMapped"
         >
           {{ t('mixtape.midi.onlyMapped', { count: boundCounts[section] }) }}
         </button>

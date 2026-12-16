@@ -86,14 +86,16 @@ const onFormatWheel = (event: WheelEvent) => {
     chapterFormats[Math.max(0, Math.min(chapterFormats.length - 1, index + (delta > 0 ? 1 : -1)))]
   if (next && next !== activeFormat.value) selectFormat(next)
 }
+const stepActiveFormat = (direction: 1 | -1) => {
+  const index = chapterFormats.indexOf(activeFormat.value)
+  if (index < 0) return
+  const next = chapterFormats[(index + direction + chapterFormats.length) % chapterFormats.length]
+  if (next && next !== activeFormat.value) selectFormat(next)
+}
 const onFormatRowKeydown = (event: KeyboardEvent) => {
-  if (
-    event.key !== 'ArrowLeft' &&
-    event.key !== 'ArrowRight' &&
-    event.key !== 'Home' &&
-    event.key !== 'End'
-  )
-    return
+  const isLeft = event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
+  const isRight = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  if (!isLeft && !isRight && event.key !== 'Home' && event.key !== 'End') return
   const row = event.currentTarget as HTMLElement | null
   if (!row) return
   const buttons = [...row.querySelectorAll<HTMLButtonElement>('button[data-chapter-format]')]
@@ -105,8 +107,7 @@ const onFormatRowKeydown = (event: KeyboardEvent) => {
       ? 0
       : event.key === 'End'
         ? buttons.length - 1
-        : ((idx < 0 ? 0 : idx) + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) %
-          buttons.length
+        : ((idx < 0 ? 0 : idx) + (isRight ? 1 : -1) + buttons.length) % buttons.length
   const nextFormat = chapterFormats[nextIdx]
   if (nextFormat) selectFormat(nextFormat)
   buttons[nextIdx]?.focus({ preventScroll: true })
@@ -120,10 +121,36 @@ const onDialogKeydown = (event: KeyboardEvent) => {
     void copyText()
     return
   }
+  if (
+    event.altKey &&
+    !mod &&
+    !event.shiftKey &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    stepActiveFormat(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+    return
+  }
   const inInput =
     event.target instanceof HTMLElement &&
     !!event.target.closest('textarea, input, select, [contenteditable="true"]')
   if (!event.altKey && !event.shiftKey && (mod || !inInput)) {
+    if (
+      !mod &&
+      (event.code === 'BracketLeft' ||
+        event.code === 'BracketRight' ||
+        event.key === '[' ||
+        event.key === ']')
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      stepActiveFormat(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+      return
+    }
     const format = resolveChapterFormatByShortcut(event.key)
     if (format) {
       event.preventDefault()

@@ -22,6 +22,17 @@ import {
   type ExportFormatChoice,
   type MixtapeExportSettings
 } from '@renderer/composables/mixtape/mixtapeExportPreferences'
+import {
+  EXPORT_PRESETS,
+  formatExportRangeFilename,
+  nudgeExportMasterGainDb,
+  nudgeExportTailSec,
+  resolveActiveExportPresetId,
+  resolveExportBitDepth,
+  resolveExportOutputFormat,
+  stepExportListValue,
+  type ExportPresetDefinition
+} from '@renderer/composables/mixtape/outputDialogControls'
 import { resolveExportPresetByShortcut } from '@renderer/composables/mixtape/studioMasterKeyActions'
 import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
@@ -166,25 +177,13 @@ const preflightIssues = computed(() => {
 
 const dialogInnerStyle =
   'width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 28px); display: flex; flex-direction: column'
-function rangeName(span?: TransitionRange) {
-  if (!span) return props.outputFilename
-  const stamp = (sec: number) => formatTransitionTime(sec).replace(':', '-')
-  return (
-    props.outputFilename.replace(/\.(wav|mp3|flac|mp4)$/i, '') +
-    ' · ' +
-    stamp(span.start) +
-    '–' +
-    stamp(span.end)
-  )
-}
+const rangeName = (span?: TransitionRange) => formatExportRangeFilename(props.outputFilename, span)
 watch(selectedRange, (next, previous) => {
   if (draftFilename.value === rangeName(previous)) draftFilename.value = rangeName(next)
   if (!next) selectedScope.value = 'full'
 })
 
-const outputPathDisplay = computed(() => {
-  return draftPath.value || t('mixtape.outputPathPlaceholder')
-})
+const outputPathDisplay = computed(() => draftPath.value || t('mixtape.outputPathPlaceholder'))
 
 const formatOptions = computed(() => [
   { label: 'WAV · 16-bit PCM', value: 'wav' },
@@ -199,101 +198,71 @@ const formatOptions = computed(() => [
       ])
 ])
 
-const exportPresets = [
-  { id: 'club', format: 'wav24' as ExportFormatChoice, cueSheet: true, gainDb: 0 },
-  { id: 'streaming', format: 'mp3' as ExportFormatChoice, cueSheet: false, gainDb: -1 },
-  { id: 'video', format: 'mp4' as ExportFormatChoice, cueSheet: false, gainDb: -1 },
-  { id: 'lossless', format: 'flac' as ExportFormatChoice, cueSheet: false, gainDb: 0 },
-  { id: 'master', format: 'wav32f' as ExportFormatChoice, cueSheet: true, gainDb: 0 }
-] as const
+const exportPresets = EXPORT_PRESETS
 
-const activeExportPresetId = computed(
-  () =>
-    exportPresets.find(
-      (preset) =>
-        preset.format === draftFormat.value &&
-        Math.abs(preset.gainDb - masterGainDb.value) < 0.05 &&
-        (!preset.format.startsWith('wav') || preset.cueSheet === cueSheet.value)
-    )?.id ?? ''
+const activeExportPresetId = computed(() =>
+  resolveActiveExportPresetId(draftFormat.value, masterGainDb.value, cueSheet.value)
 )
 
-const applyExportPreset = (preset: (typeof exportPresets)[number]) => {
+const applyExportPreset = (preset: ExportPresetDefinition) => {
   draftFormat.value = preset.format
   masterGainDb.value = preset.gainDb
-  if (preset.format.startsWith('wav')) {
-    cueSheet.value = preset.cueSheet
-  }
+  if (preset.format.startsWith('wav')) cueSheet.value = preset.cueSheet
 }
 
 const wheelMasterGain = (event: WheelEvent) => {
   if (!event.deltaY) return
-  const step = event.shiftKey ? 0.1 : 0.5
-  const next = Number(
-    Math.max(
-      masterGainRange.min,
-      Math.min(masterGainRange.max, masterGainDb.value + (event.deltaY < 0 ? step : -step))
-    ).toFixed(1)
-  )
-  masterGainDb.value = next
+  const step = (event.shiftKey ? 0.1 : 0.5) * (event.deltaY < 0 ? 1 : -1)
+  masterGainDb.value = nudgeExportMasterGainDb(masterGainDb.value, step)
 }
 
 const wheelTail = (event: WheelEvent) => {
   if (!event.deltaY) return
-  const parsed = Number(tail.value)
-  const base = Number.isFinite(parsed) ? parsed : 0
-  const step = event.shiftKey ? 0.1 : 0.5
-  tail.value = Number(
-    Math.max(0, Math.min(10, base + (event.deltaY < 0 ? step : -step))).toFixed(1)
-  )
+  const step = (event.shiftKey ? 0.1 : 0.5) * (event.deltaY < 0 ? 1 : -1)
+  tail.value = nudgeExportTailSec(tail.value, step, 0)
 }
 
-function stepListValue<T>(list: readonly T[], current: T, event: WheelEvent): T | undefined {
-  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-  if (!delta || list.length < 2) return undefined
-  const idx = list.indexOf(current)
-  const baseIdx = idx < 0 ? 0 : idx
-  const next = list[Math.max(0, Math.min(list.length - 1, baseIdx + (delta > 0 ? 1 : -1)))]
-  return next !== current ? next : undefined
-}
+const stepByWheel = <T,>(list: readonly T[], current: T, e: WheelEvent) =>
+  stepExportListValue(list, current, e.deltaX, e.deltaY)
 
 const onExportPresetWheel = (event: WheelEvent) => {
   const ids = exportPresets.map((p) => p.id)
   const currentId = (activeExportPresetId.value || exportPresets[0].id) as (typeof ids)[number]
-  const nextId = stepListValue(ids, currentId, event)
+  const nextId = stepByWheel(ids, currentId, event)
   const preset = nextId ? exportPresets.find((p) => p.id === nextId) : undefined
   if (preset) applyExportPreset(preset)
 }
 
 const onExportSpanWheel = (event: WheelEvent) => {
   const ids = ranges.value.map((r) => r.id)
-  const nextId = stepListValue(ids, selectedScope.value as (typeof ids)[number], event)
+  const nextId = stepByWheel(ids, selectedScope.value as (typeof ids)[number], event)
   if (nextId) selectedScope.value = nextId
 }
 
 const onFormatWheel = (event: WheelEvent) => {
   const values = formatOptions.value.map((opt) => opt.value as ExportFormatChoice)
-  const next = stepListValue(values, draftFormat.value, event)
+  const next = stepByWheel(values, draftFormat.value, event)
   if (next) draftFormat.value = next
 }
 
 const onSourceKindWheel = (event: WheelEvent) => {
   const values = sourceOptions.value.map((opt) => opt.value as SampleKind)
-  const next = stepListValue(values, selectionKind.value, event)
+  const next = stepByWheel(values, selectionKind.value, event)
   if (next) selectionKind.value = next
 }
 
 const onTailModeWheel = (event: WheelEvent) => {
-  const next = stepListValue(['auto', 'fixed'] as const, fixedTail.value as 'auto' | 'fixed', event)
+  const next = stepByWheel(['auto', 'fixed'] as const, fixedTail.value as 'auto' | 'fixed', event)
   if (next) fixedTail.value = next
 }
 
 const onVideoAspectWheel = (event: WheelEvent) => {
-  const next = stepListValue(['16:9', '9:16'] as const, videoAspect.value, event)
+  const next = stepByWheel(['16:9', '9:16'] as const, videoAspect.value, event)
   if (next) videoAspect.value = next
 }
 
 const onVideoVisualizerWheel = (event: WheelEvent) => {
-  const next = stepListValue(
+  const next = stepByWheel(
     ['waveform', 'spectrum', 'minimal'] as const,
     videoVisualizer.value,
     event
@@ -302,7 +271,7 @@ const onVideoVisualizerWheel = (event: WheelEvent) => {
 }
 
 const onVideoThemeWheel = (event: WheelEvent) => {
-  const next = stepListValue(MIXTAPE_VIDEO_THEME_IDS, videoTheme.value, event)
+  const next = stepByWheel(MIXTAPE_VIDEO_THEME_IDS, videoTheme.value, event)
   if (next) videoTheme.value = next
 }
 
@@ -324,10 +293,7 @@ const confirm = () => {
   if (!tailValid.value) return
   emit('confirm', {
     outputPath: draftPath.value,
-    outputFormat:
-      draftFormat.value === 'mp3' || draftFormat.value === 'flac' || draftFormat.value === 'mp4'
-        ? draftFormat.value
-        : 'wav',
+    outputFormat: resolveExportOutputFormat(draftFormat.value),
     range: selectedRange.value,
     ...(!props.sample && { masterGainDb: masterGainDb.value }),
     cueSheet:
@@ -352,12 +318,7 @@ const confirm = () => {
       !selectedRange.value &&
       fixedTail.value === 'fixed' &&
       isExportTail(tail.value) && { tailSec: tail.value }),
-    bitDepth:
-      draftFormat.value === 'wav32f'
-        ? 32
-        : draftFormat.value === 'wav24' || draftFormat.value === 'flac'
-          ? 24
-          : 16,
+    bitDepth: resolveExportBitDepth(draftFormat.value),
     ...(props.sampleSourceKind && { selectionKind: selectionKind.value }),
     outputFilename: draftFilename.value
   })
@@ -367,6 +328,53 @@ const cancel = () => {
   closeWithAnimation(() => {
     emit('cancel')
   })
+}
+
+const onMasterGainKeydown = (event: KeyboardEvent) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || (!event.shiftKey && (event.key === '0' || event.code === 'KeyR'))) {
+    event.preventDefault()
+    masterGainDb.value = 0
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    masterGainDb.value = nudgeExportMasterGainDb(
+      masterGainDb.value,
+      event.key === 'PageUp' ? 2 : -2
+    )
+  }
+}
+
+const onTailKeydown = (event: KeyboardEvent) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home') {
+    event.preventDefault()
+    tail.value = 2
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    tail.value = nudgeExportTailSec(tail.value, event.key === 'PageUp' ? 2 : -2, 2)
+  }
+}
+
+const onRangeGroupKeydown = (event: KeyboardEvent) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  const isLeft = event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
+  const isRight = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  if (!isLeft && !isRight && event.key !== 'Home' && event.key !== 'End') return
+  const group = event.currentTarget as HTMLElement | null
+  if (!group) return
+  const buttons = [...group.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  if (buttons.length < 2) return
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  event.preventDefault()
+  event.stopPropagation()
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? buttons.length - 1
+        : ((idx < 0 ? 0 : idx) + (isRight ? 1 : -1) + buttons.length) % buttons.length
+  buttons[nextIdx]?.focus({ preventScroll: true })
+  buttons[nextIdx]?.click()
 }
 
 const onDialogKeydown = (event: KeyboardEvent) => {
@@ -391,9 +399,39 @@ const onDialogKeydown = (event: KeyboardEvent) => {
       return
     }
   }
+  if (
+    ranges.value.length > 1 &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    const ids = ranges.value.map((r) => r.id)
+    const idx = Math.max(0, ids.indexOf(selectedScope.value as (typeof ids)[number]))
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    selectedScope.value = ids[(idx + dir + ids.length) % ids.length]
+    return
+  }
   if (event.code === 'KeyB') {
     event.preventDefault()
     void handlePickOutputPath()
+  } else if (
+    event.code === 'KeyC' &&
+    !props.sample &&
+    !selectedRange.value &&
+    draftFormat.value.startsWith('wav')
+  ) {
+    event.preventDefault()
+    cueSheet.value = !cueSheet.value
+  } else if (
+    event.code === 'KeyT' &&
+    !props.sample &&
+    !selectedRange.value &&
+    draftFormat.value !== 'mp4'
+  ) {
+    event.preventDefault()
+    splitTracks.value = !splitTracks.value
   }
 }
 
@@ -484,6 +522,7 @@ onUnmounted(() => {
               role="group"
               :aria-label="t('mixtape.studio.exportPreset.label')"
               @wheel.prevent="onExportPresetWheel"
+              @keydown="onRangeGroupKeydown"
             >
               <bubbleBoxTrigger
                 v-for="(preset, idx) in exportPresets"
@@ -511,6 +550,7 @@ onUnmounted(() => {
               role="group"
               :aria-label="t('mixtape.studio.exportSpan.label')"
               @wheel.prevent="onExportSpanWheel"
+              @keydown="onRangeGroupKeydown"
             >
               <button
                 v-for="option in ranges"
@@ -593,7 +633,7 @@ onUnmounted(() => {
                 :aria-valuetext="masterGainDb.toFixed(1) + ' dB'"
                 @wheel.prevent="wheelMasterGain"
                 @dblclick="masterGainDb = 0"
-                @keydown.home.prevent="masterGainDb = 0"
+                @keydown="onMasterGainKeydown"
               />
               <bubbleBoxTrigger
                 tag="button"
@@ -633,7 +673,7 @@ onUnmounted(() => {
                   :aria-label="t('mixtape.exportTailSeconds')"
                   @wheel.prevent="wheelTail"
                   @dblclick="tail = 2"
-                  @keydown.home.prevent="tail = 2"
+                  @keydown="onTailKeydown"
                 />
                 {{ t('mixtape.exportSecondsUnit') }}
               </label>
@@ -683,7 +723,12 @@ onUnmounted(() => {
           <div class="form-row">
             <div class="form-label">{{ tLabel('mixtape.studio.videoAspect.label') }}</div>
             <div class="form-control">
-              <div class="range-options" role="group" @wheel.prevent="onVideoAspectWheel">
+              <div
+                class="range-options"
+                role="group"
+                @wheel.prevent="onVideoAspectWheel"
+                @keydown="onRangeGroupKeydown"
+              >
                 <button
                   v-for="ratio in ['16:9', '9:16'] as const"
                   :key="ratio"
@@ -703,7 +748,12 @@ onUnmounted(() => {
           <div class="form-row">
             <div class="form-label">{{ tLabel('mixtape.studio.videoVisualizer.label') }}</div>
             <div class="form-control">
-              <div class="range-options" role="group" @wheel.prevent="onVideoVisualizerWheel">
+              <div
+                class="range-options"
+                role="group"
+                @wheel.prevent="onVideoVisualizerWheel"
+                @keydown="onRangeGroupKeydown"
+              >
                 <button
                   v-for="vis in ['waveform', 'spectrum', 'minimal'] as const"
                   :key="vis"
@@ -721,7 +771,12 @@ onUnmounted(() => {
           <div class="form-row">
             <div class="form-label">{{ tLabel('mixtape.studio.videoTheme.label') }}</div>
             <div class="form-control">
-              <div class="range-options" role="group" @wheel.prevent="onVideoThemeWheel">
+              <div
+                class="range-options"
+                role="group"
+                @wheel.prevent="onVideoThemeWheel"
+                @keydown="onRangeGroupKeydown"
+              >
                 <button
                   v-for="themeId in MIXTAPE_VIDEO_THEME_IDS"
                   :key="themeId"

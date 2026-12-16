@@ -90,8 +90,22 @@ function open() {
   requestAnimationFrame(() => panel.value?.focus({ preventScroll: true }))
 }
 function handlePanelKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    close()
+    return
+  }
   if (disabled.value || event.ctrlKey || event.metaKey || event.altKey) return
   if (event.target instanceof HTMLElement && event.target.closest('select,input,textarea')) return
+  if (event.key === 'Home' || event.key === 'End') {
+    const target = event.key === 'Home' ? rows.value[0] : rows.value.at(-1)
+    if (target) {
+      event.preventDefault()
+      chosen.value = target.track.id
+    }
+    return
+  }
   if (
     event.key === 'ArrowUp' ||
     event.key === 'ArrowDown' ||
@@ -109,7 +123,22 @@ function handlePanelKeydown(event: KeyboardEvent) {
     }
     return
   }
-  if (event.repeat || event.shiftKey) return
+  if (event.repeat) return
+  if (event.code === 'KeyN' && pending.value.length > 0) {
+    event.preventDefault()
+    const list = pending.value
+    const curPos = list.findIndex((row) => row.track.id === chosen.value)
+    const dir = event.shiftKey ? -1 : 1
+    const nextRow =
+      curPos >= 0
+        ? list[(curPos + dir + list.length) % list.length]
+        : dir > 0
+          ? list[0]
+          : list[list.length - 1]
+    if (nextRow) chosen.value = nextRow.track.id
+    return
+  }
+  if (event.shiftKey) return
   if (event.code === 'KeyE') {
     event.preventDefault()
     edit()
@@ -289,8 +318,7 @@ onScopeDispose(() => window.removeEventListener('keydown', onKey, true))
     role="dialog"
     class="grid-panel"
     :aria-label="t('mixtape.studio.gridProject')"
-    @keydown.stop="handlePanelKeydown"
-    @keydown.esc.prevent="close"
+    @keydown="handlePanelKeydown"
     @toggle="!panel?.matches(':popover-open') && stopPreview()"
   >
     <template v-if="selected">

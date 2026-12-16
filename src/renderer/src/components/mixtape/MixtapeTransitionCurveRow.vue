@@ -99,9 +99,75 @@ const visible = computed(() =>
   })
 )
 let wheelReadoutTimer: number | undefined
+const focusedPointIndex = ref<number | null>(null)
 onBeforeUnmount(() => {
   window.clearTimeout(wheelReadoutTimer)
 })
+function flashWindowPointReadout(span: CurveWindow, inner: MixtapeGainPoint[], index: number) {
+  const pt = inner[index]
+  if (!pt) return
+  const rangeSpan = props.range.end - props.range.start
+  const globalSec = span.begin + (pt.sec - span.start)
+  dragReadout.value = {
+    leftPct:
+      rangeSpan > 0
+        ? Math.max(4, Math.min(96, ((globalSec - props.range.start) / rangeSpan) * 100))
+        : 50,
+    text: formatGainReadout(pt.gain),
+    spanBegin: span.begin,
+    index
+  }
+  window.clearTimeout(wheelReadoutTimer)
+  wheelReadoutTimer = window.setTimeout(() => {
+    if (!drag) dragReadout.value = null
+  }, 900)
+}
+function onPieceKeydown(e: KeyboardEvent, span: CurveWindow) {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    cancel()
+    return
+  }
+  if (props.disabled || drag || e.ctrlKey || e.metaKey || e.altKey) return
+  const inner = windowPoints(props.lane, points.value, span).map((p) => ({ ...p }))
+  if (!inner.length) return
+  if (e.code === 'BracketLeft' || e.code === 'BracketRight' || e.key === '[' || e.key === ']') {
+    e.preventDefault()
+    e.stopPropagation()
+    const forward = e.code === 'BracketRight' || e.key === ']'
+    const cur = focusedPointIndex.value ?? (forward ? -1 : inner.length)
+    const nextIdx = Math.max(0, Math.min(inner.length - 1, cur + (forward ? 1 : -1)))
+    focusedPointIndex.value = nextIdx
+    flashWindowPointReadout(span, inner, nextIdx)
+    return
+  }
+  if (e.key === 'Home' || (!e.shiftKey && (e.key === '0' || e.code === 'KeyR'))) {
+    e.preventDefault()
+    e.stopPropagation()
+    resetRowWindowsToUnity()
+    return
+  }
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'PageUp' || e.key === 'PageDown') {
+    e.preventDefault()
+    e.stopPropagation()
+    const targetIdx = Math.max(
+      0,
+      Math.min(inner.length - 1, focusedPointIndex.value ?? Math.floor(inner.length / 2))
+    )
+    focusedPointIndex.value = targetIdx
+    const isPage = e.key === 'PageUp' || e.key === 'PageDown'
+    const dir = e.key === 'ArrowUp' || e.key === 'PageUp' ? 1 : -1
+    const stepDb = dir * (isPage ? 2 : e.shiftKey ? 0.1 : 0.5)
+    const nextGain = nudgeEnvelopeGainByDb(props.lane, inner[targetIdx].gain, stepDb)
+    if (Math.abs(nextGain - inner[targetIdx].gain) < 0.00001) return
+    const before = points.value
+    inner[targetIdx] = { ...inner[targetIdx], gain: nextGain }
+    const after = commitWindowPoints(props.lane, before, span, inner, props.duration)
+    flashWindowPointReadout(span, inner, targetIdx)
+    emit('edit', before, after)
+  }
+}
 const hasWindowEdit = computed(() =>
   spans.value.some((span) => hasNonUnityWindowPoints(windowPoints(props.lane, points.value, span)))
 )
@@ -145,21 +211,8 @@ function wheelPoint(e: WheelEvent, span: CurveWindow) {
   const before = points.value
   inner[index] = { ...inner[index], gain: nextGain }
   const after = commitWindowPoints(props.lane, before, span, inner, props.duration)
-  const rangeSpan = props.range.end - props.range.start
-  const globalSec = span.begin + (inner[index].sec - span.start)
-  dragReadout.value = {
-    leftPct:
-      rangeSpan > 0
-        ? Math.max(4, Math.min(96, ((globalSec - props.range.start) / rangeSpan) * 100))
-        : 50,
-    text: formatGainReadout(nextGain),
-    spanBegin: span.begin,
-    index
-  }
-  window.clearTimeout(wheelReadoutTimer)
-  wheelReadoutTimer = window.setTimeout(() => {
-    if (!drag) dragReadout.value = null
-  }, 900)
+  focusedPointIndex.value = index
+  flashWindowPointReadout(span, inner, index)
   emit('edit', before, after)
 }
 function cancel() {
@@ -325,7 +378,8 @@ watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
         v-for="{ span, path, dots } in visible"
         :key="span.begin"
         class="curve-piece"
-        tabindex="-1"
+        :tabindex="disabled ? -1 : 0"
+        :aria-label="t('mixtape.laneNames.' + lane)"
         :style="{
           left: ((span.begin - range.start) / (range.end - range.start)) * 100 + '%',
           width: ((span.finish - span.begin) / (range.end - range.start)) * 100 + '%'
@@ -338,7 +392,7 @@ watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
         @pointerup="end"
         @pointercancel="cancel"
         @lostpointercapture="cancel"
-        @keydown.esc.stop.prevent="cancel"
+        @keydown="onPieceKeydown($event, span)"
       >
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <polyline :points="path" />
@@ -436,6 +490,10 @@ watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
 .curve-piece:focus b,
 .curve-piece b.is-dragging {
   opacity: 1;
+}
+.curve-piece:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .curve-piece b.is-dragging {
   width: 7px;

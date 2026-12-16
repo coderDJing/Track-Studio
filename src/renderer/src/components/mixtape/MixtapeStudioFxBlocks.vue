@@ -312,7 +312,17 @@ function key(event: KeyboardEvent, effect: StudioTransitionEffect, part: Part) {
     if (constrained) props.controls.insertBlock(effect, constrained)
     return
   }
-  if (event.key === 'Home' && !props.disabled && !props.controls.busy && canFill(effect)) {
+  if (
+    (event.key === 'Home' ||
+      (!event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.key === 'f' || event.key === 'F'))) &&
+    !props.disabled &&
+    !props.controls.busy &&
+    canFill(effect)
+  ) {
     event.preventDefault()
     event.stopPropagation()
     fill(effect)
@@ -335,16 +345,18 @@ function key(event: KeyboardEvent, effect: StudioTransitionEffect, part: Part) {
     }
     return
   }
+  const isRowNext = event.key === 'ArrowDown' || event.code === 'BracketRight' || event.key === ']'
+  const isRowPrev = event.key === 'ArrowUp' || event.code === 'BracketLeft' || event.key === '['
   if (
     !event.ctrlKey &&
     !event.metaKey &&
     !event.altKey &&
     !event.shiftKey &&
-    (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+    (isRowNext || isRowPrev) &&
     props.controls.active.length > 1
   ) {
     const curIdx = props.controls.active.indexOf(effect)
-    const nextEffect = props.controls.active[curIdx + (event.key === 'ArrowDown' ? 1 : -1)]
+    const nextEffect = props.controls.active[curIdx + (isRowNext ? 1 : -1)]
     if (nextEffect) {
       event.preventDefault()
       event.stopPropagation()
@@ -357,20 +369,16 @@ function key(event: KeyboardEvent, effect: StudioTransitionEffect, part: Part) {
     }
     return
   }
-  if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || props.controls.busy || props.disabled)
-    return
+  const isStepHoriz = ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(event.key)
+  if (!isStepHoriz || props.controls.busy || props.disabled) return
   event.preventDefault()
   event.stopPropagation()
   const range = rangeOf(effect)
   const edge = part === 'end' ? range.end : range.start
-  props.controls.setRange(
-    effect,
-    adjust(
-      range,
-      part,
-      snapped(edge, edge, (event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 4 : 1))
-    )
-  )
+  const isRight = event.key === 'ArrowRight' || event.key === 'PageUp'
+  const isCoarse = event.shiftKey || event.key === 'PageUp' || event.key === 'PageDown'
+  const next = adjust(range, part, snapped(edge, edge, (isRight ? 1 : -1) * (isCoarse ? 4 : 1)))
+  props.controls.setRange(effect, props.controls.constrainRange?.(effect, next) ?? next)
 }
 function wheelPart(event: WheelEvent, effect: StudioTransitionEffect, part: Part) {
   if (props.controls.busy || props.disabled || drag || !event.deltaY) return

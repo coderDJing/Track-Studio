@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { mixtapeEnvelopeBendThrough } from '@shared/mixtapeEnvelopeBend'
 import {
@@ -23,6 +23,18 @@ const edges = ['fadeInSec', 'fadeOutSec'] as const
 const bendKey = (edge: Edge) => (edge === 'fadeInSec' ? 'fadeInBend' : 'fadeOutBend')
 const shape = ref<{ id: number; edge: Edge; startY: number; initial: number; bend: number }>()
 const draft = ref<{ edge: Edge; value: number }>()
+const flash = ref<{ edge: Edge; kind: 'fade' | 'bend'; text: string } | null>(null)
+let flashTimer: number | undefined
+onBeforeUnmount(() => {
+  window.clearTimeout(flashTimer)
+})
+function showFlash(edge: Edge, kind: 'fade' | 'bend', text: string) {
+  flash.value = { edge, kind, text }
+  window.clearTimeout(flashTimer)
+  flashTimer = window.setTimeout(() => {
+    flash.value = null
+  }, 900)
+}
 const fades = computed(() =>
   sampleFades(
     draft.value ? { ...props.clip, [draft.value.edge]: draft.value.value } : props.clip,
@@ -114,24 +126,31 @@ function shapeKey(edge: Edge, e: KeyboardEvent) {
   const isReset =
     e.key === 'Home' ||
     (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === '0' || e.code === 'KeyR'))
-  if (!isReset && !['ArrowDown', 'ArrowUp'].includes(e.key)) return
+  const isPage = e.key === 'PageUp' || e.key === 'PageDown'
+  if (!isReset && !isPage && !['ArrowDown', 'ArrowUp'].includes(e.key)) return
   e.preventDefault()
   e.stopPropagation()
-  saveShape(
-    edge,
-    isReset ? 0 : bend(edge) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 0.01 : 0.1)
-  )
+  const dir = e.key === 'ArrowUp' || e.key === 'PageUp' ? 1 : -1
+  const step = isPage ? 0.25 : e.shiftKey ? 0.01 : 0.1
+  const nextVal = isReset ? 0 : Math.max(-1, Math.min(1, bend(edge) + dir * step))
+  saveShape(edge, nextVal)
+  showFlash(edge, 'bend', `${nextVal > 0 ? '+' : ''}${Math.round(nextVal * 100)}%`)
 }
 function wheelBend(edge: Edge, e: WheelEvent) {
   if (props.busy || drag || shape.value || !e.deltaY) return
   const step = e.shiftKey ? 0.02 : 0.1
-  saveShape(edge, bend(edge) + (e.deltaY < 0 ? step : -step))
+  const nextVal = Math.max(-1, Math.min(1, bend(edge) + (e.deltaY < 0 ? step : -step)))
+  saveShape(edge, nextVal)
+  showFlash(edge, 'bend', `${nextVal > 0 ? '+' : ''}${Math.round(nextVal * 100)}%`)
 }
 function wheelFade(edge: Edge, e: WheelEvent) {
   if (props.busy || drag || shape.value || !e.deltaY) return
   const step = e.shiftKey ? 0.01 : 0.1
   const next = clamp(edge, fades.value[edge] + (e.deltaY < 0 ? step : -step))
-  if (next !== fades.value[edge]) emit('change', { ...props.clip, [edge]: next })
+  if (next !== fades.value[edge]) {
+    emit('change', { ...props.clip, [edge]: next })
+    showFlash(edge, 'fade', t('mixtape.fadeTime', { sec: next.toFixed(2) }))
+  }
 }
 function clamp(edge: Edge, value: number) {
   const other = edge === 'fadeInSec' ? 'fadeOutSec' : 'fadeInSec'
@@ -165,6 +184,8 @@ function move(event: PointerEvent) {
   draft.value = { edge: drag.edge, value: clamp(drag.edge, drag.initial + delta) }
 }
 function cancel() {
+  window.clearTimeout(flashTimer)
+  flash.value = null
   shape.value = undefined
   drag = undefined
   draft.value = undefined
@@ -191,7 +212,12 @@ function key(edge: Edge, event: KeyboardEvent) {
   if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !props.busy) {
     event.preventDefault()
     event.stopPropagation()
-    saveShape(edge, bend(edge) + (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.01 : 0.1))
+    const nextBend = Math.max(
+      -1,
+      Math.min(1, bend(edge) + (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.01 : 0.1))
+    )
+    saveShape(edge, nextBend)
+    showFlash(edge, 'bend', `${nextBend > 0 ? '+' : ''}${Math.round(nextBend * 100)}%`)
     return
   }
   const isReset =
@@ -201,17 +227,21 @@ function key(edge: Edge, event: KeyboardEvent) {
       !event.altKey &&
       !event.shiftKey &&
       (event.key === '0' || event.code === 'KeyR'))
-  if ((!isReset && !['ArrowLeft', 'ArrowRight'].includes(event.key)) || props.busy) return
+  const isPage = event.key === 'PageUp' || event.key === 'PageDown'
+  if ((!isReset && !isPage && !['ArrowLeft', 'ArrowRight'].includes(event.key)) || props.busy)
+    return
   event.preventDefault()
   event.stopPropagation()
-  const delta =
-    (event.key === 'ArrowRight' ? 1 : -1) *
-    (edge === 'fadeInSec' ? 1 : -1) *
-    (event.shiftKey ? 0.01 : 0.1)
+  const stepSec = isPage ? 0.25 : event.shiftKey ? 0.01 : 0.1
+  const delta = isPage
+    ? (event.key === 'PageUp' ? 1 : -1) * stepSec
+    : (event.key === 'ArrowRight' ? 1 : -1) * (edge === 'fadeInSec' ? 1 : -1) * stepSec
+  const nextSec = isReset ? 0 : clamp(edge, fades.value[edge] + delta)
   emit('change', {
     ...props.clip,
-    [edge]: isReset ? 0 : clamp(edge, fades.value[edge] + delta)
+    [edge]: nextSec
   })
+  showFlash(edge, 'fade', t('mixtape.fadeTime', { sec: nextSec.toFixed(2) }))
 }
 watch(() => [props.duration, props.clip], cancel)
 </script>
@@ -307,6 +337,22 @@ watch(() => [props.duration, props.clip], cancel)
       "
     >
       {{ `${shape.bend > 0 ? '+' : ''}${Math.round(shape.bend * 100)}%` }}
+    </output>
+    <output
+      v-else-if="flash"
+      class="sample-fade-readout"
+      :class="flash.edge"
+      :style="
+        flash.edge === 'fadeInSec'
+          ? {
+              left: `clamp(2px,calc(${fraction(flash.edge) * (flash.kind === 'bend' ? 50 : 100)}% + 6px),calc(100% - 42px))`
+            }
+          : {
+              right: `clamp(2px,calc(${fraction(flash.edge) * (flash.kind === 'bend' ? 50 : 100)}% + 6px),calc(100% - 42px))`
+            }
+      "
+    >
+      {{ flash.text }}
     </output>
   </div>
 </template>

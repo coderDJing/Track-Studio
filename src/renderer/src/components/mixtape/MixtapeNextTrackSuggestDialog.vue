@@ -53,6 +53,7 @@ const autoChain = ref(true)
 const suggestions = ref<NextTrackSuggestion[]>([])
 const focusedPath = ref('')
 const bodyRef = ref<HTMLElement>()
+const searchInputRef = ref<HTMLInputElement>()
 const previewVisible = ref(true)
 const previewError = ref('')
 const preview = useOrderTrackPreview(props.mix, previewVisible, (message) => {
@@ -189,22 +190,79 @@ function focusSuggestion(filePath: string) {
       [idx]?.scrollIntoView({ block: 'nearest' })
   })
 }
+function onSearchKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  const input = event.currentTarget as HTMLInputElement | null
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    input?.blur()
+    return
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    if (query.value) query.value = ''
+    else input?.blur()
+    return
+  }
+  if (event.key === 'ArrowDown' && filtered.value.length > 0) {
+    event.preventDefault()
+    input?.blur()
+    focusSuggestion(filtered.value[0].filePath)
+  }
+}
 function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('close')
     return
   }
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.code === 'KeyF'
+  ) {
+    event.preventDefault()
+    searchInputRef.value?.focus({ preventScroll: true })
+    searchInputRef.value?.select()
+    return
+  }
+  if (
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    stepRefTrack(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+    return
+  }
   const target = event.target as HTMLElement | null
   if (target?.closest('input,select,textarea,[contenteditable="true"]')) return
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === '/') {
+    event.preventDefault()
+    searchInputRef.value?.focus({ preventScroll: true })
+    searchInputRef.value?.select()
+    return
+  }
   const list = filtered.value
+  const isStepForward =
+    event.key === 'ArrowDown' || event.code === 'BracketRight' || event.key === ']'
+  const isStepBackward =
+    event.key === 'ArrowUp' || event.code === 'BracketLeft' || event.key === '['
   if (
     list.length &&
     !event.ctrlKey &&
     !event.metaKey &&
     !event.altKey &&
-    (event.key === 'ArrowDown' ||
-      event.key === 'ArrowUp' ||
+    (isStepForward ||
+      isStepBackward ||
+      event.key === 'PageDown' ||
+      event.key === 'PageUp' ||
       event.key === 'Home' ||
       event.key === 'End')
   ) {
@@ -213,20 +271,37 @@ function onKeyDown(event: KeyboardEvent) {
     const currentIdx = list.findIndex((item) =>
       sameRendererFilePath(item.filePath, focusedPath.value)
     )
+    const stepDelta =
+      event.key === 'PageDown' ? 6 : event.key === 'PageUp' ? -6 : isStepForward ? 1 : -1
     const nextIdx =
       event.key === 'Home'
         ? 0
         : event.key === 'End'
           ? list.length - 1
           : currentIdx < 0
-            ? event.key === 'ArrowDown'
+            ? stepDelta > 0
               ? 0
               : list.length - 1
-            : Math.max(
-                0,
-                Math.min(list.length - 1, currentIdx + (event.key === 'ArrowDown' ? 1 : -1))
-              )
+            : Math.max(0, Math.min(list.length - 1, currentIdx + stepDelta))
     focusSuggestion(list[nextIdx].filePath)
+    return
+  }
+  if (
+    list.length &&
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    /^[1-9]$/.test(event.key)
+  ) {
+    const picked = list[Number(event.key) - 1]
+    if (picked) {
+      event.preventDefault()
+      event.stopPropagation()
+      focusSuggestion(picked.filePath)
+      togglePreview(picked)
+    }
     return
   }
   if (event.key === ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -363,16 +438,13 @@ onBeforeUnmount(() => {
           {{ t('mixtape.studio.suggestAutoChain') }}
         </BubbleBoxTrigger>
         <input
+          ref="searchInputRef"
           v-model="query"
           type="search"
           class="suggest-search"
           :placeholder="t('mixtape.studio.trackSearch')"
           :aria-label="t('mixtape.studio.trackSearch')"
-          @keydown.stop
-          @keydown.enter.prevent="($event.currentTarget as HTMLElement | null)?.blur()"
-          @keydown.esc.prevent="
-            query ? (query = '') : ($event.currentTarget as HTMLElement | null)?.blur()
-          "
+          @keydown="onSearchKeydown"
         />
         <button type="button" class="suggest-close" @click="emit('close')">
           {{ t('common.close') }}

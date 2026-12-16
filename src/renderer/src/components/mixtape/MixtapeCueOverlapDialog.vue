@@ -7,7 +7,7 @@ import {
 } from '../../composables/mixtape/studioMixPoints'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import hotkeys from 'hotkeys-js'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { v4 as uuidV4 } from 'uuid'
@@ -26,6 +26,14 @@ import {
   type MixtapeCueOverlapSettings,
   type MixtapeCueOverlapPlan
 } from '@renderer/composables/mixtape/mixtapeCueOverlap'
+import {
+  CUE_OVERLAP_QUICK_BPMS,
+  listCueOverlapErrorRowIndices,
+  nudgeCueOverlapBpm,
+  resolveCueOverlapQuickBpmShortcut,
+  stepCueOverlapErrorRowIndex,
+  stepCueOverlapQuickBpm
+} from '@renderer/composables/mixtape/cueOverlapNavigation'
 
 const props = defineProps<{
   isCurrentProject: () => boolean
@@ -44,21 +52,39 @@ const { formatChord } = useMixtapeShortcutLabels()
 const startCue = ref<CueBoundary>(0),
   endCue = ref<CueBoundary>(1)
 const bpm = ref(props.initialBpm)
-const quickBpms = [120, 124, 128, 132, 140] as const
-const nudgeBpm = (direction: 1 | -1, fine: boolean) => {
-  const current = Number(bpm.value)
-  const base = Number.isFinite(current) && current > 0 ? current : props.initialBpm
-  const step = direction * (fine ? 0.1 : 1)
-  bpm.value = Number(Math.min(999, Math.max(1.01, base + step)).toFixed(2))
-}
+const quickBpms = CUE_OVERLAP_QUICK_BPMS
+const focusedErrorRowIdx = ref(-1)
 const handleBpmKeydown = (event: KeyboardEvent) => {
-  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  if (event.key === 'Home') {
+    event.preventDefault()
+    bpm.value = props.initialBpm
+    return
+  }
+  if (
+    event.key !== 'ArrowUp' &&
+    event.key !== 'ArrowDown' &&
+    event.key !== 'PageUp' &&
+    event.key !== 'PageDown'
+  )
+    return
   event.preventDefault()
-  nudgeBpm(event.key === 'ArrowUp' ? 1 : -1, event.shiftKey)
+  const isCoarse = event.key === 'PageUp' || event.key === 'PageDown'
+  const direction: 1 | -1 = event.key === 'ArrowUp' || event.key === 'PageUp' ? 1 : -1
+  bpm.value = nudgeCueOverlapBpm(
+    Number(bpm.value),
+    props.initialBpm,
+    direction,
+    isCoarse ? 'coarse' : event.shiftKey ? 'fine' : 'normal'
+  )
 }
 const handleBpmWheel = (event: WheelEvent) => {
   if (busy.value) return
-  nudgeBpm(event.deltaY < 0 ? 1 : -1, event.shiftKey)
+  bpm.value = nudgeCueOverlapBpm(
+    Number(bpm.value),
+    props.initialBpm,
+    event.deltaY < 0 ? 1 : -1,
+    event.shiftKey ? 'fine' : 'normal'
+  )
 }
 const mix = ref({ ...(readMixSettings() ?? defaultMixSettings) })
 const remember = ref(true)
@@ -93,6 +119,18 @@ const settings = computed(() => ({
   mix: props.automatic ? { ...mix.value } : undefined
 }))
 const plan = computed(() => (props.isCurrentProject() ? props.buildPlan(settings.value) : null))
+const errorRowIndices = computed(() => listCueOverlapErrorRowIndices(plan.value?.rows ?? []))
+function jumpToNextErrorRow(direction: 1 | -1 = 1) {
+  const rows = plan.value?.rows ?? []
+  const nextIdx = stepCueOverlapErrorRowIndex(rows, focusedErrorRowIdx.value, direction)
+  if (nextIdx < 0) return
+  focusedErrorRowIdx.value = nextIdx
+  void nextTick(() => {
+    dialogRef.value
+      ?.querySelector<HTMLElement>(`tr[data-cue-overlap-row="${nextIdx}"]`)
+      ?.scrollIntoView({ block: 'nearest' })
+  })
+}
 const startOptions = computed(() => [
   { label: t('playlist.setDurationTrackStart'), value: 'start' },
   ...Array.from({ length: 8 }, (_, value) => ({
@@ -134,6 +172,12 @@ function wheelCueOption(side: 'start' | 'end', event: WheelEvent) {
   else endCue.value = next.value as CueBoundary
 }
 function handleDialogKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    cancel()
+    return
+  }
   if (
     (event.ctrlKey || event.metaKey) &&
     !event.altKey &&
@@ -151,8 +195,7 @@ function handleDialogKeydown(event: KeyboardEvent) {
     event.repeat ||
     event.ctrlKey ||
     event.metaKey ||
-    event.altKey ||
-    event.shiftKey
+    event.altKey
   )
     return
   if (
@@ -160,6 +203,26 @@ function handleDialogKeydown(event: KeyboardEvent) {
     event.target.closest('input,select,textarea,[role="combobox"]')
   )
     return
+  if (
+    errorRowIndices.value.length > 0 &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    jumpToNextErrorRow(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+    return
+  }
+  if (event.shiftKey) return
+  if (!plan.value?.hasLocks) {
+    const presetBpm = resolveCueOverlapQuickBpmShortcut(event.key)
+    if (presetBpm !== null) {
+      event.preventDefault()
+      bpm.value = presetBpm
+      return
+    }
+  }
   if (event.code === 'KeyS' && canSwapCueSlots.value) {
     event.preventDefault()
     swapCueSlots()
@@ -173,18 +236,8 @@ function wheelQuickBpms(event: WheelEvent) {
   const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
   if (!delta) return
   const cur = Number(bpm.value) || props.initialBpm
-  let bestIdx = 0
-  let bestDist = Infinity
-  for (let i = 0; i < quickBpms.length; i++) {
-    const dist = Math.abs(quickBpms[i] - cur)
-    if (dist < bestDist) {
-      bestDist = dist
-      bestIdx = i
-    }
-  }
-  const next =
-    quickBpms[Math.max(0, Math.min(quickBpms.length - 1, bestIdx + (delta > 0 ? 1 : -1)))]
-  if (next !== undefined && Math.abs(next - cur) >= 0.01) bpm.value = next
+  const next = stepCueOverlapQuickBpm(cur, props.initialBpm, delta > 0 ? 1 : -1)
+  if (Math.abs(next - cur) >= 0.01) bpm.value = next
 }
 const cancel = () => {
   if (!busy.value) closeWithAnimation(() => emit('close'))
@@ -219,6 +272,7 @@ const apply = async () => {
 }
 watch(settings, () => {
   error.value = ''
+  focusedErrorRowIdx.value = -1
 })
 onMounted(() => {
   dialogRef.value?.focus({ preventScroll: true })
@@ -239,8 +293,7 @@ onUnmounted(() => {
     tabindex="-1"
     aria-modal="true"
     :aria-label="dialogTitle"
-    @keydown.esc.stop.prevent="cancel"
-    @keydown.stop="handleDialogKeydown"
+    @keydown="handleDialogKeydown"
   >
     <div v-dialog-drag="'.dialog-title'" class="inner cue-overlap-dialog">
       <div class="dialog-title dialog-header">
@@ -309,7 +362,6 @@ onUnmounted(() => {
                   :disabled="busy"
                   :aria-label="t('mixtape.cueOverlapBpm')"
                   @keydown="handleBpmKeydown"
-                  @keydown.home.prevent="bpm = initialBpm"
                   @dblclick="bpm = initialBpm"
                   @wheel.prevent="handleBpmWheel"
                 />
@@ -360,6 +412,16 @@ onUnmounted(() => {
               <span v-if="plan.missingEndCount">{{
                 t('mixtape.cueOverlapEndFallback', { count: plan.missingEndCount })
               }}</span>
+              <button
+                v-if="errorRowIndices.length > 0"
+                type="button"
+                class="cue-overlap-dialog__error-jump"
+                data-cue-overlap-error-jump
+                @click="jumpToNextErrorRow($event.shiftKey ? -1 : 1)"
+                @wheel.prevent="jumpToNextErrorRow($event.deltaY > 0 ? 1 : -1)"
+              >
+                ⚠ {{ errorRowIndices.length }}
+              </button>
             </div>
             <p class="cue-overlap-dialog__preview-hint">
               {{
@@ -385,7 +447,11 @@ onUnmounted(() => {
                   <tr
                     v-for="(row, index) in plan.rows"
                     :key="row.id"
-                    :class="{ 'has-error': row.error }"
+                    :data-cue-overlap-row="index"
+                    :class="{
+                      'has-error': row.error,
+                      'is-focused-error': row.error && focusedErrorRowIdx === index
+                    }"
                   >
                     <td>{{ index + 1 }}</td>
                     <td>
@@ -592,6 +658,27 @@ th:nth-child(2) {
 }
 .has-error {
   background: color-mix(in srgb, var(--danger-text) 7%, var(--bg));
+}
+.has-error.is-focused-error {
+  outline: 1px solid var(--danger-text);
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--danger-text) 15%, var(--bg));
+}
+.cue-overlap-dialog__error-jump {
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--danger-text) 50%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger-text) 10%, var(--bg-elev));
+  color: var(--danger-text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, var(--danger-text) 18%, var(--bg-elev));
+  }
 }
 .cue-overlap-dialog__body-scroll {
   min-height: 0;

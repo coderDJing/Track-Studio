@@ -75,9 +75,31 @@ const handlePointWheel = (point: (typeof dots.value)[number], event: WheelEvent)
   props.editor.stepEnvelopePointWheel(props.item, point.index, step)
 }
 const handlePointKeydown = (point: (typeof dots.value)[number], event: KeyboardEvent) => {
-  if (event.ctrlKey || event.metaKey || event.altKey) return
-  if (event.key === '[' || event.key === ']') {
-    const nextIdx = point.index + (event.key === ']' ? 1 : -1)
+  if (event.ctrlKey || event.metaKey) return
+  if (event.altKey && !event.shiftKey && (event.key === 'Home' || event.key === 'End')) {
+    const stage = (event.currentTarget as HTMLElement | null)?.closest(
+      '.lane-track__envelope-points'
+    )
+    const buttons = stage?.querySelectorAll<HTMLButtonElement>('.lane-track__envelope-point')
+    if (!buttons?.length) return
+    const targetIdx = event.key === 'Home' ? 0 : buttons.length - 1
+    const targetBtn = buttons[targetIdx]
+    if (!targetBtn) return
+    event.preventDefault()
+    event.stopPropagation()
+    props.editor.selectEnvelopePoint(props.item, targetIdx)
+    targetBtn.focus({ preventScroll: true })
+    return
+  }
+  if (event.altKey) return
+  if (
+    event.key === '[' ||
+    event.key === ']' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight'
+  ) {
+    const forward = event.key === ']' || event.code === 'BracketRight'
+    const nextIdx = point.index + (forward ? 1 : -1)
     const stage = (event.currentTarget as HTMLElement | null)?.closest(
       '.lane-track__envelope-points'
     )
@@ -88,6 +110,20 @@ const handlePointKeydown = (point: (typeof dots.value)[number], event: KeyboardE
     event.stopPropagation()
     props.editor.selectEnvelopePoint(props.item, nextIdx)
     targetBtn.focus({ preventScroll: true })
+    return
+  }
+  if (
+    event.key === 'ArrowUp' ||
+    event.key === 'ArrowDown' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    const isPage = event.key === 'PageUp' || event.key === 'PageDown'
+    const dir = event.key === 'ArrowUp' || event.key === 'PageUp' ? 1 : -1
+    const stepDb = dir * (isPage ? 3 : event.shiftKey ? 0.1 : 0.5)
+    props.editor.stepEnvelopePointWheel(props.item, point.index, stepDb)
     return
   }
   if (event.key === '0' || event.key === 'Home' || event.key === 'r' || event.key === 'R') {
@@ -126,7 +162,9 @@ const handleMenuKeydown = (event: KeyboardEvent) => {
     dismissMenu()
     return
   }
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  const isNext = event.key === 'ArrowDown' || event.code === 'BracketRight' || event.key === ']'
+  const isPrev = event.key === 'ArrowUp' || event.code === 'BracketLeft' || event.key === '['
+  if (isNext || isPrev || event.key === 'Home' || event.key === 'End') {
     const root = menuEl.value
     if (!root) return
     const items = [...root.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:enabled')]
@@ -134,9 +172,16 @@ const handleMenuKeydown = (event: KeyboardEvent) => {
     event.preventDefault()
     event.stopPropagation()
     const idx = items.indexOf(document.activeElement as HTMLButtonElement)
-    const dir = event.key === 'ArrowDown' ? 1 : -1
     const nextIdx =
-      idx < 0 ? (dir > 0 ? 0 : items.length - 1) : (idx + dir + items.length) % items.length
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : idx < 0
+            ? isNext
+              ? 0
+              : items.length - 1
+            : (idx + (isNext ? 1 : -1) + items.length) % items.length
     items[nextIdx]?.focus({ preventScroll: true })
     return
   }
@@ -464,9 +509,13 @@ const handleMenuKeydown = (event: KeyboardEvent) => {
   pointer-events: none;
 }
 .lane-track__envelope-point.is-selected,
-.lane-track__envelope-point.is-hovered {
+.lane-track__envelope-point.is-hovered,
+.lane-track__envelope-point:focus-visible {
   opacity: 1;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.lane-track__envelope-point:focus-visible {
+  outline: 1px solid var(--accent);
 }
 .lane-track__envelope-point {
   transition: opacity 0.1s ease;

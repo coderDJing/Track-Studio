@@ -80,19 +80,23 @@ function select(event: Event) {
   const choice = scratchPatterns.find((p) => p.key === (event.target as HTMLSelectElement).value)
   if (choice) write({ pattern: choice.pattern, easing: choice.easing })
 }
-function onPresetWheel(event: WheelEvent) {
+function stepPreset(direction: 1 | -1) {
   if (props.fx.busy) return
-  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-  if (!delta) return
   const list = patterns.value
   if (!list.length) return
   const currentIdx = list.findIndex((p) => p.key === key.value)
   const nextIdx =
-    currentIdx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, currentIdx + (delta > 0 ? 1 : -1)))
+    currentIdx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, currentIdx + direction))
   const choice = list[nextIdx]
   if (choice && choice.key !== key.value) {
     write({ pattern: choice.pattern, easing: choice.easing })
   }
+}
+function onPresetWheel(event: WheelEvent) {
+  if (props.fx.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  stepPreset(delta > 0 ? 1 : -1)
 }
 function reversePattern() {
   if (props.fx.busy || !valid.value) return
@@ -100,6 +104,35 @@ function reversePattern() {
   if (reversed === preview.value.pattern) return
   text.value = reversed
   write({ pattern: reversed })
+}
+function onPatternInputKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    ;(event.target as HTMLInputElement | null)?.blur()
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    sync()
+  }
+}
+function onEasingKeydown(event: KeyboardEvent) {
+  if (props.fx.busy || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || (!event.shiftKey && (event.key === '0' || event.code === 'KeyR'))) {
+    event.preventDefault()
+    event.stopPropagation()
+    resetEasing()
+    return
+  }
+  if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    const step = event.key === 'PageUp' ? 0.2 : -0.2
+    const next = Math.max(0, Math.min(1, Math.round((easing.value + step) * 100) / 100))
+    if (next !== easing.value) {
+      easing.value = next
+      write({ easing: next })
+    }
+  }
 }
 function onScratchKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
@@ -118,7 +151,16 @@ function onScratchKeydown(event: KeyboardEvent) {
     return
   }
   if (inInput || event.shiftKey) return
-  if (event.key === 'r' || event.key === 'R') {
+  if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    stepPreset(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+  } else if (event.key === 'r' || event.key === 'R') {
     event.preventDefault()
     event.stopPropagation()
     reversePattern()
@@ -133,6 +175,18 @@ function onScratchKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     write({ incoming: !value.value.incoming })
+  } else if ((event.key === 's' || event.key === 'S') && active.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    switchSource()
+  } else if ((event.key === 't' || event.key === 'T') && props.transition && !props.fx.busy) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.fx.apply('scratch', {
+      ...props.range,
+      scratch: preview.value,
+      scratchDeck: props.range.scratchDeck === 'incoming' ? undefined : 'incoming'
+    })
   }
 }
 function commit() {
@@ -281,10 +335,8 @@ function handleEasingWheel(event: WheelEvent) {
         :disabled="fx.busy"
         maxlength="128"
         spellcheck="false"
-        @keydown.stop
         @change="commit"
-        @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
-        @keydown.esc.prevent="sync"
+        @keydown="onPatternInputKeydown"
       />
       <BubbleBoxTrigger
         wrapper-tag="span"
@@ -312,6 +364,7 @@ function handleEasingWheel(event: WheelEvent) {
           step="0.01"
           :disabled="fx.busy"
           @change="write()"
+          @keydown="onEasingKeydown"
           @wheel.prevent="handleEasingWheel"
           @dblclick.stop="resetEasing"
         /><output

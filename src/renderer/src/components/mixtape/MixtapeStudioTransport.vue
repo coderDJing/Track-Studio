@@ -118,7 +118,11 @@ function studioKey(event: KeyboardEvent) {
     event.altKey &&
     !mod &&
     !event.shiftKey &&
-    (event.code === 'KeyD' || event.code === 'KeyL' || event.code === 'KeyF') &&
+    (event.code === 'KeyD' ||
+      event.code === 'KeyL' ||
+      event.code === 'KeyF' ||
+      event.code === 'KeyG' ||
+      event.code === 'KeyM') &&
     !document.querySelector('[aria-modal="true"],.dialog-visible,:popover-open') &&
     !(
       event.target instanceof Element &&
@@ -143,6 +147,18 @@ function studioKey(event: KeyboardEvent) {
       event.preventDefault()
       event.stopPropagation()
       if (!event.repeat) handleToggleFollowPlayhead()
+      return
+    }
+    if (event.code === 'KeyG' && !props.carouselVisible) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) showGrid.value = !showGrid.value
+      return
+    }
+    if (event.code === 'KeyM' && metronome.available.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) metronome.toggle()
       return
     }
   }
@@ -432,6 +448,7 @@ const musicalTotalBarsLabel = computed(() => {
           :shortcut="formatChord('Mod+E')"
           :disabled="splitDisabled"
           @click="pageUi.trackSplits.command()"
+          @contextmenu.prevent="audioMenu"
         >
           <svg
             viewBox="0 0 16 16"
