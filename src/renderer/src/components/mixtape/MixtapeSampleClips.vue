@@ -468,7 +468,57 @@ async function duplicateClipInPlace(clip: MixtapeSampleClip) {
     selectedId.value = id
   }
 }
+function stepClipFocus(clipId: string, direction: -1 | 1) {
+  const ordered = [...items.value].sort((a, b) => a.clip.startSec - b.clip.startSec)
+  if (ordered.length < 2) return
+  const curIdx = ordered.findIndex((entry) => entry.clip.id === clipId)
+  if (curIdx < 0) return
+  const target = ordered[(curIdx + direction + ordered.length) % ordered.length]
+  if (!target) return
+  selectedId.value = target.clip.id
+  const el = Array.from(plane.value?.querySelectorAll<HTMLElement>('[data-sample-id]') ?? []).find(
+    (node) => node.dataset.sampleId === target.clip.id
+  )
+  const body = el?.querySelector<HTMLElement>('.sample-clip__body')
+  body?.focus({ preventScroll: true })
+  el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+function onLoopTempoKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.key === 'Enter') {
+    ;(event.target as HTMLInputElement | null)?.blur()
+  }
+}
+function onGainInputKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.key === 'Home') {
+    event.preventDefault()
+    resetGain()
+  }
+}
 function clipKey(event: KeyboardEvent, clip: MixtapeSampleClip) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    cancel()
+    return
+  }
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    (event.key === 'Delete' || event.key === 'Backspace') &&
+    !(
+      event.target instanceof Element &&
+      event.target.closest('input,textarea,select,[role=combobox],[contenteditable=true]')
+    )
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    removeSelected(event)
+    return
+  }
   if (
     event.defaultPrevented ||
     event.isComposing ||
@@ -478,6 +528,17 @@ function clipKey(event: KeyboardEvent, clip: MixtapeSampleClip) {
   )
     return
   if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat) {
+    if (
+      (event.key === '[' || event.key === ']') &&
+      !editingVolume.value &&
+      event.target instanceof HTMLElement &&
+      event.target.classList.contains('sample-clip__body')
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      stepClipFocus(clip.id, event.key === ']' ? 1 : -1)
+      return
+    }
     if (
       (event.code === 'Space' || event.key === ' ') &&
       event.target instanceof HTMLElement &&
@@ -495,6 +556,22 @@ function clipKey(event: KeyboardEvent, clip: MixtapeSampleClip) {
       event.stopPropagation()
       selectedId.value = clip.id
       resetGain()
+      return
+    }
+    if (event.code === 'KeyL' && !editingVolume.value) {
+      selectedId.value = clip.id
+      if (linkTarget.value || clip.followOffsetSec !== undefined) {
+        event.preventDefault()
+        event.stopPropagation()
+        toggleFollow(clip)
+        return
+      }
+    }
+    if (event.code === 'KeyX' && !editingVolume.value && fxPanel) {
+      event.preventDefault()
+      event.stopPropagation()
+      selectedId.value = clip.id
+      fxPanel.open(clip.id)
       return
     }
   }
@@ -682,9 +759,6 @@ watch(() => [props.pxPerSec, props.visibleRows], cancel)
       @mousedown.stop
       @contextmenu.stop.prevent="sampleMenu($event, clip, track)"
       @keydown="clipKey($event, clip)"
-      @keydown.esc.stop.prevent="cancel"
-      @keydown.delete.exact.stop.prevent="removeSelected"
-      @keydown.backspace.exact.stop.prevent="removeSelected"
     >
       <div class="sample-clip__surface">
         <span v-if="dragReadout(clip, duration)" class="sample-clip__drag-readout">{{
@@ -830,8 +904,7 @@ watch(() => [props.pxPerSec, props.visibleRows], cancel)
             step="0.01"
             :value="Number(clip.externalSource.quantizeBpm.toFixed(2))"
             :disabled="busy"
-            @keydown.stop
-            @keydown.enter="($event.target as HTMLInputElement).blur()"
+            @keydown="onLoopTempoKeydown"
             @wheel.prevent="wheelLoopTempo(clip, $event)"
             @change="changeLoopTempo(clip, $event)"
           />
@@ -900,8 +973,7 @@ watch(() => [props.pxPerSec, props.visibleRows], cancel)
             @change="setGain"
             @wheel.prevent="wheelGain"
             @dblclick.prevent="resetGain"
-            @keydown.home.prevent="resetGain"
-            @keydown.stop
+            @keydown="onGainInputKeydown"
           />
           dB
         </label>

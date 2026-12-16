@@ -93,6 +93,20 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
   }
   if (!vstActive.value && !editor.value?.browsingPlugins) {
     if (
+      (event.key === 'Home' || event.key === 'End') &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      state.strips.length > 1 &&
+      !target?.closest('[data-fx-point], .shape-pad, .xy-pad')
+    ) {
+      event.preventDefault()
+      const targetStrip = state.strips[event.key === 'Home' ? 0 : state.strips.length - 1]
+      if (targetStrip) state.locate(targetStrip.block)
+      return
+    }
+    if (
       (event.key === 'ArrowLeft' ||
         event.key === 'ArrowRight' ||
         event.code === 'BracketLeft' ||
@@ -204,7 +218,11 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
       >
       <template v-if="!vstActive && !editor?.browsingPlugins">
         <template v-if="state.strips.length">
-          <div v-if="state.strips.length > 1" class="block-step-nav">
+          <div
+            v-if="state.strips.length > 1"
+            class="block-step-nav"
+            @wheel.prevent="!capturing && stepBlock($event.deltaY > 0 ? 1 : -1)"
+          >
             <BubbleBoxTrigger
               tag="button"
               wrapper-tag="span"

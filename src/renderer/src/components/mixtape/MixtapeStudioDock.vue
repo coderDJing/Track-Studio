@@ -244,6 +244,35 @@ function handleSampleRowKeydown(
   event: KeyboardEvent
 ) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (
+    event.key === 'ArrowDown' ||
+    event.key === 'ArrowUp' ||
+    event.key === 'Home' ||
+    event.key === 'End' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    const listEl = (event.currentTarget as HTMLElement | null)?.closest('.sample-list')
+    const rows = [
+      ...(listEl?.querySelectorAll<HTMLButtonElement>('.studio-sample-row > button:first-child') ??
+        [])
+    ]
+    const idx = rows.indexOf(event.currentTarget as HTMLButtonElement)
+    if (idx >= 0 && rows.length > 1) {
+      event.preventDefault()
+      event.stopPropagation()
+      const forward = event.key === 'ArrowDown' || event.key === ']'
+      const targetIdx =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? rows.length - 1
+            : (idx + (forward ? 1 : -1) + rows.length) % rows.length
+      rows[targetIdx]?.focus({ preventScroll: true })
+      rows[targetIdx]?.scrollIntoView({ block: 'nearest' })
+    }
+    return
+  }
   if (event.key === ' ') {
     event.preventDefault()
     event.stopPropagation()
@@ -252,6 +281,14 @@ function handleSampleRowKeydown(
     event.preventDefault()
     event.stopPropagation()
     zoomToSample(sample)
+  } else if (event.key === 'm' || event.key === 'M') {
+    event.preventDefault()
+    event.stopPropagation()
+    moveSampleToPlayhead(sample.id)
+  } else if (event.key === 'd' || event.key === 'D') {
+    event.preventDefault()
+    event.stopPropagation()
+    duplicateSampleAtPlayhead(sample.id)
   } else if (event.key === 'f' || event.key === 'F' || event.key === 'e' || event.key === 'E') {
     event.preventDefault()
     event.stopPropagation()
@@ -409,9 +446,11 @@ function navigateTabs(event: KeyboardEvent) {
   let next: HTMLButtonElement
   switch (event.key) {
     case 'ArrowLeft':
+    case '[':
       next = buttons[(index + buttons.length - 1) % buttons.length]
       break
     case 'ArrowRight':
+    case ']':
       next = buttons[(index + 1) % buttons.length]
       break
     case 'Home':
@@ -589,7 +628,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
         />
       </MixtapeStudioTrackEditor>
       <template v-else-if="panel === 'samples' && clipFx">
-        <div class="sample-fx-bar">
+        <div
+          class="sample-fx-bar"
+          @keydown.esc.stop.prevent="
+            !studio.fxRecorder.active.value && !clipFx.controls.busy && studio.sampleFx.close()
+          "
+        >
           <button
             type="button"
             data-close-sample-fx

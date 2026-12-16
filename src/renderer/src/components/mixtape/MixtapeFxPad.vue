@@ -534,32 +534,37 @@ function key(event: KeyboardEvent) {
       return
     }
   }
-  if (!event.key.startsWith('Arrow') || props.fx.busy) return
+  const isPadNudge =
+    event.key.startsWith('Arrow') ||
+    event.key === '[' ||
+    event.key === ']' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown'
+  if (!isPadNudge || props.fx.busy) return
   event.stopPropagation()
   event.preventDefault()
-  const step = event.shiftKey ? 0.01 : 0.05
+  const isPage = event.key === 'PageUp' || event.key === 'PageDown'
+  const step = isPage ? 0.2 : event.shiftKey ? 0.01 : 0.05
+  const up = event.key === 'ArrowUp' || event.key === 'PageUp'
+  const down = event.key === 'ArrowDown' || event.key === 'PageDown'
+  const left = event.key === 'ArrowLeft' || event.key === '['
+  const right = event.key === 'ArrowRight' || event.key === ']'
   if (delay || pitch || trans) {
     const horizontalStep = pitch ? (event.shiftKey ? 0.1 : 1) / 24 : step
     change(
-      value.value.amount + (event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0),
+      value.value.amount + (up ? step : down ? -step : 0),
       lo,
-      xPos(value.value) / 100 +
-        (event.key === 'ArrowRight'
-          ? horizontalStep
-          : event.key === 'ArrowLeft'
-            ? -horizontalStep
-            : 0)
+      xPos(value.value) / 100 + (right ? horizontalStep : left ? -horizontalStep : 0)
     )
     return
   }
   if (!bipolar) {
-    change(value.value.amount + (['ArrowUp', 'ArrowRight'].includes(event.key) ? step : -step), lo)
+    change(value.value.amount + (up || right ? step : -step), lo)
     return
   }
   change(
-    value.value.amount +
-      (event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0),
-    value.value.q + (event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0)
+    value.value.amount + (left ? -step : right ? step : 0),
+    value.value.q + (up ? step : down ? -step : 0)
   )
 }
 // Starting a take at the playhead changes the pad's normalized origin to zero.
@@ -643,6 +648,7 @@ onScopeDispose(() => {
               @input="setTrial({ mix: ($event.target as HTMLInputElement).valueAsNumber / 100 })"
               @wheel.prevent.stop="wheelTrialMix"
               @dblclick="setTrial({ mix: 1 })"
+              @keydown.home.prevent="setTrial({ mix: 1 })"
             />
             <b @dblclick="setTrial({ mix: 1 })">{{ previewMix }}%</b>
           </BubbleBoxTrigger>
@@ -763,7 +769,14 @@ onScopeDispose(() => {
       @dblclick.prevent="resetCenter"
       @wheel.prevent="onPadWheel"
       @keydown="key"
-      @keyup="$event.key.startsWith('Arrow') && commit()"
+      @keyup="
+        ($event.key.startsWith('Arrow') ||
+          $event.key === '[' ||
+          $event.key === ']' ||
+          $event.key === 'PageUp' ||
+          $event.key === 'PageDown') &&
+        commit()
+      "
       @blur="release"
     >
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">

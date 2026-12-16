@@ -290,10 +290,23 @@ function focusPluginMatchAt(targetIndex: number) {
   buttons[clamped]?.focus({ preventScroll: true })
   buttons[clamped]?.scrollIntoView({ block: 'nearest' })
 }
+function stepParameter(direction: -1 | 1) {
+  if (locked.value || pending.value || editor.capturing.value || !param.value) return
+  const available = armed.value ? parameters.value.filter((p) => p.automate) : parameters.value
+  if (available.length < 2) return
+  const curIdx = available.findIndex((p) => p.id === param.value!.id)
+  if (curIdx < 0) return
+  const next = available[curIdx + direction]
+  if (!next) return
+  paramId.value = next.id
+  xy.value = false
+}
 function onMatchesKeydown(event: KeyboardEvent) {
   if (
     event.key !== 'ArrowDown' &&
     event.key !== 'ArrowUp' &&
+    event.key !== '[' &&
+    event.key !== ']' &&
     event.key !== 'Home' &&
     event.key !== 'End'
   )
@@ -306,9 +319,10 @@ function onMatchesKeydown(event: KeyboardEvent) {
   if (!buttons.length) return
   const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
   event.preventDefault()
+  const forward = event.key === 'ArrowDown' || event.key === ']'
   if (event.key === 'Home') focusPluginMatchAt(0)
   else if (event.key === 'End') focusPluginMatchAt(buttons.length - 1)
-  else focusPluginMatchAt((idx < 0 ? 0 : idx) + (event.key === 'ArrowDown' ? 1 : -1))
+  else focusPluginMatchAt((idx < 0 ? 0 : idx) + (forward ? 1 : -1))
 }
 function onRackKeydown(event: KeyboardEvent) {
   event.stopPropagation()
@@ -317,11 +331,23 @@ function onRackKeydown(event: KeyboardEvent) {
     event.repeat ||
     event.metaKey ||
     event.ctrlKey ||
-    event.altKey ||
     browse.value ||
     naming.value
   )
     return
+  if (
+    event.altKey &&
+    !event.shiftKey &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    stepParameter(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+    return
+  }
+  if (event.altKey) return
   if (
     (event.code === 'Space' || event.key === ' ') &&
     param.value &&
@@ -375,6 +401,12 @@ function onRackKeydown(event: KeyboardEvent) {
   } else if (event.code === 'KeyZ' && param.value) {
     event.preventDefault()
     focus()
+  } else if (event.code === 'KeyM' && canMix.value) {
+    event.preventDefault()
+    selectMix()
+  } else if (event.code === 'KeyL' && slot.value && !busy.value) {
+    event.preventDefault()
+    live.value = !live.value
   } else if (
     event.code === 'KeyE' &&
     v.hasEditor.value &&

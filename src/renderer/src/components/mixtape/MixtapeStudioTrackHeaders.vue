@@ -127,6 +127,36 @@ function locateDeckTrack(trackId: string, openEditor = false) {
   props.mix.locateTrackOnTimeline(trackId)
   if (openEditor) props.studio.selectStudioPanel('track')
 }
+function wheelEqLegend(event: WheelEvent) {
+  if (props.studio.presetBusy.value || !event.deltaY) return
+  const ids = eqLegend.map((item) => item.id)
+  const curIdx = ids.indexOf(props.studio.selectedMixParam.value as (typeof ids)[number])
+  const nextIdx =
+    curIdx < 0
+      ? event.deltaY > 0
+        ? 0
+        : ids.length - 1
+      : Math.max(0, Math.min(ids.length - 1, curIdx + (event.deltaY > 0 ? 1 : -1)))
+  const target = ids[nextIdx]
+  if (target) props.studio.selectStudioCurve(target)
+}
+function wheelDeckTrack(lane: number, event: WheelEvent) {
+  if (!event.deltaY) return
+  const laneItems = [...(props.mix.laneTracks.value[lane] ?? [])].sort(
+    (a, b) => a.startSec - b.startSec
+  )
+  if (laneItems.length < 2) return
+  const curId = props.recorder.slots.value[lane]?.track.id
+  const curIdx = curId ? laneItems.findIndex((item) => item.track.id === curId) : -1
+  const nextIdx =
+    curIdx < 0
+      ? 0
+      : Math.max(0, Math.min(laneItems.length - 1, curIdx + (event.deltaY > 0 ? 1 : -1)))
+  const next = laneItems[nextIdx]
+  if (!next || next.track.id === curId) return
+  props.mix.transitionAudio.seek(Number(next.startSec) || 0)
+  props.mix.locateTrackOnTimeline(next.track.id)
+}
 function wheelActiveTrack(event: WheelEvent) {
   if (!event.deltaY) return
   const tracks = props.mix.tracks.value
@@ -204,6 +234,7 @@ function wheelActiveTrack(event: WheelEvent) {
         class="studio-transition-hint studio-eq-legend"
         role="group"
         :aria-label="t('mixtape.studio.curveView.eq')"
+        @wheel.prevent="wheelEqLegend"
       >
         <button
           v-for="item in eqLegend"
@@ -302,6 +333,7 @@ function wheelActiveTrack(event: WheelEvent) {
         :title="`${mix.resolveTrackTitle(recorder.slots.value[lane]!.track)} · ${t('mixtape.studio.deckTargetHint')}`"
         @click="locateDeckTrack(recorder.slots.value[lane]!.track.id)"
         @dblclick="locateDeckTrack(recorder.slots.value[lane]!.track.id, true)"
+        @wheel.prevent="wheelDeckTrack(lane, $event)"
       >
         {{ recorder.slots.value[lane]!.track.mixOrder }} ·
         {{ mix.resolveTrackTitle(recorder.slots.value[lane]!.track) }}
@@ -523,6 +555,7 @@ function wheelActiveTrack(event: WheelEvent) {
       ref="tempoHeader"
       class="studio-lane-header studio-tempo-header"
       :style="{ height: tempoHeight + 'px' }"
+      @dblclick="canEditTempo && emit('tempo')"
     >
       <bubbleBoxTrigger
         tag="button"

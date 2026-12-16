@@ -50,6 +50,12 @@ const handleGainKeydown = (event: KeyboardEvent) => {
   } else if (event.key === 'ArrowDown') {
     event.preventDefault()
     stepGain(event.shiftKey ? -0.1 : -1)
+  } else if (event.key === 'PageUp') {
+    event.preventDefault()
+    stepGain(3)
+  } else if (event.key === 'PageDown') {
+    event.preventDefault()
+    stepGain(-3)
   } else if (event.key === 'Home') {
     event.preventDefault()
     props.editor.setSelectedEnvelopeDb(0)
@@ -76,6 +82,31 @@ const onToolWheel = (event: WheelEvent) => {
   const idx = tools.indexOf(props.editor.envelopeTool.value)
   if (idx < 0) return
   const next = tools[Math.max(0, Math.min(tools.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== props.editor.envelopeTool.value) props.editor.setEnvelopeTool(next)
+}
+const onToolKeydown = (event: KeyboardEvent) => {
+  if (props.disabled || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (/^[1-4]$/.test(event.key)) {
+    const next = tools[Number(event.key) - 1]
+    if (next && next !== props.editor.envelopeTool.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      props.editor.setEnvelopeTool(next)
+    }
+    return
+  }
+  if (!['ArrowLeft', 'ArrowRight', '[', ']', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const idx = Math.max(0, tools.indexOf(props.editor.envelopeTool.value))
+  const forward = event.key === 'ArrowRight' || event.key === ']'
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? tools.length - 1
+        : Math.max(0, Math.min(tools.length - 1, idx + (forward ? 1 : -1)))
+  const next = tools[nextIdx]
   if (next && next !== props.editor.envelopeTool.value) props.editor.setEnvelopeTool(next)
 }
 const onQuickLevelsWheel = (event: WheelEvent) => {
@@ -107,6 +138,7 @@ const onQuickLevelsWheel = (event: WheelEvent) => {
       role="group"
       :aria-label="t('mixtape.envelopeTools')"
       @wheel.prevent="onToolWheel"
+      @keydown="onToolKeydown"
     >
       <bubbleBoxTrigger
         v-for="tool in tools"

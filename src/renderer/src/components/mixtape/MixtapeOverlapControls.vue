@@ -167,6 +167,14 @@ function onOverlapKeydown(event: KeyboardEvent) {
     return
   const target = event.target as HTMLElement | null
   if (target?.closest('input, select, textarea')) return
+  if (/^[1-5]$/.test(event.key)) {
+    const barsTarget = quickBars[Number(event.key) - 1]
+    if (barsTarget) {
+      event.preventDefault()
+      applyQuickBars(barsTarget)
+    }
+    return
+  }
   if ((event.code === 'BracketLeft' || event.key === '[') && canHalf.value) {
     event.preventDefault()
     applyQuickBars(halfBars.value)
@@ -176,6 +184,12 @@ function onOverlapKeydown(event: KeyboardEvent) {
   } else if (event.code === 'KeyF') {
     event.preventDefault()
     cycleOverlapFade()
+  } else if (event.code === 'KeyO') {
+    event.preventDefault()
+    emit('toggleLoop', 'outgoing')
+  } else if (event.code === 'KeyI') {
+    event.preventDefault()
+    emit('toggleLoop', 'incoming')
   }
 }
 </script>
@@ -207,6 +221,7 @@ function onOverlapKeydown(event: KeyboardEvent) {
       :disabled="locked || busy"
       :aria-label="t('mixtape.studio.overlap.length')"
       @wheel.prevent="wheelCustomBars"
+      @dblclick="!locked && !busy && (custom = 8)"
       @keydown.up.exact.prevent="stepCustomBars(1)"
       @keydown.down.exact.prevent="stepCustomBars(-1)"
       @keydown.shift.up.prevent="stepCustomBars(4)"

@@ -45,6 +45,25 @@ function onStepWheel(event: WheelEvent) {
   const next = Math.max(0, Math.min(steps.length - 1, step.value + (delta > 0 ? 1 : -1)))
   if (next !== step.value) step.value = next
 }
+function onStepNavKeydown(event: KeyboardEvent) {
+  if (props.busy || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
+    return
+  event.preventDefault()
+  event.stopPropagation()
+  const forward = event.key === 'ArrowDown' || event.key === 'ArrowRight'
+  const next =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? steps.length - 1
+        : Math.max(0, Math.min(steps.length - 1, step.value + (forward ? 1 : -1)))
+  if (next !== step.value) step.value = next
+  const nav = event.currentTarget as HTMLElement | null
+  nav?.querySelector<HTMLButtonElement>(`button[data-step="${next}"]`)?.focus({
+    preventScroll: true
+  })
+}
 function onHarmonizeKeydown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.repeat) return
   const command = isMac.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
@@ -163,7 +182,11 @@ function onHarmonizeKeydown(event: KeyboardEvent) {
       </div>
     </header>
     <div class="flow">
-      <nav :aria-label="t('mixtape.studio.harmonize')" @wheel.prevent="onStepWheel">
+      <nav
+        :aria-label="t('mixtape.studio.harmonize')"
+        @wheel.prevent="onStepWheel"
+        @keydown="onStepNavKeydown"
+      >
         <button
           v-for="(key, i) in steps"
           :key="key"

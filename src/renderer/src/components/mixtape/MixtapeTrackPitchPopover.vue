@@ -19,7 +19,29 @@ const bestMatch = computed(() =>
   mode.value === 'vinyl' ? null : pickBestHarmonicPitchChoice(tool.choices.value, shift.value)
 )
 function handlePopoverKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeFromKeyboard()
+    return
+  }
   if (tool.busy.value) return
+  if (
+    event.altKey &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    const idx = pitchModes.indexOf(mode.value)
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const next = pitchModes[(idx + dir + pitchModes.length) % pitchModes.length]
+    if (next && next !== mode.value) void tool.setMode(next)
+    return
+  }
   if (
     !event.metaKey &&
     !event.ctrlKey &&
@@ -36,18 +58,23 @@ function handlePopoverKeydown(event: KeyboardEvent) {
     return
   }
   if (mode.value === 'vinyl') return
+  const step = event.shiftKey ? 2 : 1
   if (
-    (event.key === 'ArrowUp' || event.key === 'ArrowRight') &&
+    (event.key === 'ArrowUp' ||
+      event.key === 'ArrowRight' ||
+      (!event.shiftKey && (event.code === 'BracketRight' || event.key === ']'))) &&
     shift.value < MAX_PITCH_SEMITONES
   ) {
     event.preventDefault()
-    void tool.change(shift.value + 1)
+    void tool.change(Math.min(MAX_PITCH_SEMITONES, shift.value + step))
   } else if (
-    (event.key === 'ArrowDown' || event.key === 'ArrowLeft') &&
+    (event.key === 'ArrowDown' ||
+      event.key === 'ArrowLeft' ||
+      (!event.shiftKey && (event.code === 'BracketLeft' || event.key === '['))) &&
     shift.value > -MAX_PITCH_SEMITONES
   ) {
     event.preventDefault()
-    void tool.change(shift.value - 1)
+    void tool.change(Math.max(-MAX_PITCH_SEMITONES, shift.value - step))
   } else if (
     (event.key === '0' ||
       event.key === 'Home' ||
@@ -168,7 +195,6 @@ function wheelPitchPreset(event: WheelEvent) {
       :aria-label="t('mixtape.trackPitch.title')"
       @toggle="!panel?.matches(':popover-open') && (open = false)"
       @keydown.stop="handlePopoverKeydown"
-      @keydown.esc.stop.prevent="closeFromKeyboard"
     >
       <div
         class="pitch-tabs"
@@ -229,7 +255,10 @@ function wheelPitchPreset(event: WheelEvent) {
         </BubbleBoxTrigger>
       </div>
       <div class="pitch-controls" :inert="mode === 'vinyl'" @wheel.prevent="nudgePitchWheel">
-        <span class="pitch-title">
+        <span
+          class="pitch-title"
+          @dblclick="mode !== 'vinyl' && !tool.busy.value && shift !== 0 && tool.change(0)"
+        >
           <strong>{{ t('mixtape.trackPitch.title') }}</strong>
           <small>{{ t('mixtape.trackPitch.semitones') }}</small>
         </span>

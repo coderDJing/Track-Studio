@@ -323,8 +323,9 @@ function handleCueKeydown(event: KeyboardEvent, index: number) {
   }
   if (event.shiftKey) return
   let targetIdx = -1
-  if (event.key === 'ArrowLeft') targetIdx = Math.max(0, index - 1)
-  else if (event.key === 'ArrowRight') targetIdx = Math.min(cues.value.length - 1, index + 1)
+  if (event.key === 'ArrowLeft' || event.key === '[') targetIdx = Math.max(0, index - 1)
+  else if (event.key === 'ArrowRight' || event.key === ']')
+    targetIdx = Math.min(cues.value.length - 1, index + 1)
   else if (event.key === 'Home') targetIdx = 0
   else if (event.key === 'End') targetIdx = cues.value.length - 1
   else {
@@ -339,11 +340,73 @@ function handleCueKeydown(event: KeyboardEvent, index: number) {
   const listEl = (event.currentTarget as HTMLElement | null)?.closest('.cue-list')
   listEl?.querySelectorAll<HTMLButtonElement>('button')[targetIdx]?.focus({ preventScroll: true })
 }
+function onTrackEditorKeydown(event: KeyboardEvent) {
+  const row = current.value
+  if (!row || event.defaultPrevented || event.isComposing || event.repeat) return
+  const target = event.target as HTMLElement | null
+  if (
+    target?.closest(
+      'input, textarea, select, [contenteditable="true"], .cue-list, .envelope-toolbar'
+    )
+  )
+    return
+  if (event.ctrlKey || event.metaKey) return
+  if (event.altKey && !event.shiftKey) {
+    if (event.code === 'BracketLeft' || event.key === '[') {
+      event.preventDefault()
+      event.stopPropagation()
+      stepPhrase(-1)
+    } else if (event.code === 'BracketRight' || event.key === ']') {
+      event.preventDefault()
+      event.stopPropagation()
+      stepPhrase(1)
+    }
+    return
+  }
+  if (event.altKey) return
+  if (event.shiftKey) {
+    if (event.code === 'KeyZ' && phraseEdit.selected.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      zoomSelectedPhrase()
+    }
+    return
+  }
+  if (event.code === 'BracketLeft' || event.key === '[') {
+    event.preventDefault()
+    event.stopPropagation()
+    stepTrack(-1)
+  } else if (event.code === 'BracketRight' || event.key === ']') {
+    event.preventDefault()
+    event.stopPropagation()
+    stepTrack(1)
+  } else if (event.code === 'KeyZ') {
+    event.preventDefault()
+    event.stopPropagation()
+    zoomCurrentTrack()
+  } else if (event.code === 'KeyG' && !row.track.fileMissing && !mix.outputRunning.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    mix.openBeatAlignDialog(row.track.id)
+  } else if (event.code === 'KeyE') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('effects', row.track.id)
+  } else if (event.code === 'KeyI' && incomingTransition.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('transition', incomingTransition.value)
+  } else if (event.code === 'KeyO' && outgoingTransition.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('transition', outgoingTransition.value)
+  }
+}
 </script>
 <template>
-  <div v-if="current" class="track-inspector">
+  <div v-if="current" class="track-inspector" tabindex="-1" @keydown="onTrackEditorKeydown">
     <header>
-      <div class="track-step-nav">
+      <div class="track-step-nav" @wheel.prevent="stepTrack($event.deltaY > 0 ? 1 : -1)">
         <BubbleBoxTrigger
           tag="button"
           wrapper-tag="span"
@@ -677,7 +740,7 @@ function handleCueKeydown(event: KeyboardEvent, index: number) {
       @loop="phraseEdit.loopPhrase"
     />
     <div v-if="phraseEdit.selected.value" class="phrase-actions">
-      <div class="track-step-nav">
+      <div class="track-step-nav" @wheel.prevent="stepPhrase($event.deltaY > 0 ? 1 : -1)">
         <BubbleBoxTrigger
           tag="button"
           wrapper-tag="span"

@@ -263,9 +263,15 @@ function onOrderKeyDown(e: KeyboardEvent) {
     emit('close')
     return
   }
-  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && proposals.value.length > 1) {
+  if (
+    (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === '[' || e.key === ']') &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    proposals.value.length > 1
+  ) {
     e.preventDefault()
-    const delta = e.key === 'ArrowLeft' ? -1 : 1
+    const delta = e.key === 'ArrowLeft' || e.key === '[' ? -1 : 1
     choice.value = (choice.value + delta + proposals.value.length) % proposals.value.length
     return
   }
@@ -315,6 +321,14 @@ function onOrderKeyDown(e: KeyboardEvent) {
     return
   }
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+  if (!e.shiftKey && !harmonize && /^[1-9]$/.test(e.key) && plan.value?.rows.length) {
+    const row = plan.value.rows[Number(e.key) - 1]
+    if (row) {
+      e.preventDefault()
+      focusPreviewRow(row.id)
+    }
+    return
+  }
   if (!e.shiftKey && (e.key === 'h' || e.key === 'H')) {
     e.preventDefault()
     order.setHarmony(order.harmony.value === 'fuzzy' ? 'mood' : 'fuzzy')

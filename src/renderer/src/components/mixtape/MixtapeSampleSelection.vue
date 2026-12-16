@@ -379,6 +379,32 @@ function optionShortcut(value: unknown) {
   const index = stemShortcutKinds.findIndex((kind) => kind === value)
   return index < 0 ? '' : formatChord(stemChord(index))
 }
+function nudgeWholeSelection(direction: -1 | 1, coarse = false) {
+  if (!range.value || !valid.value || !props.duration) return
+  const points = selectionPoints()
+  if (points.length < 2) return
+  const span = roundSampleSec(range.value.end - range.value.start)
+  let curIdx = 0
+  let bestDist = Infinity
+  for (let i = 0; i < points.length; i++) {
+    const dist = Math.abs(points[i] - range.value.start)
+    if (dist < bestDist) {
+      bestDist = dist
+      curIdx = i
+    }
+  }
+  const step = direction * (coarse ? 4 : 1)
+  const targetIdx = Math.max(0, Math.min(points.length - 1, curIdx + step))
+  const nextStart = roundSampleSec(Math.max(0, Math.min(props.duration - span, points[targetIdx])))
+  const nextEnd = roundSampleSec(Math.min(props.duration, nextStart + span))
+  if (Math.abs(nextStart - range.value.start) < 0.00001) return
+  const follow = listening.value
+  anchor = nextStart
+  range.value = { start: nextStart, end: nextEnd }
+  if (follow && props.region && bounds.value) {
+    props.region.change(bounds.value)
+  }
+}
 function extractShortcut(event: KeyboardEvent) {
   if (event.key === 'Escape' && (props.quick || range.value || pointer || dragging)) {
     event.preventDefault()
@@ -441,6 +467,20 @@ function extractShortcut(event: KeyboardEvent) {
     return
   }
   if (!valid.value) return
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    nudgeWholeSelection(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+    return
+  }
   if (
     !event.ctrlKey &&
     !event.metaKey &&

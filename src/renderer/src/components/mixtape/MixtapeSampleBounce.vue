@@ -148,15 +148,25 @@ function onWaveWheel(event: WheelEvent) {
 }
 function onWaveKeydown(event: KeyboardEvent) {
   if (busy.value || !audio.value) return
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+  if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
     event.preventDefault()
     event.stopPropagation()
     const step = event.shiftKey ? 0.01 : 0.05
-    stepWaveSeek(event.key === 'ArrowRight' ? step : -step)
+    const forward = event.key === 'ArrowRight' || event.key === ']'
+    stepWaveSeek(forward ? step : -step)
   } else if (event.key === 'Home' || event.key === '0') {
     event.preventDefault()
     event.stopPropagation()
     void perform('preview', 0)
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    event.stopPropagation()
+    void perform('preview', 0.95)
   } else if (event.key === ' ' || event.code === 'Space') {
     event.preventDefault()
     event.stopPropagation()
@@ -278,6 +288,13 @@ function handleBounceKeyDown(event: KeyboardEvent) {
     if (target) {
       event.preventDefault()
       mode.value = target.id
+    }
+  } else if ((event.key === '[' || event.key === ']') && !busy.value) {
+    const idx = modes.findIndex((m) => m.id === mode.value)
+    const next = modes[Math.max(0, Math.min(modes.length - 1, idx + (event.key === ']' ? 1 : -1)))]
+    if (next && next.id !== mode.value) {
+      event.preventDefault()
+      mode.value = next.id
     }
   }
 }

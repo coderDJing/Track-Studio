@@ -152,9 +152,33 @@ function wheelTempoMode(event: WheelEvent) {
     void select(next, event as unknown as MouseEvent)
   }
 }
+function wheelQuickBpms(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  let nearestIdx = 0
+  let bestDist = Infinity
+  for (let i = 0; i < quickBpms.length; i++) {
+    const dist = Math.abs(quickBpms[i] - value.value)
+    if (dist < bestDist) {
+      bestDist = dist
+      nearestIdx = i
+    }
+  }
+  const next =
+    quickBpms[Math.max(0, Math.min(quickBpms.length - 1, nearestIdx + (delta > 0 ? 1 : -1)))]
+  if (next) applyQuickBpm(next)
+}
 function onFormKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.repeat || event.ctrlKey || event.metaKey) return
   const inInput = event.target instanceof HTMLInputElement
+  if (screen.value === 'tempoSetMix' && !inInput && !event.altKey && /^[1-5]$/.test(event.key)) {
+    const bpm = quickBpms[Number(event.key) - 1]
+    if (bpm) {
+      event.preventDefault()
+      applyQuickBpm(bpm)
+    }
+    return
+  }
   if (
     screen.value === 'tempoSetMix' &&
     event.code === 'KeyS' &&
@@ -208,18 +232,25 @@ async function apply() {
   }
   close()
 }
-function arrow(e: KeyboardEvent) {
+function onShieldKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    close()
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp', '[', ']', 'Home', 'End'].includes(e.key)) return
   if (e.target instanceof HTMLInputElement || !panel.value) return
   const list = [...panel.value.querySelectorAll<HTMLButtonElement>('button:enabled')]
   const i = list.indexOf(document.activeElement as HTMLButtonElement)
   if (!list.length) return
   e.preventDefault()
+  const forward = e.key === 'ArrowDown' || e.key === ']'
   const nextIdx =
     e.key === 'Home'
       ? 0
       : e.key === 'End'
         ? list.length - 1
-        : (i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length
+        : (i + (forward ? 1 : -1) + list.length) % list.length
   list[nextIdx].focus()
 }
 watch(screen, (page, _, onCleanup) => {
@@ -285,12 +316,7 @@ watch(screen, (page, _, onCleanup) => {
       class="tempo-shield"
       @mousedown.self.stop.prevent="close"
       @contextmenu.prevent.stop="close"
-      @keydown.esc.stop.prevent="close"
-      @keydown.down="arrow"
-      @keydown.up="arrow"
-      @keydown.home="arrow"
-      @keydown.end="arrow"
-      @keydown.stop
+      @keydown.stop="onShieldKeydown"
     >
       <section ref="panel" class="tempo-popup" :style="position" @mousedown.stop>
         <div v-if="screen === 'modes'" class="tempo-actions">
@@ -382,7 +408,11 @@ watch(screen, (page, _, onCleanup) => {
               />
             </label>
           </div>
-          <div v-if="screen === 'tempoSetMix'" class="tempo-presets">
+          <div
+            v-if="screen === 'tempoSetMix'"
+            class="tempo-presets"
+            @wheel.prevent="wheelQuickBpms"
+          >
             <button
               v-for="bpm in quickBpms"
               :key="bpm"

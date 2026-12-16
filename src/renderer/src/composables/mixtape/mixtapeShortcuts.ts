@@ -105,6 +105,10 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         chords: [transportKeys.previous, transportKeys.next],
         hint: 'mixtape.shortcuts.overlapHint'
       },
+      { label: 'mixtape.studio.copyTransition', chords: ['Mod+C'] },
+      { label: 'mixtape.studio.pasteTransition', chords: ['Mod+V'] },
+      { label: 'mixtape.studio.zoomToTransitionHint', chords: ['Z'] },
+      { label: 'mixtape.studio.mirrorCurve', chords: ['M'] },
       { label: 'mixtape.shortcuts.undo', chords: [undoChord] },
       {
         label: 'mixtape.shortcuts.redo',

@@ -9,6 +9,7 @@ import { studioMixGraph } from '../../composables/mixtape/studioMixStyle'
 import { t } from '@renderer/utils/translate'
 import { formatTransitionTime as time } from '@shared/playerTime'
 import {
+  defaultMixSettings,
   mixPointModes,
   mixInTargets,
   mixOutTargets,
@@ -65,17 +66,77 @@ function nudgePointBars(
   if (next === current) return
   mix.value = { ...mix.value, [field]: next }
 }
+function resetPointBars(field: 'fromEnd' | 'fromStart' | 'skipTail' | 'skipHead') {
+  if (props.busy) return
+  const fallback = defaultMixSettings[field]
+  if (mix.value[field] !== fallback) mix.value = { ...mix.value, [field]: fallback }
+}
 function handlePointBarsKey(
   field: 'fromEnd' | 'fromStart' | 'skipTail' | 'skipHead',
   min: number,
   event: KeyboardEvent
 ) {
-  if (props.busy || !event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown'))
+  if (props.busy) return
+  if (
+    !event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    event.key === 'Home'
+  ) {
+    event.preventDefault()
+    resetPointBars(field)
     return
+  }
+  if (!event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
   event.preventDefault()
   const current = Number(mix.value[field]) || min
   const next = Math.max(min, Math.min(128, current + (event.key === 'ArrowUp' ? 4 : -4)))
   if (next !== current) mix.value = { ...mix.value, [field]: next }
+}
+function onModeKeydown(event: KeyboardEvent) {
+  if (props.busy || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (/^[1-4]$/.test(event.key)) {
+    const next = mixPointModes[Number(event.key) - 1]
+    if (next && next !== mix.value.mode) {
+      event.preventDefault()
+      mix.value.mode = next
+    }
+    return
+  }
+  if (!['ArrowLeft', 'ArrowRight', '[', ']', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const idx = Math.max(0, mixPointModes.indexOf(mix.value.mode))
+  const forward = event.key === 'ArrowRight' || event.key === ']'
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? mixPointModes.length - 1
+        : Math.max(0, Math.min(mixPointModes.length - 1, idx + (forward ? 1 : -1)))
+  const next = mixPointModes[nextIdx]
+  if (next && next !== mix.value.mode) mix.value.mode = next
+}
+function onLengthKeydown(event: KeyboardEvent) {
+  if (props.busy || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (!['ArrowLeft', 'ArrowRight', '[', ']', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const options: Array<'preset' | number> = presetBars.value
+    ? ['preset', ...mixLengths]
+    : [...mixLengths]
+  const current = usePreset.value ? 'preset' : mix.value.bars
+  const idx = Math.max(0, options.indexOf(current))
+  const forward = event.key === 'ArrowRight' || event.key === ']'
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? options.length - 1
+        : Math.max(0, Math.min(options.length - 1, idx + (forward ? 1 : -1)))
+  const next = options[nextIdx]
+  if (next === undefined || next === current) return
+  if (next === 'preset') mix.value.useFxLength = true
+  else setBars(next)
 }
 const lines = computed(() => [
   studioMixGraph(mix.value.style, 'outgoing', mix.value.personal),
@@ -178,17 +239,17 @@ function onPreviewKeyDown(e: KeyboardEvent) {
     const targetIdx = active.value !== null ? active.value : audibleIndices[0]
     toggle(targetIdx)
     scrollPairIntoView(targetIdx)
-  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === '[' || e.key === ']') {
     e.preventDefault()
     const currentPos = active.value === null ? -1 : audibleIndices.indexOf(active.value)
-    const nextPos =
-      e.key === 'ArrowDown'
-        ? currentPos < 0 || currentPos >= audibleIndices.length - 1
-          ? 0
-          : currentPos + 1
-        : currentPos <= 0
-          ? audibleIndices.length - 1
-          : currentPos - 1
+    const forward = e.key === 'ArrowDown' || e.key === ']'
+    const nextPos = forward
+      ? currentPos < 0 || currentPos >= audibleIndices.length - 1
+        ? 0
+        : currentPos + 1
+      : currentPos <= 0
+        ? audibleIndices.length - 1
+        : currentPos - 1
     const targetIdx = audibleIndices[nextPos]
     toggle(targetIdx)
     scrollPairIntoView(targetIdx)
@@ -198,7 +259,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
 <template>
   <div data-auto-mix class="mix">
     <fieldset :disabled="busy">
-      <div class="strip modes" @wheel.prevent="onModeWheel">
+      <div class="strip modes" @wheel.prevent="onModeWheel" @keydown="onModeKeydown">
         <button
           v-for="value in mixPointModes"
           :key="value"
@@ -245,6 +306,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
               type="number"
               min="1"
               max="128"
+              @dblclick="resetPointBars('fromEnd')"
               @wheel.prevent="nudgePointBars('fromEnd', 1, $event)"
               @keydown="handlePointBarsKey('fromEnd', 1, $event)"
           /></label>
@@ -256,6 +318,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
               type="number"
               min="1"
               max="128"
+              @dblclick="resetPointBars('fromStart')"
               @wheel.prevent="nudgePointBars('fromStart', 1, $event)"
               @keydown="handlePointBarsKey('fromStart', 1, $event)"
           /></label>
@@ -269,6 +332,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
               type="number"
               min="0"
               max="128"
+              @dblclick="resetPointBars('skipTail')"
               @wheel.prevent="nudgePointBars('skipTail', 0, $event)"
               @keydown="handlePointBarsKey('skipTail', 0, $event)"
           /></label>
@@ -280,6 +344,7 @@ function onPreviewKeyDown(e: KeyboardEvent) {
               type="number"
               min="0"
               max="128"
+              @dblclick="resetPointBars('skipHead')"
               @wheel.prevent="nudgePointBars('skipHead', 0, $event)"
               @keydown="handlePointBarsKey('skipHead', 0, $event)"
           /></label>
@@ -288,7 +353,12 @@ function onPreviewKeyDown(e: KeyboardEvent) {
       <MixtapeMixPresets v-model="mix" :busy="busy" />
       <div class="duration">
         <span>{{ tr('length') }}</span>
-        <div class="strip lengths" :class="{ preset: presetBars }" @wheel.prevent="onLengthWheel">
+        <div
+          class="strip lengths"
+          :class="{ preset: presetBars }"
+          @wheel.prevent="onLengthWheel"
+          @keydown="onLengthKeydown"
+        >
           <button
             v-if="presetBars"
             data-mix-length="preset"

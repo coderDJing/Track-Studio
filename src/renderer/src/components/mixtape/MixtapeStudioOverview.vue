@@ -246,12 +246,49 @@ function updateOverviewHover(event: PointerEvent) {
 function clearOverviewHover() {
   hoverTip.value = null
 }
+function cycleGridZoom(direction: -1 | 1) {
+  if (!hasArrangement.value) return
+  const levels = hasPhrasePair.value
+    ? [GRID_DOWNBEAT_LINE_ZOOM * 0.72, GRID_DOWNBEAT_LINE_ZOOM, GRID_BEAT_LINE_ZOOM]
+    : [GRID_DOWNBEAT_LINE_ZOOM, GRID_BEAT_LINE_ZOOM]
+  const currentLevel =
+    gridLevel.value === 'gridPhrase' ? 0 : gridLevel.value === 'gridBeat' ? levels.length - 1 : 0
+  const barIdx = hasPhrasePair.value ? 1 : 0
+  const idx = gridLevel.value === 'gridBar' ? barIdx : currentLevel
+  const next = levels[Math.max(0, Math.min(levels.length - 1, idx + direction))]
+  if (next !== undefined) mix.setZoomValue(next)
+}
+function centerPlayheadInOverview() {
+  if (!hasArrangement.value || !maxScroll.value) return
+  const duration = mix.timelineDurationSec.value
+  if (duration > 0) {
+    mix.scrollTimelineToRatio(Math.max(0, Math.min(1, mix.playheadSec.value / duration)))
+  }
+}
 function nudgeOverview(event: KeyboardEvent) {
   if (!hasArrangement.value || event.altKey || event.ctrlKey || event.metaKey) return
   if (event.key === '0' || event.key === 'f' || event.key === 'F') {
     event.preventDefault()
     event.stopPropagation()
     fitTimelineProject(mix)
+    return
+  }
+  if (event.key === '+' || event.key === '=') {
+    event.preventDefault()
+    event.stopPropagation()
+    stepOverviewZoom(1)
+    return
+  }
+  if (event.key === '-' || event.key === '_') {
+    event.preventDefault()
+    event.stopPropagation()
+    stepOverviewZoom(-1)
+    return
+  }
+  if (event.key === ' ' && !event.shiftKey) {
+    event.preventDefault()
+    event.stopPropagation()
+    centerPlayheadInOverview()
     return
   }
   if ((event.key === 'c' || event.key === 'C') && clashZones.value.length > 0) {
@@ -268,13 +305,15 @@ function nudgeOverview(event: KeyboardEvent) {
   }
   if (!maxScroll.value) return
   const position = mix.timelineScrollLeft.value / maxScroll.value
-  const step = (mix.timelineViewportWidth.value / maxScroll.value) * 0.2
+  const step = (mix.timelineViewportWidth.value / maxScroll.value) * (event.shiftKey ? 0.5 : 0.2)
   let next: number
   switch (event.key) {
     case 'ArrowLeft':
+    case '[':
       next = position - step
       break
     case 'ArrowRight':
+    case ']':
       next = position + step
       break
     case 'Home':
@@ -470,10 +509,13 @@ function wheelLaneSize(event: WheelEvent) {
     <div class="overview-tools">
       <bubbleBoxTrigger
         v-if="hasArrangement"
-        tag="span"
-        tabindex="0"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
         class="grid-level"
         :title="t('mixtape.studio.workspace.gridHint')"
+        @click="cycleGridZoom($event.shiftKey ? -1 : 1)"
+        @wheel.prevent="cycleGridZoom($event.deltaY < 0 ? 1 : -1)"
       >
         {{ t('mixtape.studio.workspace.' + gridLevel) }}
       </bubbleBoxTrigger>

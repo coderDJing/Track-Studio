@@ -112,17 +112,36 @@ function wheelMasterNav(event: WheelEvent) {
   if (next !== currentSection.value) selectSection(next)
 }
 function onMasterKeydown(event: KeyboardEvent) {
-  if (
-    event.isComposing ||
-    event.repeat ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.altKey ||
-    event.shiftKey
-  )
-    return
+  if (event.isComposing || event.repeat || event.ctrlKey || event.metaKey) return
   const target = event.target as HTMLElement | null
   if (target?.closest('input, select, textarea, [data-vst-rack], .track-mixer')) return
+  if (event.altKey && !event.shiftKey && !mixer.value && !plugins.value && !disabled.value) {
+    const match = /^Digit([1-4])$/.exec(event.code)
+    if (match) {
+      const presetId = studioMasterPresetIds[Number(match[1]) - 1]
+      if (presetId) {
+        event.preventDefault()
+        applyPreset(presetId)
+      }
+    }
+    return
+  }
+  if (event.altKey || event.shiftKey) return
+  if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    const next = resolveMasterSectionStep(
+      currentSection.value,
+      event.code === 'BracketRight' || event.key === ']' ? 1 : -1,
+      disabled.value
+    )
+    if (next !== currentSection.value) selectSection(next)
+    return
+  }
   if (event.key === '1') {
     event.preventDefault()
     selectSection('bus')
@@ -338,6 +357,13 @@ function wheelParam(param: Param, event: WheelEvent) {
   draft.value[param] = next
   change(param)
 }
+function onParamKeydown(param: Param, event: KeyboardEvent) {
+  if (disabled.value || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || (!event.shiftKey && event.key === '0')) {
+    event.preventDefault()
+    change(param, true)
+  }
+}
 function text(param: Param) {
   const unit = ranges[param].unit
   return (
@@ -512,7 +538,7 @@ function text(param: Param) {
             @change="change(key)"
             @dblclick="change(key, true)"
             @wheel.prevent.stop="wheelParam(key, $event)"
-            @keydown.home.prevent="change(key, true)"
+            @keydown="onParamKeydown(key, $event)"
           />
           <output @dblclick="change(key, true)" @wheel.prevent.stop="wheelParam(key, $event)">{{
             text(key)

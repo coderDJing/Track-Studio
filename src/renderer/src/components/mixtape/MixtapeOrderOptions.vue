@@ -91,12 +91,31 @@ function onPanelKeydown(event: KeyboardEvent) {
     event.shiftKey
   )
     return
+  if (event.target instanceof HTMLInputElement) return
   if (/^[1-3]$/.test(event.key)) {
     const target = presets[Number(event.key) - 1]
     if (target) {
       event.preventDefault()
       applyPreset(target)
     }
+  } else if (event.key === '[' || event.key === ']') {
+    const cur = options.value.energyArc ?? 'auto'
+    const idx = energyArcs.indexOf(cur)
+    const next =
+      energyArcs[Math.max(0, Math.min(energyArcs.length - 1, idx + (event.key === ']' ? 1 : -1)))]
+    if (next && next !== cur) {
+      event.preventDefault()
+      setEnergyArc(next)
+    }
+  } else if (event.code === 'KeyP') {
+    event.preventDefault()
+    options.value = { ...options.value, allowPitch: !options.value.allowPitch }
+  } else if (event.code === 'KeyF') {
+    event.preventDefault()
+    options.value = { ...options.value, keepFirst: !options.value.keepFirst }
+  } else if (event.code === 'KeyL') {
+    event.preventDefault()
+    options.value = { ...options.value, keepLast: !options.value.keepLast }
   } else if (event.code === 'KeyR' && isModified.value) {
     event.preventDefault()
     options.value = { ...defaultMixtapeOrderOptions }

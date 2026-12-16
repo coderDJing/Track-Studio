@@ -145,16 +145,39 @@ function handlePanelKeydown(event: KeyboardEvent) {
   if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
   const list = visible.value
   if (!list.length || event.ctrlKey || event.metaKey || event.altKey) return
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  if (
+    event.key === 'ArrowDown' ||
+    event.key === 'ArrowUp' ||
+    event.key === '[' ||
+    event.key === ']' ||
+    event.key === 'Home' ||
+    event.key === 'End'
+  ) {
     event.preventDefault()
+    if (event.key === 'Home' || event.key === 'End') {
+      focusPreset(list[event.key === 'Home' ? 0 : list.length - 1].key)
+      return
+    }
     const idx = list.findIndex((item) => item.key === focusedKey.value)
+    const forward = event.key === 'ArrowDown' || event.key === ']'
     const nextIdx =
       idx < 0
-        ? event.key === 'ArrowDown'
+        ? forward
           ? 0
           : list.length - 1
-        : Math.max(0, Math.min(list.length - 1, idx + (event.key === 'ArrowDown' ? 1 : -1)))
+        : Math.max(0, Math.min(list.length - 1, idx + (forward ? 1 : -1)))
     focusPreset(list[nextIdx].key)
+    return
+  }
+  if (!event.shiftKey && !event.repeat && /^[1-9]$/.test(event.key)) {
+    const item = list[Number(event.key) - 1]
+    if (item) {
+      event.preventDefault()
+      focusPreset(item.key)
+      if (!props.busy && canApply.value && !(item.preset.stems && missing.value)) {
+        apply(item, true)
+      }
+    }
     return
   }
   if (event.key === ' ' && !target?.closest('button')) {
@@ -167,15 +190,14 @@ function handlePanelKeydown(event: KeyboardEvent) {
   }
   if (event.key === 'Enter' && !target?.closest('button')) {
     const item = list.find((entry) => entry.key === focusedKey.value)
-    if (
-      item &&
-      !props.busy &&
-      canApply.value &&
-      !props.locked &&
-      !(item.preset.stems && missing.value)
-    ) {
-      event.preventDefault()
-      apply(item)
+    if (item && !props.busy && !(item.preset.stems && missing.value)) {
+      if (event.shiftKey && canApplyAll.value) {
+        event.preventDefault()
+        applyAll(item)
+      } else if (!event.shiftKey && canApply.value && !props.locked) {
+        event.preventDefault()
+        apply(item)
+      }
     }
     return
   }

@@ -664,6 +664,15 @@ function resetPointBpm(event: KeyboardEvent, index: number) {
   if (event.repeat) return
   resetPointBpmAtIndex(index)
 }
+function focusBoundaryPoint(edge: 'first' | 'last') {
+  const points = effectivePoints.value
+  if (!points.length) return
+  const targetIdx = edge === 'first' ? 0 : points.length - 1
+  const btn = stageRef.value?.querySelector<HTMLButtonElement>(
+    `button[data-master-bpm-point="${targetIdx}"]`
+  )
+  btn?.focus({ preventScroll: true })
+}
 function stepPointFocus(index: number, delta: 1 | -1) {
   const nextIdx = index + delta
   const btn = stageRef.value?.querySelector<HTMLButtonElement>(
@@ -811,13 +820,17 @@ watch(
             @wheel.prevent.stop="handlePointBpmWheel($event, point.index)"
             @keydown.up.exact.stop.prevent="stepPointBpm($event, point.index, 1)"
             @keydown.down.exact.stop.prevent="stepPointBpm($event, point.index, -1)"
+            @keydown.page-up.exact.stop.prevent="stepPointBpm($event, point.index, 5)"
+            @keydown.page-down.exact.stop.prevent="stepPointBpm($event, point.index, -5)"
             @keydown.shift.up.stop.prevent="stepPointBpm($event, point.index, 0.1)"
             @keydown.shift.down.stop.prevent="stepPointBpm($event, point.index, -0.1)"
             @keydown.left.exact.stop.prevent="stepPointSec($event, point.index, -0.5)"
             @keydown.right.exact.stop.prevent="stepPointSec($event, point.index, 0.5)"
             @keydown.shift.left.stop.prevent="stepPointSec($event, point.index, -0.05)"
             @keydown.shift.right.stop.prevent="stepPointSec($event, point.index, 0.05)"
-            @keydown.home.stop.prevent="resetPointBpm($event, point.index)"
+            @keydown.home.exact.stop.prevent="resetPointBpm($event, point.index)"
+            @keydown.alt.home.stop.prevent="focusBoundaryPoint('first')"
+            @keydown.alt.end.stop.prevent="focusBoundaryPoint('last')"
             @keydown.0.exact.stop.prevent="resetPointBpm($event, point.index)"
             @keydown.[.exact.stop.prevent="stepPointFocus(point.index, -1)"
             @keydown.].exact.stop.prevent="stepPointFocus(point.index, 1)"

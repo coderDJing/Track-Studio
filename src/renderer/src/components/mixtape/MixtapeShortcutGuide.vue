@@ -38,18 +38,25 @@ function onSearchKeydown(event: KeyboardEvent) {
     searchInput.value?.blur()
     return
   }
-  if (
-    event.altKey &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.shiftKey &&
-    (event.code === 'BracketLeft' ||
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    const digitMatch = /^Digit([1-9])$/.exec(event.code)
+    if (digitMatch) {
+      const cat = categoryChoices.value[Number(digitMatch[1]) - 1]
+      if (cat) {
+        event.preventDefault()
+        activeCategory.value = cat
+      }
+      return
+    }
+    if (
+      event.code === 'BracketLeft' ||
       event.code === 'BracketRight' ||
       event.key === '[' ||
-      event.key === ']')
-  ) {
-    event.preventDefault()
-    stepCategory(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+      event.key === ']'
+    ) {
+      event.preventDefault()
+      stepCategory(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+    }
   }
 }
 function stepCategory(dir: 1 | -1) {
@@ -65,7 +72,7 @@ function onCategoryWheel(event: WheelEvent) {
   stepCategory(delta > 0 ? 1 : -1)
 }
 function onTabsKeydown(event: KeyboardEvent) {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  if (!['ArrowLeft', 'ArrowRight', '[', ']', 'Home', 'End'].includes(event.key)) return
   const row = event.currentTarget as HTMLElement | null
   if (!row) return
   const buttons = [...row.querySelectorAll<HTMLButtonElement>('button.shortcut-guide__tab')]
@@ -73,13 +80,13 @@ function onTabsKeydown(event: KeyboardEvent) {
   const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
   event.preventDefault()
   event.stopPropagation()
+  const forward = event.key === 'ArrowRight' || event.key === ']'
   const nextIdx =
     event.key === 'Home'
       ? 0
       : event.key === 'End'
         ? buttons.length - 1
-        : ((idx < 0 ? 0 : idx) + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) %
-          buttons.length
+        : ((idx < 0 ? 0 : idx) + (forward ? 1 : -1) + buttons.length) % buttons.length
   const nextCat = categoryChoices.value[nextIdx]
   if (nextCat) activeCategory.value = nextCat
   buttons[nextIdx]?.focus({ preventScroll: true })
@@ -89,6 +96,16 @@ function onGuidePanelKeydown(event: KeyboardEvent) {
   const inSearch =
     event.target instanceof HTMLElement && !!event.target.closest('input, textarea, select')
   if (!event.altKey && inSearch) return
+  const digitMatch = /^Digit([1-9])$/.exec(event.code)
+  if (digitMatch) {
+    const cat = categoryChoices.value[Number(digitMatch[1]) - 1]
+    if (cat) {
+      event.preventDefault()
+      event.stopPropagation()
+      activeCategory.value = cat
+    }
+    return
+  }
   if (
     event.code === 'BracketLeft' ||
     event.code === 'BracketRight' ||
@@ -150,6 +167,12 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalShortcut))
 function scrollGuide(event: KeyboardEvent) {
   const el = panel.value
   if (!el) return
+  if (event.key === 'Home' || event.key === 'End') {
+    event.preventDefault()
+    event.stopPropagation()
+    el.scrollTo({ top: event.key === 'Home' ? 0 : el.scrollHeight })
+    return
+  }
   const distance = {
     ArrowDown: 32,
     ArrowUp: -32,

@@ -222,8 +222,22 @@ function playFromChannel(song: { id: string; startSec: number }) {
   props.mix.transitionAudio.seek(song.startSec)
   if (!props.mix.transportPlaying.value) void props.mix.handleTransportToggle()
 }
+function onFaderKeydown(id: string, key: Param, event: KeyboardEvent) {
+  if (props.disabled || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || (!event.shiftKey && event.key === '0')) {
+    event.preventDefault()
+    save(id, key, true)
+  }
+}
 function handleStripTitleKeydown(song: { id: string; startSec: number }, event: KeyboardEvent) {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'c' || event.key === 'C') {
+    event.preventDefault()
+    event.stopPropagation()
+    resetPeakHold(event.shiftKey ? undefined : song.id)
+    return
+  }
+  if (event.shiftKey) return
   if (event.key === ' ') {
     event.preventDefault()
     event.stopPropagation()
@@ -243,6 +257,8 @@ function handleStripTitleKeydown(song: { id: string; startSec: number }, event: 
   } else if (
     event.key === 'ArrowLeft' ||
     event.key === 'ArrowRight' ||
+    event.key === '[' ||
+    event.key === ']' ||
     event.key === 'Home' ||
     event.key === 'End'
   ) {
@@ -251,12 +267,9 @@ function handleStripTitleKeydown(song: { id: string; startSec: number }, event: 
     const buttons = [...root.querySelectorAll<HTMLButtonElement>('button.strip-title')]
     const idx = buttons.indexOf(event.currentTarget as HTMLButtonElement)
     if (idx < 0) return
+    const forward = event.key === 'ArrowRight' || event.key === ']'
     const targetIdx =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? buttons.length - 1
-          : idx + (event.key === 'ArrowRight' ? 1 : -1)
+      event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : idx + (forward ? 1 : -1)
     const nextBtn = buttons[targetIdx]
     if (!nextBtn) return
     event.preventDefault()
@@ -390,7 +403,7 @@ function handleStripTitleKeydown(song: { id: string; startSec: number }, event: 
           @pointercancel="cancel"
           @dblclick="save(song.id, key, true)"
           @wheel.prevent.stop="wheelChannel(song.id, key, $event)"
-          @keydown.home.prevent="save(song.id, key, true)"
+          @keydown="onFaderKeydown(song.id, key, $event)"
         />
         <output
           :class="{ 'is-modified': current(song.id)[key] !== 0 }"

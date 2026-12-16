@@ -348,6 +348,22 @@ function navigate(e: KeyboardEvent) {
 function key(e: KeyboardEvent) {
   if (e.isComposing) return
   const inTextInput = e.target === search.value || e.target === field.value
+  if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    const digitMatch = /^Digit([1-6])$/.exec(e.code)
+    if (digitMatch) {
+      const targetScope = scopes.value[Number(digitMatch[1]) - 1]
+      if (targetScope) {
+        e.preventDefault()
+        scope.value = targetScope[0] as LibraryScope
+      }
+      return
+    }
+    if (e.code === 'BracketLeft' || e.code === 'BracketRight' || e.key === '[' || e.key === ']') {
+      e.preventDefault()
+      stepScope(e.code === 'BracketRight' || e.key === ']' ? 1 : -1)
+      return
+    }
+  }
   if (!inTextInput && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === '[' || e.key === ']')) {
     e.preventDefault()
     stepScope(e.key === ']' ? 1 : -1)

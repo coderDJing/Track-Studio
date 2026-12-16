@@ -4,7 +4,6 @@ import MixtapeStudioFxEditor from './MixtapeStudioFxEditor.vue'
 import MixtapeFxSolo from './MixtapeFxSolo.vue'
 import MixtapeOverlapControls from './MixtapeOverlapControls.vue'
 import type { OverlapFade, OverlapPreview } from '../../composables/mixtape/transitionLengthFade'
-import { formatTransitionTime } from '@shared/playerTime'
 import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -32,14 +31,11 @@ import {
 } from '../../composables/mixtape/studioTransitionClipboard'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
 import type { MixtapeTrack, MixtapeEnvelopeParamId } from '../../composables/mixtape/types'
-import { buildTrackRuntimeTempoSnapshot } from '../../composables/mixtape/trackRuntimeTempoSnapshot'
-import { curveWindows } from '../../composables/mixtape/transitionCurveWindow'
-import { sliceEnvelope } from '../../composables/mixtape/gainEnvelopeEditing'
 import {
-  MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM,
-  buildMixEnvelopePolylineByControlPoints,
-  normalizeMixEnvelopePoints
-} from '../../composables/mixtape/gainEnvelope'
+  buildInspectorCurveOptions,
+  detectInspectorCategoryEdits,
+  summarizeInspectorTransitionMeta
+} from '../../composables/mixtape/studioInspectorSummary'
 import {
   inspectTransitionIncomingIntro,
   inspectTransitionOutgoingTail,
@@ -54,11 +50,7 @@ import {
   detectTransitionClash,
   type ClashResolveMode
 } from '../../composables/mixtape/studioTransitionClash'
-import {
-  studioStemParams,
-  studioToneParams,
-  type StudioTransitionCategory
-} from '../../composables/mixtape/studioTransitionControls'
+import type { StudioTransitionCategory } from '../../composables/mixtape/studioTransitionControls'
 
 const props = defineProps<{
   mix: ReturnType<typeof useMixtape>
@@ -185,10 +177,6 @@ const categories = [
   { id: 'stems', label: 'mixtape.studio.curveStems' },
   { id: 'effects', label: 'mixtape.studio.curveEffects' }
 ] as const
-const stems = studioStemParams.map((id) => ({
-  id,
-  label: 'mixtape.studio.stemParam.' + id
-}))
 const tonePresets = [
   'crossfade',
   'low',
@@ -245,126 +233,100 @@ function wheelCompareVersion(event: WheelEvent) {
     props.audition.choose(next)
   }
 }
+function wheelNavigateTransition(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  if (delta > 0 && props.canNext) emit('navigate', 1)
+  else if (delta < 0 && props.canPrevious) emit('navigate', -1)
+}
+function onInspectorKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.repeat) return
+  const target = event.target as HTMLElement | null
+  if (
+    target?.closest(
+      'input, textarea, select, [contenteditable="true"], [popover], [role="dialog"], [data-fx-point], .shape-pad, .xy-pad, .overlap-controls'
+    )
+  )
+    return
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+    if (event.code === 'KeyC' && canCopyCurrent.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      handleCopyTransition()
+    } else if (event.code === 'KeyV' && canPasteCurrent.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      handlePasteTransition()
+    }
+    return
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.shiftKey) {
+    if (event.code === 'KeyA' && props.row.items.length === 2) {
+      event.preventDefault()
+      event.stopPropagation()
+      emit('editTrack', props.row.items[0].track.id)
+    } else if (event.code === 'KeyB' && props.row.items.length === 2) {
+      event.preventDefault()
+      event.stopPropagation()
+      emit('editTrack', props.row.items[1].track.id)
+    }
+    return
+  }
+  if (event.code === 'BracketLeft' || event.key === '[') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (props.canPrevious) emit('navigate', -1)
+  } else if (event.code === 'BracketRight' || event.key === ']') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (props.canNext) emit('navigate', 1)
+  } else if ((event.code === 'Space' || event.key === ' ') && !target?.closest('button')) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('audition')
+  } else if (event.code === 'KeyZ' && props.row.end > props.row.start) {
+    event.preventDefault()
+    event.stopPropagation()
+    zoomTransition()
+  } else if (event.code === 'KeyL' && props.row.items.length === 2 && !props.lockBusy) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('toggleLock')
+  } else if (
+    event.code === 'KeyM' &&
+    !props.stemPreparation &&
+    props.category !== 'effects' &&
+    props.param !== 'loop' &&
+    props.param !== 'sample' &&
+    props.param !== 'position' &&
+    props.canResetCurve &&
+    !props.locked
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('mirrorCurve', props.param)
+  } else if (
+    transitionAudition.value &&
+    props.audition.ready.value &&
+    !props.audition.busy.value &&
+    (event.code === 'KeyA' || event.code === 'KeyB')
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.audition.choose(event.code === 'KeyA' ? 'before' : 'current')
+  }
+}
 const versions = ['before', 'current'] as const
-const transitionMeta = computed(() => {
-  const overlapSec = Math.max(0, props.row.end - props.row.start)
-  const bpms = props.row.bpms.filter((value): value is number => !!value && Number.isFinite(value))
-  let bpmText = ''
-  let bpmWarn = false
-  if (bpms.length === 2) {
-    const [a, b] = bpms
-    const fmt = (v: number) =>
-      Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1)
-    bpmText = Math.abs(a - b) < 0.05 ? `${fmt(a)} BPM` : `${fmt(a)} → ${fmt(b)} BPM`
-    const minBpm = Math.min(a, b)
-    bpmWarn = minBpm > 0 && Math.abs(b - a) / minBpm > 0.08
-  }
-  const keys = props.row.keys
-  const keyText =
-    keys.length === 2 && keys[0] && keys[1]
-      ? keys[0] === keys[1]
-        ? keys[0]
-        : `${keys[0]} → ${keys[1]}`
-      : ''
-  let energyText = ''
-  let energyTrend: 'lift' | 'cool' | 'steady' | '' = ''
-  if (props.row.items.length === 2) {
-    const outEnergy = props.row.items[0].track.energyScore
-    const inEnergy = props.row.items[1].track.energyScore
-    if (
-      typeof outEnergy === 'number' &&
-      Number.isFinite(outEnergy) &&
-      typeof inEnergy === 'number' &&
-      Number.isFinite(inEnergy)
-    ) {
-      const outPct = Math.round(outEnergy * 100)
-      const inPct = Math.round(inEnergy * 100)
-      const diff = inPct - outPct
-      energyTrend = diff >= 8 ? 'lift' : diff <= -8 ? 'cool' : 'steady'
-      const arrow = energyTrend === 'lift' ? '↑' : energyTrend === 'cool' ? '↓' : '→'
-      energyText = `${outPct}% → ${inPct}% ${arrow}`
-    }
-  }
-  return {
-    overlapSec,
-    overlapText: overlapSec > 0 ? formatTransitionTime(overlapSec) : '',
-    bpmText,
-    bpmWarn,
-    keyText,
-    energyText,
-    energyTrend,
-    compatible: props.row.compatible
-  }
-})
-
-const curveOptions = computed(() => {
-  if (props.category === 'effects') return []
-  const options =
-    props.category === 'stems'
-      ? stems
-      : studioToneParams.filter((option) => props.curveKeys.includes(option.id))
-  const sides = props.row.items.map(({ track, startSec, laneIndex }) => {
-    const snapshot = buildTrackRuntimeTempoSnapshot({
-      track,
-      sourceDurationSec: props.sourceDurationOf(track)
-    })
-    const duration = snapshot.baseDurationSec
-    return {
-      track,
-      laneIndex,
-      duration,
-      windows: curveWindows(track, startSec, duration, props.row, snapshot.timeMapInput.localCuts)
-    }
+const transitionMeta = computed(() => summarizeInspectorTransitionMeta(props.row))
+const curveOptions = computed(() =>
+  buildInspectorCurveOptions({
+    row: props.row,
+    category: props.category,
+    curveKeys: props.curveKeys,
+    sourceDurationOf: props.sourceDurationOf
   })
-  function lines(param: MixtapeEnvelopeParamId) {
-    return sides.flatMap(({ track, duration, laneIndex, windows }) => {
-      const points = normalizeMixEnvelopePoints(
-        param,
-        track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]],
-        duration
-      )
-      return windows.map((window) => {
-        const section = sliceEnvelope(param, points, window.start, window.end)
-        const offset = window.begin - props.row.start - window.start
-        return {
-          key: track.id + ':' + window.begin,
-          laneIndex,
-          path: buildMixEnvelopePolylineByControlPoints({
-            param,
-            points: section.map((p) => ({ ...p, sec: p.sec + offset })),
-            durationSec: props.row.end - props.row.start,
-            normalize: false
-          })
-        }
-      })
-    })
-  }
-  function sideMuted(param: MixtapeEnvelopeParamId, sideIndex: 0 | 1) {
-    const entry = sides[sideIndex]
-    if (!entry || !entry.windows.length) return false
-    const points = normalizeMixEnvelopePoints(
-      param,
-      entry.track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]],
-      entry.duration
-    )
-    return entry.windows.every((window) => {
-      const section = sliceEnvelope(param, points, window.start, window.end)
-      return section.length > 0 && section.every((p) => p.gain <= 0.02)
-    })
-  }
-  function paramHasEdit(param: MixtapeEnvelopeParamId) {
-    return sides.some(({ track }) =>
-      track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]]?.some((p) => Math.abs(p.gain - 1) > 0.001)
-    )
-  }
-  return options.map((option) => ({
-    ...option,
-    lines: lines(option.id),
-    hasEdit: paramHasEdit(option.id),
-    mutedOut: props.category === 'stems' && sides.length === 2 ? sideMuted(option.id, 0) : false,
-    mutedIn: props.category === 'stems' && sides.length === 2 ? sideMuted(option.id, 1) : false
-  }))
-})
+)
 const transitionClash = computed(() =>
   detectTransitionClash(props.row, props.sourceDurationOf, props.mix.resolveTrackDurationSeconds)
 )
@@ -383,32 +345,18 @@ const outgoingTail = computed(() =>
 const incomingIntro = computed(() =>
   inspectTransitionIncomingIntro(props.row, props.mix.resolveTrackDurationSeconds)
 )
-const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() => {
-  const items = props.row.items
-  const anyEdited = (params: readonly MixtapeEnvelopeParamId[]) =>
-    items.some(({ track }) =>
-      params.some((p) =>
-        track[MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[p]]?.some((pt) => Math.abs(pt.gain - 1) > 0.001)
-      )
-    )
-  const hasFx =
-    items.length === 2 &&
-    !!(
-      items[0].track.studioTransitionFx?.[items[1].track.id]?.length ||
-      items[0].track.studioKeyChanges?.[items[1].track.id]
-    )
-  return {
-    curves: anyEdited(studioToneParams.map((p) => p.id)),
-    stems: anyEdited(studioStemParams),
-    effects: hasFx
-  }
-})
+const categoryHasEdit = computed(() => detectInspectorCategoryEdits(props.row))
 </script>
 
 <template>
-  <section class="studio-inspector" :aria-label="t('mixtape.studio.transitions')">
+  <section
+    class="studio-inspector"
+    tabindex="-1"
+    :aria-label="t('mixtape.studio.transitions')"
+    @keydown="onInspectorKeydown"
+  >
     <header ref="heading" class="studio-inspector-heading">
-      <div class="studio-inspector-navigation">
+      <div class="studio-inspector-navigation" @wheel.prevent="wheelNavigateTransition">
         <BubbleBoxTrigger
           tag="button"
           wrapper-tag="span"
