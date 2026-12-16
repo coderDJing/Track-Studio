@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import {
   scratchPatterns,
   readScratch,
+  reverseScratchPattern,
   validScratchPattern,
   type ScratchSettings
 } from '@shared/mixtapeScratch'
@@ -79,6 +80,40 @@ function select(event: Event) {
   const choice = scratchPatterns.find((p) => p.key === (event.target as HTMLSelectElement).value)
   if (choice) write({ pattern: choice.pattern, easing: choice.easing })
 }
+function onPresetWheel(event: WheelEvent) {
+  if (props.fx.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const list = patterns.value
+  if (!list.length) return
+  const currentIdx = list.findIndex((p) => p.key === key.value)
+  const nextIdx =
+    currentIdx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, currentIdx + (delta > 0 ? 1 : -1)))
+  const choice = list[nextIdx]
+  if (choice && choice.key !== key.value) {
+    write({ pattern: choice.pattern, easing: choice.easing })
+  }
+}
+function reversePattern() {
+  if (props.fx.busy || !valid.value) return
+  const reversed = reverseScratchPattern(preview.value.pattern)
+  if (reversed === preview.value.pattern) return
+  text.value = reversed
+  write({ pattern: reversed })
+}
+function onScratchKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+  if (
+    (event.code === 'Space' || event.key === ' ') &&
+    !(event.target instanceof Element && event.target.closest('input,select,textarea,button'))
+  ) {
+    if (running.value || (!playBlocked.value && valid.value)) {
+      event.preventDefault()
+      event.stopPropagation()
+      toggle()
+    }
+  }
+}
 function commit() {
   if (valid.value && text.value !== value.value.pattern) write()
 }
@@ -100,7 +135,7 @@ function handleEasingWheel(event: WheelEvent) {
 }
 </script>
 <template>
-  <div class="scratch" data-scratch-editor>
+  <div class="scratch" data-scratch-editor tabindex="-1" @keydown="onScratchKeydown">
     <header>
       <BubbleBoxTrigger
         wrapper-tag="span"
@@ -111,6 +146,7 @@ function handleEasingWheel(event: WheelEvent) {
         :title="running ? tr('bounceStop') : tr('scratchListen')"
         :aria-label="running ? tr('bounceStop') : tr('scratchListen')"
         :aria-pressed="running"
+        shortcut="Space"
         :disabled="!running && (playBlocked || !valid)"
         @click="toggle"
         >{{ state === 'loading' ? '◌' : running ? '■' : '▶' }}</BubbleBoxTrigger
@@ -132,6 +168,7 @@ function handleEasingWheel(event: WheelEvent) {
         :aria-label="tr('fxPresets')"
         :disabled="fx.busy"
         @change="select"
+        @wheel.prevent="onPresetWheel"
       >
         <option value="" disabled>{{ tr('scratchCustom') }}</option>
         <option v-for="item in patterns" :key="item.key" :value="item.key">
@@ -228,6 +265,17 @@ function handleEasingWheel(event: WheelEvent) {
         @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
         @keydown.esc.prevent="sync"
       />
+      <BubbleBoxTrigger
+        wrapper-tag="span"
+        tag="button"
+        type="button"
+        data-scratch-reverse
+        :title="tr('scratchReverse')"
+        :aria-label="tr('scratchReverse')"
+        :disabled="fx.busy || !valid"
+        @click="reversePattern"
+        >⇄</BubbleBoxTrigger
+      >
       <span v-if="!valid" role="alert">{{ tr('scratchInvalid') }}</span>
       <span v-else-if="pinError || state === 'error'" role="alert">{{
         tr(pinError ? 'fxPresetError' : 'scratchFailed')

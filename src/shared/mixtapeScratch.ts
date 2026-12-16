@@ -18,6 +18,14 @@ export const defaultScratch: ScratchSettings = { pattern: 'EA', easing: 0.72, in
 export function validScratchPattern(pattern: string) {
   return pattern.length <= 128 && /^[A-Ra-r<]{1,32}(?:\.[A-Ra-r<]{1,32}){0,15}$/.test(pattern)
 }
+export function reverseScratchPattern(pattern: string): string {
+  if (!validScratchPattern(pattern)) return pattern
+  return pattern
+    .split('.')
+    .reverse()
+    .map((beat) => [...beat].reverse().join(''))
+    .join('.')
+}
 export function readScratch(raw: unknown): ScratchSettings {
   if (
     !raw ||

@@ -107,6 +107,15 @@ function wheelFeedback(event: WheelEvent) {
   if (next === cur) return
   updateDelay('feedback', next / 100)
 }
+function wheelDelayBeats(event: WheelEvent) {
+  if (surface.value?.busy || props.fx.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = delayDivisions.findIndex((item) => item === delay.value.beats)
+  if (idx < 0) return
+  const nextIdx = Math.max(0, Math.min(delayDivisions.length - 1, idx + (delta < 0 ? 1 : -1)))
+  if (nextIdx !== idx) updateDelay('beats', delayDivisions[nextIdx])
+}
 function wheelMix(event: WheelEvent) {
   if (surface.value?.busy || props.fx.busy) return
   const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
@@ -471,6 +480,18 @@ function doubleClickPoint(i: number) {
   if (i === 0 || i === points.value.length - 1) resetPoint(i)
   else remove(i)
 }
+function wheelPoint(event: WheelEvent, i: number) {
+  if (props.fx.busy || gesture || !event.deltaY) return
+  const list = points.value.slice()
+  const p = list[i]
+  if (!p) return
+  const step = event.shiftKey ? 0.01 : 0.05
+  const nextAmount = fixed(clamp(p.amount + (event.deltaY < 0 ? step : -step)))
+  if (nextAmount === p.amount) return
+  list[i] = { ...p, amount: nextAmount }
+  active.value = i
+  applyCurve(list)
+}
 function key(e: KeyboardEvent, i: number) {
   if (props.fx.busy || group.key(e)) return
   if (e.key === 'Escape') {
@@ -510,7 +531,7 @@ function updatePadHover(event: PointerEvent) {
   const raw = Math.max(0, Math.min(1, 1 - (event.clientY - rect.top) / rect.height))
   padHover.value = { at, amount: raw }
 }
-function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
+function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'valley' | 'hold' | 'rampDown') {
   if (props.fx.busy || secondary.value) return
   const curve: StudioFxPoint[] = bipolar.value
     ? shape === 'rampUp'
@@ -525,11 +546,24 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
             { at: 0.5, amount: -0.8 },
             { at: 1, amount: 0 }
           ]
-        : [
-            { at: 0, amount: 0 },
-            { at: 0.06, amount: 0.85 },
-            { at: 1, amount: 0 }
-          ]
+        : shape === 'valley'
+          ? [
+              { at: 0, amount: 0.75 },
+              { at: 0.5, amount: 0 },
+              { at: 1, amount: 0.75 }
+            ]
+          : shape === 'hold'
+            ? [
+                { at: 0, amount: 0 },
+                { at: 0.05, amount: 0.8 },
+                { at: 0.95, amount: 0.8 },
+                { at: 1, amount: 0 }
+              ]
+            : [
+                { at: 0, amount: 0 },
+                { at: 0.06, amount: 0.85 },
+                { at: 1, amount: 0 }
+              ]
     : shape === 'rampUp'
       ? [
           { at: 0, amount: 0 },
@@ -542,11 +576,24 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
             { at: 0.5, amount: 1 },
             { at: 1, amount: 0 }
           ]
-        : [
-            { at: 0, amount: 0 },
-            { at: 0.04, amount: 1 },
-            { at: 1, amount: 0 }
-          ]
+        : shape === 'valley'
+          ? [
+              { at: 0, amount: 1 },
+              { at: 0.5, amount: 0 },
+              { at: 1, amount: 1 }
+            ]
+          : shape === 'hold'
+            ? [
+                { at: 0, amount: 0 },
+                { at: 0.04, amount: 1 },
+                { at: 0.96, amount: 1 },
+                { at: 1, amount: 0 }
+              ]
+            : [
+                { at: 0, amount: 0 },
+                { at: 0.04, amount: 1 },
+                { at: 1, amount: 0 }
+              ]
   apply({ ...range.value, curve })
 }
 </script>
@@ -667,6 +714,30 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
             @click="applyQuickFxShape('arch')"
           >
             ⌒
+          </BubbleBoxTrigger>
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-fx-shape="valley"
+            :disabled="fx.busy"
+            :title="t('mixtape.studio.fxShapeValley')"
+            :aria-label="t('mixtape.studio.fxShapeValley')"
+            @click="applyQuickFxShape('valley')"
+          >
+            ⌣
+          </BubbleBoxTrigger>
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            data-fx-shape="hold"
+            :disabled="fx.busy"
+            :title="t('mixtape.studio.fxShapeHold')"
+            :aria-label="t('mixtape.studio.fxShapeHold')"
+            @click="applyQuickFxShape('hold')"
+          >
+            ⊓
           </BubbleBoxTrigger>
           <BubbleBoxTrigger
             tag="button"
@@ -817,6 +888,7 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
           :style="{ left: point.at * 100 + '%', top: (1 - point.amount) * 100 + '%' }"
           :aria-label="name(selected) + ' ' + (index + 1) + ' · ' + percent(point.amount)"
           @keydown.stop="key($event, index)"
+          @wheel.prevent.stop="wheelPoint($event, index)"
           @dblclick.prevent.stop="doubleClickPoint(index)"
           @contextmenu.prevent.stop="remove(index)"
         />
@@ -843,6 +915,8 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'rampDown') {
           :value="delay.beats"
           :disabled="surface?.busy || fx.busy"
           @change="updateDelay('beats', Number(($event.target as HTMLSelectElement).value))"
+          @wheel.prevent="wheelDelayBeats"
+          @dblclick="updateDelay('beats', defaultDelaySettings(selected).beats)"
         >
           <option v-for="(value, i) in delayDivisions" :key="value" :value="value">
             {{ t('mixtape.studio.delayBeatUnit', { n: divisions[i] }) }}

@@ -10,10 +10,16 @@ const { t } = useI18n()
 const { isMac, formatChord } = useMixtapeShortcutLabels()
 const groups = computed(() => getMixtapeShortcutGroups(isMac.value, props.stemMode))
 const query = ref('')
+const activeCategory = ref('all')
+const categoryChoices = computed(() => ['all', ...groups.value.map((g) => g.title)])
 const filteredGroups = computed(() => {
   const needle = query.value.trim().toLowerCase()
-  if (!needle) return groups.value
-  return groups.value
+  const scoped =
+    activeCategory.value === 'all'
+      ? groups.value
+      : groups.value.filter((group) => group.title === activeCategory.value)
+  if (!needle) return scoped
+  return scoped
     .map((group) => ({
       ...group,
       rows: group.rows.filter((row) => {
@@ -25,6 +31,14 @@ const filteredGroups = computed(() => {
     }))
     .filter((group) => group.rows.length > 0)
 })
+function onCategoryWheel(event: WheelEvent) {
+  const list = categoryChoices.value
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta || list.length < 2) return
+  const idx = Math.max(0, list.indexOf(activeCategory.value))
+  const next = list[Math.max(0, Math.min(list.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next) activeCategory.value = next
+}
 const filteredCount = computed(() =>
   filteredGroups.value.reduce((total, group) => total + group.rows.length, 0)
 )
@@ -89,6 +103,7 @@ function scrollGuide(event: KeyboardEvent) {
 watch(panel, (el, _, onCleanup) => {
   if (!el) {
     query.value = ''
+    activeCategory.value = 'all'
     return
   }
   const dismiss = (event: KeyboardEvent) => {
@@ -97,6 +112,10 @@ watch(panel, (el, _, onCleanup) => {
     event.stopPropagation()
     if (query.value) {
       query.value = ''
+      return
+    }
+    if (activeCategory.value !== 'all') {
+      activeCategory.value = 'all'
       return
     }
     bubble.value?.hide()
@@ -160,12 +179,37 @@ watch(panel, (el, _, onCleanup) => {
             @keydown.stop
             @click.stop
           />
-          <output v-if="query.trim()" class="shortcut-guide__count" aria-live="polite">{{
-            filteredCount
-          }}</output>
+          <output
+            v-if="query.trim() || activeCategory !== 'all'"
+            class="shortcut-guide__count"
+            aria-live="polite"
+            >{{ filteredCount }}</output
+          >
         </div>
       </div>
-      <div v-if="filteredGroups.length" class="shortcut-guide__groups">
+      <div
+        class="shortcut-guide__tabs"
+        role="group"
+        :aria-label="t('mixtape.shortcuts.title')"
+        @wheel.prevent="onCategoryWheel"
+      >
+        <button
+          v-for="cat in categoryChoices"
+          :key="cat"
+          type="button"
+          class="shortcut-guide__tab"
+          :data-shortcut-cat="cat"
+          :aria-pressed="activeCategory === cat"
+          @click.stop="activeCategory = cat"
+        >
+          {{ cat === 'all' ? t('mixtape.shortcuts.allCategories') : t(cat) }}
+        </button>
+      </div>
+      <div
+        v-if="filteredGroups.length"
+        class="shortcut-guide__groups"
+        :class="{ 'is-single': filteredGroups.length === 1 }"
+      >
         <section v-for="group in filteredGroups" :key="group.title">
           <h3>{{ t(group.title) }}</h3>
           <dl>
@@ -245,6 +289,36 @@ watch(panel, (el, _, onCleanup) => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 22px;
+}
+.shortcut-guide__groups.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.shortcut-guide__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.shortcut-guide__tab {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.shortcut-guide__tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.shortcut-guide__tab[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg));
+  color: var(--text);
+  font-weight: 600;
 }
 .shortcut-guide h3 {
   margin: 0 0 4px;

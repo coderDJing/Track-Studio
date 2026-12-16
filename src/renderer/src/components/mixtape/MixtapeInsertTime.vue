@@ -78,15 +78,39 @@ function open() {
 watch([count, bars], () => {
   error.value = ''
 })
-function wheelCount(event: WheelEvent) {
-  if (busy.value || !event.deltaY) return
+const presetChoices = computed(() => (bars.value ? [1, 2, 4, 8, 16, 32] : [0.5, 1, 2, 5, 10, 30]))
+function stepCount(dir: 1 | -1, shift: boolean) {
+  if (busy.value) return
   const base = Number(count.value)
   const safe = Number.isFinite(base) && base > 0 ? base : bars.value ? 4 : 1
-  const step = bars.value ? (event.shiftKey ? 4 : 1) : event.shiftKey ? 0.1 : 1
-  const next = Number(
-    Math.max(bars.value ? 1 : 0.1, safe + (event.deltaY < 0 ? step : -step)).toFixed(2)
-  )
-  count.value = next
+  const step = bars.value ? (shift ? 4 : 1) : shift ? 0.1 : 1
+  count.value = Number(Math.max(bars.value ? 1 : 0.1, safe + dir * step).toFixed(2))
+}
+function wheelCount(event: WheelEvent) {
+  if (!event.deltaY) return
+  stepCount(event.deltaY < 0 ? 1 : -1, event.shiftKey)
+}
+function wheelUnit(event: WheelEvent) {
+  if (busy.value || !event.deltaY) return
+  bars.value = event.deltaY < 0
+}
+function wheelPresets(event: WheelEvent) {
+  if (busy.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const list = presetChoices.value
+  let bestIdx = 0
+  let bestDist = Infinity
+  const cur = Number(count.value) || 0
+  for (let i = 0; i < list.length; i++) {
+    const d = Math.abs(list[i] - cur)
+    if (d < bestDist) {
+      bestDist = d
+      bestIdx = i
+    }
+  }
+  const next = list[Math.max(0, Math.min(list.length - 1, bestIdx + (delta > 0 ? 1 : -1)))]
+  if (next !== undefined) count.value = next
 }
 watch(mix.mixtapePlaylistId, () => panel.value?.hidePopover())
 function keydown(e: KeyboardEvent) {
@@ -212,7 +236,10 @@ async function apply() {
   >
     <header>
       <b>{{ t('mixtape.studio.insertTime') }}</b
-      ><span>{{ t('mixtape.studio.gapAt', { time: time(at) }) }}</span>
+      ><span
+        ><template v-if="bpm > 0">{{ Number(bpm.toFixed(1)) }} BPM · </template
+        >{{ t('mixtape.studio.gapAt', { time: time(at) }) }}</span
+      >
     </header>
     <p>{{ t('mixtape.studio.gapHint') }}</p>
     <div class="gap-entry">
@@ -224,23 +251,29 @@ async function apply() {
         step="any"
         :disabled="busy"
         :aria-label="t('mixtape.studio.gapDuration')"
+        @keydown.up.exact.prevent="stepCount(1, false)"
+        @keydown.down.exact.prevent="stepCount(-1, false)"
+        @keydown.shift.up.prevent="stepCount(1, true)"
+        @keydown.shift.down.prevent="stepCount(-1, true)"
         @wheel.prevent="wheelCount"
       />
-      <button
-        v-for="unit in [true, false]"
-        :key="String(unit)"
-        type="button"
-        :aria-pressed="bars === unit"
-        :disabled="busy"
-        @click="bars = unit"
-      >
-        {{ t(unit ? 'mixtape.studio.gapBars' : 'mixtape.studio.gapSeconds') }}
-      </button>
-      <output>{{ valid ? time(amount) : '—' }}</output>
+      <div class="gap-units" @wheel.prevent="wheelUnit">
+        <button
+          v-for="unit in [true, false]"
+          :key="String(unit)"
+          type="button"
+          :aria-pressed="bars === unit"
+          :disabled="busy"
+          @click="bars = unit"
+        >
+          {{ t(unit ? 'mixtape.studio.gapBars' : 'mixtape.studio.gapSeconds') }}
+        </button>
+      </div>
+      <output>{{ valid ? `${time(amount)} → ${time(at + amount)}` : '—' }}</output>
     </div>
-    <div class="gap-presets">
+    <div class="gap-presets" @wheel.prevent="wheelPresets">
       <button
-        v-for="n in bars ? [1, 2, 4, 8, 16, 32] : [0.5, 1, 2, 5, 10, 30]"
+        v-for="n in presetChoices"
         :key="n"
         :aria-pressed="count === n"
         type="button"
@@ -252,10 +285,23 @@ async function apply() {
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <footer>
-      <button type="button" @click="close">{{ t('mixtape.studio.gapCancel') }}</button
-      ><button type="submit" :disabled="!valid || busy || unavailable">
+      <BubbleBoxTrigger
+        tag="button"
+        type="button"
+        :title="t('mixtape.studio.gapCancel')"
+        shortcut="Esc"
+        @click="close"
+        >{{ t('mixtape.studio.gapCancel') }}</BubbleBoxTrigger
+      ><BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="submit"
+        :disabled="!valid || busy || unavailable"
+        :title="t('mixtape.studio.gapApply')"
+        shortcut="Enter"
+      >
         {{ t('mixtape.studio.gapApply') }}
-      </button>
+      </BubbleBoxTrigger>
     </footer>
   </form>
 </template>
@@ -322,6 +368,7 @@ async function apply() {
     margin: 7px 0;
   }
   input,
+  :deep(button),
   button {
     box-sizing: border-box;
     height: 24px;
@@ -333,15 +380,18 @@ async function apply() {
     padding: 0 7px;
   }
   input {
-    width: 68px;
+    width: 60px;
   }
   button[aria-pressed='true'],
+  :deep(button[type='submit']),
   button[type='submit'] {
     border-color: var(--studio-amber);
     background: color-mix(in srgb, var(--studio-amber) 16%, var(--bg));
   }
   output {
     margin-left: auto;
+    font-size: 11px;
+    white-space: nowrap;
   }
   .gap-presets {
     margin-top: 6px;

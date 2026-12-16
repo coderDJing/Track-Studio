@@ -213,6 +213,8 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
       })),
       { label: 'mixtape.shortcuts.level', chords: ['↑', '↓'] },
       { label: 'mixtape.shortcuts.fineLevel', chords: ['Shift+↑', 'Shift+↓'] },
+      { label: 'mixtape.shortcuts.fxPointWheel', chords: ['Wheel', 'Shift+Wheel'] },
+      { label: 'mixtape.shortcuts.scratchPreview', chords: ['Space'] },
       { label: 'mixtape.studio.isolateCurveHint', chords: ['1–8'] },
       { label: 'mixtape.envelopeExpand', chords: ['Z'] },
       { label: 'mixtape.studio.nextCurve', chords: ['X'] },

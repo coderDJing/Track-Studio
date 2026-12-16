@@ -69,11 +69,25 @@ const resetGain = () => {
   if (props.disabled || props.editor.isEnvelopeGestureActive.value) return
   props.editor.setSelectedEnvelopeDb(0)
 }
+const onToolWheel = (event: WheelEvent) => {
+  if (props.disabled) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = tools.indexOf(props.editor.envelopeTool.value)
+  if (idx < 0) return
+  const next = tools[Math.max(0, Math.min(tools.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== props.editor.envelopeTool.value) props.editor.setEnvelopeTool(next)
+}
 </script>
 
 <template>
   <div class="envelope-toolbar" :aria-label="t('mixtape.envelopeTools')">
-    <div class="envelope-toolbar__tools" role="group" :aria-label="t('mixtape.envelopeTools')">
+    <div
+      class="envelope-toolbar__tools"
+      role="group"
+      :aria-label="t('mixtape.envelopeTools')"
+      @wheel.prevent="onToolWheel"
+    >
       <bubbleBoxTrigger
         v-for="tool in tools"
         :key="tool"
@@ -222,6 +236,18 @@ const resetGain = () => {
         wrapper-tag="span"
         type="button"
         class="button envelope-toolbar__button envelope-toolbar__level"
+        :class="{ 'is-active': Math.abs(editor.selectedEnvelopeValue.value.db + 3) < 0.15 }"
+        data-envelope-snap-trim
+        :disabled="disabled || editor.isEnvelopeGestureActive.value"
+        :title="t('mixtape.envelopeQuickTrimHint')"
+        @click="editor.setSelectedEnvelopeDb(-3)"
+        >-3 dB</bubbleBoxTrigger
+      >
+      <bubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        class="button envelope-toolbar__button envelope-toolbar__level"
         :class="{ 'is-active': Math.abs(editor.selectedEnvelopeValue.value.db + 6) < 0.15 }"
         data-envelope-snap-dip
         :disabled="disabled || editor.isEnvelopeGestureActive.value"
@@ -335,7 +361,7 @@ const resetGain = () => {
   padding-inline-end: 8px;
   border-inline-end: 1px solid var(--border);
 }
-.envelope-toolbar__button {
+:deep(.envelope-toolbar__button) {
   box-sizing: border-box;
   height: 26px;
   min-height: 26px;
@@ -348,15 +374,15 @@ const resetGain = () => {
   border: 1px solid transparent;
   border-radius: 4px;
 }
-.envelope-toolbar__button:disabled {
+:deep(.envelope-toolbar__button:disabled) {
   opacity: 0.4;
   cursor: default;
 }
-.envelope-toolbar__button:disabled:hover {
+:deep(.envelope-toolbar__button:disabled:hover) {
   color: var(--text);
   background: var(--bg-elev);
 }
-.envelope-toolbar__button.is-active {
+:deep(.envelope-toolbar__button.is-active) {
   background: color-mix(in srgb, var(--accent) 13%, var(--bg-elev));
   color: var(--text);
   border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
@@ -385,7 +411,7 @@ const resetGain = () => {
   color: var(--text-weak);
   font-variant-numeric: tabular-nums;
 }
-.envelope-toolbar__level {
+:deep(.envelope-toolbar__level) {
   padding: 2px 6px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;

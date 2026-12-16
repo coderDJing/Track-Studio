@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   midiActions,
@@ -20,7 +20,9 @@ const { t } = useI18n()
 const dialog = ref<HTMLDialogElement>()
 const section = ref<'transport' | 'lanes'>('transport')
 const laneIndex = ref(0)
-const rows = computed(() =>
+const filterQuery = ref('')
+const onlyMapped = ref(false)
+const baseRows = computed(() =>
   midiActions(props.lanes).filter((a) => {
     const target = laneMidiTarget(a)
     return section.value === 'lanes'
@@ -28,6 +30,16 @@ const rows = computed(() =>
       : !target
   })
 )
+const rows = computed(() => {
+  const q = filterQuery.value.trim().toLowerCase()
+  return baseRows.value.filter((a) => {
+    const bound = bindings.value[a]
+    if (onlyMapped.value && !bound) return false
+    if (!q) return true
+    const text = `${label(a)} ${assignment(a)} ${bound?.control ?? ''}`.toLowerCase()
+    return text.includes(q)
+  })
+})
 const boundCounts = computed(() => {
   let transport = 0
   let lanes = 0
@@ -38,6 +50,12 @@ const boundCounts = computed(() => {
   }
   return { transport, lanes, total: transport + lanes }
 })
+watch(
+  () => boundCounts.value.total,
+  (total) => {
+    if (!total) onlyMapped.value = false
+  }
+)
 function label(action: MidiAction) {
   const target = laneMidiTarget(action)
   if (target) {
@@ -84,6 +102,47 @@ function changeSection(next: 'transport' | 'lanes') {
   section.value = next
   learning.value = undefined
 }
+function onSectionWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  changeSection(delta > 0 ? 'lanes' : 'transport')
+}
+function onLaneWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta || props.lanes < 2) return
+  const cur = Math.min(laneIndex.value, props.lanes - 1)
+  const next = Math.max(0, Math.min(props.lanes - 1, cur + (delta > 0 ? 1 : -1)))
+  if (next !== cur) selectLane(next)
+}
+function onKnobModeWheel(action: MidiAction, event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const currentMode = (bindings.value[action]?.mode ?? 'absolute') as KnobMode
+  const idx = knobModes.indexOf(currentMode)
+  if (idx < 0) return
+  const next = knobModes[Math.max(0, Math.min(knobModes.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== currentMode) props.midi.knobOptions(action, { mode: next })
+}
+function handleDialogEscape(event?: Event) {
+  if (learning.value !== undefined) {
+    event?.preventDefault()
+    learning.value = undefined
+    return
+  }
+  if (filterQuery.value) {
+    event?.preventDefault()
+    filterQuery.value = ''
+    return
+  }
+  event?.preventDefault()
+  props.midi.close()
+}
+function onDialogKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.key === 'Escape') {
+    handleDialogEscape(event)
+  }
+}
 const importInput = ref<HTMLInputElement>()
 const importStatus = ref('')
 function exportMappingsJson() {
@@ -125,8 +184,8 @@ onMounted(() => dialog.value?.showModal())
     class="midi-panel"
     :aria-label="t('mixtape.midi.title')"
     aria-modal="true"
-    @cancel.prevent="midi.close()"
-    @keydown.stop
+    @cancel.prevent="handleDialogEscape($event)"
+    @keydown="onDialogKeydown"
   >
     <header>
       <h2>{{ t('mixtape.midi.title') }}</h2>
@@ -165,7 +224,7 @@ onMounted(() => dialog.value?.showModal())
       }}
     </p>
     <template v-if="device.id">
-      <nav :aria-label="t('mixtape.midi.title')">
+      <nav :aria-label="t('mixtape.midi.title')" @wheel.prevent="onSectionWheel">
         <button
           v-for="s in ['transport', 'lanes'] as const"
           :key="s"
@@ -217,7 +276,7 @@ onMounted(() => dialog.value?.showModal())
         >
       </nav>
       <p v-if="importStatus" class="notice" role="status">{{ importStatus }}</p>
-      <div v-if="section === 'lanes'" class="source lanes">
+      <div v-if="section === 'lanes'" class="source lanes" @wheel.prevent="onLaneWheel">
         <label for="midi-lane">{{ t('mixtape.midi.lanes') }}</label>
         <BaseSelect
           id="midi-lane"
@@ -229,7 +288,30 @@ onMounted(() => dialog.value?.showModal())
           @change="selectLane($event)"
         />
       </div>
+      <div class="midi-filter">
+        <input
+          v-model="filterQuery"
+          type="search"
+          class="midi-filter__input"
+          data-midi-search
+          :placeholder="t('mixtape.midi.searchPlaceholder')"
+          :aria-label="t('mixtape.midi.searchPlaceholder')"
+        />
+        <button
+          v-if="boundCounts.total > 0"
+          type="button"
+          class="midi-filter__chip"
+          :aria-pressed="onlyMapped"
+          data-midi-only-mapped
+          @click="onlyMapped = !onlyMapped"
+        >
+          {{ t('mixtape.midi.onlyMapped', { count: boundCounts[section] }) }}
+        </button>
+      </div>
       <div class="rows">
+        <p v-if="!rows.length" class="notice midi-filter__empty">
+          {{ t('mixtape.midi.filterEmpty') }}
+        </p>
         <div v-for="a in rows" :key="a" class="mapping">
           <span>{{ label(a) }}</span>
           <button
@@ -259,20 +341,24 @@ onMounted(() => dialog.value?.showModal())
             >×</bubbleBoxTrigger
           >
           <div v-if="continuousMidiAction(a) && bindings[a]" class="knob-settings">
-            <BaseSelect
+            <div
               v-if="bindings[a]?.control.startsWith('CC:')"
-              size="compact"
-              width="120px"
-              :dropdown-min-width="128"
-              :aria-label="t('mixtape.midi.knobMode')"
-              :model-value="bindings[a]?.mode ?? 'absolute'"
-              :options="knobModeOptions"
-              @change="
-                midi.knobOptions(a, {
-                  mode: $event as KnobMode
-                })
-              "
-            />
+              @wheel.prevent="onKnobModeWheel(a, $event)"
+            >
+              <BaseSelect
+                size="compact"
+                width="120px"
+                :dropdown-min-width="128"
+                :aria-label="t('mixtape.midi.knobMode')"
+                :model-value="bindings[a]?.mode ?? 'absolute'"
+                :options="knobModeOptions"
+                @change="
+                  midi.knobOptions(a, {
+                    mode: $event as KnobMode
+                  })
+                "
+              />
+            </div>
             <singleCheckbox
               size="compact"
               :model-value="!!bindings[a]?.invert"
@@ -406,6 +492,47 @@ nav :deep(.clear-all:hover) {
 }
 .rows {
   padding: 3px 16px 10px;
+}
+.midi-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px 4px;
+}
+.midi-filter__input {
+  flex: 1;
+  min-width: 0;
+  height: 25px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.midi-filter__input:focus-visible {
+  outline: 1px solid var(--accent);
+}
+.midi-filter__chip {
+  height: 25px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.midi-filter__chip[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
+}
+.midi-filter__empty {
+  padding: 12px 0;
+  text-align: center;
 }
 .mapping {
   display: grid;
