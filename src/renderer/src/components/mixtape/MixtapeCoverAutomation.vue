@@ -147,9 +147,29 @@ function toolChange(value: string) {
   const tool = tools.find((k) => k === value)
   if (tool) editor.setEnvelopeTool(tool)
 }
+function onCoverKeydown(event: KeyboardEvent) {
+  if (
+    props.disabled ||
+    event.isComposing ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return
+  if (event.target instanceof HTMLElement && event.target.closest('select, input, textarea')) return
+  if (!effects.value && /^[1-4]$/.test(event.key)) {
+    event.preventDefault()
+    toolChange(tools[Number(event.key) - 1])
+  } else if (effects.value && fx.value && !fx.value.busy && event.code === 'KeyP') {
+    event.preventDefault()
+    fx.value.toggle(fx.value.selected)
+  }
+}
 </script>
 <template>
-  <div class="cover-automation">
+  <div class="cover-automation" tabindex="-1" @keydown="onCoverKeydown">
     <select
       data-cover-param
       :value="parameter"
@@ -209,6 +229,7 @@ function toolChange(value: string) {
           @pointercancel="mixDraft = undefined"
           @wheel.prevent="wheelCoverWet"
           @dblclick="saveWet(100)"
+          @keydown.home.prevent="saveWet(100)"
         />
         <output @wheel.prevent="wheelCoverWet" @dblclick="saveWet(100)">{{ wet }}%</output>
       </label>

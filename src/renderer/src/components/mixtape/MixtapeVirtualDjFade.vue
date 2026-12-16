@@ -48,6 +48,23 @@ function resetFadeField(row: FadeRow, role: FadeRole) {
   if (Object.keys(rest).length) edits.set(row.id, rest)
   else edits.delete(row.id)
 }
+function focusAdjacentRowInput(event: KeyboardEvent, role: FadeRole) {
+  const input = event.currentTarget as HTMLInputElement | null
+  const table = input?.closest('tbody')
+  if (!input || !table) return
+  const colInputs = [
+    ...table.querySelectorAll<HTMLInputElement>(`input[data-vdj-role="${role}"]:enabled`)
+  ]
+  const idx = colInputs.indexOf(input)
+  if (idx < 0) return
+  const next = colInputs[idx + (event.shiftKey ? -1 : 1)]
+  if (next) {
+    next.focus()
+    next.select()
+  } else {
+    input.blur()
+  }
+}
 function invalid(row: FadeRow) {
   const a = parseFadeTime(value(row, 'fadeStart')),
     b = parseFadeTime(value(row, 'fadeEnd'))
@@ -134,6 +151,7 @@ defineExpose({ valid, selection })
               <td v-for="role in fadeRoles" :key="role">
                 <input
                   type="text"
+                  :data-vdj-role="role"
                   :list="row.cues?.length ? 'vdj-cues-' + row.id : undefined"
                   :disabled="busy || !enabled"
                   :value="value(row, role)"
@@ -146,6 +164,9 @@ defineExpose({ valid, selection })
                   @keydown.down.exact.prevent="!busy && stepFadeField(row, role, -1)"
                   @keydown.shift.up.prevent="!busy && stepFadeField(row, role, 0.1)"
                   @keydown.shift.down.prevent="!busy && stepFadeField(row, role, -0.1)"
+                  @keydown.home.prevent="!busy && resetFadeField(row, role)"
+                  @keydown.enter.prevent="focusAdjacentRowInput($event, role)"
+                  @keydown.esc.prevent="($event.target as HTMLInputElement).blur()"
                   @dblclick="!busy && resetFadeField(row, role)"
                 />
               </td>

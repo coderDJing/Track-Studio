@@ -206,19 +206,35 @@ const handleBpmInputEnter = (event: KeyboardEvent) => {
   target?.blur()
 }
 
-const handleBpmWheel = (event: WheelEvent) => {
+const stepBpmByDirection = (direction: 1 | -1, fine: boolean, target: HTMLInputElement | null) => {
   if (bpmInputDisabled.value || bpmDragPointerId !== null) return
-  const target = event.currentTarget as HTMLInputElement | null
   const current = resolveBpmDragStartValue(target)
   const fineStep = resolveBpmStep()
-  const deltaStep = event.shiftKey ? fineStep : Math.max(1, fineStep)
-  const direction = event.deltaY < 0 ? 1 : -1
+  const deltaStep = fine ? fineStep : Math.max(1, fineStep)
   const nextValue = clampDraggedBpmValue(snapDraggedBpmValue(current + direction * deltaStep))
   if (nextValue === current) return
   const formatted = formatDraggedBpmValue(nextValue)
   emit('update-bpm-input', formatted)
   emit('live-bpm-input', formatted)
   emit('blur-bpm-input')
+}
+
+const handleBpmWheel = (event: WheelEvent) => {
+  stepBpmByDirection(
+    event.deltaY < 0 ? 1 : -1,
+    event.shiftKey,
+    event.currentTarget as HTMLInputElement | null
+  )
+}
+
+const handleBpmKeydown = (event: KeyboardEvent) => {
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  event.preventDefault()
+  stepBpmByDirection(
+    event.key === 'ArrowUp' ? 1 : -1,
+    event.shiftKey,
+    event.currentTarget as HTMLInputElement | null
+  )
 }
 
 const resolveBpmStep = () => {
@@ -533,6 +549,7 @@ onBeforeUnmount(() => {
           :class="{ 'is-active': gridAdjustScope !== 'after' }"
           type="button"
           :disabled="disabled"
+          :shortcut="showShortcuts ? 'W' : undefined"
           :title="t('mixtape.gridAdjustWholeAdjustment')"
           :aria-label="t('mixtape.gridAdjustWholeAdjustment')"
           @click="emit('select-whole-adjustment')"
@@ -552,6 +569,7 @@ onBeforeUnmount(() => {
           :class="{ 'is-active': gridAdjustScope === 'after' }"
           type="button"
           :disabled="disabled"
+          :shortcut="showShortcuts ? 'S' : undefined"
           :title="t('mixtape.gridAdjustSplitAfterPlayhead')"
           :aria-label="t('mixtape.gridAdjustSplitAfterPlayhead')"
           @click="emit('split-after-playhead')"
@@ -571,6 +589,7 @@ onBeforeUnmount(() => {
         class="grid-adjust-boundary-btn grid-adjust-boundary-btn--danger"
         type="button"
         :disabled="disabled"
+        :shortcut="showShortcuts ? 'Del' : undefined"
         :title="t('mixtape.gridAdjustDeleteBoundary')"
         :aria-label="t('mixtape.gridAdjustDeleteBoundary')"
         @click="emit('delete-boundary')"
@@ -609,6 +628,7 @@ onBeforeUnmount(() => {
         @wheel.prevent="handleBpmWheel"
         @input="handleBpmInput"
         @blur="emit('blur-bpm-input')"
+        @keydown="handleBpmKeydown"
         @keydown.enter.prevent="handleBpmInputEnter"
       />
     </div>
@@ -721,9 +741,11 @@ onBeforeUnmount(() => {
 }
 
 .grid-adjust-icon-btn:focus-visible,
-.grid-adjust-tap-btn:focus-visible {
-  outline: none;
-  box-shadow: none;
+.grid-adjust-tap-btn:focus-visible,
+.grid-adjust-boundary-btn:focus-visible,
+.grid-adjust-memory-btn:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .grid-adjust-icon-btn svg {

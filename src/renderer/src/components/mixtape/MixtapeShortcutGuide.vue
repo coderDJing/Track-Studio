@@ -31,13 +31,76 @@ const filteredGroups = computed(() => {
     }))
     .filter((group) => group.rows.length > 0)
 })
-function onCategoryWheel(event: WheelEvent) {
+function onSearchKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    searchInput.value?.blur()
+    return
+  }
+  if (
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    stepCategory(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+  }
+}
+function stepCategory(dir: 1 | -1) {
   const list = categoryChoices.value
-  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-  if (!delta || list.length < 2) return
+  if (list.length < 2) return
   const idx = Math.max(0, list.indexOf(activeCategory.value))
-  const next = list[Math.max(0, Math.min(list.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  const next = list[Math.max(0, Math.min(list.length - 1, idx + dir))]
   if (next) activeCategory.value = next
+}
+function onCategoryWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  stepCategory(delta > 0 ? 1 : -1)
+}
+function onTabsKeydown(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const row = event.currentTarget as HTMLElement | null
+  if (!row) return
+  const buttons = [...row.querySelectorAll<HTMLButtonElement>('button.shortcut-guide__tab')]
+  if (!buttons.length) return
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  event.preventDefault()
+  event.stopPropagation()
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? buttons.length - 1
+        : ((idx < 0 ? 0 : idx) + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) %
+          buttons.length
+  const nextCat = categoryChoices.value[nextIdx]
+  if (nextCat) activeCategory.value = nextCat
+  buttons[nextIdx]?.focus({ preventScroll: true })
+}
+function onGuidePanelKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const inSearch =
+    event.target instanceof HTMLElement && !!event.target.closest('input, textarea, select')
+  if (!event.altKey && inSearch) return
+  if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    stepCategory(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+  } else if (!inSearch && !event.altKey) {
+    scrollGuide(event)
+  }
 }
 const filteredCount = computed(() =>
   filteredGroups.value.reduce((total, group) => total + group.rows.length, 0)
@@ -164,7 +227,14 @@ watch(panel, (el, _, onCleanup) => {
     :hide-delay="220"
     interactive
   >
-    <div :id="guideId" ref="panel" class="shortcut-guide" role="tooltip" @wheel.stop>
+    <div
+      :id="guideId"
+      ref="panel"
+      class="shortcut-guide"
+      role="tooltip"
+      @wheel.stop
+      @keydown="onGuidePanelKeydown"
+    >
       <div class="shortcut-guide__head">
         <h2>{{ t('mixtape.shortcuts.title') }}</h2>
         <div class="shortcut-guide__search-wrap">
@@ -176,7 +246,7 @@ watch(panel, (el, _, onCleanup) => {
             data-shortcut-search
             :placeholder="t('mixtape.studio.shortcutSearchPlaceholder')"
             :aria-label="t('mixtape.studio.shortcutSearchPlaceholder')"
-            @keydown.stop
+            @keydown="onSearchKeydown"
             @click.stop
           />
           <output
@@ -192,6 +262,7 @@ watch(panel, (el, _, onCleanup) => {
         role="group"
         :aria-label="t('mixtape.shortcuts.title')"
         @wheel.prevent="onCategoryWheel"
+        @keydown="onTabsKeydown"
       >
         <button
           v-for="cat in categoryChoices"

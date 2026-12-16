@@ -47,6 +47,31 @@ function handleLoopPopoverKeydown(event: KeyboardEvent) {
   } else if (event.code === 'KeyZ') {
     event.preventDefault()
     zoomLoop()
+  } else if (event.key === 'Delete' || event.key === 'Backspace') {
+    event.preventDefault()
+    region.clear()
+    loopPopover.value?.hidePopover()
+  } else if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']' ||
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight'
+  ) {
+    const actionId =
+      event.code === 'BracketLeft' || event.key === '['
+        ? 'half'
+        : event.code === 'BracketRight' || event.key === ']'
+          ? 'double'
+          : event.key === 'ArrowLeft'
+            ? 'previous'
+            : 'next'
+    const action = region.actions.value.find((item) => item.id === actionId)
+    if (action && !action.disabled) {
+      event.preventDefault()
+      region.resize(actionId)
+    }
   }
 }
 let drag: { id: number; y: number; initial: number } | undefined
@@ -76,8 +101,22 @@ function endVolume(event: PointerEvent) {
   drag = undefined
 }
 function toggleClick(event: MouseEvent) {
-  if (!event.detail || !suppressClick) metronome.toggle()
+  if (!event.detail || !suppressClick) {
+    if (event.altKey) {
+      metronome.setVolume(60)
+      metronome.rememberVolume()
+    } else {
+      metronome.toggle()
+    }
+  }
   suppressClick = false
+}
+function handleRegionToggleClick(event: MouseEvent) {
+  if (event.altKey && region.range.value) {
+    playLoop()
+    return
+  }
+  region.toggle()
 }
 function jumpLoopPoint(edge: 'start' | 'end') {
   const existing = region[edge].value
@@ -138,7 +177,7 @@ function handleMetronomeKeydown(event: KeyboardEvent) {
       :aria-pressed="region.active.value"
       :aria-label="t('mixtape.studio.repeatRegion')"
       :title="t('mixtape.studio.regionHint')"
-      @click="region.toggle"
+      @click="handleRegionToggleClick"
     >
       <svg viewBox="0 0 18 18" aria-hidden="true">
         <path d="M3 9V6c0-1 .6-2 2-2h9m-3-3 3 3-3 3M15 9v3c0 1-.6 2-2 2H4m3-3-3 3 3 3" />

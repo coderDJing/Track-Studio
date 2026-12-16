@@ -73,6 +73,33 @@ function handleSearchEsc() {
   if (props.search) emit('update:search', '')
   else searchInput.value?.blur()
 }
+function onToolbarKeydown(event: KeyboardEvent) {
+  if (
+    event.target instanceof HTMLElement &&
+    event.target.closest('input, select, textarea, [contenteditable="true"]')
+  )
+    return
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key === '/') {
+    event.preventDefault()
+    searchInput.value?.focus({ preventScroll: true })
+    searchInput.value?.select()
+    return
+  }
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const host = event.currentTarget as HTMLElement | null
+  if (!host) return
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  if (idx < 0 || buttons.length < 2) return
+  event.preventDefault()
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? buttons.length - 1
+        : (idx + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
+  buttons[nextIdx]?.focus({ preventScroll: true })
+}
 
 defineExpose({
   focusSearch() {
@@ -83,7 +110,11 @@ defineExpose({
 </script>
 
 <template>
-  <div class="tracklist-actions" @contextmenu.prevent.stop="emit('menu', $event)">
+  <div
+    class="tracklist-actions"
+    @keydown="onToolbarKeydown"
+    @contextmenu.prevent.stop="emit('menu', $event)"
+  >
     <BubbleBoxTrigger
       tag="button"
       type="button"

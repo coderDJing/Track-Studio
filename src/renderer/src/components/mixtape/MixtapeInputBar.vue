@@ -71,6 +71,38 @@ function wheelDevice(event: WheelEvent) {
     ids[Math.max(0, Math.min(ids.length - 1, (idx < 0 ? 0 : idx) + (event.deltaY > 0 ? 1 : -1)))]
   if (next !== undefined && next !== device.value) device.value = next
 }
+function onInputBarKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Escape') {
+    if (phase.value === 'failed') {
+      event.preventDefault()
+      discard()
+    } else if (phase.value === 'opening' || phase.value === 'count') {
+      event.preventDefault()
+      stop()
+    }
+    return
+  }
+  if (
+    event.shiftKey ||
+    (event.target instanceof HTMLElement && event.target.closest('select, input, textarea'))
+  )
+    return
+  if (
+    (event.key === '0' || event.code === 'KeyR') &&
+    phase.value !== 'saving' &&
+    phase.value !== 'failed'
+  ) {
+    event.preventDefault()
+    gainDb.value = 0
+  } else if (event.code === 'KeyC' && clipped.value) {
+    event.preventDefault()
+    clipped.value = false
+  } else if (event.code === 'KeyN' && !active.value) {
+    event.preventDefault()
+    noise.value = !noise.value
+  }
+}
 onMounted(() => {
   void refreshDevices()
   navigator.mediaDevices?.addEventListener('devicechange', refreshDevices)
@@ -78,7 +110,7 @@ onMounted(() => {
 onScopeDispose(() => navigator.mediaDevices?.removeEventListener('devicechange', refreshDevices))
 </script>
 <template>
-  <div class="studio-input-bar" :data-phase="phase">
+  <div class="studio-input-bar" tabindex="-1" :data-phase="phase" @keydown="onInputBarKeydown">
     <BubbleBoxTrigger
       tag="button"
       wrapper-tag="span"

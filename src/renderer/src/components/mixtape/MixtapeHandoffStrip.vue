@@ -105,12 +105,43 @@ function handleTabWheel(event: WheelEvent) {
   if (!delta) return
   custom.value = delta > 0
 }
+function onStripKeydown(event: KeyboardEvent) {
+  if (
+    event.isComposing ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('select, input, textarea')) return
+  if ((event.code === 'Space' || event.key === ' ') && !target?.closest('button')) {
+    event.preventDefault()
+    emit('listen')
+  } else if ((event.code === 'BracketLeft' || event.key === '[') && props.canPrevious) {
+    event.preventDefault()
+    emit('navigate', -1)
+  } else if ((event.code === 'BracketRight' || event.key === ']') && props.canNext) {
+    event.preventDefault()
+    emit('navigate', 1)
+  } else if (event.code === 'KeyC') {
+    event.preventDefault()
+    custom.value = !custom.value
+  } else if (event.code === 'KeyD' || event.code === 'KeyE') {
+    event.preventDefault()
+    emit('details')
+  }
+}
 </script>
 <template>
   <section
     class="handoff-strip"
+    tabindex="-1"
     :class="{ 'is-custom': custom }"
     :aria-label="t('mixtape.studio.handoff.method')"
+    @keydown="onStripKeydown"
   >
     <div
       v-if="canPrevious || canNext"

@@ -448,6 +448,26 @@ async function addPoint(clip: MixtapeSampleClip, channel: SampleCurve) {
   await nextTick()
   editors.value[0]?.insertAt(sec)
 }
+async function duplicateClipInPlace(clip: MixtapeSampleClip) {
+  if (props.busy || props.input.active.value || props.mix.outputRunning.value) return
+  const current = props.clips.find((c) => c.id === clip.id)
+  if (!current) return
+  const row = items.value.find((r) => r.clip.id === current.id)
+  if (!row) return
+  const change = sampleRepeatChange(
+    current,
+    row.lane,
+    sampleClipLength(current, row.duration),
+    props.sourceStarts.get(sampleAnchorId(current)),
+    1
+  )
+  if (change.samples.length && (await props.commit(change))) {
+    const id = change.samples[0].id
+    const { arrangementSelection } = props.mix
+    arrangementSelection.value = new Set(['sample:' + id])
+    selectedId.value = id
+  }
+}
 function clipKey(event: KeyboardEvent, clip: MixtapeSampleClip) {
   if (
     event.defaultPrevented ||
@@ -457,12 +477,39 @@ function clipKey(event: KeyboardEvent, clip: MixtapeSampleClip) {
       event.target.closest('input,textarea,select,[role=combobox],[contenteditable=true]'))
   )
     return
+  if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat) {
+    if (
+      (event.code === 'Space' || event.key === ' ') &&
+      event.target instanceof HTMLElement &&
+      (event.target.classList.contains('sample-clip__body') ||
+        event.target.classList.contains('sample-clip__trim'))
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (props.mix.transportPlaying.value) props.mix.handleTransportStop()
+      else playClip(clip)
+      return
+    }
+    if ((event.key === '0' || event.key === 'Home') && !editingVolume.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      selectedId.value = clip.id
+      resetGain()
+      return
+    }
+  }
   if (!(event.ctrlKey || event.metaKey) && Object.hasOwn(sampleCurveKeys, event.code)) {
     if (event.code === 'KeyL' ? !event.shiftKey && !editingVolume.value : event.shiftKey) return
     event.preventDefault()
     event.stopPropagation()
     if (!event.repeat)
       void addPoint(clip, sampleCurveKeys[event.code as keyof typeof sampleCurveKeys])
+    return
+  }
+  if (!event.shiftKey && (event.ctrlKey || event.metaKey) && event.code === 'KeyD') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) void duplicateClipInPlace(clip)
     return
   }
   if (event.shiftKey || !(event.ctrlKey || event.metaKey) || !['KeyE', 'KeyJ'].includes(event.code))
@@ -506,21 +553,7 @@ async function sampleMenu(event: MouseEvent, clip: MixtapeSampleClip, track?: Mi
     return
   }
   if (item.menuName === 'mixtape.studio.duplicateSample') {
-    const row = items.value.find((r) => r.clip.id === current.id)
-    if (!row) return
-    const change = sampleRepeatChange(
-      current,
-      row.lane,
-      sampleClipLength(current, row.duration),
-      props.sourceStarts.get(sampleAnchorId(current)),
-      1
-    )
-    if (change.samples.length && (await props.commit(change))) {
-      const id = change.samples[0].id
-      const { arrangementSelection } = props.mix
-      arrangementSelection.value = new Set(['sample:' + id])
-      selectedId.value = id
-    }
+    await duplicateClipInPlace(current)
     return
   }
   if (item.menuName === 'mixtape.studio.resetSampleClip') {
@@ -867,6 +900,7 @@ watch(() => [props.pxPerSec, props.visibleRows], cancel)
             @change="setGain"
             @wheel.prevent="wheelGain"
             @dblclick.prevent="resetGain"
+            @keydown.home.prevent="resetGain"
             @keydown.stop
           />
           dB

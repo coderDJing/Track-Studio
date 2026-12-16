@@ -51,18 +51,37 @@ function onAlertWheel(event: WheelEvent) {
   if (!delta) return
   jumpToAlert(delta < 0)
 }
+function onNodesWheel(event: WheelEvent) {
+  const nodes = graph.value?.nodes
+  if (!nodes || nodes.length < 2) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const curIdx = nodes.findIndex((n) => n.id === hoveredNodeId.value || n.selected)
+  const nextIdx =
+    curIdx < 0
+      ? delta > 0
+        ? 0
+        : nodes.length - 1
+      : Math.max(0, Math.min(nodes.length - 1, curIdx + (delta > 0 ? 1 : -1)))
+  const target = nodes[nextIdx]
+  if (!target) return
+  hoveredNodeId.value = target.id
+  emit('locate', target.id)
+}
 function onNodeKeydown(index: number, event: KeyboardEvent) {
   const nodes = graph.value?.nodes
   if (!nodes?.length) return
-  if (
-    (event.key === 'p' || event.key === 'P') &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey
-  ) {
-    event.preventDefault()
-    emit('play', nodes[index].id)
-    return
+  if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (event.key === 'p' || event.key === 'P' || event.code === 'Space' || event.key === ' ') {
+      event.preventDefault()
+      if (!event.repeat) emit('play', nodes[index].id)
+      return
+    }
+    if ((event.key === 'j' || event.key === 'J') && alertNodes.value.length > 0) {
+      event.preventDefault()
+      if (!event.repeat) jumpToAlert(event.shiftKey)
+      return
+    }
   }
   let targetIdx = -1
   if (event.key === 'ArrowLeft') targetIdx = Math.max(0, index - 1)
@@ -151,7 +170,7 @@ function onNodeKeydown(index: number, event: KeyboardEvent) {
         <polyline v-if="graph.energyPolyline" class="energy-line" :points="graph.energyPolyline" />
         <polyline class="bpm-line" :points="graph.bpmPolyline" />
       </svg>
-      <div ref="nodesWrapRef" class="set-journey-nodes">
+      <div ref="nodesWrapRef" class="set-journey-nodes" @wheel.prevent="onNodesWheel">
         <BubbleBoxTrigger
           v-for="(node, idx) in graph.nodes"
           :key="node.id"

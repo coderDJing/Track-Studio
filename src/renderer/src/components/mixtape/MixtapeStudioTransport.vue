@@ -118,8 +118,7 @@ function studioKey(event: KeyboardEvent) {
     event.altKey &&
     !mod &&
     !event.shiftKey &&
-    event.code === 'KeyD' &&
-    !props.carouselVisible &&
+    (event.code === 'KeyD' || event.code === 'KeyL' || event.code === 'KeyF') &&
     !document.querySelector('[aria-modal="true"],.dialog-visible,:popover-open') &&
     !(
       event.target instanceof Element &&
@@ -128,10 +127,24 @@ function studioKey(event: KeyboardEvent) {
       )
     )
   ) {
-    event.preventDefault()
-    event.stopPropagation()
-    if (!event.repeat) dockCollapsed.value = !dockCollapsed.value
-    return
+    if (event.code === 'KeyD' && !props.carouselVisible) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) dockCollapsed.value = !dockCollapsed.value
+      return
+    }
+    if (event.code === 'KeyL' && mix.timelineDurationSec.value > 0) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) loopRegion.toggle()
+      return
+    }
+    if (event.code === 'KeyF' && !props.carouselVisible) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) handleToggleFollowPlayhead()
+      return
+    }
   }
   if (
     mod &&

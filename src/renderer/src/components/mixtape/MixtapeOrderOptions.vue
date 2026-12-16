@@ -80,6 +80,26 @@ function onPanelKeydown(event: KeyboardEvent) {
   if (!props.inline && event.key === 'Escape') {
     event.preventDefault()
     panelRef.value?.hidePopover()
+    return
+  }
+  if (
+    event.isComposing ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return
+  if (/^[1-3]$/.test(event.key)) {
+    const target = presets[Number(event.key) - 1]
+    if (target) {
+      event.preventDefault()
+      applyPreset(target)
+    }
+  } else if (event.code === 'KeyR' && isModified.value) {
+    event.preventDefault()
+    options.value = { ...defaultMixtapeOrderOptions }
   }
 }
 const isModified = computed(
@@ -191,6 +211,7 @@ const isModified = computed(
           @input="changeWeight(key, $event)"
           @wheel.prevent="wheelWeight(key, $event)"
           @dblclick="resetWeight(key)"
+          @keydown.home.prevent="resetWeight(key)"
         />
         <span class="ends">
           <span>{{ key === 'keyPriority' ? 'BPM' : t('mixtape.harmonicOrder.weak') }}</span>

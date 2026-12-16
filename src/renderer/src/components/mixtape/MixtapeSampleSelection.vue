@@ -373,6 +373,8 @@ function optionShortcut(value: unknown) {
   if (value === 'duplicate') return formatChord('Mod+D')
   if (value === 'splice') return 'Del'
   if (value === 'clipboard') return formatChord('Mod+C')
+  if (value === 'muteAudio') return 'M'
+  if (value === 'stems') return 'S'
   if (value === 'full') return formatChord(rangeShortcut)
   const index = stemShortcutKinds.findIndex((kind) => kind === value)
   return index < 0 ? '' : formatChord(stemChord(index))
@@ -450,6 +452,26 @@ function extractShortcut(event: KeyboardEvent) {
     event.stopPropagation()
     if (!event.repeat) listen()
     return
+  }
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) {
+    if (event.code === 'KeyE') {
+      event.preventDefault()
+      event.stopPropagation()
+      exportSelection()
+      return
+    }
+    if (event.code === 'KeyM' && props.onMuteAudio) {
+      event.preventDefault()
+      event.stopPropagation()
+      create('muteAudio')
+      return
+    }
+    if (event.code === 'KeyS') {
+      event.preventDefault()
+      event.stopPropagation()
+      switchMenu(true)
+      return
+    }
   }
   if (command && !event.altKey && (event.code === 'KeyD' || event.code === 'KeyX')) {
     event.preventDefault()
@@ -755,6 +777,7 @@ watch(
           :disabled="busy"
           :title="t('mixtape.exportSelection')"
           :aria-label="t('mixtape.exportSelection')"
+          shortcut="E"
           @keydown.space.stop
           @click="exportSelection"
         >

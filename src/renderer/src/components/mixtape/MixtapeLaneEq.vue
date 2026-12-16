@@ -20,6 +20,16 @@ function toggleBandKill(band: MonitorBand) {
 function resetBand(band: MonitorBand) {
   if (props.eq[band] !== 0.5) emit('change', band, 0.5)
 }
+function wheelBand(band: MonitorBand, event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const step = event.shiftKey ? 0.01 : 0.04
+  const next = Math.max(
+    0,
+    Math.min(1, Number((props.eq[band] + (delta < 0 ? step : -step)).toFixed(2)))
+  )
+  if (next !== props.eq[band]) emit('change', band, next)
+}
 function escapePanel() {
   emit('close')
   props.anchor.focus({ preventScroll: true })
@@ -44,6 +54,23 @@ function onPanelKeydown(event: KeyboardEvent) {
     if (!monitorBands.every((b) => props.eq[b] === 0.5)) {
       event.preventDefault()
       emit('reset')
+    }
+    return
+  }
+  if (
+    (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+    event.target instanceof HTMLButtonElement &&
+    event.target.classList.contains('band-kill')
+  ) {
+    const buttons = [
+      ...(panel.value?.querySelectorAll<HTMLButtonElement>('button.band-kill') ?? [])
+    ]
+    const idx = buttons.indexOf(event.target)
+    if (idx >= 0 && buttons.length > 1) {
+      event.preventDefault()
+      const next =
+        buttons[(idx + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length]
+      next?.focus({ preventScroll: true })
     }
   }
 }
@@ -125,6 +152,7 @@ onUnmounted(() => {
             tag="output"
             class="band-output"
             :title="t('mixtape.laneEq.resetBandHint')"
+            @wheel.prevent="wheelBand(band, $event)"
             @dblclick.stop="resetBand(band)"
             >{{ monitorBandLabel(eq[band]) }}</BubbleBoxTrigger
           >

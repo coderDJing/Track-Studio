@@ -53,22 +53,39 @@ function onHarmonizeKeydown(event: KeyboardEvent) {
     emit('apply')
     return
   }
+  if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key === 'Escape' && !props.busy) {
+    event.preventDefault()
+    emit('close')
+    return
+  }
   if (
     event.metaKey ||
     event.ctrlKey ||
     event.altKey ||
+    event.shiftKey ||
     props.busy ||
-    props.count < 2 ||
     (event.target instanceof Element &&
       event.target.closest('input,select,textarea,[contenteditable="true"]'))
   )
     return
+  if (/^[1-3]$/.test(event.key)) {
+    const nextStep = Number(event.key) - 1
+    if (nextStep >= 0 && nextStep < steps.length && nextStep !== step.value) {
+      event.preventDefault()
+      step.value = nextStep
+    }
+    return
+  }
+  if (props.count < 2) return
   if (event.key === '[' || event.code === 'BracketLeft') {
     event.preventDefault()
     choice.value = (choice.value - 1 + props.count) % props.count
   } else if (event.key === ']' || event.code === 'BracketRight') {
     event.preventDefault()
     choice.value = (choice.value + 1) % props.count
+  } else if ((event.key === '0' || event.key === 'Home') && choice.value !== 0) {
+    event.preventDefault()
+    choice.value = 0
   }
 }
 </script>

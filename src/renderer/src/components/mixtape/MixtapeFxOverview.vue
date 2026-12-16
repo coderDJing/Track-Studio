@@ -154,6 +154,10 @@ function choose(s: Span) {
   s.open()
 }
 async function open(e: MouseEvent, items: Span[]) {
+  if (e.shiftKey && items[0]) {
+    void mix.startTransportFrom(items[0].start)
+    return
+  }
   if (e.altKey && items[0]) {
     mix.transitionAudio.seek(items[0].start)
     return
@@ -170,10 +174,43 @@ async function open(e: MouseEvent, items: Span[]) {
   el.style.top = Math.max(6, Math.min(innerHeight - el.offsetHeight - 6, rect.bottom + 2)) + 'px'
   el.querySelector('button')?.focus({ preventScroll: true })
 }
+function onTagKeydown(e: KeyboardEvent) {
+  if (
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey ||
+    (!['ArrowLeft', 'ArrowRight', 'BracketLeft', 'BracketRight', '[', ']'].includes(e.code) &&
+      e.key !== '[' &&
+      e.key !== ']')
+  )
+    return
+  const current = e.currentTarget as HTMLButtonElement | null
+  const parent = current?.parentElement
+  if (!current || !parent) return
+  const all = [...parent.querySelectorAll<HTMLButtonElement>('button.fx-overview')]
+  const idx = all.indexOf(current)
+  if (idx < 0) return
+  const forward = e.key === 'ArrowRight' || e.code === 'BracketRight' || e.key === ']'
+  const next = all[idx + (forward ? 1 : -1)]
+  if (!next) return
+  e.preventDefault()
+  e.stopPropagation()
+  next.focus({ preventScroll: true })
+}
 function key(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault()
     chooser.value?.hidePopover()
+    return
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'Space' || e.key === ' ')) {
+    const buttons = Array.from(chooser.value?.querySelectorAll('button') ?? [])
+    const idx = buttons.findIndex((el) => el === document.activeElement)
+    const pick = choices.value[idx]
+    if (pick) {
+      e.preventDefault()
+      if (!e.repeat) void mix.startTransportFrom(pick.start)
+    }
     return
   }
   if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= '1' && e.key <= '9') {
@@ -217,6 +254,7 @@ function key(e: KeyboardEvent) {
     :style="{ left: tag.left + 'px', width: tag.end - tag.left + 'px', top: tag.top + 'px' }"
     @pointerdown.stop
     @mousedown.stop
+    @keydown="onTagKeydown"
     @click.stop="open($event, tag.items)"
   >
     <span>{{ nameOf(tag.item) }}</span
@@ -232,7 +270,7 @@ function key(e: KeyboardEvent) {
     @keydown.stop="key"
   >
     <BubbleBoxTrigger
-      v-for="s in choices"
+      v-for="(s, idx) in choices"
       :key="s.key"
       tag="button"
       wrapper-tag="div"
@@ -243,6 +281,7 @@ function key(e: KeyboardEvent) {
     >
       <time>{{ formatTransitionTime(s.start) }} – {{ formatTransitionTime(s.end) }}</time>
       <span>{{ labelOf(s) }}</span>
+      <kbd v-if="idx < 9" class="fx-choice-kbd" aria-hidden="true">{{ idx + 1 }}</kbd>
     </BubbleBoxTrigger>
   </div>
 </template>
@@ -330,5 +369,12 @@ span {
 b {
   font-variant-numeric: tabular-nums;
   margin-left: auto;
+}
+.fx-choice-kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: 10px;
+  color: var(--text-secondary);
+  opacity: 0.75;
 }
 </style>

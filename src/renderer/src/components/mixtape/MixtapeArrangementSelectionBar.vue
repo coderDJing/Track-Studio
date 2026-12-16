@@ -136,15 +136,64 @@ function removeSelectedSamples() {
 function clearSelection() {
   emit('clear')
 }
+
+function onToolbarKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    clearSelection()
+    return
+  }
+  if (props.busy || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    event.stopPropagation()
+    nudgeSelection(event.key === 'ArrowRight' ? 1 : -1, event)
+  } else if (
+    (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+    props.trackPitch &&
+    !props.trackPitch.busy.value &&
+    hasPitchableTrack.value
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    batchPitch({ kind: 'delta', delta: event.key === 'ArrowUp' ? 1 : -1 })
+  } else if (
+    !event.repeat &&
+    (event.key === '0' || event.key === 'Home') &&
+    props.trackPitch &&
+    !props.trackPitch.busy.value &&
+    hasPitchableTrack.value
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    batchPitch({ kind: 'reset' })
+  } else if (!event.repeat && !event.shiftKey && event.code === 'KeyK') {
+    event.preventDefault()
+    event.stopPropagation()
+    toggleBatchKeyLock()
+  } else if (
+    !event.repeat &&
+    (event.key === 'Delete' || event.key === 'Backspace') &&
+    selectedSampleIds.value.length > 0 &&
+    selectedTrackIds.value.length === 0
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    removeSelectedSamples()
+  }
+}
 </script>
 
 <template>
   <div
     class="arrangement-selection-bar"
     role="toolbar"
+    tabindex="-1"
     :aria-label="countLabel"
     @pointerdown.stop
     @mousedown.stop
+    @keydown="onToolbarKeydown"
   >
     <span class="selection-bar__count">{{ countLabel }}</span>
     <span class="selection-bar__sep" aria-hidden="true" />

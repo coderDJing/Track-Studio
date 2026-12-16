@@ -295,11 +295,25 @@ const resolveStatusMetaStyle = (tone: 'info' | 'error' | undefined): CSSProperti
       class="mixtape-track-loop__grid-line"
       :class="{ 'is-active': line.active }"
       :style="resolveGridLineStyle(line)"
+      :tabindex="loopEditMode && !line.disabled ? 0 : undefined"
+      :role="loopEditMode && !line.disabled ? 'button' : undefined"
       :title="line.hoverLabel"
       :aria-label="line.hoverLabel"
       @mouseenter="hoveredGridKey = line.disabled ? '' : line.key"
       @mouseleave="hoveredGridKey = ''"
+      @focus="hoveredGridKey = line.disabled ? '' : line.key"
+      @blur="hoveredGridKey === line.key && (hoveredGridKey = '')"
       @mousedown.stop.prevent
+      @keydown.enter.stop.prevent="
+        loopEditMode
+          ? props.handleTrackLoopGridLineClick(item, line.baseSec, line.displaySec, line.disabled)
+          : undefined
+      "
+      @keydown.space.stop.prevent="
+        loopEditMode
+          ? props.handleTrackLoopGridLineClick(item, line.baseSec, line.displaySec, line.disabled)
+          : undefined
+      "
       @click.stop.prevent="
         loopEditMode
           ? props.handleTrackLoopGridLineClick(item, line.baseSec, line.displaySec, line.disabled)
@@ -347,6 +361,8 @@ const resolveStatusMetaStyle = (tone: 'info' | 'error' | undefined): CSSProperti
       class="mixtape-track-loop__repeat-controls"
       :class="{ 'is-pending': overlay.repeatControl.pending }"
       :style="resolveRepeatControlsStyle(overlay.repeatControl)"
+      tabindex="0"
+      role="group"
       @mousedown.stop.prevent
       @wheel.prevent.stop="handleRepeatWheel"
       @keydown.stop="handleRepeatKeydown"

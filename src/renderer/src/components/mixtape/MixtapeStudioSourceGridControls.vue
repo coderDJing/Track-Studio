@@ -92,19 +92,44 @@ function open() {
 function handlePanelKeydown(event: KeyboardEvent) {
   if (disabled.value || event.ctrlKey || event.metaKey || event.altKey) return
   if (event.target instanceof HTMLElement && event.target.closest('select,input,textarea')) return
-  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+  if (
+    event.key === 'ArrowUp' ||
+    event.key === 'ArrowDown' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    const forward = event.key === 'ArrowDown' || event.code === 'BracketRight' || event.key === ']'
     const index = rows.value.findIndex((row) => row.track.id === chosen.value)
-    const next = rows.value[index + (event.key === 'ArrowDown' ? 1 : -1)]
+    const next = rows.value[index + (forward ? 1 : -1)]
     if (next) {
       event.preventDefault()
       chosen.value = next.track.id
     }
     return
   }
-  if (event.repeat) return
+  if (event.repeat || event.shiftKey) return
   if (event.code === 'KeyE') {
     event.preventDefault()
     edit()
+    return
+  }
+  if (event.code === 'KeyA' && selected.value?.library) {
+    event.preventDefault()
+    void apply('library')
+    return
+  }
+  if (event.code === 'KeyR' && selected.value?.original) {
+    event.preventDefault()
+    void apply('reset')
+    return
+  }
+  if (event.code === 'KeyL' && selected.value) {
+    event.preventDefault()
+    const targetId = selected.value.track.id
+    close()
+    mix.locateTrackOnTimeline(targetId)
     return
   }
   if (event.code === 'Space' || event.key === ' ') {

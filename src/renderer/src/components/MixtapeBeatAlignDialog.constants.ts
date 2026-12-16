@@ -66,6 +66,12 @@ export type BeatAlignShortcutAction =
   | 'cycle-metronome'
   | 'tap-bpm'
   | 'set-downbeat'
+  | 'select-whole'
+  | 'split-after'
+  | 'delete-boundary'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'zoom-reset'
   | 'shift-left-small'
   | 'shift-left-large'
   | 'shift-right-small'
@@ -79,6 +85,7 @@ export interface BeatAlignShortcutContext {
   gridControlsDisabled: boolean
   canStopPlayback: boolean
   canToggleMetronome: boolean
+  canDeleteBoundary?: boolean
 }
 
 export const resolveBeatAlignShortcutBeats = (shiftKey: boolean) =>
@@ -119,6 +126,24 @@ export const resolveBeatAlignShortcutAction = (
   }
   if (event.code === 'KeyD') {
     return !event.repeat && ctx.canAdjustGrid && !ctx.gridControlsDisabled ? 'set-downbeat' : null
+  }
+  if (event.code === 'KeyW' && !event.shiftKey) {
+    return !event.repeat && ctx.canAdjustGrid ? 'select-whole' : null
+  }
+  if (event.code === 'KeyS' && !event.shiftKey) {
+    return !event.repeat && ctx.canAdjustGrid ? 'split-after' : null
+  }
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    return !event.repeat && ctx.canAdjustGrid && ctx.canDeleteBoundary ? 'delete-boundary' : null
+  }
+  if (event.key === '+' || event.key === '=') {
+    return 'zoom-in'
+  }
+  if (event.key === '-' || event.key === '_') {
+    return 'zoom-out'
+  }
+  if (event.key === '0' && !event.shiftKey) {
+    return event.repeat ? null : 'zoom-reset'
   }
   if (event.code === 'BracketLeft' || event.key === '[' || event.key === '{') {
     if (!ctx.canAdjustGrid || ctx.gridControlsDisabled) return null

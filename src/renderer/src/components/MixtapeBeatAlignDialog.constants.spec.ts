@@ -109,4 +109,31 @@ describe('MixtapeBeatAlignDialog shortcuts', () => {
     expect(resolveBeatAlignShortcutBeats(false)).toBe(PREVIEW_SHORTCUT_BEATS)
     expect(resolveBeatAlignShortcutBeats(true)).toBe(1)
   })
+
+  it('maps dynamic grid scope, boundary deletion, and detail waveform zoom shortcuts', () => {
+    expect(resolveBeatAlignShortcutAction(keyEvent({ key: 'w', code: 'KeyW' }), baseCtx)).toBe(
+      'select-whole'
+    )
+    expect(resolveBeatAlignShortcutAction(keyEvent({ key: 's', code: 'KeyS' }), baseCtx)).toBe(
+      'split-after'
+    )
+    expect(
+      resolveBeatAlignShortcutAction(keyEvent({ key: 'Delete', code: 'Delete' }), baseCtx)
+    ).toBeNull()
+    expect(
+      resolveBeatAlignShortcutAction(keyEvent({ key: 'Delete', code: 'Delete' }), {
+        ...baseCtx,
+        canDeleteBoundary: true
+      })
+    ).toBe('delete-boundary')
+    expect(resolveBeatAlignShortcutAction(keyEvent({ key: '+', code: 'Equal' }), baseCtx)).toBe(
+      'zoom-in'
+    )
+    expect(resolveBeatAlignShortcutAction(keyEvent({ key: '-', code: 'Minus' }), baseCtx)).toBe(
+      'zoom-out'
+    )
+    expect(resolveBeatAlignShortcutAction(keyEvent({ key: '0', code: 'Digit0' }), baseCtx)).toBe(
+      'zoom-reset'
+    )
+  })
 })

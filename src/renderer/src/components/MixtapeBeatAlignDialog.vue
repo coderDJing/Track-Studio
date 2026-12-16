@@ -21,6 +21,7 @@ import {
   useMixtapeBeatAlignWaveformError
 } from '@renderer/components/mixtapeBeatAlignPreviewState'
 import {
+  HORIZONTAL_BROWSE_DETAIL_MAX_ZOOM,
   HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM,
   HORIZONTAL_BROWSE_DETAIL_PLAYHEAD_RATIO
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveform.constants'
@@ -805,6 +806,27 @@ const handleSongWaveformUpdated = (_event: unknown, payload?: { filePath?: strin
   void loadPreviewWaveform(props.filePath)
 }
 
+const stepPreviewZoom = (factor: number | 'reset') => {
+  if (!previewMixxxData.value || previewLoading.value) return
+  const anchorSec = resolvePreviewAnchorSec()
+  const nextZoom =
+    factor === 'reset'
+      ? HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM
+      : Math.max(
+          HORIZONTAL_BROWSE_DETAIL_MIN_ZOOM,
+          Math.min(
+            HORIZONTAL_BROWSE_DETAIL_MAX_ZOOM,
+            Number((previewZoom.value * factor).toFixed(4))
+          )
+        )
+  if (Math.abs(nextZoom - previewZoom.value) < 0.0001) return
+  previewZoom.value = nextZoom
+  previewStartSec.value = resolvePlaybackAlignedStart(anchorSec)
+  resetGridRenderer()
+  void requestCompactVisualWaveformStrip(anchorSec, { clearIfOutside: true })
+  schedulePreviewDraw()
+}
+
 const handleWindowKeydown = (event: KeyboardEvent) => {
   if (!dialogVisible.value) return
   const action = resolveBeatAlignShortcutAction(event, {
@@ -812,7 +834,8 @@ const handleWindowKeydown = (event: KeyboardEvent) => {
     canAdjustGrid: canAdjustGrid.value,
     gridControlsDisabled: dynamicGridControlsDisabled.value,
     canStopPlayback: canStopPreviewPlayback.value,
-    canToggleMetronome: canToggleMetronome.value
+    canToggleMetronome: canToggleMetronome.value,
+    canDeleteBoundary: dynamicBoundarySelected.value
   })
   if (!action) return
   event.preventDefault()
@@ -827,6 +850,12 @@ const handleWindowKeydown = (event: KeyboardEvent) => {
   if (action === 'cycle-metronome') return handleMetronomeStateCycle()
   if (action === 'tap-bpm') return handlePreviewBpmTap()
   if (action === 'set-downbeat') return handleSetDownbeatLineAtPlayhead()
+  if (action === 'select-whole') return handleSelectWholeDynamicAdjustment()
+  if (action === 'split-after') return handleCreateDynamicBoundaryAfterPlayhead()
+  if (action === 'delete-boundary') return handleDeleteDynamicBoundary()
+  if (action === 'zoom-in') return stepPreviewZoom(1.25)
+  if (action === 'zoom-out') return stepPreviewZoom(0.8)
+  if (action === 'zoom-reset') return stepPreviewZoom('reset')
   if (action === 'shift-left-small') return handlePreviewGridShiftSmallLeft()
   if (action === 'shift-left-large') return handlePreviewGridShiftLargeLeft()
   if (action === 'shift-right-small') return handlePreviewGridShiftSmallRight()
@@ -952,6 +981,8 @@ onBeforeUnmount(() => {
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner"
+      role="dialog"
+      aria-modal="true"
       style="
         width: min(820px, calc(100vw - 24px));
         height: min(520px, calc(100vh - 28px));

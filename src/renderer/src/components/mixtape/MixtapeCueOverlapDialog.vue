@@ -142,7 +142,49 @@ function handleDialogKeydown(event: KeyboardEvent) {
   ) {
     event.preventDefault()
     void apply()
+    return
   }
+  if (
+    props.automatic ||
+    busy.value ||
+    event.isComposing ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return
+  if (
+    event.target instanceof HTMLElement &&
+    event.target.closest('input,select,textarea,[role="combobox"]')
+  )
+    return
+  if (event.code === 'KeyS' && canSwapCueSlots.value) {
+    event.preventDefault()
+    swapCueSlots()
+  } else if (event.code === 'KeyR' && !plan.value?.hasLocks) {
+    event.preventDefault()
+    bpm.value = props.initialBpm
+  }
+}
+function wheelQuickBpms(event: WheelEvent) {
+  if (busy.value || plan.value?.hasLocks) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const cur = Number(bpm.value) || props.initialBpm
+  let bestIdx = 0
+  let bestDist = Infinity
+  for (let i = 0; i < quickBpms.length; i++) {
+    const dist = Math.abs(quickBpms[i] - cur)
+    if (dist < bestDist) {
+      bestDist = dist
+      bestIdx = i
+    }
+  }
+  const next =
+    quickBpms[Math.max(0, Math.min(quickBpms.length - 1, bestIdx + (delta > 0 ? 1 : -1)))]
+  if (next !== undefined && Math.abs(next - cur) >= 0.01) bpm.value = next
 }
 const cancel = () => {
   if (!busy.value) closeWithAnimation(() => emit('close'))
@@ -267,11 +309,17 @@ onUnmounted(() => {
                   :disabled="busy"
                   :aria-label="t('mixtape.cueOverlapBpm')"
                   @keydown="handleBpmKeydown"
+                  @keydown.home.prevent="bpm = initialBpm"
+                  @dblclick="bpm = initialBpm"
                   @wheel.prevent="handleBpmWheel"
                 />
               </label>
             </div>
-            <div v-if="!plan.hasLocks" class="cue-overlap-dialog__quick-bpms">
+            <div
+              v-if="!plan.hasLocks"
+              class="cue-overlap-dialog__quick-bpms"
+              @wheel.prevent="wheelQuickBpms"
+            >
               <button
                 v-for="preset in quickBpms"
                 :key="preset"

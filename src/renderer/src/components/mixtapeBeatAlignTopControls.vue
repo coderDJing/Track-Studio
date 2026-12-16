@@ -143,8 +143,8 @@ const emit = defineEmits<{
 }
 
 .playback-icon-btn:focus-visible {
-  outline: none;
-  box-shadow: none;
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .playback-icon-btn svg {
