@@ -94,8 +94,8 @@ function selectBankById(id: string) {
 function changeBank(event: Event) {
   selectBankById((event.target as HTMLSelectElement).value)
 }
-function wheelBank(event: WheelEvent) {
-  if (props.busy || props.fx.busy || !event.deltaY) return
+function stepBankCategory(dir: 1 | -1) {
+  if (props.busy || props.fx.busy) return
   const ids = [
     ...lists.value.filter((entry) => entry.items.length > 0).map((entry) => entry.id),
     ...category.map((entry) => entry.id),
@@ -104,8 +104,12 @@ function wheelBank(event: WheelEvent) {
   const currentId = props.plugins ? 'vst' : bank.value.id
   const index = ids.indexOf(currentId)
   if (index < 0) return
-  const nextId = ids[index + (event.deltaY > 0 ? 1 : -1)]
+  const nextId = ids[index + dir]
   if (nextId) selectBankById(nextId)
+}
+function wheelBank(event: WheelEvent) {
+  if (!event.deltaY) return
+  stepBankCategory(event.deltaY > 0 ? 1 : -1)
 }
 async function onBankKeyDown(event: KeyboardEvent) {
   if (
@@ -118,12 +122,38 @@ async function onBankKeyDown(event: KeyboardEvent) {
     event.shiftKey
   )
     return
+  if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    stepBankCategory(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+    return
+  }
   const items = bank.value.items
   if (!items.length) return
-  if (event.key === ' ' && (event.target as HTMLElement | null)?.classList.contains('name')) {
+  if (
+    (event.key === ' ' || event.key === 'Enter') &&
+    (event.target as HTMLElement | null)?.classList.contains('name')
+  ) {
     event.preventDefault()
     event.stopPropagation()
     props.fx.toggle(selected.value)
+    return
+  }
+  if (/^[1-9]$/.test(event.key) && !event.repeat) {
+    const targetEffect = items[Number(event.key) - 1]
+    if (targetEffect) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (targetEffect !== selected.value) props.fx.select(targetEffect)
+      await nextTick()
+      const row = bankList.value?.children.item(Number(event.key) - 1)
+      row?.querySelector<HTMLElement>('.name')?.focus({ preventScroll: true })
+    }
     return
   }
   if (event.code === 'KeyF' && !event.repeat) {
@@ -250,6 +280,7 @@ async function onPluginKeyDown(event: KeyboardEvent) {
           @pointercancel="drag.end"
           @lostpointercapture="drag.end"
           @click="drag.clicked($event) && fx.select(effect)"
+          @dblclick.stop="fx.toggle(effect)"
           @contextmenu.prevent="emit('favorite', effect)"
         >
           {{ name(effect) }}

@@ -129,6 +129,16 @@ function key(e: KeyboardEvent) {
       openVst()
       return
     }
+    if (e.code === 'KeyE') {
+      e.preventDefault()
+      edit()
+      return
+    }
+    if (e.code === 'KeyL') {
+      e.preventDefault()
+      locateTrack()
+      return
+    }
     if (e.key === 'Delete' || e.key === 'Backspace') {
       const active = document.activeElement
       const blockId = active instanceof HTMLElement ? active.dataset.deckBlockId : undefined
@@ -252,7 +262,8 @@ watch(
       >{{ track.mixOrder }} · {{ mix.resolveTrackTitle(track) }}</BubbleBoxTrigger
     >
     <button type="button" data-deck-edit :disabled="disabled" @click="edit()">
-      ＋ {{ t('mixtape.studio.fxOpenDeck') }}
+      <span>＋ {{ t('mixtape.studio.fxOpenDeck') }}</span>
+      <kbd class="deck-kbd" aria-hidden="true">E</kbd>
     </button>
     <small>{{ t('mixtape.studio.fullSongAutomation') }}</small>
     <div class="full-lanes">
@@ -314,7 +325,8 @@ watch(
     </template>
     <small>VST3 · {{ track.studioVst?.length ?? 0 }}</small>
     <button type="button" data-deck-vst :disabled="disabled" @click="openVst()">
-      ＋ {{ t('mixtape.studio.vstRack') }}
+      <span>＋ {{ t('mixtape.studio.vstRack') }}</span>
+      <kbd class="deck-kbd" aria-hidden="true">V</kbd>
     </button>
     <div
       v-for="r in inserts"
@@ -501,5 +513,12 @@ time {
   width: 24px;
   justify-content: center;
   font-size: 16px;
+}
+.deck-kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: 10px;
+  color: var(--text-secondary);
+  opacity: 0.75;
 }
 </style>

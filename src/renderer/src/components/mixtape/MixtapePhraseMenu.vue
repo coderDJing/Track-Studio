@@ -120,22 +120,47 @@ function keys(event: KeyboardEvent) {
     }
     return
   }
-  if (
-    !event.repeat &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.altKey &&
-    /^[1-9]$/.test(event.key)
-  ) {
-    const option = PLAYBACK_RANGE_SECTION_OPTIONS[Number(event.key) - 1]
-    if (option && !blocked.value) {
-      const planned = update(option.kinds[0])
-      if (planned) {
+  if (!event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (!event.shiftKey && /^[1-9]$/.test(event.key)) {
+      const option = PLAYBACK_RANGE_SECTION_OPTIONS[Number(event.key) - 1]
+      if (option && !blocked.value) {
+        const planned = update(option.kinds[0])
+        if (planned) {
+          event.preventDefault()
+          void apply(planned)
+        }
+      }
+      return
+    }
+    if (!blocked.value && !hasChanges.value) {
+      if (!event.shiftKey && event.code === 'KeyS' && split) {
         event.preventDefault()
-        void apply(planned)
+        void apply(split)
+        return
+      }
+      if (event.code === 'KeyF') {
+        if (event.shiftKey && current.fillStartSec !== undefined) {
+          event.preventDefault()
+          void apply(plan({ action: 'clearFill' }))
+          return
+        }
+        if (!event.shiftKey && fill) {
+          event.preventDefault()
+          void apply(fill)
+          return
+        }
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault()
+        void apply(plan({ action: 'remove' }))
+        return
+      }
+      if (!event.shiftKey && event.code === 'KeyR' && props.track.studioPhrases) {
+        event.preventDefault()
+        void save(props.track, null)
+        return
       }
     }
-    return
   }
   if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
   const buttons = Array.from(panel.value!.querySelectorAll('button:not(:disabled)'))
@@ -215,6 +240,7 @@ onMounted(() => {
           type="number"
           min="0"
           step="0.001"
+          @dblclick="draft.startSec = current.startSec"
           @wheel.prevent="nudgeTimeWheel('startSec', $event)"
       /></label>
       <label
@@ -225,6 +251,7 @@ onMounted(() => {
           type="number"
           min="0"
           step="0.001"
+          @dblclick="draft.endSec = current.endSec"
           @wheel.prevent="nudgeTimeWheel('endSec', $event)"
       /></label>
       <label
@@ -235,6 +262,7 @@ onMounted(() => {
           type="number"
           min="0"
           step="1"
+          @dblclick="draft.variant = current.variant"
           @wheel.prevent="nudgeVariantWheel"
       /></label>
       <button

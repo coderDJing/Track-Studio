@@ -78,6 +78,26 @@ const onToolWheel = (event: WheelEvent) => {
   const next = tools[Math.max(0, Math.min(tools.length - 1, idx + (delta > 0 ? 1 : -1)))]
   if (next && next !== props.editor.envelopeTool.value) props.editor.setEnvelopeTool(next)
 }
+const onQuickLevelsWheel = (event: WheelEvent) => {
+  const current = props.editor.selectedEnvelopeValue.value
+  if (!current || props.disabled || props.editor.isEnvelopeGestureActive.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const presets = [0, -3, -6, current.min]
+  let nearestIdx = 0
+  let bestDist = Infinity
+  for (let i = 0; i < presets.length; i++) {
+    const dist = Math.abs(presets[i] - current.db)
+    if (dist < bestDist) {
+      bestDist = dist
+      nearestIdx = i
+    }
+  }
+  const next = presets[Math.max(0, Math.min(presets.length - 1, nearestIdx + (delta > 0 ? 1 : -1)))]
+  if (next !== undefined && Math.abs(next - current.db) > 0.05) {
+    props.editor.setSelectedEnvelopeDb(next)
+  }
+}
 </script>
 
 <template>
@@ -202,8 +222,14 @@ const onToolWheel = (event: WheelEvent) => {
         >{{ t('mixtape.envelopeRangeShape_' + shape) }}</bubbleBoxTrigger
       >
     </div>
-    <label v-if="editor.selectedEnvelopeValue.value" class="envelope-toolbar__value">
-      <span>{{ editor.selectedEnvelopeValue.value.sec.toFixed(3) }} s</span>
+    <label
+      v-if="editor.selectedEnvelopeValue.value"
+      class="envelope-toolbar__value"
+      @wheel.prevent="wheelGain"
+    >
+      <span @dblclick.prevent="resetGain"
+        >{{ editor.selectedEnvelopeValue.value.sec.toFixed(3) }} s</span
+      >
       <input
         type="number"
         step="0.1"
@@ -218,7 +244,11 @@ const onToolWheel = (event: WheelEvent) => {
         @keydown.stop="handleGainKeydown"
       /><span>dB</span>
     </label>
-    <div v-if="editor.selectedEnvelopeValue.value" class="envelope-toolbar__levels">
+    <div
+      v-if="editor.selectedEnvelopeValue.value"
+      class="envelope-toolbar__levels"
+      @wheel.prevent="onQuickLevelsWheel"
+    >
       <bubbleBoxTrigger
         tag="button"
         wrapper-tag="span"

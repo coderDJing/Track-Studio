@@ -141,15 +141,30 @@ function resetBoth() {
 }
 function nudge(e: KeyboardEvent) {
   if (disabled.value || pointer.value !== undefined) return
-  if (e.key === 'Home') {
+  if (
+    e.key === 'Home' ||
+    (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === '0' || e.code === 'KeyR'))
+  ) {
     e.preventDefault()
     resetBoth()
     return
   }
-  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && e.code === 'KeyS') {
-    e.preventDefault()
-    swapAxes()
-    return
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
+    if (e.code === 'KeyS') {
+      e.preventDefault()
+      swapAxes()
+      return
+    }
+    if (e.key === '1' || e.code === 'KeyX') {
+      e.preventDefault()
+      focus(0)
+      return
+    }
+    if (e.key === '2' || e.code === 'KeyY') {
+      e.preventDefault()
+      focus(1)
+      return
+    }
   }
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
   e.preventDefault()

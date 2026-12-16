@@ -134,8 +134,9 @@ const groupStyle = computed(() => {
 let bend: ReturnType<typeof startFxBend>
 let drag: { id: number; index: number; x: number; y: number; start: StudioFxPoint[] } | undefined
 const draggingIndex = ref<number | null>(null)
+const focusedIndex = ref<number | null>(null)
 const dragReadout = computed(() => {
-  const index = draggingIndex.value
+  const index = draggingIndex.value ?? focusedIndex.value
   if (index === null || bend) return null
   const pt = points.value[index]
   const pos = positions.value[index]
@@ -293,7 +294,10 @@ function key(e: KeyboardEvent, i: number) {
     return
   }
   if (disabled.value || group.key(e)) return
-  if (e.key === 'Home') {
+  if (
+    e.key === 'Home' ||
+    (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === '0' || e.code === 'KeyR'))
+  ) {
     e.preventDefault()
     resetPoint(i)
     return
@@ -365,6 +369,8 @@ function key(e: KeyboardEvent, i: number) {
       "
       :aria-label="t('mixtape.studio.transitionEffects.' + effect) + ' ' + label(points[i].amount)"
       :style="{ left: pos.x + '%', top: pos.y + '%' }"
+      @focus="focusedIndex = i"
+      @blur="focusedIndex === i && (focusedIndex = null)"
       @pointerdown.prevent.stop="begin($event, i)"
       @wheel.prevent.stop="nudgePointWheel(i, $event)"
       @keydown.stop="key($event, i)"

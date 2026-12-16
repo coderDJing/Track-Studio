@@ -93,15 +93,46 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
   }
   if (!vstActive.value && !editor.value?.browsingPlugins) {
     if (
-      (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+      (event.key === 'ArrowLeft' ||
+        event.key === 'ArrowRight' ||
+        event.code === 'BracketLeft' ||
+        event.code === 'BracketRight' ||
+        event.key === '[' ||
+        event.key === ']') &&
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
       state.strips.length > 1
     ) {
       event.preventDefault()
-      stepBlock(event.key === 'ArrowLeft' ? -1 : 1)
+      const forward =
+        event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+      stepBlock(forward ? 1 : -1)
       return
+    }
+    if (
+      !event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !target?.closest('button, [data-fx-point], .shape-pad, .xy-pad')
+    ) {
+      if (event.code === 'KeyZ' && selectedStrip.value) {
+        event.preventDefault()
+        zoomSelectedBlock()
+        return
+      }
+      if (event.code === 'KeyV') {
+        event.preventDefault()
+        vstActive.value = !vstActive.value
+        return
+      }
+      if ((event.code === 'KeyA' || event.key === '+') && !state.controls.busy) {
+        event.preventDefault()
+        state.add()
+        return
+      }
     }
     if (
       (event.ctrlKey || event.metaKey) &&

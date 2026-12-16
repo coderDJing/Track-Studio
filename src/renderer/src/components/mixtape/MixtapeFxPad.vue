@@ -470,6 +470,29 @@ function resetCenter() {
   if (!playing.value) place()
   release()
 }
+function onPadWheel(event: WheelEvent) {
+  if (props.fx.busy || loading.value || pointer !== undefined) return
+  const raw = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!raw) return
+  const dir = raw < 0 ? 1 : -1
+  const step = event.shiftKey ? 0.01 : 0.05
+  const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.altKey
+  if (bipolar) {
+    if (horizontal) change(value.value.amount + dir * step, value.value.q)
+    else change(value.value.amount, value.value.q + dir * step * (hi - lo))
+  } else if (delay || pitch || trans) {
+    if (horizontal) {
+      const hStep = pitch ? (event.shiftKey ? 0.1 : 1) / 24 : step
+      change(value.value.amount, lo, xPos(value.value) / 100 + dir * hStep)
+    } else {
+      change(value.value.amount + dir * step, lo, xPos(value.value) / 100)
+    }
+  } else {
+    change(value.value.amount + dir * step, lo)
+  }
+  if (!playing.value) place()
+  release()
+}
 function key(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -477,9 +500,14 @@ function key(event: KeyboardEvent) {
     return
   }
   if (!event.ctrlKey && !event.metaKey && !event.altKey && !props.fx.busy) {
-    if (event.key === 'Home') {
+    if (event.key === 'Home' || (!event.shiftKey && (event.key === '0' || event.code === 'KeyR'))) {
       event.preventDefault()
       resetCenter()
+      return
+    }
+    if (!event.repeat && !event.shiftKey && event.code === 'KeyC') {
+      event.preventDefault()
+      showCurve()
       return
     }
     if (
@@ -733,6 +761,7 @@ onScopeDispose(() => {
       @pointercancel="end"
       @lostpointercapture="end"
       @dblclick.prevent="resetCenter"
+      @wheel.prevent="onPadWheel"
       @keydown="key"
       @keyup="$event.key.startsWith('Arrow') && commit()"
       @blur="release"

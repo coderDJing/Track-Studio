@@ -85,17 +85,41 @@ function endShape(e: PointerEvent) {
   shape.value = undefined
   saveShape(s.edge, s.bend)
 }
+function stepHandleFocus(e: KeyboardEvent) {
+  if (
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey ||
+    (e.code !== 'BracketLeft' && e.code !== 'BracketRight' && e.key !== '[' && e.key !== ']')
+  )
+    return false
+  const list = [
+    ...(root.value?.querySelectorAll<HTMLButtonElement>('button.sample-fade-handle:enabled') ?? [])
+  ]
+  const idx = list.indexOf(e.currentTarget as HTMLButtonElement)
+  if (idx < 0 || list.length < 2) return false
+  const next = list[idx + (e.code === 'BracketRight' || e.key === ']' ? 1 : -1)]
+  if (!next) return false
+  e.preventDefault()
+  e.stopPropagation()
+  next.focus({ preventScroll: true })
+  return true
+}
 function shapeKey(edge: Edge, e: KeyboardEvent) {
   if (e.key === 'Escape') {
     cancel()
     return
   }
-  if (!['ArrowDown', 'ArrowUp', 'Home'].includes(e.key)) return
+  if (stepHandleFocus(e)) return
+  const isReset =
+    e.key === 'Home' ||
+    (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === '0' || e.code === 'KeyR'))
+  if (!isReset && !['ArrowDown', 'ArrowUp'].includes(e.key)) return
   e.preventDefault()
   e.stopPropagation()
   saveShape(
     edge,
-    e.key === 'Home' ? 0 : bend(edge) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 0.01 : 0.1)
+    isReset ? 0 : bend(edge) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 0.01 : 0.1)
   )
 }
 function wheelBend(edge: Edge, e: WheelEvent) {
@@ -163,13 +187,21 @@ function key(edge: Edge, event: KeyboardEvent) {
     cancel()
     return
   }
+  if (stepHandleFocus(event)) return
   if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !props.busy) {
     event.preventDefault()
     event.stopPropagation()
     saveShape(edge, bend(edge) + (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.01 : 0.1))
     return
   }
-  if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key) || props.busy) return
+  const isReset =
+    event.key === 'Home' ||
+    (!event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.key === '0' || event.code === 'KeyR'))
+  if ((!isReset && !['ArrowLeft', 'ArrowRight'].includes(event.key)) || props.busy) return
   event.preventDefault()
   event.stopPropagation()
   const delta =
@@ -178,7 +210,7 @@ function key(edge: Edge, event: KeyboardEvent) {
     (event.shiftKey ? 0.01 : 0.1)
   emit('change', {
     ...props.clip,
-    [edge]: event.key === 'Home' ? 0 : clamp(edge, fades.value[edge] + delta)
+    [edge]: isReset ? 0 : clamp(edge, fades.value[edge] + delta)
   })
 }
 watch(() => [props.duration, props.clip], cancel)

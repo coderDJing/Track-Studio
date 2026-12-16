@@ -19,14 +19,41 @@ const bestMatch = computed(() =>
   mode.value === 'vinyl' ? null : pickBestHarmonicPitchChoice(tool.choices.value, shift.value)
 )
 function handlePopoverKeydown(event: KeyboardEvent) {
-  if (mode.value === 'vinyl' || tool.busy.value) return
-  if (event.key === 'ArrowUp' && shift.value < MAX_PITCH_SEMITONES) {
+  if (tool.busy.value) return
+  if (
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !event.repeat &&
+    /^[1-3]$/.test(event.key)
+  ) {
+    const nextMode = pitchModes[Number(event.key) - 1]
+    if (nextMode && nextMode !== mode.value) {
+      event.preventDefault()
+      void tool.setMode(nextMode)
+    }
+    return
+  }
+  if (mode.value === 'vinyl') return
+  if (
+    (event.key === 'ArrowUp' || event.key === 'ArrowRight') &&
+    shift.value < MAX_PITCH_SEMITONES
+  ) {
     event.preventDefault()
     void tool.change(shift.value + 1)
-  } else if (event.key === 'ArrowDown' && shift.value > -MAX_PITCH_SEMITONES) {
+  } else if (
+    (event.key === 'ArrowDown' || event.key === 'ArrowLeft') &&
+    shift.value > -MAX_PITCH_SEMITONES
+  ) {
     event.preventDefault()
     void tool.change(shift.value - 1)
-  } else if ((event.key === '0' || event.key === 'Home') && shift.value !== 0) {
+  } else if (
+    (event.key === '0' ||
+      event.key === 'Home' ||
+      (!event.metaKey && !event.ctrlKey && !event.altKey && event.code === 'KeyR')) &&
+    shift.value !== 0
+  ) {
     event.preventDefault()
     void tool.change(0)
   } else if (
@@ -47,6 +74,18 @@ function handlePopoverKeydown(event: KeyboardEvent) {
   ) {
     event.preventDefault()
     void tool.configure({ formants: !profile.value.formants })
+  } else if (
+    event.code === 'KeyP' &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.repeat &&
+    mode.value === 'repitch'
+  ) {
+    event.preventDefault()
+    const idx = pitchPresets.indexOf(profile.value.preset)
+    const next = pitchPresets[(idx + 1) % pitchPresets.length]
+    if (next) void tool.configure({ preset: next, formants: next === 'vocals' })
   }
 }
 const profile = computed(() => tool.settings.value.pitchProfile)

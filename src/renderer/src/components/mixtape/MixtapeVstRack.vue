@@ -204,6 +204,15 @@ function choose(id: string) {
   chosen.value = id
   browse.value = false
 }
+function wheelSlots(event: WheelEvent) {
+  if (busy.value || chain.value.length < 2) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const curIdx = index.value < 0 ? 0 : index.value
+  const nextSlot =
+    chain.value[Math.max(0, Math.min(chain.value.length - 1, curIdx + (delta > 0 ? 1 : -1)))]
+  if (nextSlot && nextSlot.id !== slot.value?.id) choose(nextSlot.id)
+}
 async function toggleSlotBypass(id: string, bypassed: boolean) {
   if (busy.value) return
   chosen.value = id
@@ -321,6 +330,61 @@ function onRackKeydown(event: KeyboardEvent) {
   ) {
     event.preventDefault()
     preview()
+    return
+  }
+  if (
+    event.shiftKey ||
+    (event.target instanceof Element &&
+      event.target.closest('input,select,textarea,[data-vst-pad],.vst-graph'))
+  )
+    return
+  if (
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']') &&
+    !busy.value &&
+    chain.value.length > 1
+  ) {
+    event.preventDefault()
+    const step = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const curIdx = index.value < 0 ? 0 : index.value
+    const nextSlot = chain.value[Math.max(0, Math.min(chain.value.length - 1, curIdx + step))]
+    if (nextSlot && nextSlot.id !== slot.value?.id) choose(nextSlot.id)
+  } else if (event.code === 'KeyB' && slot.value && !busy.value) {
+    event.preventDefault()
+    void v.change({ bypass: !slot.value.bypass })
+  } else if (
+    event.code === 'KeyS' &&
+    slot.value &&
+    !busy.value &&
+    !slot.value.bypass &&
+    chain.value.length > 1
+  ) {
+    event.preventDefault()
+    toggleSolo(slot.value.id)
+  } else if (
+    event.code === 'KeyX' &&
+    axes.value.length >= 2 &&
+    !locked.value &&
+    !pending.value &&
+    !editor.capturing.value
+  ) {
+    event.preventDefault()
+    togglePad()
+  } else if (event.code === 'KeyZ' && param.value) {
+    event.preventDefault()
+    focus()
+  } else if (
+    event.code === 'KeyE' &&
+    v.hasEditor.value &&
+    !editor.loading.value &&
+    !editor.capturing.value &&
+    !pending.value &&
+    !locked.value
+  ) {
+    event.preventDefault()
+    editor.toggle()
   }
 }
 </script>
@@ -336,7 +400,7 @@ function onRackKeydown(event: KeyboardEvent) {
       >
         ＋ {{ t('mixtape.studio.vstAdd') }} <small>{{ usedSlots }}/{{ VST_SLOTS }}</small>
       </button>
-      <div class="slots" :aria-label="t('mixtape.studio.vstChain')">
+      <div class="slots" :aria-label="t('mixtape.studio.vstChain')" @wheel.prevent="wheelSlots">
         <div
           v-for="(s, i) in chain"
           :key="s.id"
@@ -739,7 +803,9 @@ function onRackKeydown(event: KeyboardEvent) {
             @keydown.home.prevent="resetParam"
             @lostpointercapture="release"
             @blur="release"
-          /><output @dblclick="resetParam">{{ ((held ?? value) * 100).toFixed(1) }}%</output></label
+          /><output @dblclick="resetParam" @wheel.prevent.stop="wheelParam"
+            >{{ ((held ?? value) * 100).toFixed(1) }}%</output
+          ></label
         >
         <button type="button" :disabled="busy" @click="v.setCurve([])">
           {{ t('mixtape.studio.vstReset') }}

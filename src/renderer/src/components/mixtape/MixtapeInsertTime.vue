@@ -112,6 +112,30 @@ function wheelPresets(event: WheelEvent) {
   const next = list[Math.max(0, Math.min(list.length - 1, bestIdx + (delta > 0 ? 1 : -1)))]
   if (next !== undefined) count.value = next
 }
+function onFormKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    close()
+    return
+  }
+  if (busy.value || event.isComposing || event.repeat || event.ctrlKey || event.metaKey) return
+  const inInput = event.target instanceof HTMLInputElement
+  if (!event.altKey && inInput) return
+  if (event.code === 'KeyB') {
+    event.preventDefault()
+    bars.value = true
+  } else if (event.code === 'KeyS') {
+    event.preventDefault()
+    bars.value = false
+  } else if (/^[1-6]$/.test(event.key)) {
+    const pick = presetChoices.value[Number(event.key) - 1]
+    if (pick !== undefined) {
+      event.preventDefault()
+      count.value = pick
+    }
+  }
+}
 watch(mix.mixtapePlaylistId, () => panel.value?.hidePopover())
 function keydown(e: KeyboardEvent) {
   if (
@@ -231,8 +255,7 @@ async function apply() {
     role="dialog"
     :aria-label="t('mixtape.studio.insertTime')"
     @submit.prevent="apply"
-    @keydown.stop
-    @keydown.esc.prevent="close"
+    @keydown="onFormKeydown"
   >
     <header>
       <b>{{ t('mixtape.studio.insertTime') }}</b

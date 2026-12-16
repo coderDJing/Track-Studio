@@ -176,12 +176,32 @@ function wheelKeyGlide(e: WheelEvent) {
 function handlePanelKeydown(e: KeyboardEvent) {
   if (props.locked || props.busy || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
   if (e.target instanceof HTMLElement && e.target.closest('input,select,textarea')) return
-  if (e.key === '1' || e.key === '2' || e.key === '3') {
+  if (!e.shiftKey && (e.key === '1' || e.key === '2' || e.key === '3')) {
     const pick = options[Number(e.key) - 1]
     if (pick && !(pick === 'swap' && !keys.value.steps)) {
       e.preventDefault()
       choose(pick)
     }
+    return
+  }
+  if (!saved.value) return
+  if (!e.shiftKey && (e.key === '0' || e.code === 'KeyR')) {
+    e.preventDefault()
+    setTiming({ pivot: 0.5 })
+  } else if (!e.shiftKey && e.code === 'KeyG') {
+    e.preventDefault()
+    const idx = keyGlides.indexOf(glide.value as (typeof keyGlides)[number])
+    const next = keyGlides[(idx + 1) % keyGlides.length]
+    if (next !== undefined) setTiming({ glide: next })
+  } else if (
+    e.code === 'BracketLeft' ||
+    e.code === 'BracketRight' ||
+    e.key === '[' ||
+    e.key === ']'
+  ) {
+    e.preventDefault()
+    const dir = e.code === 'BracketRight' || e.key === ']' ? 1 : -1
+    moveBy(dir * (e.shiftKey ? 4 : 1))
   }
 }
 </script>

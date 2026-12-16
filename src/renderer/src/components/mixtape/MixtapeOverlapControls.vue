@@ -136,9 +136,51 @@ function wheelOverlapFade(event: WheelEvent) {
   const next = overlapFades[index + (event.deltaY > 0 ? 1 : -1)]
   if (next) fade.value = next
 }
+function wheelQuickBars(event: WheelEvent) {
+  if (props.locked || props.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  let nearestIdx = 0
+  let bestDist = Infinity
+  for (let i = 0; i < quickBars.length; i++) {
+    const dist = Math.abs(quickBars[i] - current.value)
+    if (dist < bestDist) {
+      bestDist = dist
+      nearestIdx = i
+    }
+  }
+  const next =
+    quickBars[Math.max(0, Math.min(quickBars.length - 1, nearestIdx + (delta > 0 ? 1 : -1)))]
+  if (next && Math.abs(next - current.value) > 0.05) applyQuickBars(next)
+}
+function onOverlapKeydown(event: KeyboardEvent) {
+  if (
+    props.locked ||
+    props.busy ||
+    event.isComposing ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, select, textarea')) return
+  if ((event.code === 'BracketLeft' || event.key === '[') && canHalf.value) {
+    event.preventDefault()
+    applyQuickBars(halfBars.value)
+  } else if ((event.code === 'BracketRight' || event.key === ']') && canDouble.value) {
+    event.preventDefault()
+    applyQuickBars(doubleBars.value)
+  } else if (event.code === 'KeyF') {
+    event.preventDefault()
+    cycleOverlapFade()
+  }
+}
 </script>
 <template>
-  <form class="overlap-controls" @submit.prevent="apply">
+  <form class="overlap-controls" @submit.prevent="apply" @keydown="onOverlapKeydown">
     <label
       >{{ t('mixtape.studio.overlap.length') }}
       <select
@@ -170,7 +212,12 @@ function wheelOverlapFade(event: WheelEvent) {
       @keydown.shift.up.prevent="stepCustomBars(4)"
       @keydown.shift.down.prevent="stepCustomBars(-4)"
     />
-    <div class="quick-bars" role="group" :aria-label="t('mixtape.studio.overlap.length')">
+    <div
+      class="quick-bars"
+      role="group"
+      :aria-label="t('mixtape.studio.overlap.length')"
+      @wheel.prevent="wheelQuickBars"
+    >
       <BubbleBoxTrigger
         tag="button"
         wrapper-tag="span"

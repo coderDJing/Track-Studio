@@ -123,6 +123,58 @@ function onKnobModeWheel(action: MidiAction, event: WheelEvent) {
   const next = knobModes[Math.max(0, Math.min(knobModes.length - 1, idx + (delta > 0 ? 1 : -1)))]
   if (next && next !== currentMode) props.midi.knobOptions(action, { mode: next })
 }
+const rowsContainer = ref<HTMLElement>()
+function onDeviceWheel(event: WheelEvent) {
+  if (learning.value !== undefined || deviceOptions.value.length < 2) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const curIdx = deviceOptions.value.findIndex((opt) => String(opt.value) === device.value.id)
+  const next =
+    deviceOptions.value[
+      Math.max(
+        0,
+        Math.min(deviceOptions.value.length - 1, (curIdx < 0 ? 0 : curIdx) + (delta > 0 ? 1 : -1))
+      )
+    ]
+  if (next && String(next.value) !== device.value.id) {
+    props.midi.select(String(next.value))
+  }
+}
+function focusBindRowAt(targetIndex: number) {
+  const buttons = [
+    ...(rowsContainer.value?.querySelectorAll<HTMLButtonElement>('button.bind:enabled') ?? [])
+  ]
+  if (!buttons.length) return
+  const clamped = Math.max(0, Math.min(buttons.length - 1, targetIndex))
+  buttons[clamped]?.focus({ preventScroll: true })
+  buttons[clamped]?.scrollIntoView({ block: 'nearest' })
+}
+function onRowsKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  const active = document.activeElement
+  if (
+    (event.key === 'Delete' || event.key === 'Backspace') &&
+    active instanceof HTMLButtonElement &&
+    active.classList.contains('bind')
+  ) {
+    const action = active.dataset.action as MidiAction | undefined
+    if (action && bindings.value[action]) {
+      event.preventDefault()
+      props.midi.saveBinding(action)
+    }
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const buttons = [
+    ...(rowsContainer.value?.querySelectorAll<HTMLButtonElement>('button.bind:enabled') ?? [])
+  ]
+  if (!buttons.length) return
+  const idx = buttons.indexOf(active as HTMLButtonElement)
+  event.preventDefault()
+  if (event.key === 'Home') focusBindRowAt(0)
+  else if (event.key === 'End') focusBindRowAt(buttons.length - 1)
+  else focusBindRowAt((idx < 0 ? 0 : idx) + (event.key === 'ArrowDown' ? 1 : -1))
+}
 function handleDialogEscape(event?: Event) {
   if (learning.value !== undefined) {
     event?.preventDefault()
@@ -141,6 +193,34 @@ function onDialogKeydown(event: KeyboardEvent) {
   event.stopPropagation()
   if (event.key === 'Escape') {
     handleDialogEscape(event)
+    return
+  }
+  if (event.isComposing || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, select, textarea, [role="combobox"]')) return
+  if (!device.value.id) return
+  if (event.key === '1') {
+    event.preventDefault()
+    changeSection('transport')
+  } else if (event.key === '2') {
+    event.preventDefault()
+    changeSection('lanes')
+  } else if (event.code === 'KeyM' && boundCounts.value.total > 0) {
+    event.preventDefault()
+    onlyMapped.value = !onlyMapped.value
+  } else if (
+    section.value === 'lanes' &&
+    props.lanes > 1 &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    const step = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const cur = Math.min(laneIndex.value, props.lanes - 1)
+    const next = Math.max(0, Math.min(props.lanes - 1, cur + step))
+    if (next !== cur) selectLane(next)
   }
 }
 const importInput = ref<HTMLInputElement>()
@@ -199,7 +279,7 @@ onMounted(() => dialog.value?.showModal())
         >×</bubbleBoxTrigger
       >
     </header>
-    <div class="source">
+    <div class="source" @wheel.prevent="onDeviceWheel">
       <label for="mixtape-midi-input">{{ t('mixtape.midi.device') }}</label>
       <BaseSelect
         id="mixtape-midi-input"
@@ -296,6 +376,8 @@ onMounted(() => dialog.value?.showModal())
           data-midi-search
           :placeholder="t('mixtape.midi.searchPlaceholder')"
           :aria-label="t('mixtape.midi.searchPlaceholder')"
+          @keydown.enter.prevent="($event.currentTarget as HTMLInputElement)?.blur()"
+          @keydown.down.prevent="focusBindRowAt(0)"
         />
         <button
           v-if="boundCounts.total > 0"
@@ -308,7 +390,7 @@ onMounted(() => dialog.value?.showModal())
           {{ t('mixtape.midi.onlyMapped', { count: boundCounts[section] }) }}
         </button>
       </div>
-      <div class="rows">
+      <div ref="rowsContainer" class="rows" @keydown="onRowsKeydown">
         <p v-if="!rows.length" class="notice midi-filter__empty">
           {{ t('mixtape.midi.filterEmpty') }}
         </p>

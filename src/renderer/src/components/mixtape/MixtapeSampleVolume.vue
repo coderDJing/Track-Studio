@@ -29,6 +29,7 @@ const high = computed(() =>
   isSend(props.channel) ? 100 : props.channel === 'filter' ? 0 : SAMPLE_CURVE_MAX_DB
 )
 const active = ref<number>()
+const hoverReadout = ref<string>('')
 const start = computed(() => props.clip.sourceStartSec)
 const end = computed(() => Number((start.value + props.duration).toFixed(4)))
 const stored = computed(() => {
@@ -149,6 +150,10 @@ function begin(event: PointerEvent) {
   draft.value = initial
 }
 function move(event: PointerEvent) {
+  if (stage.value) {
+    const p = fromPointer(event)
+    hoverReadout.value = `${Number((p.sec - start.value).toFixed(2))}s · ${valueLabel(p)}`
+  }
   if (!drag || drag.id !== event.pointerId || !stage.value) return
   const { index, initial } = drag
   if (event.clientX === drag.x && event.clientY === drag.y) {
@@ -253,9 +258,24 @@ function key(event: KeyboardEvent) {
     else p.db = 0
     active.value = undefined
     stage.value?.focus({ preventScroll: true })
-  } else if (event.key === 'Home') {
+  } else if (
+    event.key === 'Home' ||
+    (!event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      (event.key === '0' || event.code === 'KeyR'))
+  ) {
     if (p.db === 0) return
     p.db = 0
+  } else if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.code === 'KeyM'
+  ) {
+    if (p.db === low.value) return
+    p.db = low.value
   } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     if (!i || i === next.length - 1) return
     const delta = (event.shiftKey ? 0.001 : 0.01) * (event.key === 'ArrowRight' ? 1 : -1)
@@ -291,6 +311,7 @@ watch(
     :aria-label="t('mixtape.sampleCurve.' + channel)"
     @pointerdown.stop.prevent="begin"
     @pointermove="move"
+    @pointerleave="hoverReadout = ''"
     @pointerup.stop="finish"
     @lostpointercapture="cancel"
     @pointercancel="cancel"
@@ -341,6 +362,7 @@ watch(
       >{{ Number((visible[active].sec - start).toFixed(2)) }}s ·
       {{ valueLabel(visible[active]) }}</span
     >
+    <span v-else-if="hoverReadout" class="sample-volume-value">{{ hoverReadout }}</span>
   </div>
 </template>
 

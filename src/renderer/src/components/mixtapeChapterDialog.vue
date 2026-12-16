@@ -19,6 +19,7 @@ import {
   resolveChapterDownloadMeta,
   type ChapterExportFormat
 } from '@renderer/components/mixtapeChapterDialogFormat'
+import { resolveChapterFormatByShortcut } from '@renderer/composables/mixtape/studioMasterKeyActions'
 
 const scope = uuidV4()
 const CHAPTER_SCROLL_HEIGHT = 280
@@ -84,6 +85,52 @@ const onFormatWheel = (event: WheelEvent) => {
   const next =
     chapterFormats[Math.max(0, Math.min(chapterFormats.length - 1, index + (delta > 0 ? 1 : -1)))]
   if (next && next !== activeFormat.value) selectFormat(next)
+}
+const onFormatRowKeydown = (event: KeyboardEvent) => {
+  if (
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight' &&
+    event.key !== 'Home' &&
+    event.key !== 'End'
+  )
+    return
+  const row = event.currentTarget as HTMLElement | null
+  if (!row) return
+  const buttons = [...row.querySelectorAll<HTMLButtonElement>('button[data-chapter-format]')]
+  if (!buttons.length) return
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  event.preventDefault()
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? buttons.length - 1
+        : ((idx < 0 ? 0 : idx) + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) %
+          buttons.length
+  const nextFormat = chapterFormats[nextIdx]
+  if (nextFormat) selectFormat(nextFormat)
+  buttons[nextIdx]?.focus({ preventScroll: true })
+}
+const onDialogKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || event.repeat) return
+  const mod = event.ctrlKey || event.metaKey
+  if (mod && !event.altKey && event.key === 'Enter') {
+    event.preventDefault()
+    event.stopPropagation()
+    void copyText()
+    return
+  }
+  const inInput =
+    event.target instanceof HTMLElement &&
+    !!event.target.closest('textarea, input, select, [contenteditable="true"]')
+  if (!event.altKey && !event.shiftKey && (mod || !inInput)) {
+    const format = resolveChapterFormatByShortcut(event.key)
+    if (format) {
+      event.preventDefault()
+      event.stopPropagation()
+      selectFormat(format)
+    }
+  }
 }
 const downloadMeta = computed(() => resolveChapterDownloadMeta(activeFormat.value))
 
@@ -223,8 +270,18 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner" :style="dialogInnerStyle">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @keydown="onDialogKeydown"
+  >
+    <div
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="dialog"
+      aria-modal="true"
+      :style="dialogInnerStyle"
+    >
       <div class="dialog-title dialog-header">
         <span>{{ t('mixtape.chaptersDialogTitle') }}</span>
       </div>
@@ -255,6 +312,7 @@ onUnmounted(() => {
           role="group"
           :aria-label="t('mixtape.chaptersFormatLabel')"
           @wheel.prevent="onFormatWheel"
+          @keydown="onFormatRowKeydown"
         >
           <button
             v-for="format in chapterFormats"
@@ -265,6 +323,7 @@ onUnmounted(() => {
             :aria-pressed="activeFormat === format"
             :data-chapter-format="format"
             @click="selectFormat(format)"
+            @dblclick="selectFormat(format)"
           >
             {{ t('mixtape.chaptersFormat_' + format) }}
           </button>
@@ -289,7 +348,7 @@ onUnmounted(() => {
       </div>
       <DialogActionFooter
         :action-label="copyLabel"
-        action-shortcut=""
+        :action-shortcut="formatChord('Mod+Enter')"
         :cancel-label="t('common.close')"
         @confirm="copyText"
         @cancel="close"

@@ -134,13 +134,41 @@ watch(menu, (target) => {
   anchor.value = { x: target.x, y: target.y }
   void open(mode.value === 'fixed' ? 'tempoSetMix' : 'context')
 })
-async function select(next: (typeof modes)[number], event: MouseEvent) {
+async function select(next: (typeof modes)[number], event?: MouseEvent) {
   emit('expand')
   if (next === 'fixed') {
     await open('tempoSetMix', screen.value ? undefined : event)
     return
   }
   if (next === mode.value || (await props.lane.generate({ mode: next }))) close()
+}
+function wheelTempoMode(event: WheelEvent) {
+  if (disabled.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = modes.indexOf(mode.value)
+  const next = modes[Math.max(0, Math.min(modes.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== mode.value) {
+    void select(next, event as unknown as MouseEvent)
+  }
+}
+function onFormKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.repeat || event.ctrlKey || event.metaKey) return
+  const inInput = event.target instanceof HTMLInputElement
+  if (
+    screen.value === 'tempoSetMix' &&
+    event.code === 'KeyS' &&
+    (event.altKey || !inInput) &&
+    Number.isFinite(value.value) &&
+    Number.isFinite(endpoint.value) &&
+    value.value !== endpoint.value
+  ) {
+    event.preventDefault()
+    swapTempoEndpoints()
+  } else if (screen.value === 'tempoScale' && event.code === 'KeyF' && (event.altKey || !inInput)) {
+    event.preventDefault()
+    fit()
+  }
 }
 async function changePoint(action: 'add' | 'delete' | 'edit') {
   const target = menu.value
@@ -186,7 +214,13 @@ function arrow(e: KeyboardEvent) {
   const i = list.indexOf(document.activeElement as HTMLButtonElement)
   if (!list.length) return
   e.preventDefault()
-  list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length].focus()
+  const nextIdx =
+    e.key === 'Home'
+      ? 0
+      : e.key === 'End'
+        ? list.length - 1
+        : (i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length
+  list[nextIdx].focus()
 }
 watch(screen, (page, _, onCleanup) => {
   if (!page) return
@@ -207,6 +241,7 @@ watch(screen, (page, _, onCleanup) => {
     :aria-expanded="!!screen"
     :aria-label="key('tempoModeMenu')"
     @click="open('modes', $event)"
+    @wheel.prevent="wheelTempoMode"
   >
     {{ key(labels[mode]) }}
     <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
@@ -225,7 +260,12 @@ watch(screen, (page, _, onCleanup) => {
     >
       {{ scale.minBpm }}–{{ scale.maxBpm }}
     </BubbleBoxTrigger>
-    <div class="tempo-modes" role="group" :aria-label="key('tempoModeMenu')">
+    <div
+      class="tempo-modes"
+      role="group"
+      :aria-label="key('tempoModeMenu')"
+      @wheel.prevent="wheelTempoMode"
+    >
       <button
         v-for="item in modes"
         :key="item"
@@ -248,6 +288,8 @@ watch(screen, (page, _, onCleanup) => {
       @keydown.esc.stop.prevent="close"
       @keydown.down="arrow"
       @keydown.up="arrow"
+      @keydown.home="arrow"
+      @keydown.end="arrow"
       @keydown.stop
     >
       <section ref="panel" class="tempo-popup" :style="position" @mousedown.stop>
@@ -300,7 +342,7 @@ watch(screen, (page, _, onCleanup) => {
             {{ key('tempoRestore') }}
           </button>
         </div>
-        <form v-else class="tempo-form" @submit.prevent="apply">
+        <form v-else class="tempo-form" @submit.prevent="apply" @keydown="onFormKeydown">
           <strong>{{ key(screen) }}</strong>
           <small v-if="screen === 'tempoPlayback'">{{ song?.name }}</small>
           <small v-else-if="screen === 'tempoSetMix'">{{ key('tempoRampHint') }}</small>

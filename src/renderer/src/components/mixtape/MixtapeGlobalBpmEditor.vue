@@ -108,6 +108,7 @@ type ProjectedTrackGridLine = {
 }
 
 const dragState = shallowRef<DragState | null>(null)
+const focusedPointIndex = ref<number | null>(null)
 const ghostPointState = ref<{ sec: number; bpm: number } | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
 const gridCanvasRef = ref<HTMLCanvasElement | null>(null)
@@ -232,6 +233,7 @@ const pointDots = computed<PointDot[]>(() => {
     const isBoundary = index === 0 || index === effectivePoints.value.length - 1
     const isActive =
       dragIndex === index ||
+      focusedPointIndex.value === index ||
       (!!dragState.value?.segment && dragState.value.pointIndex + 1 === index)
     return {
       index,
@@ -645,14 +647,8 @@ function handlePointBpmWheel(event: WheelEvent, index: number) {
   const step = (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 0.1 : 1)
   adjustPointBpm(index, step)
 }
-function resetPointBpm(event: KeyboardEvent, index: number) {
-  if (
-    event.repeat ||
-    dragState.value ||
-    props.lane.disabled.value ||
-    props.lane.mode.value === 'fixed'
-  )
-    return
+function resetPointBpmAtIndex(index: number) {
+  if (dragState.value || props.lane.disabled.value || props.lane.mode.value === 'fixed') return
   const points = effectivePoints.value
   const targetBpm = Number(defaultBpm.value.toFixed(2))
   if (!points[index] || Math.abs(points[index].bpm - targetBpm) < 0.005) return
@@ -663,6 +659,17 @@ function resetPointBpm(event: KeyboardEvent, index: number) {
     resolveLockedPointSec(points, index, targetBpm)
   )
   if (next !== points) void props.lane.edit(next)
+}
+function resetPointBpm(event: KeyboardEvent, index: number) {
+  if (event.repeat) return
+  resetPointBpmAtIndex(index)
+}
+function stepPointFocus(index: number, delta: 1 | -1) {
+  const nextIdx = index + delta
+  const btn = stageRef.value?.querySelector<HTMLButtonElement>(
+    `button[data-master-bpm-point="${nextIdx}"]`
+  )
+  btn?.focus({ preventScroll: true })
 }
 watch(() => props.playlistId, stop, { flush: 'sync' })
 
@@ -780,6 +787,7 @@ watch(
           <bubbleBoxTrigger
             tag="button"
             class="timeline-master-bpm__point"
+            :data-master-bpm-point="point.index"
             :class="[
               {
                 'is-pivot': point.index === pivotIndex,
@@ -794,7 +802,12 @@ watch(
             :show-delay="250"
             :max-width="240"
             type="button"
+            @focus="focusedPointIndex = point.index"
+            @blur="focusedPointIndex === point.index && (focusedPointIndex = null)"
             @mousedown.stop.prevent="begin($event, point.index)"
+            @dblclick.stop.prevent="
+              point.isBoundary ? resetPointBpmAtIndex(point.index) : removePointAtIndex(point.index)
+            "
             @wheel.prevent.stop="handlePointBpmWheel($event, point.index)"
             @keydown.up.exact.stop.prevent="stepPointBpm($event, point.index, 1)"
             @keydown.down.exact.stop.prevent="stepPointBpm($event, point.index, -1)"
@@ -805,6 +818,9 @@ watch(
             @keydown.shift.left.stop.prevent="stepPointSec($event, point.index, -0.05)"
             @keydown.shift.right.stop.prevent="stepPointSec($event, point.index, 0.05)"
             @keydown.home.stop.prevent="resetPointBpm($event, point.index)"
+            @keydown.0.exact.stop.prevent="resetPointBpm($event, point.index)"
+            @keydown.[.exact.stop.prevent="stepPointFocus(point.index, -1)"
+            @keydown.].exact.stop.prevent="stepPointFocus(point.index, 1)"
             @keydown.delete.stop.prevent="!$event.repeat && removePointAtIndex(point.index)"
             @keydown.backspace.stop.prevent="!$event.repeat && removePointAtIndex(point.index)"
             @contextmenu.stop.prevent="context($event, point.index)"
@@ -825,9 +841,14 @@ watch(
       v-else
       ref="stageRef"
       class="timeline-master-bpm__collapsed-stage"
+      tabindex="0"
+      role="button"
+      :aria-label="currentBpmText"
       @mousedown.stop.prevent
       @click.stop.prevent
       @dblclick.stop.prevent="emit('expand')"
+      @keydown.enter.stop.prevent="emit('expand')"
+      @keydown.space.stop.prevent="emit('expand')"
       @contextmenu.stop.prevent="context($event)"
     >
       <svg

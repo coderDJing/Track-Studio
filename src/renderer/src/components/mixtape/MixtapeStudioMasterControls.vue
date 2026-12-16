@@ -18,6 +18,10 @@ import { STUDIO_LIMITER_CEILING_DB } from '@shared/mixtapeStudioLimiter'
 import type { useMixtape } from '../../composables/useMixtape'
 import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageUi'
 import { useStudioVst } from '../../composables/mixtape/useStudioVst'
+import {
+  resolveMasterSectionStep,
+  type MasterPanelSection
+} from '../../composables/mixtape/studioMasterKeyActions'
 import MixtapeVstRack from './MixtapeVstRack.vue'
 import MixtapeTrackMixer from './MixtapeTrackMixer.vue'
 import {
@@ -90,6 +94,77 @@ function showBank(trackMixer: boolean) {
 function showPlugins() {
   mixer.value = false
   plugins.value = true
+}
+const currentSection = computed<MasterPanelSection>(() =>
+  plugins.value ? 'vst' : mixer.value ? 'mixer' : 'bus'
+)
+function selectSection(next: MasterPanelSection) {
+  if (next === 'vst') {
+    if (!disabled.value) showPlugins()
+    return
+  }
+  showBank(next === 'mixer')
+}
+function wheelMasterNav(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const next = resolveMasterSectionStep(currentSection.value, delta > 0 ? 1 : -1, disabled.value)
+  if (next !== currentSection.value) selectSection(next)
+}
+function onMasterKeydown(event: KeyboardEvent) {
+  if (
+    event.isComposing ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, select, textarea, [data-vst-rack], .track-mixer')) return
+  if (event.key === '1') {
+    event.preventDefault()
+    selectSection('bus')
+    return
+  }
+  if (event.key === '2') {
+    event.preventDefault()
+    selectSection('mixer')
+    return
+  }
+  if (event.key === '3') {
+    if (!disabled.value) {
+      event.preventDefault()
+      selectSection('vst')
+    }
+    return
+  }
+  if (!mixer.value && !plugins.value && !disabled.value) {
+    if (event.code === 'KeyB' && (isAnyMasterActive.value || isMasterBypassed.value)) {
+      event.preventDefault()
+      toggleMasterBypass()
+    } else if (event.code === 'KeyC') {
+      event.preventDefault()
+      toggle('compressor')
+    } else if (event.code === 'KeyL') {
+      event.preventDefault()
+      toggle('limiter')
+    } else if (event.code === 'KeyA') {
+      event.preventDefault()
+      toggle('autoGain')
+    }
+    return
+  }
+  if (mixer.value) {
+    if (event.code === 'KeyF' && hasModifiedChannels.value) {
+      event.preventDefault()
+      onlyModifiedChannels.value = !onlyModifiedChannels.value
+    } else if (event.code === 'KeyP' && mixerView.value?.hasPeakHold) {
+      event.preventDefault()
+      mixerView.value.resetPeakHold()
+    }
+  }
 }
 function message() {
   emit('error', t('mixtape.studio.masterError'))
@@ -272,23 +347,26 @@ function text(param: Param) {
 </script>
 
 <template>
-  <div class="master-shell">
+  <div class="master-shell" tabindex="-1" @keydown="onMasterKeydown">
     <nav>
-      <button type="button" :aria-pressed="!mixer && !plugins" @click="showBank(false)">
-        {{ t('mixtape.studio.masterBus') }}
-      </button>
-      <button type="button" data-track-mixer :aria-pressed="mixer" @click="showBank(true)">
-        {{ t('mixtape.studio.trackMixer') }}
-      </button>
-      <button
-        data-master-vst
-        type="button"
-        :aria-pressed="plugins"
-        :disabled="disabled"
-        @click="showPlugins"
-      >
-        ＋ VST3 <template v-if="rack.chain.value.length">· {{ rack.chain.value.length }}</template>
-      </button>
+      <div class="master-tabs" role="group" @wheel.prevent="wheelMasterNav">
+        <button type="button" :aria-pressed="!mixer && !plugins" @click="showBank(false)">
+          {{ t('mixtape.studio.masterBus') }}
+        </button>
+        <button type="button" data-track-mixer :aria-pressed="mixer" @click="showBank(true)">
+          {{ t('mixtape.studio.trackMixer') }}
+        </button>
+        <button
+          data-master-vst
+          type="button"
+          :aria-pressed="plugins"
+          :disabled="disabled"
+          @click="showPlugins"
+        >
+          ＋ VST3
+          <template v-if="rack.chain.value.length">· {{ rack.chain.value.length }}</template>
+        </button>
+      </div>
       <div
         v-if="!mixer && !plugins"
         class="master-presets"
@@ -489,6 +567,11 @@ nav {
   border-bottom: 1px solid var(--border);
   padding-inline: 12px;
   min-height: 25px;
+}
+.master-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 .master-presets {
   display: inline-flex;

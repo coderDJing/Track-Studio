@@ -300,9 +300,24 @@ function key(e: KeyboardEvent, i?: number) {
     if (!e.repeat) remove()
     return
   }
-  if (e.key === 'Home' && selection.value && param.value) {
+  if (
+    (e.key === 'Home' ||
+      (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'KeyR')) &&
+    selection.value &&
+    param.value
+  ) {
     e.preventDefault()
     const target = vstStep(param.value.default, steps())
+    const next: VstPoint[] = points.value.map(([sec, val], idx) => [
+      sec,
+      selected(idx) ? target : val
+    ])
+    void setCurve(next, selection.value)
+    return
+  }
+  if (e.key === 'End' && selection.value && param.value) {
+    e.preventDefault()
+    const target = vstStep(1, steps())
     const next: VstPoint[] = points.value.map(([sec, val], idx) => [
       sec,
       selected(idx) ? target : val
@@ -321,7 +336,14 @@ function key(e: KeyboardEvent, i?: number) {
         i ??
         (forward ? (selection.value?.last ?? -1) : (selection.value?.first ?? points.value.length))
       const nextIdx = Math.max(0, Math.min(points.value.length - 1, anchorIdx + (forward ? 1 : -1)))
-      selection.value = { first: nextIdx, last: nextIdx }
+      if (e.shiftKey && selection.value) {
+        selection.value = {
+          first: Math.min(selection.value.first, nextIdx),
+          last: Math.max(selection.value.last, nextIdx)
+        }
+      } else {
+        selection.value = { first: nextIdx, last: nextIdx }
+      }
       const ptSec = points.value[nextIdx][0]
       if (
         !props.overlay &&

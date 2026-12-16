@@ -134,6 +134,35 @@ function onWaveClick(event: MouseEvent) {
   const ratio = Math.max(0, Math.min(0.995, (event.clientX - rect.left) / rect.width))
   void perform('preview', ratio)
 }
+function stepWaveSeek(deltaRatio: number) {
+  if (busy.value || !audio.value) return
+  const nextRatio = Math.max(0, Math.min(0.995, progress.value + deltaRatio))
+  void perform('preview', nextRatio)
+}
+function onWaveWheel(event: WheelEvent) {
+  if (busy.value || !audio.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const step = event.shiftKey ? 0.01 : 0.05
+  stepWaveSeek(delta > 0 ? step : -step)
+}
+function onWaveKeydown(event: KeyboardEvent) {
+  if (busy.value || !audio.value) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    event.stopPropagation()
+    const step = event.shiftKey ? 0.01 : 0.05
+    stepWaveSeek(event.key === 'ArrowRight' ? step : -step)
+  } else if (event.key === 'Home' || event.key === '0') {
+    event.preventDefault()
+    event.stopPropagation()
+    void perform('preview', 0)
+  } else if (event.key === ' ' || event.code === 'Space') {
+    event.preventDefault()
+    event.stopPropagation()
+    void perform('preview')
+  }
+}
 async function perform(action: 'preview' | 'replace' | 'export', seekRatio?: number) {
   if (busy.value || stale()) return
   if (action === 'preview' && playing.value && seekRatio === undefined) return stop()
@@ -271,7 +300,12 @@ function handleBounceKeyDown(event: KeyboardEvent) {
     </header>
     <section>
       <label
-        >{{ t('mixtape.studio.bounceName') }}<input v-model="name" maxlength="96" :disabled="busy"
+        >{{ t('mixtape.studio.bounceName')
+        }}<input
+          v-model="name"
+          maxlength="96"
+          :disabled="busy"
+          @keydown.enter.prevent="($event.currentTarget as HTMLInputElement)?.blur()"
       /></label>
       <div class="modes" @wheel.prevent="onModesWheel">
         <BubbleBoxTrigger
@@ -305,7 +339,19 @@ function handleBounceKeyDown(event: KeyboardEvent) {
           {{ playing ? '■' : '▶' }}
           {{ t(playing ? 'mixtape.studio.bounceStop' : 'mixtape.studio.bouncePreview') }}
         </BubbleBoxTrigger>
-        <div class="wave" :class="{ 'is-ready': !!audio }" @click="onWaveClick">
+        <div
+          class="wave"
+          :class="{ 'is-ready': !!audio }"
+          :tabindex="audio ? 0 : -1"
+          role="slider"
+          :aria-label="t('mixtape.studio.bouncePreview')"
+          :aria-valuemin="0"
+          :aria-valuemax="100"
+          :aria-valuenow="Math.round(progress * 100)"
+          @click="onWaveClick"
+          @wheel.prevent="onWaveWheel"
+          @keydown="onWaveKeydown"
+        >
           <svg viewBox="0 0 400 40" preserveAspectRatio="none">
             <path :d="waveform" stroke="currentColor" />
           </svg>

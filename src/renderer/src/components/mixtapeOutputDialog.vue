@@ -22,6 +22,8 @@ import {
   type ExportFormatChoice,
   type MixtapeExportSettings
 } from '@renderer/composables/mixtape/mixtapeExportPreferences'
+import { resolveExportPresetByShortcut } from '@renderer/composables/mixtape/studioMasterKeyActions'
+import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { SAMPLE_STEM_GROUPS, type SampleKind } from '@shared/mixtapeSampleClips'
 import hotkeys from 'hotkeys-js'
@@ -77,6 +79,7 @@ const emit = defineEmits<{
 }>()
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { formatChord } = useMixtapeShortcutLabels()
 
 const ranges = computed(() => {
   const result: { id: 'full' | 'loop' | 'transition'; range?: TransitionRange }[] = [{ id: 'full' }]
@@ -366,6 +369,34 @@ const cancel = () => {
   })
 }
 
+const onDialogKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || event.repeat) return
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === 'Enter') {
+    event.preventDefault()
+    event.stopPropagation()
+    confirm()
+    return
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+  if (!props.sample) {
+    const presetId = resolveExportPresetByShortcut(event.key)
+    if (presetId) {
+      const preset = exportPresets.find((item) => item.id === presetId)
+      if (preset) {
+        event.preventDefault()
+        applyExportPreset(preset)
+      }
+      return
+    }
+  }
+  if (event.code === 'KeyB') {
+    event.preventDefault()
+    void handlePickOutputPath()
+  }
+}
+
 onMounted(() => {
   hotkeys('E,Enter', scope, () => {
     confirm()
@@ -384,8 +415,18 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner" :style="dialogInnerStyle">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @keydown="onDialogKeydown"
+  >
+    <div
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="dialog"
+      aria-modal="true"
+      :style="dialogInnerStyle"
+    >
       <div class="dialog-title dialog-header">
         <span>{{
           t(
@@ -445,7 +486,7 @@ onUnmounted(() => {
               @wheel.prevent="onExportPresetWheel"
             >
               <bubbleBoxTrigger
-                v-for="preset in exportPresets"
+                v-for="(preset, idx) in exportPresets"
                 :key="preset.id"
                 tag="button"
                 wrapper-tag="span"
@@ -453,6 +494,7 @@ onUnmounted(() => {
                 :data-export-preset="preset.id"
                 :aria-pressed="activeExportPresetId === preset.id"
                 :title="t('mixtape.studio.exportPreset.' + preset.id + 'Hint')"
+                :shortcut="String(idx + 1)"
                 @click="applyExportPreset(preset)"
                 @keydown.enter.stop
               >
@@ -508,10 +550,12 @@ onUnmounted(() => {
           <div class="form-label">{{ tLabel('mixtape.outputPath') }}</div>
           <div class="form-control">
             <bubbleBoxTrigger
-              tag="div"
+              tag="button"
+              type="button"
               class="choose-dir"
               :class="{ 'choose-dir--empty': !draftPath }"
               :title="outputPathDisplay"
+              shortcut="B"
               @click="handlePickOutputPath"
             >
               {{ outputPathDisplay }}
@@ -588,6 +632,8 @@ onUnmounted(() => {
                   :aria-invalid="!tailValid"
                   :aria-label="t('mixtape.exportTailSeconds')"
                   @wheel.prevent="wheelTail"
+                  @dblclick="tail = 2"
+                  @keydown.home.prevent="tail = 2"
                 />
                 {{ t('mixtape.exportSecondsUnit') }}
               </label>
@@ -718,6 +764,7 @@ onUnmounted(() => {
       </div>
       <DialogActionFooter
         :action-label="t('mixtape.outputAction')"
+        :action-shortcut="formatChord('Mod+Enter')"
         :action-disabled="!tailValid"
         @confirm="confirm"
         @cancel="cancel"
@@ -863,16 +910,21 @@ onUnmounted(() => {
 }
 
 .choose-dir {
+  display: block;
   padding: 0 10px;
   line-height: 28px;
+  text-align: left;
+  font-family: inherit;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
 
-  &:hover {
+  &:hover,
+  &:focus-visible {
     background-color: var(--hover);
     border-color: var(--accent);
+    outline: none;
   }
 }
 
