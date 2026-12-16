@@ -109,7 +109,7 @@ const activeSection = computed(() => {
   flex: 0 0 8px;
   width: 100%;
   height: 8px;
-  overflow: hidden;
+  overflow: visible;
   border-radius: 0;
   background: color-mix(in srgb, var(--structure-rail-bg, var(--waveform-bg)) 86%, var(--border));
   pointer-events: auto;
@@ -144,10 +144,9 @@ const activeSection = computed(() => {
 }
 
 .player-structure-rail__segment:focus-visible {
-  outline: none;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.72),
-    0 0 0 1px rgba(0, 0, 0, 0.34);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  z-index: 2;
 }
 
 .player-structure-rail__segment--active {

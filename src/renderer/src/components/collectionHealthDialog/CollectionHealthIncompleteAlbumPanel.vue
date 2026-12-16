@@ -324,7 +324,7 @@ const totalHits = computed(() => props.groups.length)
   border-radius: 4px;
   padding: 3px 8px;
   flex-shrink: 0;
-  &:hover {
+  &:hover:not(:disabled) {
     color: #ffffff;
     border-color: var(--accent);
     background-color: var(--accent);

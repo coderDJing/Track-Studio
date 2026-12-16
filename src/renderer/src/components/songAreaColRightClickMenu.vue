@@ -7,6 +7,8 @@ import hotkeys from 'hotkeys-js'
 import utils from '@renderer/utils/utils'
 import ContextMenuIcon from './ContextMenuIcon.vue'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
+import confirm from './confirmDialog'
+import { keepTabInContainer } from '@renderer/composables/useDialogFocus'
 import type { ContextMenuAction } from './contextMenuIcons'
 import { t } from '@renderer/utils/translate'
 import { ISongsAreaColumn } from '../../../types/globals'
@@ -101,7 +103,8 @@ const activateMenuSession = () => {
   if (scopeActive) return
   const focused = document.activeElement
   opener = focused instanceof HTMLElement ? focused : null
-  hotkeys('esc', uuid, () => {
+  hotkeys('esc', uuid, (event) => {
+    if (event.isComposing || event.keyCode === 229 || event.repeat) return
     closeMenu(true)
     return false
   })
@@ -166,9 +169,106 @@ const closeMenu = (restoreFocus = false) => {
   emits('update:modelValue', false)
 }
 
-const resetToSharedSettings = () => {
-  emits('reset-to-shared-settings')
-  closeMenu(true)
+const resetToSharedSettings = async () => {
+  const title = t(props.resetSettingsLabelKey)
+  const hint = t(`${props.resetSettingsLabelKey}Hint`)
+  closeMenu(false)
+  const result = await confirm({
+    title,
+    content: [hint],
+    confirmText: title,
+    destructive: true,
+    confirmOnEnter: false
+  })
+  if (result === 'confirm') {
+    emits('reset-to-shared-settings')
+  }
+}
+
+const handleMenuKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Escape') {
+    if (event.repeat) return
+    event.preventDefault()
+    event.stopPropagation()
+    closeMenu(true)
+    return
+  }
+  if (event.key === 'Tab') {
+    keepTabInContainer(menuRef.value, event)
+    return
+  }
+  if (
+    event.key !== 'ArrowDown' &&
+    event.key !== 'ArrowUp' &&
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight' &&
+    event.key !== 'Home' &&
+    event.key !== 'End'
+  ) {
+    return
+  }
+  const container = menuRef.value
+  if (!container) return
+  const buttons = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+  ).filter((button) => button.getClientRects().length > 0)
+  if (!buttons.length) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.key === 'Home') {
+    buttons[0]?.focus({ preventScroll: true })
+    return
+  }
+  if (event.key === 'End') {
+    buttons[buttons.length - 1]?.focus({ preventScroll: true })
+    return
+  }
+  const active = document.activeElement
+  const currentIndex = buttons.findIndex((button) => button === active)
+  if (currentIndex < 0) {
+    ;(event.key === 'ArrowUp' || event.key === 'ArrowLeft'
+      ? buttons[buttons.length - 1]
+      : buttons[0]
+    )?.focus({ preventScroll: true })
+    return
+  }
+  if (event.key === 'ArrowRight') {
+    buttons[(currentIndex + 1) % buttons.length]?.focus({ preventScroll: true })
+    return
+  }
+  if (event.key === 'ArrowLeft') {
+    buttons[(currentIndex - 1 + buttons.length) % buttons.length]?.focus({ preventScroll: true })
+    return
+  }
+  const currentRect = buttons[currentIndex].getBoundingClientRect()
+  const currentCenterX = (currentRect.left + currentRect.right) / 2
+  const direction = event.key === 'ArrowDown' ? 1 : -1
+  let bestIndex = -1
+  let bestRowDelta = Number.POSITIVE_INFINITY
+  let bestColDelta = Number.POSITIVE_INFINITY
+  for (let idx = 0; idx < buttons.length; idx++) {
+    if (idx === currentIndex) continue
+    const rect = buttons[idx].getBoundingClientRect()
+    const rowDelta = (rect.top - currentRect.top) * direction
+    if (rowDelta <= 4) continue
+    const colDelta = Math.abs((rect.left + rect.right) / 2 - currentCenterX)
+    if (
+      rowDelta < bestRowDelta - 4 ||
+      (Math.abs(rowDelta - bestRowDelta) <= 4 && colDelta < bestColDelta)
+    ) {
+      bestRowDelta = rowDelta
+      bestColDelta = colDelta
+      bestIndex = idx
+    }
+  }
+  const nextIndex =
+    bestIndex >= 0
+      ? bestIndex
+      : direction > 0
+        ? (currentIndex + 1) % buttons.length
+        : (currentIndex - 1 + buttons.length) % buttons.length
+  buttons[nextIndex]?.focus({ preventScroll: true })
 }
 
 let positionTop = ref(-9999)
@@ -229,7 +329,7 @@ onUnmounted(() => {
       tabindex="-1"
       :aria-label="t('columns.columnMenuTitle')"
       :style="{ top: positionTop + 'px', left: positionLeft + 'px' }"
-      @keydown.esc.stop.prevent="closeMenu(true)"
+      @keydown="handleMenuKeydown"
       @click.stop="() => {}"
     >
       <div class="menuHeader">

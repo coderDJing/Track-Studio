@@ -81,8 +81,8 @@ const metronomeTitle = computed(() => {
   }
 
   &:focus-visible {
-    outline: none;
-    box-shadow: none;
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 }
 

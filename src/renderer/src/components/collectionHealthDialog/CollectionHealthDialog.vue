@@ -28,6 +28,8 @@ const props = defineProps<{ libraryName: string }>()
 const emits = defineEmits<{ (e: 'close'): void }>()
 
 const shell = useTemplateRef<HTMLElement>('shell')
+const coverPreviewRef =
+  useTemplateRef<InstanceType<typeof CollectionHealthCoverPreview>>('coverPreviewRef')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const {
@@ -186,6 +188,7 @@ const closeDialog = () => {
     return
   }
   if (coverReview.value) {
+    if (coverPreviewRef.value?.exitCardIfOpen()) return
     closeCoverPreview()
     return
   }
@@ -217,7 +220,11 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       ref="shell"
@@ -397,6 +404,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
             />
             <CollectionHealthCoverPreview
               v-else-if="activeCheck === 'noCover' && coverPreview"
+              ref="coverPreviewRef"
               :preview="coverPreview"
               :busy="actionBusy"
               @close="closeCoverPreview"
@@ -750,6 +758,11 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
 .busy-text {
   font-size: 12px;
   color: var(--text-weak);
+}
+.health-window :deep(button:focus-visible),
+.health-window :deep(summary:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 @media (max-width: 660px) {
   .check-nav {

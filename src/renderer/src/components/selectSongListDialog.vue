@@ -21,14 +21,15 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import { v4 as uuidV4 } from 'uuid'
 import hotkeys from 'hotkeys-js'
 import listIconAsset from '@renderer/assets/listIcon.svg?asset'
-import utils from '../utils/utils'
 import { t, toLibraryDisplayName } from '@renderer/utils/translate'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import emitter from '../utils/mitt'
 import type { IDir, IMenu } from 'src/types/globals'
 import { handleLibraryAreaEmptySpaceDrop } from '../utils/dragUtils'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import { useLibraryTreeSortUi } from '@renderer/composables/useLibraryTreeSortUi'
@@ -53,9 +54,21 @@ import {
   type LibraryTransferActionMode,
   type LibraryTransferTarget
 } from '@renderer/utils/libraryTransfer'
-const uuid = uuidV4()
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
+useConfirmDialogPresence()
+const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const emits = defineEmits(['cancel', 'confirm'])
+let closing = false
+const cancel = () => {
+  if (closing) return
+  closing = true
+  closeWithAnimation(() => emits('cancel'))
+}
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, cancel, { focusShell: false })
 const props = defineProps({
   libraryName: {
     type: String,
@@ -79,11 +92,14 @@ runtime.selectSongListDialogShow = true
 const selectedArea = ref<'recent' | 'tree' | ''>('')
 const setDestinationNotice = ref('')
 const verifyingSetDestination = ref(false)
+const creatingPlaylist = ref(false)
 const confirmBusy = computed(
   () =>
-    verifyingSetDestination.value || (isSetDialog.value && Boolean(runtime.creatingSongListUUID))
+    creatingPlaylist.value ||
+    verifyingSetDestination.value ||
+    (isSetDialog.value && Boolean(runtime.creatingSongListUUID))
 )
-let closing = false
+let flashTimer: ReturnType<typeof setInterval> | null = null
 // 歌单筛选关键词（仅匹配歌单名）
 const playlistSearch = ref('')
 let recentDialogSelectedSongListUUID = loadRecentDialogSelectedSongListUUIDs(
@@ -337,7 +353,10 @@ const contextmenuEvent = async (event: MouseEvent) => {
       })
       runtime.dialogSelectedSongListUUID = newUuid
       selectedArea.value = 'tree'
-    } else if (result.menuName == 'library.createFolder') {
+    } else if (
+      result.menuName == 'library.createFolder' ||
+      result.menuName == 'library.createSetFolder'
+    ) {
       libraryData.value.children = libraryData.value.children || []
       libraryData.value.children.unshift({
         uuid: uuidV4(),
@@ -385,13 +404,20 @@ const filteredSongListUuids = computed(() => {
 
 // 立即以关键字作为名称在根层级创建歌单，并置顶；在对话框中仅高亮不触发确认
 const createNow = async () => {
-  if (!libraryData.value || (isSetDialog.value && runtime.creatingSongListUUID)) return
+  if (
+    !libraryData.value ||
+    creatingPlaylist.value ||
+    (isSetDialog.value && runtime.creatingSongListUUID)
+  ) {
+    return
+  }
   const name = String(playlistSearch.value || '').trim()
   if (!name) return
   const newUuid = uuidV4()
+  creatingPlaylist.value = true
+  setDestinationNotice.value = ''
   if (isSetDialog.value) {
     runtime.creatingSongListUUID = newUuid
-    setDestinationNotice.value = ''
   }
   // 先提升已有 order，再插入新项到首位
   for (let item of libraryData.value.children || []) {
@@ -409,12 +435,17 @@ const createNow = async () => {
   try {
     success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
   } catch (error) {
-    if (isSetDialog.value) console.error('Failed to create SET playlist', error)
+    console.error('Failed to create playlist in dialog', error)
   } finally {
+    creatingPlaylist.value = false
     if (runtime.creatingSongListUUID === newUuid) runtime.creatingSongListUUID = ''
   }
-  if (isSetDialog.value && (!success || closing)) {
-    if (!closing) setDestinationNotice.value = 'library.setDestinationCreateFailed'
+  if (!success || closing) {
+    if (!closing) {
+      setDestinationNotice.value = isSetDialog.value
+        ? 'library.setDestinationCreateFailed'
+        : 'common.error'
+    }
     return
   }
   // 在选择对话框内：高亮但不触发双击确认
@@ -513,35 +544,52 @@ onMounted(() => {
   })
   hotkeys('E,Enter', uuid, (event) => {
     if (!event.repeat && !event.isComposing && event.keyCode !== 229) confirmHandle()
+    return false
   })
-  hotkeys('Esc', uuid, () => {
-    cancel()
+  hotkeys('Esc', uuid, (event) => {
+    if (!event.repeat && !event.isComposing && event.keyCode !== 229) cancel()
+    return false
   })
-  utils.setHotkeysScpoe(uuid)
   void nextTick(() => {
     searchInputRef.value?.focus({ preventScroll: true })
   })
 })
 onUnmounted(() => {
   closing = true
-  utils.delHotkeysScope(uuid)
+  clearFlashTimer()
   runtime.dialogSelectedSongListUUID = ''
   runtime.selectSongListDialogShow = false
 })
 
 const flashArea = ref('')
+const clearFlashTimer = () => {
+  if (flashTimer !== null) {
+    clearInterval(flashTimer)
+    flashTimer = null
+  }
+}
 const flashBorder = (flashAreaName: string) => {
+  clearFlashTimer()
   flashArea.value = flashAreaName
   let count = 0
-  const interval = setInterval(() => {
+  flashTimer = setInterval(() => {
     count++
     if (count >= 3) {
-      clearInterval(interval)
+      clearFlashTimer()
       flashArea.value = ''
     }
   }, 500)
 }
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+
+watch(confirmBusy, (busy) => {
+  if (!busy) return
+  void nextTick(() => {
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    if (!active || !shell.value?.contains(active)) {
+      shell.value?.focus({ preventScroll: true })
+    }
+  })
+})
 
 const confirmHandle = async () => {
   if (closing || confirmBusy.value) return
@@ -617,11 +665,6 @@ const confirmHandle = async () => {
     closing = true
     closeWithAnimation(() => emits('confirm', selectedUuid))
   }
-}
-const emits = defineEmits(['cancel', 'confirm'])
-const cancel = () => {
-  closing = true
-  closeWithAnimation(() => emits('cancel'))
 }
 const clearSearch = () => {
   playlistSearch.value = ''
@@ -708,7 +751,11 @@ watch(
 )
 </script>
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -718,6 +765,7 @@ watch(
       :aria-labelledby="uuid"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
       @contextmenu.stop="contextmenuEvent"
     >
       <div
@@ -758,6 +806,7 @@ watch(
               @keydown.enter.stop
               v-if="showCreateNow"
               class="createNowBtn"
+              :disabled="creatingPlaylist"
               @click="createNow"
             >
               {{ t('playlist.createNow') }}
@@ -826,7 +875,14 @@ watch(
                       />
                     </div>
                     <div class="nameRow">
-                      <span class="nameText">{{ item.dirName }}</span>
+                      <bubbleBoxTrigger
+                        tag="span"
+                        class="nameText"
+                        :title="item.dirName"
+                        only-when-overflow
+                      >
+                        {{ item.dirName }}
+                      </bubbleBoxTrigger>
                       <span
                         v-if="
                           runtime.setting.showPlaylistTrackCount &&
@@ -862,7 +918,7 @@ watch(
                     <bubbleBox :dom="sortButtonRef || undefined" :title="sortButtonBubbleTitle" />
                   </div>
                 </div>
-                <div class="sectionBody">
+                <div class="sectionBody" role="tree">
                   <div v-if="isAwaitingTrackCounts" class="trackCountSortLoading" role="status">
                     <span class="trackCountSortLoadingSpinner" aria-hidden="true"></span>
                     <span>{{ t('common.loading') }}</span>

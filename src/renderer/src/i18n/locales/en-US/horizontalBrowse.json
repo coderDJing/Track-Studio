@@ -119,6 +119,9 @@
     "deleteHotCue": "Delete Hot Cue",
     "deleteMemoryCue": "Delete Memory Cue",
     "waveformLoading": "Loading detailed waveform…",
-    "waveformUnavailable": "Detailed waveform unavailable for this track"
+    "waveformUnavailable": "Detailed waveform unavailable for this track",
+    "masterTempo": "Master Tempo",
+    "resetTempo": "Reset Tempo",
+    "quantize": "Quantize"
   }
 }

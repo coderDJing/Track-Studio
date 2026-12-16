@@ -129,6 +129,11 @@ const sureJobs = computed(() =>
     .filter((group) => group.confidence === 'sure' && group.tracks.length > 1)
     .map((group) => ({ group, keepFilePath: keeperOf(group) }))
 )
+const mergeSureDisabledHint = computed(() => {
+  if (props.busy) return t('collectionHealth.busy')
+  if (!sureJobs.value.length) return t('collectionHealth.cues.applyDisabledBatchEmpty')
+  return ''
+})
 const filterCounts = computed(() => ({
   all: props.groups.length,
   sure: props.groups.filter((group) => group.confidence === 'sure').length,
@@ -155,14 +160,16 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
 <template>
   <div class="duplicate-panel">
     <div v-if="totalGroups" class="duplicate-toolbar">
-      <button
-        type="button"
-        class="mini-button accent"
-        :disabled="busy || !sureJobs.length"
-        @click="emits('mergeSure', sureJobs)"
-      >
-        {{ t('collectionHealth.duplicates.mergeSure', { count: sureJobs.length }) }}
-      </button>
+      <bubbleBoxTrigger tag="span" class="toolbar-action-anchor" :title="mergeSureDisabledHint">
+        <button
+          type="button"
+          class="mini-button accent"
+          :disabled="busy || !sureJobs.length"
+          @click="emits('mergeSure', sureJobs)"
+        >
+          {{ t('collectionHealth.duplicates.mergeSure', { count: sureJobs.length }) }}
+        </button>
+      </bubbleBoxTrigger>
       <div class="filter-row">
         <button
           v-if="held.length"
@@ -559,10 +566,14 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   border-radius: 4px;
   padding: 3px 9px;
   cursor: pointer;
-  &:hover {
+  &:hover:not(:disabled) {
     color: #ffffff;
     border-color: var(--accent);
     background-color: var(--accent);
+  }
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
   &.muted {
     color: var(--text-secondary);
@@ -574,7 +585,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
   &.danger {
     color: var(--danger-text);
     border-color: var(--danger-text);
-    &:hover {
+    &:hover:not(:disabled) {
       color: #ffffff;
       background-color: var(--danger-text);
       border-color: var(--danger-text);
@@ -630,8 +641,11 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
 .duplicate-footer {
   padding: 6px 12px;
 }
-.duplicate-toolbar .accent {
+.duplicate-toolbar .toolbar-action-anchor {
   order: 2;
+  display: inline-flex;
+}
+.duplicate-toolbar .accent {
   background: var(--accent);
   color: white;
 }

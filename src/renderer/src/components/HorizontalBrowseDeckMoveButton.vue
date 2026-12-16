@@ -57,6 +57,15 @@ watch(
   }
 )
 
+watch(
+  () => props.disabled,
+  (disabled) => {
+    if (disabled && menuOpen.value) {
+      closeMenu()
+    }
+  }
+)
+
 const addToMixtapeLabel = computed(() =>
   props.readOnlySource ? t('library.addToMixtapeByCopy') : t('library.addToMixtape')
 )

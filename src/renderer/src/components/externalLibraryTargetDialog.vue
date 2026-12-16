@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
-import utils from '@renderer/utils/utils'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import PlaylistSearchClearButton from '@renderer/components/PlaylistSearchClearButton.vue'
 import { isExternalLibraryKind, isSeratoV4SourcePath } from '@shared/externalLibrary'
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import {
   calculateDragApproach,
@@ -57,9 +56,19 @@ const nodes = ref<IPioneerPlaylistTreeNode[]>([])
 const search = ref('')
 const dialogRef = useTemplateRef<HTMLElement>('dialogRef')
 const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef')
-const scope = uuidV4()
+useConfirmDialogPresence()
+const { titleId: scope, keepTabInDialog } = useScopedDialogFocus(
+  dialogRef,
+  () => {
+    if (search.value) {
+      clearSearch()
+      return
+    }
+    cancel()
+  },
+  { focusShell: false }
+)
 const titleId = `external-target-${scope}`
-const { keepTabInDialog } = useDialogFocus(dialogRef)
 useSearchFocusTarget({
   getInput: () => searchInputRef.value,
   scope,
@@ -112,6 +121,40 @@ const selectedPath = computed(() => {
   }
   return pathTo(nodes.value)?.join(' / ') || selectedNode.value.name
 })
+
+const actionDisabledHint = computed(() => {
+  if (treeState.value === 'loading') return t('library.externalWritePlaylistLoading')
+  if (treeState.value === 'failed') return errorMessage.value || t('library.externalTreeReadFailed')
+  if (phase.value === 'ready' && !selectedNode.value)
+    return t('library.externalWriteChoosePlaylist')
+  return ''
+})
+
+const restoreDialogFocus = async () => {
+  await nextTick()
+  if (!dialogVisible.value || !dialogRef.value) return
+  const selectedEl = dialogRef.value.querySelector<HTMLElement>('.selectedDir[tabindex="0"]')
+  if (selectedEl) {
+    selectedEl.focus({ preventScroll: true })
+    return
+  }
+  if (searchInputRef.value && !searchInputRef.value.disabled) {
+    searchInputRef.value.focus({ preventScroll: true })
+    return
+  }
+  dialogRef.value.focus({ preventScroll: true })
+}
+
+const dismissError = async () => {
+  errorMessage.value = ''
+  await nextTick()
+  if (!dialogVisible.value) return
+  if (searchInputRef.value && !searchInputRef.value.disabled) {
+    searchInputRef.value.focus({ preventScroll: true })
+  } else {
+    dialogRef.value?.focus({ preventScroll: true })
+  }
+}
 
 const showFailure = (message: string) => {
   errorMessage.value = message
@@ -213,6 +256,7 @@ const createPlaylist = async () => {
       externalId: response.summary.externalId
     })
   })
+  if (dialogVisible.value) await restoreDialogFocus()
 }
 
 const createNode = async (
@@ -612,13 +656,11 @@ const handleKeydown = (event: KeyboardEvent) => {
 
 onMounted(() => {
   hotkeys('Enter,Esc', scope, handleKeydown)
-  utils.setHotkeysScpoe(scope)
   searchInputRef.value?.focus({ preventScroll: true })
   void loadTree()
 })
 onUnmounted(() => {
   treeLoadVersion += 1
-  utils.delHotkeysScope(scope)
 })
 </script>
 
@@ -631,7 +673,8 @@ onUnmounted(() => {
     aria-modal="true"
     :aria-labelledby="titleId"
     tabindex="-1"
-    @keydown.tab="keepTabInDialog"
+    @pointerdown.self.prevent="dialogRef?.focus({ preventScroll: true })"
+    @keydown.tab.capture="keepTabInDialog"
   >
     <div class="content inner" @contextmenu.stop.prevent="openRootContextMenu">
       <div class="unselectable libraryTitle dialog-title dialog-header">
@@ -721,9 +764,11 @@ onUnmounted(() => {
                     <span v-if="treeState === 'loading'">{{
                       t('library.externalWritePlaylistLoading')
                     }}</span
-                    ><span v-else-if="treeState === 'failed' && errorMessage" role="alert">{{
-                      errorMessage
-                    }}</span
+                    ><span
+                      v-else-if="treeState === 'failed' && errorMessage"
+                      class="selectable"
+                      role="alert"
+                      >{{ errorMessage }}</span
                     ><span v-else>{{
                       t(
                         keyword
@@ -753,17 +798,18 @@ onUnmounted(() => {
         </div>
       </div>
       <div v-if="treeState === 'ready' && errorMessage" class="target-error-banner" role="alert">
-        <span class="target-error-banner__text">{{ errorMessage }}</span>
+        <span class="target-error-banner__text selectable">{{ errorMessage }}</span>
         <button
           type="button"
           class="target-error-banner__close"
           :aria-label="t('common.close')"
-          @click="errorMessage = ''"
+          @keydown.enter.stop
+          @click="dismissError"
         >
           ×
         </button>
       </div>
-      <div class="target-summary" aria-live="polite">
+      <div class="target-summary selectable" aria-live="polite">
         <span>{{ selectedPath || t('library.externalWriteChoosePlaylist') }}</span>
         <span v-if="trackCount">{{
           t('library.externalWriteTrackCount', { count: trackCount })
@@ -773,6 +819,7 @@ onUnmounted(() => {
         :action-label="t('library.externalWriteConfirm')"
         action-shortcut="Enter"
         :action-disabled="interactionLocked || !selectedNode"
+        :action-disabled-hint="actionDisabledHint"
         :cancel-disabled="phase !== 'ready'"
         @confirm="confirm"
         @cancel="cancel"

@@ -47,6 +47,8 @@
     "autoPlayNext": "Auto play next",
     "enablePlaybackRange": "Enable range",
     "playbackRange": "Range",
+    "playbackRangeStart": "Range start ({percent}%)",
+    "playbackRangeEnd": "Range end ({percent}%)",
     "playbackRangeMode": "Range source",
     "playbackRangeModeCustom": "Custom range",
     "playbackRangeModeSection": "Song sections",

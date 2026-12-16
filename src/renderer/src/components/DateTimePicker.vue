@@ -1,16 +1,28 @@
 <template>
-  <div class="dtp" :class="{ 'dtp--open': isOpen }">
-    <div
-      ref="triggerRef"
-      class="dtp-trigger"
-      role="combobox"
-      :aria-expanded="isOpen"
-      tabindex="0"
-      @click="toggleOpen"
-      @keydown="handleTriggerKeydown"
-    >
-      <div class="dtp-trigger__value" :class="{ 'is-placeholder': !hasCommittedValue }">
-        {{ triggerDisplayValue }}
+  <div ref="controlRef" class="dtp" :class="{ 'dtp--open': isOpen }">
+    <div class="dtp-control">
+      <div
+        ref="triggerRef"
+        class="dtp-trigger"
+        :class="{ 'dtp-trigger--has-clear': clearable && hasCommittedValue }"
+        role="combobox"
+        :aria-expanded="isOpen"
+        tabindex="0"
+        @click="toggleOpen"
+        @keydown="handleTriggerKeydown"
+      >
+        <div
+          ref="triggerValueRef"
+          class="dtp-trigger__value"
+          :class="{ 'is-placeholder': !hasCommittedValue }"
+        >
+          {{ triggerDisplayValue }}
+        </div>
+        <div class="dtp-trigger__arrow" aria-hidden="true">
+          <svg viewBox="0 0 16 16" focusable="false">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" />
+          </svg>
+        </div>
       </div>
       <bubbleBoxTrigger
         v-if="clearable && hasCommittedValue"
@@ -26,22 +38,23 @@
       >
         ×
       </bubbleBoxTrigger>
-      <div class="dtp-trigger__arrow" aria-hidden="true">
-        <svg viewBox="0 0 16 16" focusable="false">
-          <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" />
-        </svg>
-      </div>
     </div>
-    <bubbleBox v-if="!isOpen" :dom="triggerRef || undefined" :title="triggerDisplayValue" />
+    <bubbleBox
+      v-if="!isOpen && hasCommittedValue"
+      :dom="triggerValueRef || undefined"
+      :title="triggerDisplayValue"
+      only-when-overflow
+    />
 
     <Teleport :to="triggerRef?.closest('dialog') ?? 'body'">
       <transition name="dtp-fade">
         <div
           v-if="isOpen"
           ref="panelRef"
-          @focusout="handlePanelFocusOut"
           class="dtp-dropdown"
           :style="dropdownStyle"
+          @focusout="handlePanelFocusOut"
+          @keydown.tab.capture="keepPanelTab"
           @click.stop
         >
           <div class="dtp-dropdown__head">
@@ -67,7 +80,7 @@
               type="button"
               class="dtp-nav-btn"
               :disabled="!canShiftMonth(-1)"
-              :aria-label="`${t('filters.dateTimeMonths.1')} -1`"
+              :aria-label="`${t('filters.dateTimeMonth')} -1`"
               @click="shiftMonth(-1)"
             >
               ‹
@@ -79,7 +92,7 @@
               type="button"
               class="dtp-nav-btn"
               :disabled="!canShiftMonth(1)"
-              :aria-label="`${t('filters.dateTimeMonths.1')} +1`"
+              :aria-label="`${t('filters.dateTimeMonth')} +1`"
               @click="shiftMonth(1)"
             >
               ›
@@ -99,7 +112,7 @@
             v-if="viewMode === 'day'"
             ref="calendarRef"
             class="dtp-cal"
-            role="group"
+            role="grid"
             :aria-label="draftDisplayValue"
             tabindex="0"
             @keydown.left.stop.prevent="moveDay(-1)"
@@ -111,8 +124,12 @@
               {{ t(`filters.dateTimeWeekdays.${weekday - 1}`) }}
             </div>
             <template v-for="(cell, index) in calendarCells" :key="`day-${index}`">
-              <div
+              <button
                 v-if="cell.year >= MIN_PICKER_YEAR && cell.year <= MAX_PICKER_YEAR"
+                type="button"
+                tabindex="-1"
+                role="gridcell"
+                :aria-selected="isSelectedDay(cell)"
                 class="dtp-day"
                 :class="{
                   'is-outside': cell.outside,
@@ -122,7 +139,7 @@
                 @click="selectDay(cell)"
               >
                 {{ cell.day }}
-              </div>
+              </button>
               <div v-else aria-hidden="true"></div>
             </template>
           </div>
@@ -172,6 +189,8 @@
                 <div
                   v-for="item in hours"
                   :key="`h-${item}`"
+                  role="option"
+                  :aria-selected="item === hour"
                   class="dtp-time-item"
                   :class="{ 'is-selected': item === hour }"
                   @click="selectHour(item)"
@@ -198,6 +217,8 @@
                 <div
                   v-for="item in minutes"
                   :key="`m-${item}`"
+                  role="option"
+                  :aria-selected="item === minute"
                   class="dtp-time-item"
                   :class="{ 'is-selected': item === minute }"
                   @click="selectMinute(item)"
@@ -224,6 +245,8 @@
                 <div
                   v-for="item in seconds"
                   :key="`s-${item}`"
+                  role="option"
+                  :aria-selected="item === second"
                   class="dtp-time-item"
                   :class="{ 'is-selected': item === second }"
                   @click="selectSecond(item)"
@@ -268,11 +291,14 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import { i18n } from '@renderer/i18n'
+import utils from '@renderer/utils/utils'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useAnchoredPopover } from '@renderer/composables/useAnchoredPopover'
+import { keepTabInContainer } from '@renderer/composables/useDialogFocus'
 import { OVERLAY_GAP, OVERLAY_TOP } from '@renderer/utils/overlayLayout'
 import {
   formatFilterDateTime,
@@ -306,9 +332,13 @@ const minutes = Array.from({ length: 60 }, (_, index) => index)
 const seconds = Array.from({ length: 60 }, (_, index) => index)
 
 const isOpen = ref(false)
+const hotkeyScope = `dtp-${uuidV4()}`
+const controlRef = ref<HTMLElement | null>(null)
 const triggerRef = ref<HTMLElement | null>(null)
+const triggerValueRef = ref<HTMLElement | null>(null)
 const calendarRef = ref<HTMLElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
+const keepPanelTab = (event: KeyboardEvent) => keepTabInContainer(panelRef.value, event)
 const dropdownStyle = useAnchoredPopover(isOpen, triggerRef, panelRef, {
   width: (rect) => Math.max(rect.width, 360),
   maxHeight: () => Math.max(200, window.innerHeight - OVERLAY_TOP - OVERLAY_GAP)
@@ -615,7 +645,7 @@ function handleDocumentPointerDown(event: PointerEvent) {
   if (!isOpen.value) return
   const target = event.target as Node | null
   if (!target) return
-  if (triggerRef.value?.contains(target) || panelRef.value?.contains(target)) return
+  if (controlRef.value?.contains(target) || panelRef.value?.contains(target)) return
   cancelPanel()
 }
 
@@ -635,6 +665,11 @@ function handleGlobalKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopImmediatePropagation()
     cancelPanel()
+    return
+  }
+  if (event.key === 'q' || event.key === 'Q') {
+    event.preventDefault()
+    event.stopImmediatePropagation()
     return
   }
   if (
@@ -665,10 +700,12 @@ watch([hour, minute, second], () => {
 })
 
 watch(isOpen, (open) => {
-  if (!open) return
-  nextTick(() => {
-    syncTimeScroll()
-  })
+  if (open) {
+    utils.setHotkeysScpoe(hotkeyScope)
+    nextTick(() => syncTimeScroll())
+  } else {
+    utils.delHotkeysScope(hotkeyScope)
+  }
 })
 
 onMounted(() => {
@@ -677,381 +714,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (isOpen.value) utils.delHotkeysScope(hotkeyScope)
   document.removeEventListener('pointerdown', handleDocumentPointerDown, true)
   window.removeEventListener('keydown', handleGlobalKeydown, true)
 })
 </script>
 
-<style scoped lang="scss">
-.dtp {
-  position: relative;
-  width: 100%;
-  user-select: none;
-}
-
-.dtp-trigger {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 30px 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background-color: var(--bg-elev);
-  color: var(--text);
-  font-size: 13px;
-  cursor: pointer;
-  box-sizing: border-box;
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-
-  &:hover {
-    border-color: var(--accent);
-  }
-
-  &:focus-visible {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
-  }
-}
-
-.dtp--open .dtp-trigger {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
-}
-
-.dtp-trigger__value {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  &.is-placeholder {
-    color: var(--text-weak);
-  }
-}
-
-.dtp-trigger__clear {
-  flex: 0 0 auto;
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  margin-left: 4px;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--text-weak);
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
-
-  &:focus-visible {
-    outline: 1px solid var(--accent);
-  }
-}
-
-.dtp-trigger__arrow {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 16px;
-  height: 16px;
-  color: var(--text-weak);
-  pointer-events: none;
-  transition: transform 0.2s ease;
-
-  svg {
-    width: 100%;
-    height: 100%;
-  }
-}
-
-.dtp--open .dtp-trigger__arrow {
-  transform: translateY(-50%) rotate(180deg);
-}
-
-.dtp-dropdown {
-  position: fixed;
-  z-index: var(--z-dialog-raised);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background-color: var(--bg-elev);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
-  box-sizing: border-box;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar) transparent;
-}
-
-.dtp-dropdown__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.dtp-draft {
-  flex: 1;
-  min-width: 0;
-  height: 28px;
-  line-height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-elev);
-  color: var(--text);
-  font-size: 13px;
-  box-sizing: border-box;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  &.is-placeholder {
-    color: var(--text-weak);
-  }
-}
-
-.dtp-now {
-  height: 28px;
-  line-height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev);
-  color: var(--text);
-  border-radius: 5px;
-  cursor: pointer;
-  font-size: 13px;
-  box-sizing: border-box;
-
-  &:hover {
-    background: var(--hover);
-    border-color: var(--accent);
-  }
-}
-
-.dtp-nav {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.dtp-nav-btn,
-.dtp-nav-title {
-  height: 28px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev);
-  color: var(--text);
-  border-radius: 5px;
-  cursor: pointer;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  &:hover:not(:disabled) {
-    background: var(--hover);
-    border-color: var(--accent);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-  }
-}
-
-.dtp-nav-btn {
-  width: 28px;
-  font-size: 14px;
-  flex-shrink: 0;
-  padding: 0;
-
-  &:disabled {
-    cursor: default;
-    color: var(--text-weak);
-    opacity: 0.45;
-  }
-}
-
-.dtp-nav-title {
-  flex: 1;
-  font-size: 13px;
-  padding: 0 8px;
-}
-
-.dtp-cal {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 2px;
-}
-
-.dtp-weekday {
-  height: 24px;
-  line-height: 24px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-weak);
-}
-
-.dtp-day {
-  height: 28px;
-  line-height: 28px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--text);
-  border-radius: 4px;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--hover);
-  }
-
-  &.is-outside {
-    color: var(--text-weak);
-    opacity: 0.55;
-  }
-
-  &.is-today:not(.is-selected) {
-    box-shadow: inset 0 0 0 1px var(--accent);
-  }
-
-  &.is-selected {
-    background: var(--accent);
-    color: #ffffff;
-    font-weight: 600;
-    opacity: 1;
-  }
-}
-
-.dtp-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  min-height: 196px;
-}
-
-.dtp-grid-item {
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-elev);
-  color: var(--text);
-  font-size: 13px;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--hover);
-    border-color: var(--accent);
-  }
-
-  &.is-selected {
-    color: var(--accent);
-    font-weight: 600;
-    border-color: var(--accent);
-  }
-}
-
-.dtp-time {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 8px;
-}
-
-.dtp-time-col {
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-elev);
-  overflow: hidden;
-}
-
-.dtp-time-label {
-  height: 24px;
-  line-height: 24px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-weak);
-  border-bottom: 1px solid var(--border);
-}
-
-.dtp-time-list {
-  max-height: 140px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar) transparent;
-
-  &::-webkit-scrollbar {
-    width: 8px;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: var(--scrollbar);
-    border-radius: 4px;
-  }
-}
-
-.dtp-time-item {
-  height: 28px;
-  line-height: 28px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--text);
-  cursor: pointer;
-
-  &:hover {
-    background: var(--hover);
-  }
-
-  &.is-selected {
-    color: var(--accent);
-    font-weight: 600;
-  }
-}
-
-.dtp-now:focus-visible,
-.dtp-grid-item:focus-visible,
-.dtp-cal:focus-visible,
-.dtp-time-list:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.dtp-dropdown__footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 2px;
-}
-
-.dtp-clear-btn {
-  margin-right: auto;
-}
-
-.dtp-fade-enter-active,
-.dtp-fade-leave-active {
-  transition:
-    opacity 0.12s ease,
-    transform 0.12s ease;
-}
-
-.dtp-fade-enter-from,
-.dtp-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-</style>
+<style scoped lang="scss" src="./DateTimePicker.scss"></style>

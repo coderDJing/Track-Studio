@@ -4,6 +4,7 @@ import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { useI18n } from '@renderer/composables/useI18n'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import type { CloudSyncResult } from 'src/types/cloudSync'
 
@@ -12,6 +13,7 @@ const runtime = useRuntimeStore()
 const { t } = useI18n()
 const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => closeDialog())
 const configured = ref<boolean | null>(null)
 const message = ref('')
@@ -97,7 +99,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"

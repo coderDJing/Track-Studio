@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
 import { t, tLabel } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
@@ -26,10 +24,13 @@ const emit = defineEmits<{
   (event: 'cancel'): void
 }>()
 
-const uuid = uuidV4()
 useConfirmDialogPresence()
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, () => cancel(), { focusShell: false })
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const target = ref<'overwrite' | 'new-version'>('new-version')
 const format = ref<'original' | 'wav'>('original')
@@ -85,7 +86,7 @@ const cancel = () => {
 }
 
 const isInteractiveShortcutTarget = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
+  target instanceof Element &&
   Boolean(
     target.closest(
       'button, a, input, textarea, select, [role="button"], [role="checkbox"], [role="radio"], [contenteditable]:not([contenteditable="false"])'
@@ -94,20 +95,11 @@ const isInteractiveShortcutTarget = (target: EventTarget | null) =>
 
 onMounted(() => {
   hotkeys('E,Enter', uuid, (event) => {
-    if (willOverwrite.value || event.isComposing || event.keyCode === 229) return
+    if (willOverwrite.value || event.repeat || event.isComposing || event.keyCode === 229) return
     if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
     event.preventDefault()
     confirm()
   })
-  hotkeys('Esc', uuid, (event) => {
-    if (event.isComposing || event.keyCode === 229) return
-    event.preventDefault()
-    cancel()
-  })
-  utils.setHotkeysScpoe(uuid)
-})
-onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
 })
 </script>
 
@@ -115,18 +107,20 @@ onUnmounted(() => {
   <div
     class="dialog unselectable"
     :class="{ 'dialog-visible': dialogVisible }"
-    role="dialog"
-    aria-modal="true"
-    :aria-labelledby="`${uuid}-title`"
     style="font-size: 14px"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
       class="inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="`${uuid}-title`"
       tabindex="-1"
       style="display: flex; flex-direction: column; width: 460px; height: auto"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc.stop="handleEscape"
     >
       <div class="dialog-title dialog-header">
         <span :id="`${uuid}-title`">{{ t('audioEdit.saveTitle') }}</span>

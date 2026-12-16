@@ -2,8 +2,9 @@
 defineOptions({ inheritAttrs: false })
 import logoAsset from '@renderer/assets/logo.png?asset'
 import { useRuntimeStore } from '@renderer/stores/runtime'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, onUnmounted, watch } from 'vue'
 import menuComponent from './menu.vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import SearchFocusShortcutHints from '@renderer/components/SearchFocusShortcutHints.vue'
 import confirm from '@renderer/components/confirmDialog'
 import { openNewSongsImport } from '@renderer/utils/newSongsImport'
@@ -107,9 +108,10 @@ const toggleClose = async () => {
 }
 const runtime = useRuntimeStore()
 
-window.electron.ipcRenderer.on(props.maxEventChannel, (_event, bool) => {
+const handleWindowMaxEvent = (_event: unknown, bool: boolean) => {
   runtime.isWindowMaximized = bool
-})
+}
+window.electron.ipcRenderer.on(props.maxEventChannel, handleWindowMaxEvent)
 
 type Menu = {
   name: string
@@ -258,54 +260,46 @@ watch(
   { deep: true }
 )
 
-if (props.enableMenuHotkeys) {
-  hotkeys('alt+f', 'windowGlobal', () => {
-    menuArr.value.forEach((item) => {
-      if (item.name === 'menu.file' && !item.disabled) {
-        item.show = true
-        return
-      }
-    })
-  })
-  hotkeys('alt+g', 'windowGlobal', () => {
-    menuArr.value.forEach((item) => {
-      if (item.name === 'menu.migration' && !item.disabled) {
-        item.show = true
-        return
-      }
-    })
-  })
-  hotkeys('alt+c', 'windowGlobal', () => {
-    menuArr.value.forEach((item) => {
-      if (item.name === 'menu.cloudSync' && !item.disabled) {
-        item.show = true
-        return
-      }
-    })
-  })
-  hotkeys('alt+h', 'windowGlobal', () => {
-    menuArr.value.forEach((item) => {
-      if (item.name === 'menu.help' && !item.disabled) {
-        item.show = true
-        return
-      }
-    })
-  })
-
-  hotkeys('alt+q', 'windowGlobal', () => {
-    if (runtime.librarySetupActive) return
-    ;(async () => {
-      await openNewSongsImport('FilterLibrary')
-    })()
-  })
-
-  hotkeys('alt+e', 'windowGlobal', () => {
-    if (runtime.librarySetupActive) return
-    ;(async () => {
-      await openNewSongsImport('CuratedLibrary')
-    })()
+const openMenuByName = (menuName: string) => {
+  menuArr.value.forEach((item) => {
+    if (item.name === menuName && !item.disabled) {
+      item.show = true
+    }
   })
 }
+const handleAltFile = () => openMenuByName('menu.file')
+const handleAltMigration = () => openMenuByName('menu.migration')
+const handleAltCloudSync = () => openMenuByName('menu.cloudSync')
+const handleAltHelp = () => openMenuByName('menu.help')
+const handleAltImportFilter = () => {
+  if (runtime.librarySetupActive) return
+  void openNewSongsImport('FilterLibrary')
+}
+const handleAltImportCurated = () => {
+  if (runtime.librarySetupActive) return
+  void openNewSongsImport('CuratedLibrary')
+}
+
+if (props.enableMenuHotkeys) {
+  hotkeys('alt+f', 'windowGlobal', handleAltFile)
+  hotkeys('alt+g', 'windowGlobal', handleAltMigration)
+  hotkeys('alt+c', 'windowGlobal', handleAltCloudSync)
+  hotkeys('alt+h', 'windowGlobal', handleAltHelp)
+  hotkeys('alt+q', 'windowGlobal', handleAltImportFilter)
+  hotkeys('alt+e', 'windowGlobal', handleAltImportCurated)
+}
+
+onUnmounted(() => {
+  window.electron.ipcRenderer.removeListener(props.maxEventChannel, handleWindowMaxEvent)
+  if (props.enableMenuHotkeys) {
+    hotkeys.unbind('alt+f', 'windowGlobal', handleAltFile)
+    hotkeys.unbind('alt+g', 'windowGlobal', handleAltMigration)
+    hotkeys.unbind('alt+c', 'windowGlobal', handleAltCloudSync)
+    hotkeys.unbind('alt+h', 'windowGlobal', handleAltHelp)
+    hotkeys.unbind('alt+q', 'windowGlobal', handleAltImportFilter)
+    hotkeys.unbind('alt+e', 'windowGlobal', handleAltImportCurated)
+  }
+})
 const menuTriggerRefs = ref<Record<string, HTMLElement | null>>({})
 const setMenuTriggerRef = (name: string, el: unknown) => {
   menuTriggerRefs.value[name] = el instanceof HTMLElement ? el : null
@@ -486,7 +480,14 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
     <div v-if="runtime.platform !== 'Mac'" class="window-controls-space"></div>
     <Teleport to="body">
       <div v-if="runtime.platform !== 'Mac'" class="window-controls">
-        <div class="rightIcon" @click="toggleMinimize()">
+        <bubbleBoxTrigger
+          tag="button"
+          type="button"
+          class="rightIcon"
+          :title="t('common.windowMinimize')"
+          :aria-label="t('common.windowMinimize')"
+          @click="toggleMinimize()"
+        >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <line
               x1="4"
@@ -498,8 +499,17 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
               stroke-linecap="round"
             />
           </svg>
-        </div>
-        <div class="rightIcon" @click="toggleMaximize()">
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          tag="button"
+          type="button"
+          class="rightIcon"
+          :title="t(runtime.isWindowMaximized ? 'common.windowRestore' : 'common.windowMaximize')"
+          :aria-label="
+            t(runtime.isWindowMaximized ? 'common.windowRestore' : 'common.windowMaximize')
+          "
+          @click="toggleMaximize()"
+        >
           <svg
             width="16"
             height="16"
@@ -515,14 +525,22 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
             </template>
             <rect v-else x="3.5" y="3.5" width="9" height="9" rx="1.5" />
           </svg>
-        </div>
-        <div class="rightIcon closeIcon" @click="toggleClose()">
+        </bubbleBoxTrigger>
+        <bubbleBoxTrigger
+          tag="button"
+          type="button"
+          class="rightIcon closeIcon"
+          :title="t('common.close')"
+          :aria-label="t('common.close')"
+          @click="toggleClose()"
+        >
           <svg
             width="15"
             height="15"
             viewBox="0 0 15 15"
             xmlns="http://www.w3.org/2000/svg"
             fill="currentColor"
+            aria-hidden="true"
           >
             <path
               fill-rule="evenodd"
@@ -530,7 +548,7 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
               d="M7.116 8l-4.558 4.558.884.884L8 8.884l4.558 4.558.884-.884L8.884 8l4.558-4.558-.884-.884L8 7.116 3.442 2.558l-.884.884L7.116 8z"
             />
           </svg>
-        </div>
+        </bubbleBoxTrigger>
       </div>
     </Teleport>
   </div>
@@ -670,15 +688,24 @@ const titleMenuButtonMouseEnter = (item: Menu) => {
 
   .rightIcon {
     position: relative;
+    border: 0;
+    padding: 0;
+    background: transparent;
     color: var(--text-weak);
     width: 47px;
     display: flex;
     justify-content: center;
     align-items: center;
     height: 34px;
+    cursor: pointer;
     transition:
       background-color 0.15s ease,
       color 0.15s ease;
+  }
+
+  .rightIcon:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -2px;
   }
 
   .rightIcon::after {

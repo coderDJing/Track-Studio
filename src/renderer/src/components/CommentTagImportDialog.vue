@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { countCommentTags, type CommentTagPreview } from '@shared/commentTags'
 import BaseSelect, { type SelectOption } from '@renderer/components/BaseSelect.vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { tagColumnRevision, tagRevision } from '@renderer/composables/playerTags'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
@@ -9,6 +11,7 @@ import utils from '@renderer/utils/utils'
 const props = defineProps<{ paths: string[] }>()
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement>()
+const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
 const preview = shallowRef<CommentTagPreview>()
 const choices = ref(new Map<string, string>())
 const editedTerms = new Set<string>()
@@ -24,7 +27,19 @@ const done = ref<number>()
 const error = ref('')
 const previousFocus = document.activeElement
 const scope = 'comment-tag-import'
+let disposed = false
+let scanSeq = 0
+useConfirmDialogPresence()
+
+const applyDisabledHint = computed(() => {
+  if (saving.value) return t('common.loading')
+  if (!mappings.value.length) return t('myTags.applyImportDisabledHint')
+  return ''
+})
+
 async function scan() {
+  if (saving.value) return
+  const seq = ++scanSeq
   loading.value = true
   error.value = ''
   preview.value = undefined
@@ -33,6 +48,7 @@ async function scan() {
       'song:my-tags-comment-preview',
       [...props.paths]
     )
+    if (disposed || seq !== scanSeq) return
     const defaults = new Map<string, string>()
     for (const [term] of countCommentTags(result.tracks)) {
       const matching = result.tags.filter((tag) => tag.name.toLowerCase() === term.toLowerCase())
@@ -50,9 +66,9 @@ async function scan() {
     choices.value = defaults
     preview.value = result
   } catch (e) {
-    error.value = String(e instanceof Error ? e.message : e)
+    if (!disposed && seq === scanSeq) error.value = String(e instanceof Error ? e.message : e)
   } finally {
-    loading.value = false
+    if (!disposed && seq === scanSeq) loading.value = false
   }
 }
 async function apply() {
@@ -60,19 +76,45 @@ async function apply() {
   saving.value = true
   error.value = ''
   try {
-    done.value = await window.electron.ipcRenderer.invoke(
+    const count = await window.electron.ipcRenderer.invoke(
       'song:my-tags-comment-apply',
       preview.value.tracks,
       mappings.value
     )
+    if (disposed) return
+    done.value = count
     tagColumnRevision.value++
     tagRevision.value++
   } catch (e) {
-    error.value = String(e instanceof Error ? e.message : e)
+    if (!disposed) error.value = String(e instanceof Error ? e.message : e)
   } finally {
-    saving.value = false
+    if (!disposed) saving.value = false
   }
 }
+function handleDialogKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (
+    event.key === 'Escape' &&
+    (saving.value || event.isComposing || event.keyCode === 229 || event.repeat)
+  ) {
+    event.preventDefault()
+  }
+}
+function handleNativeClose() {
+  if (disposed) return
+  if (saving.value) {
+    if (dialog.value && !dialog.value.open) dialog.value.showModal()
+    return
+  }
+  emit('close')
+}
+watch(
+  done,
+  (value) => {
+    if (value !== undefined) closeButton.value?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
 function termOptions(term: string): SelectOption[] {
   const current = preview.value
   if (!current) return []
@@ -99,6 +141,8 @@ onMounted(() => {
   void scan()
 })
 onUnmounted(() => {
+  disposed = true
+  scanSeq += 1
   utils.delHotkeysScope(scope)
   if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus()
 })
@@ -111,7 +155,8 @@ onUnmounted(() => {
       class="comment-import"
       aria-labelledby="comment-import-title"
       @cancel.prevent="!saving && emit('close')"
-      @keydown.stop
+      @close="handleNativeClose"
+      @keydown="handleDialogKeydown"
     >
       <header id="comment-import-title" class="dialog-header">
         {{ t('myTags.fromComments') }}
@@ -145,25 +190,39 @@ onUnmounted(() => {
         <p v-if="error" role="alert">{{ error }}</p>
       </main>
       <footer>
-        <button class="button" :disabled="saving" @click="emit('close')">
+        <button
+          ref="closeButton"
+          type="button"
+          class="button"
+          :disabled="saving"
+          @click="emit('close')"
+        >
           {{ t('common.close') }}
         </button>
         <button
           v-if="done === undefined && (error || preview?.unreadable.length)"
+          type="button"
           class="button"
-          :disabled="saving"
+          :disabled="saving || loading"
           @click="scan"
         >
           {{ t('myTags.rescan') }}
         </button>
-        <button
+        <bubbleBoxTrigger
           v-if="rows.length && done === undefined"
-          class="button button--primary"
-          :disabled="!mappings.length || saving"
-          @click="apply"
+          tag="span"
+          class="action-anchor"
+          :title="applyDisabledHint"
         >
-          {{ t('myTags.applyImport') }}
-        </button>
+          <button
+            type="button"
+            class="button button--primary"
+            :disabled="!mappings.length || saving"
+            @click="apply"
+          >
+            {{ t('myTags.applyImport') }}
+          </button>
+        </bubbleBoxTrigger>
       </footer>
     </dialog>
   </Teleport>
@@ -232,5 +291,9 @@ summary:focus-visible {
 [role='alert'] {
   overflow-wrap: anywhere;
   color: var(--danger-text);
+  user-select: text;
+}
+.action-anchor {
+  display: inline-flex;
 }
 </style>

@@ -3,6 +3,7 @@ import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runCuratedLibrarySyncUi } from '@renderer/composables/runCuratedLibrarySyncUi'
 import { useCuratedLibrarySyncStatus } from '@renderer/composables/useCuratedLibrarySyncStatus'
@@ -20,6 +21,7 @@ const minimumTerminalUpdatedAt = ref(0)
 const overview = ref<CuratedLibrarySyncOverview | null>(null)
 
 const cancelDialog = () => closeWithAnimation(() => emits('cancel'))
+useConfirmDialogPresence()
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancelDialog)
 const openCuratedSyncSettings = () => {
   closeWithAnimation(() => {
@@ -160,7 +162,11 @@ watch(
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"

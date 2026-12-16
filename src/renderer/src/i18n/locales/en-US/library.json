@@ -60,6 +60,7 @@
     "traktorStorageDirSetupWhy": "Traktor will keep using these copies if the original FRKB tracks are moved or deleted.",
     "traktorStorageDirSetupSettingHint": "This directory is only for Traktor and is separate from the Rekordbox and Serato storage directories.",
     "traktorStorageDirSetupPathLabel": "Traktor track storage directory",
+    "traktorStorageDirSetupPathPlaceholder": "Click to choose the directory Traktor should reference",
     "traktorStorageDirSetupConfirmButton": "Save and continue",
     "externalLibraryLoadingTree": "Loading playlist tree...",
     "externalLibraryEmptyTree": "No playlists in this library yet.",
@@ -96,6 +97,7 @@
     "seratoStorageDirSetupWhy": "Serato will keep using these copies if the original FRKB tracks are moved or deleted.",
     "seratoStorageDirSetupSettingHint": "This directory is only for Serato and is separate from the Rekordbox storage directory.",
     "seratoStorageDirSetupPathLabel": "Serato track storage directory",
+    "seratoStorageDirSetupPathPlaceholder": "Click to choose the directory Serato should reference",
     "seratoStorageDirSetupConfirmButton": "Save and continue",
     "externalWritePlaylistLoading": "Loading playlists...",
     "externalWritePlaylistEmpty": "No usable playlists",
@@ -273,6 +275,7 @@
     "engineDjStorageDirSetupWhy": "Engine DJ will keep using these copies if the original FRKB tracks are moved or deleted.",
     "engineDjStorageDirSetupSettingHint": "This directory is only for Engine DJ and is separate from the Rekordbox and Serato storage directories.",
     "engineDjStorageDirSetupPathLabel": "Engine DJ track storage directory",
+    "engineDjStorageDirSetupPathPlaceholder": "Click to choose the directory Engine DJ should reference",
     "engineDjStorageDirSetupConfirmButton": "Save and continue",
     "externalWriteEngineDjSection": "Engine DJ Playlists"
   }

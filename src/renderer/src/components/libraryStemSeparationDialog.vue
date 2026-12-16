@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDemucsUltraModel, type StemProfile } from '@renderer/composables/useDemucsUltraModel'
@@ -34,10 +35,13 @@ const emit = defineEmits<{
 
 const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition(160)
+useConfirmDialogPresence()
 const starting = ref(false)
 const closing = ref(false)
+const confirmingClose = ref(false)
 const exportingStem = ref<'all' | StemId | ''>('')
 const exportMessage = ref('')
+const exportError = ref(false)
 type StemWaveformPreviewController = { pause: () => void }
 const stemPreviewById = new Map<StemId, StemWaveformPreviewController>()
 const stemWaveforms = ref<Partial<Record<StemId, number[]>>>({})
@@ -180,7 +184,11 @@ const primaryActionLabel = computed(() => {
       ? t('stemSeparation.retryModelDownload')
       : t('stemSeparation.downloadUltraModel')
   }
-  if (isSeparating.value) return statusText.value
+  if (isSeparating.value) {
+    return snapshot.value.status === 'pending'
+      ? t('stemSeparation.pending')
+      : t('stemSeparation.running')
+  }
   if (hasReadyStems.value) return t('stemSeparation.exportAll')
   if (snapshot.value.status === 'failed') return t('stemSeparation.retry')
   return t('stemSeparation.start')
@@ -262,13 +270,16 @@ const startSeparation = async () => {
   if (!canStart.value) return
   starting.value = true
   exportMessage.value = ''
+  exportError.value = false
   try {
     const next = await window.electron.ipcRenderer.invoke('library-stem:start', {
       filePath: props.filePath,
       model: selectedModel.value
     })
+    if (disposed) return
     applySnapshot(next)
   } catch (error) {
+    if (disposed) return
     snapshot.value = {
       ...snapshot.value,
       status: 'failed',
@@ -298,19 +309,23 @@ const exportStems = async (stem: 'all' | StemId) => {
   if (!hasReadyStems.value || exportingStem.value || isSeparating.value) return
   exportingStem.value = stem
   exportMessage.value = ''
+  exportError.value = false
   try {
     const result = await window.electron.ipcRenderer.invoke('library-stem:export', {
       filePath: props.filePath,
       model: selectedModel.value,
       stem
     })
+    if (disposed) return
     const exportedPaths =
       isRecord(result) && Array.isArray(result.exportedPaths) ? result.exportedPaths : []
     if (exportedPaths.length > 0) {
       exportMessage.value = t('stemSeparation.exported', { count: exportedPaths.length })
     }
   } catch (error) {
+    if (disposed) return
     const message = error instanceof Error ? error.message : t('common.unknownError')
+    exportError.value = true
     exportMessage.value = t('stemSeparation.exportFailed', { message })
   } finally {
     exportingStem.value = ''
@@ -338,7 +353,9 @@ const openUltraModelDownloadDialog = async () => {
       await import('./demucsUltraModelDownloadDialog')
     await openDemucsUltraModelDownloadDialog({ initialInfo: ultraModelInfo.value })
   } finally {
-    await Promise.all([refreshUltraModelInfo(), refreshStatus()])
+    if (!disposed) {
+      await Promise.all([refreshUltraModelInfo(), refreshStatus()])
+    }
     starting.value = false
   }
 }
@@ -359,23 +376,41 @@ const selectProfile = async (profile: StemProfile) => {
   for (const preview of stemPreviewById.values()) preview.pause()
   snapshot.value = createIdleStemSnapshot(props.filePath, selectedModel.value)
   if (profile === 'ultra') {
-    void refreshStatus()
+    const statusTask = refreshStatus()
+    if (ultraModelInfo.value === null) {
+      starting.value = true
+      try {
+        await refreshUltraModelInfo()
+      } finally {
+        starting.value = false
+      }
+      if (disposed || selectedProfile.value !== 'ultra') return
+    }
     if (!ultraModelReady.value) await openUltraModelDownloadDialog()
+    await statusTask
     return
   }
   await Promise.all([refreshStatus(), refreshUltraModelInfo()])
 }
 
 const closeDialog = async () => {
-  if (closing.value || Boolean(exportingStem.value)) return
+  if (closing.value || confirmingClose.value || starting.value || Boolean(exportingStem.value))
+    return
   if (isSeparating.value) {
-    const result = await confirm({
-      title: t('stemSeparation.cancelConfirmTitle'),
-      content: [t('stemSeparation.cancelConfirmContent')],
-      confirmText: t('stemSeparation.cancelConfirmAction'),
-      cancelText: t('stemSeparation.cancelConfirmStay')
-    })
-    if (result !== 'confirm') return
+    confirmingClose.value = true
+    let result: string
+    try {
+      result = await confirm({
+        title: t('stemSeparation.cancelConfirmTitle'),
+        content: [t('stemSeparation.cancelConfirmContent')],
+        confirmText: t('stemSeparation.cancelConfirmAction'),
+        cancelText: t('stemSeparation.cancelConfirmStay'),
+        destructive: true
+      })
+    } finally {
+      confirmingClose.value = false
+    }
+    if (result !== 'confirm' || disposed) return
     closing.value = true
     try {
       await window.electron.ipcRenderer.invoke('library-stem:cancel', {
@@ -384,15 +419,17 @@ const closeDialog = async () => {
       })
     } catch (error) {
       closing.value = false
-      snapshot.value = {
-        ...snapshot.value,
-        status: 'failed',
-        errorMessage: error instanceof Error ? error.message : t('common.unknownError')
+      if (!disposed) {
+        snapshot.value = {
+          ...snapshot.value,
+          status: 'failed',
+          errorMessage: error instanceof Error ? error.message : t('common.unknownError')
+        }
       }
       return
     }
   }
-  closeWithAnimation(() => emit('close'))
+  if (!disposed) closeWithAnimation(() => emit('close'))
 }
 
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => {
@@ -434,7 +471,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -566,9 +607,16 @@ onUnmounted(() => {
             </button>
           </div>
         </section>
-        <div class="library-stem-dialog__export-message" :class="{ 'is-visible': exportMessage }">
+        <bubbleBoxTrigger
+          tag="div"
+          class="library-stem-dialog__export-message"
+          :class="{ 'is-visible': exportMessage, 'is-error': exportError }"
+          :role="exportError ? 'alert' : 'status'"
+          :title="exportMessage"
+          only-when-overflow
+        >
           {{ exportMessage }}
-        </div>
+        </bubbleBoxTrigger>
       </div>
       <div class="dialog-footer library-stem-dialog__footer">
         <button
@@ -591,8 +639,8 @@ onUnmounted(() => {
         <button
           type="button"
           class="button library-stem-dialog__footer-button"
-          :class="{ disabled: closing || Boolean(exportingStem) }"
-          :disabled="closing || Boolean(exportingStem)"
+          :class="{ disabled: closing || starting || Boolean(exportingStem) }"
+          :disabled="closing || starting || Boolean(exportingStem)"
           @click="closeDialog"
         >
           {{ closing ? t('common.loading') : t('common.close') }}
@@ -679,6 +727,7 @@ onUnmounted(() => {
 }
 
 .library-stem-dialog__profile-option:disabled {
+  opacity: 0.45;
   cursor: default;
 }
 
@@ -939,16 +988,22 @@ onUnmounted(() => {
   visibility: visible;
 }
 
+.library-stem-dialog__export-message.is-error {
+  color: var(--danger-text);
+}
+
 .library-stem-dialog__footer {
   flex-shrink: 0;
 }
 .library-stem-dialog__footer-button {
-  width: 96px;
+  min-width: 96px;
+  width: auto;
   text-align: center;
   white-space: nowrap;
 }
 .library-stem-dialog__footer-primary {
-  width: 124px;
+  min-width: 124px;
+  width: auto;
 }
 .library-stem-dialog__footer-button.disabled {
   opacity: 0.44;

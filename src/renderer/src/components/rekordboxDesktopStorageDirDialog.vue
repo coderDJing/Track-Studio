@@ -22,11 +22,9 @@ const selectedPath = ref(String(props.initialPath || '').trim())
 const shell = useTemplateRef<HTMLElement>('shell')
 const { keepTabInDialog } = useDialogFocus(shell)
 
-const pathText = computed(
-  () => selectedPath.value || t('rekordboxDesktop.storageDirSetupPathPlaceholder')
-)
 const textKey = (
-  suffix: 'title' | 'intro' | 'why' | 'settingHint' | 'pathLabel' | 'confirmButton'
+  suffix:
+    'title' | 'intro' | 'why' | 'settingHint' | 'pathLabel' | 'pathPlaceholder' | 'confirmButton'
 ) =>
   props.storageKind === 'rekordbox'
     ? t(`rekordboxDesktop.storageDirSetup${suffix[0].toUpperCase()}${suffix.slice(1)}`)
@@ -34,30 +32,45 @@ const textKey = (
         `library.${props.storageKind || 'serato'}StorageDirSetup${suffix[0].toUpperCase()}${suffix.slice(1)}`
       )
 
-let choosing = false
+const pathText = computed(() => selectedPath.value || textKey('pathPlaceholder'))
+const choosing = ref(false)
+const pickerError = ref('')
+let dismissed = false
+
 const pickStorageDir = async () => {
-  if (choosing) return
-  choosing = true
+  if (choosing.value || dismissed) return
+  choosing.value = true
+  pickerError.value = ''
   try {
     const result = await window.electron.ipcRenderer.invoke('select-folder', false)
+    if (dismissed) return
     const nextPath = Array.isArray(result) ? String(result[0] || '').trim() : ''
     if (nextPath) selectedPath.value = nextPath
+  } catch (error) {
+    if (!dismissed) {
+      pickerError.value =
+        error instanceof Error && error.message.trim() ? error.message.trim() : t('common.error')
+    }
   } finally {
-    choosing = false
+    choosing.value = false
   }
 }
 
 const confirm = () => {
+  if (choosing.value || dismissed) return
   if (!selectedPath.value) {
     shell.value?.querySelector<HTMLButtonElement>('.chooseDirDiv')?.focus()
     return
   }
+  dismissed = true
   closeWithAnimation(() => {
     props.confirmCallback(selectedPath.value)
   })
 }
 
 const cancel = () => {
+  if (choosing.value || dismissed) return
+  dismissed = true
   closeWithAnimation(() => {
     props.cancelCallback()
   })
@@ -66,21 +79,27 @@ const cancel = () => {
 onMounted(() => {
   shell.value?.focus({ preventScroll: true })
   hotkeys('E,Enter,Esc', uuid, (event) => {
-    if (event.repeat || event.isComposing || event.keyCode === 229) return
+    if (choosing.value || event.repeat || event.isComposing || event.keyCode === 229) return false
     event.preventDefault()
     if (event.key === 'Escape') cancel()
     else confirm()
+    return false
   })
   utils.setHotkeysScpoe(uuid)
 })
 
 onUnmounted(() => {
+  dismissed = true
   utils.delHotkeysScope(uuid)
 })
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner"
@@ -108,18 +127,21 @@ onUnmounted(() => {
             @keydown.enter.stop
             class="chooseDirDiv"
             :class="{ 'chooseDirDiv--empty': !selectedPath }"
+            :disabled="choosing"
             :title="selectedPath"
             :aria-label="[textKey('pathLabel'), pathText].join(' — ')"
             @click="void pickStorageDir()"
           >
             {{ pathText }}
           </bubbleBoxTrigger>
+          <p v-if="pickerError" role="alert" class="picker-error">{{ pickerError }}</p>
         </div>
       </div>
       <DialogActionFooter
         :action-label="textKey('confirmButton')"
-        :action-disabled="!selectedPath"
+        :action-disabled="choosing || !selectedPath"
         :action-disabled-hint="pathText"
+        :cancel-disabled="choosing"
         @confirm="confirm"
         @cancel="cancel"
       />
@@ -201,5 +223,17 @@ onUnmounted(() => {
 .chooseDirDiv:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.chooseDirDiv:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.picker-error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 </style>

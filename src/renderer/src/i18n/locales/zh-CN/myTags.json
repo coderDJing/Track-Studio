@@ -49,6 +49,7 @@
     "createNamed": "新建「{name}」",
     "unreadable": "{n} 个文件未能读取，查看路径",
     "applyImport": "导入标签",
+    "applyImportDisabledHint": "请先至少为一个 #标记选择要导入的标签",
     "importDone": "已为 {n} 首曲目应用所选标签。",
     "rescan": "重新读取",
     "shortcutAdded": "已为 {n} 首曲目添加标签「{name}」",

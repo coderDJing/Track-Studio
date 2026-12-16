@@ -5,6 +5,7 @@ import type { HorizontalBrowseDeckKey } from '@shared/horizontalBrowseTransport'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import type { useHorizontalBrowseAudioEditController } from './useHorizontalBrowseAudioEditController'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import { t } from '@renderer/utils/translate'
 
 type Deck = HorizontalBrowseDeckKey
 type Edit = ReturnType<typeof useHorizontalBrowseAudioEditController>
@@ -96,6 +97,15 @@ function useDeckPitch(deck: Deck, params: Params) {
         edit.canSave.value &&
         !edit.saving.value
     ),
+    saveDisabledHint: computed(() => {
+      if (!editing.value) return ''
+      if (!edit.writable.value) return t('audioEdit.readOnly')
+      if (edit.saving.value) return t('audioEdit.saving')
+      if (edit.displayPlaying.value) return t('audioEdit.playingLocked')
+      if (!edit.playback.ready.value) return t('audioEdit.notReadyToSave')
+      if (!edit.canSave.value) return t('audioEdit.noChanges')
+      return ''
+    }),
     save: edit.requestSave
   }
 }

@@ -12,6 +12,7 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import confirm from '@renderer/components/confirmDialog'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { keepTabInContainer } from '@renderer/composables/useDialogFocus'
 import utils from '@renderer/utils/utils'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
@@ -67,6 +68,8 @@ const notice = ref('')
 const previewError = ref<'retry' | 'restart' | null>(null)
 const panel = useTemplateRef<HTMLElement>('panel')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+let disposed = false
+let previewRequestSeq = 0
 
 const orderedPreviewIds = computed(
   () => previewOrderIds.value ?? plans.value?.modes[mode.value]?.orderedIds ?? []
@@ -222,12 +225,14 @@ const invoke = (
   })
 
 async function loadPreview(message = '') {
+  const seq = ++previewRequestSeq
   let viewToRestore = captureView()
   loading.value = true
   previewError.value = null
   notice.value = message
   try {
     const result = await invoke({ action: 'preview' })
+    if (disposed || seq !== previewRequestSeq) return
     if (result.status !== 'preview') {
       previewError.value = 'retry'
       notice.value = t(
@@ -254,15 +259,16 @@ async function loadPreview(message = '') {
     viewToRestore ??= result.savedView ?? undefined
     if (viewToRestore) mode.value = viewToRestore.mode
   } catch (error) {
+    if (disposed || seq !== previewRequestSeq) return
     console.error('[setList] load auto-order preview failed', error)
     previewError.value = 'retry'
     notice.value = t('playlist.setAutoOrderPreviewFailed')
   } finally {
-    loading.value = false
+    if (!disposed && seq === previewRequestSeq) loading.value = false
   }
-  if (viewToRestore) {
+  if (!disposed && seq === previewRequestSeq && viewToRestore) {
     await nextTick()
-    await restorePreviewPosition(viewToRestore)
+    if (!disposed && seq === previewRequestSeq) await restorePreviewPosition(viewToRestore)
   }
 }
 
@@ -608,8 +614,9 @@ async function chooseMode(next: SetAutoOrderMode) {
   selectionAnchor.value = -1
 }
 
-function chooseHarmonyMode(next: HarmonyMode) {
-  if (next === harmonyMode.value || busy.value || loading.value) return
+async function chooseHarmonyMode(next: HarmonyMode) {
+  if (next === harmonyMode.value || busy.value || loading.value || confirmingDiscard.value) return
+  if (!(await confirmDiscardIfNeeded('switchMode')) || disposed) return
   harmonyMode.value = next
   if (tracks.value.length) {
     plans.value = buildSetAutoOrderPlans(tracks.value, blocks.value, next)
@@ -722,21 +729,7 @@ function runRowLock(songId: string) {
 }
 
 function keepTabWithinDialog(event: KeyboardEvent) {
-  const container = panel.value
-  const ordered = container?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
-  if (!ordered?.length) {
-    event.preventDefault()
-    return
-  }
-  const first = ordered[0]
-  const last = ordered[ordered.length - 1]
-  if (event.shiftKey && [container, first].includes(document.activeElement as HTMLElement)) {
-    event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first.focus()
-  }
+  keepTabInContainer(panel.value, event)
 }
 
 onMounted(() => {
@@ -760,6 +753,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposed = true
+  previewRequestSeq += 1
   utils.delHotkeysScope(scope)
 })
 </script>
@@ -768,7 +763,7 @@ onUnmounted(() => {
   <div
     class="dialog unselectable"
     :class="{ 'dialog-visible': dialogVisible }"
-    @mousedown.self="panel?.focus({ preventScroll: true })"
+    @pointerdown.self.prevent="panel?.focus({ preventScroll: true })"
   >
     <section
       ref="panel"

@@ -197,6 +197,10 @@ nav button:disabled {
   opacity: 0.4;
   cursor: default;
 }
+nav button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .arrow {
   width: 6px;
   height: 6px;

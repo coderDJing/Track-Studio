@@ -3,6 +3,7 @@ import { computed, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -21,6 +22,7 @@ import type { BpmFixTrack } from '@shared/bpmFix'
 
 const emit = defineEmits<{ close: []; minimize: [] }>()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
 const shell = useTemplateRef<HTMLElement>('shell')
 const error = ref('')
 const submitting = ref(false)
@@ -169,7 +171,11 @@ const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -244,9 +250,15 @@ const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-
                 :aria-label="t('bpmFix.target')"
               />
             </label>
-            <button type="button" class="button" @click="applyToSelection">
-              {{ t('bpmFix.applySelection') }}
-            </button>
+            <bubbleBoxTrigger
+              tag="span"
+              class="batch-action-anchor"
+              :title="!selected ? t('bpmFix.noSelection') : ''"
+            >
+              <button type="button" class="button" :disabled="!selected" @click="applyToSelection">
+                {{ t('bpmFix.applySelection') }}
+              </button>
+            </bubbleBoxTrigger>
             <span class="selection-count">{{ t('bpmFix.selected', { count: selected }) }}</span>
           </div>
           <OverlayScrollbarsComponent
@@ -271,7 +283,10 @@ const reveal = (path: string) => window.electron.ipcRenderer.send('show-item-in-
                   v-for="track in snapshot.tracks"
                   :key="track.id"
                   :class="{ focused: focused?.id === track.id }"
+                  tabindex="0"
                   @click="focusedId = track.id"
+                  @focusin="focusedId = track.id"
+                  @keydown.enter.self="focusedId = track.id"
                 >
                   <td v-if="advanced">
                     <bubbleBoxTrigger
@@ -680,6 +695,13 @@ tbody tr {
 tbody tr:hover,
 tr.focused {
   background: var(--hover);
+}
+tbody tr:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.batch-action-anchor {
+  display: inline-flex;
 }
 .song-cell span {
   display: block;

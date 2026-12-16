@@ -10,6 +10,7 @@ import settingsIcon from '@renderer/assets/setting.svg?asset'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import {
   editTag,
+  formatTagError,
   openPlayerTags,
   playerTagCatalog,
   readPlayerTags,
@@ -90,6 +91,7 @@ const groups = computed(() => {
   }
   return result
 })
+let preserveErrorOnNextWatch = false
 watch(
   [paths, open, tagRevision, reload],
   async ([files, expanded], _, onCleanup) => {
@@ -97,7 +99,11 @@ watch(
     onCleanup(() => {
       current = false
     })
-    error.value = ''
+    if (preserveErrorOnNextWatch) {
+      preserveErrorOnNextWatch = false
+    } else {
+      error.value = ''
+    }
     loading.value = expanded
     if (!expanded && (!files.length || playerTagCatalog.value.length)) return
     try {
@@ -110,7 +116,7 @@ watch(
     } catch (e) {
       if (current) {
         selection.value = undefined
-        error.value = String(e)
+        error.value = formatTagError(e)
       }
     } finally {
       if (current) loading.value = false
@@ -159,16 +165,18 @@ async function apply(id: string, enabled?: boolean, fromShortcut = false) {
     }
   } catch (e) {
     if (!open.value) {
+      preserveErrorOnNextWatch = true
       showTagPanel(true)
       emit('reveal')
     }
-    error.value = String(e)
+    error.value = formatTagError(e)
   } finally {
     writes.value--
   }
 }
 function onKey(e: KeyboardEvent) {
   if (
+    writes.value > 0 ||
     !pane.value.selectedSongFilePath.length ||
     !paths.value.length ||
     tagDialog.value ||

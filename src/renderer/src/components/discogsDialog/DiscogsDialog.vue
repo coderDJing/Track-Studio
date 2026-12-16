@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, useTemplateRef } from 'vue'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { computed, useTemplateRef, watch } from 'vue'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -15,10 +16,9 @@ const props = withDefaults(defineProps<DiscogsDialogProps>(), {
 })
 
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
-onMounted(() => shell.value?.focus({ preventScroll: true }))
-
+const tokenField = useTemplateRef<HTMLInputElement>('tokenField')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
 
 const queryFields = [
   'catalogNumber',
@@ -67,6 +67,47 @@ const {
   }
 })
 
+const { keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => {
+  if (!savingToken.value) handleCancel()
+})
+
+const confirmDisabledHint = computed(() => {
+  if (state.suggestionLoading) return t('metadata.discogsSuggestionLoading')
+  if (!canConfirm.value) return t('metadata.musicbrainzApplyDisabledHint')
+  return ''
+})
+
+function handleDialogKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('textarea, input, button, a, select, [role="button"], [role="checkbox"]'))
+    return
+  runDialogShortcut(event, () => void handleConfirm())
+}
+
+watch(
+  showTokenPanel,
+  (visible) => {
+    if (visible) {
+      tokenField.value?.focus({ preventScroll: true })
+    } else if (document.activeElement === document.body) {
+      shell.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
+
+watch(
+  [() => state.searching, savingToken],
+  ([searching, saving]) => {
+    if (!searching && !saving && document.activeElement === document.body) {
+      shell.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
+
 function openAttribution() {
   const url = state.suggestion?.attribution?.url || 'https://www.discogs.com'
   window.electron.ipcRenderer.send('openLocalBrowser', url)
@@ -74,7 +115,11 @@ function openAttribution() {
 </script>
 
 <template>
-  <div class="dialog discogs-dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog discogs-dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -84,7 +129,8 @@ function openAttribution() {
       :aria-labelledby="`${queryId}-title`"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
-      @keydown.esc.stop="runDialogShortcut($event, handleCancel)"
+      @keydown.esc="handleEscape"
+      @keydown="handleDialogKeydown"
     >
       <div :id="`${queryId}-title`" class="dialog-title dialog-header">
         {{ t('metadata.discogsDialogTitle') }}
@@ -136,11 +182,11 @@ function openAttribution() {
               </div>
               <div v-if="showTokenPanel" class="acoustid-panel">
                 <div class="panel-title">{{ t('metadata.discogsSetupTitle') }}</div>
-                <p>{{ t('metadata.discogsSettingDesc1') }}</p>
-                <p>{{ t('metadata.discogsSettingDesc2') }}</p>
-                <p>{{ t('metadata.discogsSettingDesc3') }}</p>
+                <p>{{ t('metadata.discogsSetupDesc1') }}</p>
+                <p>{{ t('metadata.discogsSetupDesc2') }}</p>
                 <div class="acoustid-input-row">
                   <input
+                    ref="tokenField"
                     v-model="tokenInput"
                     :aria-label="t('metadata.discogsTokenPlaceholder')"
                     :aria-describedby="tokenError ? `${queryId}-token-error` : undefined"
@@ -309,6 +355,8 @@ function openAttribution() {
         :action-label="t('metadata.discogsApplySelection')"
         hide-shortcuts
         :action-disabled="!canConfirm"
+        :action-disabled-hint="confirmDisabledHint"
+        :cancel-disabled="savingToken"
         @confirm="handleConfirm"
         @cancel="handleCancel"
       />

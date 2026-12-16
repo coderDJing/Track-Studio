@@ -41,7 +41,11 @@ export const chooseSourceRetentionMode = async (params: {
     content,
     options: [
       { key: 'enter', label: t('rekordboxDesktop.keepSourceTracks') },
-      { key: 'reset', label: t('rekordboxDesktop.deleteSourceTracksToRecycleBin') },
+      {
+        key: 'reset',
+        label: t('rekordboxDesktop.deleteSourceTracksToRecycleBin'),
+        destructive: true
+      },
       { key: 'cancel', label: t('common.cancel') }
     ],
     innerWidth: 620,

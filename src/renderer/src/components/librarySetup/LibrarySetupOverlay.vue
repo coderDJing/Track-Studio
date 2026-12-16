@@ -13,6 +13,7 @@ import {
 import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
@@ -85,6 +86,12 @@ const handleDbNameKeydown = (event: KeyboardEvent) => {
     goNextFromPath()
   }
 }
+const handlePanelEscape = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  event.stopPropagation()
+  void cancelOrExit()
+}
 onMounted(() => {
   panelRef.value?.focus({ preventScroll: true })
 })
@@ -95,7 +102,10 @@ watch(step, async () => {
 </script>
 
 <template>
-  <div class="library-setup-overlay unselectable">
+  <div
+    class="library-setup-overlay unselectable"
+    @pointerdown.self.prevent="panelRef?.focus({ preventScroll: true })"
+  >
     <div
       ref="panelRef"
       class="library-setup-panel"
@@ -106,6 +116,7 @@ watch(step, async () => {
       :aria-labelledby="titleId"
       :aria-busy="submitting"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handlePanelEscape"
     >
       <img
         class="library-setup-logo theme-icon"
@@ -146,7 +157,7 @@ watch(step, async () => {
             type="button"
             class="button"
             :disabled="submitting"
-            @keydown.enter.stop.prevent="cancelOrExit()"
+            @keydown.enter.stop="runDialogShortcut($event, () => void cancelOrExit())"
             @click="cancelOrExit()"
           >
             {{ footerExitLabel }} <kbd aria-hidden="true">Esc</kbd>
@@ -171,7 +182,7 @@ watch(step, async () => {
             type="button"
             class="button"
             :disabled="submitting"
-            @keydown.enter.stop.prevent="goBack()"
+            @keydown.enter.stop="runDialogShortcut($event, goBack)"
             @click="goBack()"
           >
             {{ t('common.back') }}
@@ -220,7 +231,7 @@ watch(step, async () => {
             type="button"
             class="button"
             :disabled="submitting"
-            @keydown.enter.stop.prevent="goBack()"
+            @keydown.enter.stop="runDialogShortcut($event, goBack)"
             @click="goBack()"
           >
             {{ t('common.back') }}
@@ -229,7 +240,7 @@ watch(step, async () => {
             type="button"
             class="button button--primary"
             :disabled="submitting"
-            @keydown.enter.stop.prevent="goNextFromPath()"
+            @keydown.enter.stop="runDialogShortcut($event, goNextFromPath)"
             @click="goNextFromPath()"
           >
             {{ t('common.next') }}
@@ -243,6 +254,7 @@ watch(step, async () => {
             v-model="fingerprintModeModel"
             name="librarySetupFingerprintMode"
             :options="fingerprintOptions"
+            :disabled="submitting"
           >
             <template #option="{ opt }">
               <span class="label">{{ opt.label }}</span>
@@ -270,7 +282,7 @@ watch(step, async () => {
             type="button"
             class="button"
             :disabled="submitting"
-            @keydown.enter.stop.prevent="goBack()"
+            @keydown.enter.stop="runDialogShortcut($event, goBack)"
             @click="goBack()"
           >
             {{ t('common.back') }}
@@ -279,7 +291,7 @@ watch(step, async () => {
             type="button"
             class="button button--primary"
             :disabled="submitting"
-            @keydown.enter.stop.prevent="submitCreate()"
+            @keydown.enter.stop="runDialogShortcut($event, () => void submitCreate())"
             @click="submitCreate()"
           >
             {{ t('database.createNewDb') }} <kbd aria-hidden="true">E</kbd>
@@ -309,6 +321,8 @@ watch(step, async () => {
 
 .library-setup-panel {
   width: min(640px, 100%);
+  max-height: calc(100vh - 83px);
+  overflow-y: auto;
   padding: 28px 28px 24px;
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 12px;

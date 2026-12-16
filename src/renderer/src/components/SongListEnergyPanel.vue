@@ -152,7 +152,7 @@ dd {
   background: linear-gradient(
     to right,
     var(--meter-fill) var(--score, 0%),
-    var(--hover) var(--score, 0%)
+    color-mix(in srgb, var(--text) 14%, transparent) var(--score, 0%)
   );
   mask-image: repeating-linear-gradient(to right, #000 0 calc(10% - 2px), transparent 0 10%);
 }
@@ -199,7 +199,7 @@ dd {
   background: linear-gradient(
     to right,
     color-mix(in srgb, var(--accent) 70%, var(--text-weak)) var(--score),
-    var(--hover) var(--score)
+    color-mix(in srgb, var(--text) 14%, transparent) var(--score)
   );
 }
 

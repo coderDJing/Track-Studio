@@ -80,6 +80,7 @@ provide(virtualLibraryTreeKey, {
     :virtual-root="root"
     :virtual-empty-hint="t(syncing ? 'qqMusic.syncingLibraryHint' : 'qqMusic.emptyLibraryHint')"
     :virtual-syncing="syncing"
+    :virtual-show-hint="!syncing && lists.length === 0"
     @virtual-menu="emit('rootMenu', $event)"
   >
     <template #title

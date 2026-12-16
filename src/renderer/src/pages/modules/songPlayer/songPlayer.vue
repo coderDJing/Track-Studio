@@ -820,6 +820,7 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
             <img
               v-else
               :src="placeholderLogo"
+              class="theme-icon"
               style="width: 48px; height: 48px"
               draggable="false"
             />

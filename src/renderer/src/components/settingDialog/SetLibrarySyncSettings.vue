@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import singleCheckbox from '../singleCheckbox.vue'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import confirm from '../confirmDialog'
@@ -120,6 +120,11 @@ async function refresh() {
 }
 async function changeEnabled(value: boolean) {
   if (busy.value) return
+  const activeElement = typeof document !== 'undefined' ? document.activeElement : null
+  const keepCheckboxFocus =
+    typeof HTMLElement !== 'undefined' &&
+    activeElement instanceof HTMLElement &&
+    activeElement.id === 'set-library-cloud-sync'
   const previous = enabled.value
   enabledRevision += 1
   enabled.value = value
@@ -130,13 +135,23 @@ async function changeEnabled(value: boolean) {
       'setLibrarySync/setEnabled',
       value
     )
-    enabled.value = result.enabled
+    if (mounted) enabled.value = result.enabled
   } catch (e) {
-    enabled.value = previous
-    error.value = String(e)
+    if (mounted) {
+      enabled.value = previous
+      error.value = String(e)
+    }
   } finally {
     busy.value = false
-    await refresh()
+    if (mounted) {
+      await refresh()
+      if (mounted && keepCheckboxFocus && typeof document !== 'undefined') {
+        await nextTick()
+        if (mounted && document.activeElement === document.body) {
+          document.getElementById('set-library-cloud-sync')?.focus({ preventScroll: true })
+        }
+      }
+    }
   }
 }
 async function sync(resolution?: SetSyncResolution, applyChoices = false) {
@@ -169,6 +184,7 @@ async function sync(resolution?: SetSyncResolution, applyChoices = false) {
             ? t('cloudSync.setLibrary.confirmCueChoices')
             : t(`cloudSync.setLibrary.confirm${resolution === 'local' ? 'Local' : 'Cloud'}`)
         ],
+        destructive: true,
         confirmOnEnter: false
       })
       if (choice !== 'confirm' || !mounted) return
@@ -184,10 +200,10 @@ async function sync(resolution?: SetSyncResolution, applyChoices = false) {
     )
     if (mounted && revision === statusRevision) applyStatus(next)
   } catch (e) {
-    error.value = String(e)
+    if (mounted) error.value = String(e)
   } finally {
     busy.value = false
-    await refresh()
+    if (mounted) await refresh()
   }
 }
 onMounted(() => {
@@ -209,7 +225,7 @@ async function cancel() {
   try {
     await window.electron.ipcRenderer.invoke('setLibrarySync/cancel')
   } catch (e) {
-    error.value = String(e)
+    if (mounted) error.value = String(e)
     cancelling.value = false
   }
 }

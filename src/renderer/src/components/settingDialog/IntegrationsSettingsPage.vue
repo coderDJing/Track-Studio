@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, useTemplateRef } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -44,9 +44,11 @@ const {
   acoustIdKeyDirty,
   acoustIdHasAppKey,
   openAcoustIdSite,
-  handleAcoustIdKeyBlur
+  handleAcoustIdKeyBlur,
+  revertAcoustIdKeyDraft
 } = useAcoustIdKey(runtime, setSetting)
 const acoustIdStepsOpen = ref(false)
+const acoustIdInputRef = useTemplateRef<HTMLInputElement>('acoustIdInputRef')
 const {
   discogsTokenDraft,
   discogsTokenValidating,
@@ -54,14 +56,58 @@ const {
   discogsTokenSaved,
   discogsTokenDirty,
   openDiscogsDeveloperSettings,
-  handleDiscogsTokenBlur
+  handleDiscogsTokenBlur,
+  revertDiscogsTokenDraft
 } = useDiscogsToken(runtime, setSetting)
 const discogsStepsOpen = ref(false)
+const discogsInputRef = useTemplateRef<HTMLInputElement>('discogsInputRef')
+
+const validateAcoustIdKey = async () => {
+  const keepFocus = document.activeElement === acoustIdInputRef.value
+  const ok = await handleAcoustIdKeyBlur()
+  if (keepFocus) {
+    await nextTick()
+    if (document.activeElement === document.body) {
+      acoustIdInputRef.value?.focus({ preventScroll: true })
+    }
+  }
+  return ok
+}
+
+const handleAcoustIdKeyEnter = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  void validateAcoustIdKey()
+}
+
+const validateDiscogsToken = async () => {
+  const keepFocus = document.activeElement === discogsInputRef.value
+  const ok = await handleDiscogsTokenBlur()
+  if (keepFocus) {
+    await nextTick()
+    if (document.activeElement === document.body) {
+      discogsInputRef.value?.focus({ preventScroll: true })
+    }
+  }
+  return ok
+}
+
+const handleDiscogsTokenEnter = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  void validateDiscogsToken()
+}
 
 const unregisterLeaveGuard = registerBeforeLeaveGuard(async () => {
-  const acoustIdOk = await handleAcoustIdKeyBlur()
-  const discogsOk = await handleDiscogsTokenBlur()
-  return acoustIdOk && discogsOk
+  if (acoustIdKeyDirty.value || acoustIdKeyValidating.value) {
+    const acoustIdOk = acoustIdKeyErrorText.value ? false : await handleAcoustIdKeyBlur()
+    if (!acoustIdOk) revertAcoustIdKeyDraft()
+  }
+  if (discogsTokenDirty.value || discogsTokenValidating.value) {
+    const discogsOk = discogsTokenErrorText.value ? false : await handleDiscogsTokenBlur()
+    if (!discogsOk) revertDiscogsTokenDraft()
+  }
+  return true
 })
 onBeforeUnmount(unregisterLeaveGuard)
 
@@ -281,6 +327,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
         <div class="settings-acoustid-row">
           <input
             id="setting-acoustid-key"
+            ref="acoustIdInputRef"
             v-model="acoustIdKeyDraft"
             :aria-describedby="acoustIdKeyErrorText ? 'setting-acoustid-key-error' : undefined"
             @input="acoustIdKeyErrorText = ''"
@@ -288,15 +335,15 @@ const enableExplorerContextMenuModel = computed<boolean>({
             :class="{ 'settings-text-input--invalid': acoustIdKeyErrorText }"
             :placeholder="t('metadata.acoustidSettingPlaceholder')"
             :disabled="acoustIdKeyValidating"
-            @keydown.enter.prevent="handleAcoustIdKeyBlur"
-            @blur="handleAcoustIdKeyBlur"
+            @keydown.enter="handleAcoustIdKeyEnter"
+            @blur="validateAcoustIdKey"
           />
           <button
             type="button"
             class="settings-inline-button"
             :disabled="acoustIdKeyValidating || !acoustIdKeyDirty"
             @mousedown.prevent
-            @click="handleAcoustIdKeyBlur"
+            @click="validateAcoustIdKey"
           >
             {{ t('metadata.verifyAndSave') }}
           </button>
@@ -353,6 +400,7 @@ const enableExplorerContextMenuModel = computed<boolean>({
         <div class="settings-acoustid-row">
           <input
             id="setting-discogs-token"
+            ref="discogsInputRef"
             v-model="discogsTokenDraft"
             :aria-describedby="discogsTokenErrorText ? 'setting-discogs-token-error' : undefined"
             @input="discogsTokenErrorText = ''"
@@ -360,15 +408,15 @@ const enableExplorerContextMenuModel = computed<boolean>({
             :class="{ 'settings-text-input--invalid': discogsTokenErrorText }"
             :placeholder="t('metadata.discogsSettingPlaceholder')"
             :disabled="discogsTokenValidating"
-            @keydown.enter.prevent="handleDiscogsTokenBlur"
-            @blur="handleDiscogsTokenBlur"
+            @keydown.enter="handleDiscogsTokenEnter"
+            @blur="validateDiscogsToken"
           />
           <button
             type="button"
             class="settings-inline-button"
             :disabled="discogsTokenValidating || !discogsTokenDirty"
             @mousedown.prevent
-            @click="handleDiscogsTokenBlur"
+            @click="validateDiscogsToken"
           >
             {{ t('metadata.verifyAndSave') }}
           </button>

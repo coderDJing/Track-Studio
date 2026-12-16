@@ -1,9 +1,11 @@
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import hotkeys from 'hotkeys-js'
 import type {
   ShortcutChangeResult,
   ShortcutRegistrationFailure
 } from '@shared/playerGlobalShortcuts'
 import confirmDialog from '@renderer/components/confirmDialog'
+import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import utils from '@renderer/utils/utils'
@@ -22,6 +24,7 @@ type ShortcutDialogOptions = {
 
 export function useShortcutDialogControls(options: ShortcutDialogOptions) {
   const dialog = useTemplateRef<HTMLElement>('shortcutDialog')
+  const runtime = useRuntimeStore()
   const opener = document.activeElement
   const saving = ref(false)
   const closing = ref(false)
@@ -29,11 +32,19 @@ export function useShortcutDialogControls(options: ShortcutDialogOptions) {
   const { dialogVisible, closeWithAnimation } = useDialogTransition()
   const focusDialog = () => dialog.value?.focus({ preventScroll: true })
 
+  function handleWindowKeyDown(event: KeyboardEvent) {
+    if (runtime.confirmShow || hotkeys.getScope() !== options.scope) return
+    if (dialog.value && event.target instanceof Node && dialog.value.contains(event.target)) return
+    handleKeyDown(event)
+  }
+
   onMounted(() => {
     utils.setHotkeysScpoe(options.scope)
+    window.addEventListener('keydown', handleWindowKeyDown, true)
     focusDialog()
   })
   onUnmounted(() => {
+    window.removeEventListener('keydown', handleWindowKeyDown, true)
     utils.delHotkeysScope(options.scope)
     if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
   })
@@ -107,14 +118,17 @@ export function useShortcutDialogControls(options: ShortcutDialogOptions) {
 
   function handleKeyDown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-    if (event.key === 'Tab') cycleButtons(event)
-    else if (event.key === 'Escape') runDialogShortcut(event, cancel)
-    else if (event.key === 'Enter') runDialogShortcut(event, () => void confirm())
+    const hasPrimaryModifier = event.ctrlKey || event.altKey || event.metaKey
+    if (event.key === 'Tab' && !hasPrimaryModifier) cycleButtons(event)
+    else if (event.key === 'Escape' && !hasPrimaryModifier && !event.shiftKey)
+      runDialogShortcut(event, cancel)
+    else if (event.key === 'Enter' && !hasPrimaryModifier && !event.shiftKey)
+      runDialogShortcut(event, () => void confirm())
     else if (!locked.value && !event.repeat && !event.getModifierState('AltGraph')) {
       options.capture(event)
       if (event.defaultPrevented) event.stopPropagation()
     }
   }
 
-  return { dialog, dialogVisible, locked, saving, confirm, cancel, handleKeyDown }
+  return { dialog, dialogVisible, locked, saving, confirm, cancel, focusDialog, handleKeyDown }
 }

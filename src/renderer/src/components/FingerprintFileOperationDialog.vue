@@ -4,6 +4,7 @@ import DialogActionFooter from './DialogActionFooter.vue'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { uniqueRendererFilePaths } from '@renderer/utils/filePathComparison'
@@ -22,6 +23,7 @@ const shell = useTemplateRef<HTMLElement>('shell')
 const resultHeading = useTemplateRef<HTMLElement>('resultHeading')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => cancel())
+useConfirmDialogPresence()
 
 const paths = ref<string[]>([])
 const choosing = ref(false)
@@ -164,7 +166,11 @@ const revealBackup = () => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       class="inner"

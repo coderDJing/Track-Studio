@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, useId, useTemplateRef } from 'vue'
-import hotkeys from 'hotkeys-js'
+import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import type { SetTrackLocation, SetTrackLookup } from '@shared/setTrackLocations'
 import { t } from '@renderer/utils/translate'
 import { findDirPathByUuid } from '@renderer/utils/libraryUtils'
-import utils from '@renderer/utils/utils'
 
 const props = defineProps<{ songName: string; query: SetTrackLookup }>()
 const emit = defineEmits<{ close: []; locate: [location: SetTrackLocation] }>()
-const heading = useId()
-const scope = `set-locations-${heading}`
+const shell = useTemplateRef<HTMLElement>('shell')
 const locations = shallowRef<SetTrackLocation[]>([])
 const folderPaths = computed(() => {
   const paths = new Map<string, string>()
@@ -27,34 +26,51 @@ const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const close = () => closeWithAnimation(() => emit('close'))
 const locate = (row: SetTrackLocation) => closeWithAnimation(() => emit('locate', row))
+const {
+  titleId: heading,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, close, {
+  focusShell: false
+})
+useConfirmDialogPresence()
+let disposed = false
 onMounted(async () => {
-  closeButton.value?.focus()
-  hotkeys('esc', scope, close)
-  utils.setHotkeysScpoe(scope)
+  closeButton.value?.focus({ preventScroll: true })
   try {
-    locations.value = await window.electron.ipcRenderer.invoke('setList:track-locations', {
+    const result = (await window.electron.ipcRenderer.invoke('setList:track-locations', {
       ...props.query
-    })
+    })) as SetTrackLocation[]
+    if (disposed) return
+    locations.value = result
     status.value = locations.value.length ? '' : 'library.setLocationsEmpty'
   } catch (error) {
+    if (disposed) return
     console.error('[setList] lookup track locations failed', error)
     status.value = 'library.setLocationsFailed'
   }
 })
 onUnmounted(() => {
-  hotkeys.unbind('esc', scope)
-  utils.delHotkeysScope(scope)
+  disposed = true
 })
 </script>
 
 <template>
-  <div class="dialog" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <section
+      ref="shell"
       v-dialog-drag="'.dialog-title'"
       class="inner locations-dialog"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="heading"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
       <div :id="heading" class="dialog-title dialog-header">
         {{ t('library.viewSetLocations') }}
@@ -138,7 +154,7 @@ onUnmounted(() => {
   background-color: currentColor;
   mask: url('@renderer/assets/folder.svg') center / contain no-repeat;
 }
-.locate-button:focus-visible {
+.locations-dialog button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

@@ -19,6 +19,8 @@ const audio = ref<HTMLAudioElement | null>(null)
 const canvas = ref<HTMLCanvasElement | null>(null)
 const isPlaying = ref(false)
 const playedRatio = ref(0)
+const pendingSeekRatio = ref<number | null>(null)
+const playbackError = ref('')
 let resizeObserver: ResizeObserver | null = null
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
@@ -66,46 +68,110 @@ const drawWaveform = () => {
 const syncPlayedRatio = () => {
   const element = audio.value
   if (!element || !Number.isFinite(element.duration) || element.duration <= 0) {
-    playedRatio.value = 0
+    if (pendingSeekRatio.value === null) playedRatio.value = 0
     return
   }
   playedRatio.value = clamp(element.currentTime / element.duration, 0, 1)
 }
 
+const handleLoadedMetadata = () => {
+  const element = audio.value
+  if (
+    element &&
+    pendingSeekRatio.value !== null &&
+    Number.isFinite(element.duration) &&
+    element.duration > 0
+  ) {
+    element.currentTime = pendingSeekRatio.value * element.duration
+    pendingSeekRatio.value = null
+  }
+  syncPlayedRatio()
+}
+
+const handleAudioError = () => {
+  isPlaying.value = false
+  pendingSeekRatio.value = null
+  playbackError.value = t('stemSeparation.previewPlayFailed')
+}
+
 const play = async (fromStart = false) => {
   const element = audio.value
   if (!element) return
+  playbackError.value = ''
   pauseOtherAppPlayback('stem-preview')
   emit('play')
-  if (fromStart) {
+  const atEnd =
+    Number.isFinite(element.duration) &&
+    element.duration > 0 &&
+    element.currentTime >= element.duration
+  if (fromStart || atEnd) {
+    pendingSeekRatio.value = null
     element.currentTime = 0
     playedRatio.value = 0
   }
   try {
     await element.play()
-  } catch {}
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return
+    isPlaying.value = false
+    playbackError.value = t('stemSeparation.previewPlayFailed')
+  }
 }
 
 const togglePlayback = () => {
   if (!audio.value) return
   if (audio.value.paused) {
-    void play(true)
+    void play(false)
   } else {
     audio.value.pause()
   }
 }
 
-const seekAndPlay = (event: MouseEvent) => {
+const seekToRatio = (ratio: number, autoPlay: boolean) => {
   const element = audio.value
+  if (!element) return
+  const clamped = clamp(ratio, 0, 1)
+  playbackError.value = ''
+  if (Number.isFinite(element.duration) && element.duration > 0) {
+    pendingSeekRatio.value = null
+    element.currentTime = clamped * element.duration
+    syncPlayedRatio()
+  } else {
+    pendingSeekRatio.value = clamped
+    playedRatio.value = clamped
+  }
+  if (autoPlay) void play(false)
+}
+
+const seekAndPlay = (event: MouseEvent) => {
+  if (event.detail === 0) {
+    togglePlayback()
+    return
+  }
   const target = canvas.value
-  if (!element || !target) return
+  if (!target) return
   const bounds = target.getBoundingClientRect()
   const ratio = clamp((event.clientX - bounds.left) / Math.max(1, bounds.width), 0, 1)
-  if (Number.isFinite(element.duration) && element.duration > 0) {
-    element.currentTime = ratio * element.duration
-    syncPlayedRatio()
+  seekToRatio(ratio, true)
+}
+
+const handleWaveformKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.altKey || event.ctrlKey || event.metaKey) return
+  const step = event.shiftKey ? 0.15 : 0.05
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    seekToRatio(playedRatio.value - step, isPlaying.value)
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    seekToRatio(playedRatio.value + step, isPlaying.value)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    seekToRatio(0, isPlaying.value)
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    seekToRatio(1, false)
   }
-  void play()
 }
 
 const handlePlay = () => {
@@ -138,6 +204,8 @@ watch(
     if (audio.value) audio.value.currentTime = 0
     isPlaying.value = false
     playedRatio.value = 0
+    pendingSeekRatio.value = null
+    playbackError.value = ''
     void nextTick(drawWaveform)
   }
 )
@@ -174,7 +242,8 @@ const bindCanvas = (element: HTMLCanvasElement | null) => {
       @play="handlePlay"
       @pause="handlePause"
       @ended="handleEnded"
-      @loadedmetadata="syncPlayedRatio"
+      @error="handleAudioError"
+      @loadedmetadata="handleLoadedMetadata"
       @timeupdate="syncPlayedRatio"
     />
     <bubbleBoxTrigger
@@ -187,6 +256,7 @@ const bindCanvas = (element: HTMLCanvasElement | null) => {
           ? t('stemSeparation.pausePreviewForStem', { stem: props.stemLabel })
           : t('stemSeparation.playPreviewForStem', { stem: props.stemLabel })
       "
+      :aria-pressed="isPlaying"
       @click="togglePlayback"
     >
       <span aria-hidden="true" />
@@ -194,17 +264,22 @@ const bindCanvas = (element: HTMLCanvasElement | null) => {
     <bubbleBoxTrigger
       tag="button"
       class="stem-waveform-preview__waveform"
+      :class="{ 'is-error': Boolean(playbackError) }"
       type="button"
-      :title="t('stemSeparation.seekPreview')"
+      :title="playbackError || t('stemSeparation.seekPreview')"
       :aria-label="t('stemSeparation.seekPreviewForStem', { stem: props.stemLabel })"
       @click="seekAndPlay"
+      @keydown="handleWaveformKeydown"
     >
       <canvas :ref="bindCanvas" class="stem-waveform-preview__canvas" />
       <span
-        v-if="isPlaying"
+        v-if="isPlaying || playedRatio > 0"
         class="stem-waveform-preview__playhead"
         :style="{ left: `${playedRatio * 100}%` }"
       />
+      <span v-if="playbackError" class="stem-waveform-preview__error" role="alert">
+        {{ playbackError }}
+      </span>
     </bubbleBoxTrigger>
   </div>
 </template>
@@ -303,6 +378,23 @@ const bindCanvas = (element: HTMLCanvasElement | null) => {
   background: var(--text);
   pointer-events: none;
   transform: translateX(-50%);
+}
+
+.stem-waveform-preview__waveform.is-error {
+  border-color: var(--danger-text);
+}
+
+.stem-waveform-preview__error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  color: var(--danger-text);
+  font-size: 11px;
+  pointer-events: none;
 }
 
 .stem-waveform-preview.is-playing .stem-waveform-preview__toggle span {

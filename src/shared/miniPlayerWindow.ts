@@ -140,6 +140,8 @@ export type MiniPlayerOverlayConfirmPayload = {
   confirmShow?: boolean
   confirmText?: string
   cancelText?: string
+  destructive?: boolean
+  confirmOnEnter?: boolean
   innerHeight?: number
   innerWidth?: number
 }

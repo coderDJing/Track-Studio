@@ -489,3 +489,62 @@ export const collectSongsForSimilarBatch = async (operateUuids: string[]): Promi
   }
   return merged
 }
+
+export const buildPlaylistDeleteConfirmOptions = (
+  targetNodes: IDir[],
+  libraryName?: string
+): {
+  title: string
+  confirmText: string
+  content: string[]
+  destructive: true
+  confirmOnEnter: false
+} => {
+  const singleNode = targetNodes.length === 1 ? targetNodes[0] : null
+  const isSetTarget = targetNodes.some(
+    (node) => node.type === 'setList' || libraryName === 'SetLibrary'
+  )
+  const confirmMessage = singleNode
+    ? t(
+        singleNode.type === 'dir'
+          ? 'playlist.deleteFolderConfirmSingle'
+          : 'playlist.deletePlaylistConfirmSingle',
+        { name: singleNode.dirName }
+      )
+    : t('playlist.deleteItemsConfirmMultiple', { count: targetNodes.length })
+  return {
+    title: t(singleNode?.type === 'dir' ? 'common.delete' : 'playlist.deletePlaylist'),
+    confirmText: t(singleNode?.type === 'dir' ? 'common.delete' : 'playlist.deletePlaylist'),
+    content: [
+      confirmMessage,
+      t(isSetTarget ? 'playlist.deleteSetIrreversibleHint' : 'playlist.deleteMoveToRecycleBinHint')
+    ],
+    destructive: true,
+    confirmOnEnter: false
+  }
+}
+
+export const buildPlaylistEmptyConfirmOptions = (
+  uuids: string[],
+  isSet: boolean
+): {
+  title: string
+  confirmText: string
+  content: string[]
+  destructive: true
+  confirmOnEnter: false
+} => {
+  const singleNode = uuids.length === 1 ? libraryUtils.getLibraryTreeByUUID(uuids[0]) : null
+  return {
+    title: t('playlist.emptyPlaylist'),
+    confirmText: t('playlist.emptyPlaylist'),
+    content: [
+      singleNode
+        ? t('playlist.emptyPlaylistConfirmSingle', { name: singleNode.dirName })
+        : t('playlist.emptyPlaylistConfirmMultiple', { count: uuids.length }),
+      t(isSet ? 'playlist.deleteSetIrreversibleHint' : 'playlist.deleteMoveToRecycleBinHint')
+    ],
+    destructive: true,
+    confirmOnEnter: false
+  }
+}

@@ -172,8 +172,10 @@ const normalizeKey = (event: KeyboardEvent): string | null => {
 }
 
 let beforeShift: string | null = null
+let shiftPendingAlone = false
 const clearModifierCaptureState = () => {
   beforeShift = null
+  shiftPendingAlone = false
   transientError.value = ''
 }
 
@@ -184,17 +186,23 @@ const handleModifierKeyDown = (event: KeyboardEvent) => {
     shortcutValue.value = ''
     return
   }
-  if (!['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return
+  if (!['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) {
+    shiftPendingAlone = false
+    transientError.value = ''
+    return
+  }
   event.preventDefault()
   if (event.key === 'Meta' || event.metaKey) {
+    shiftPendingAlone = false
     transientError.value = t('shortcuts.seekPercentModifierInvalid')
     return
   }
   if (event.key === 'Shift' && !event.ctrlKey && !event.altKey) {
     if (beforeShift === null) beforeShift = shortcutValue.value
-    transientError.value = t('shortcuts.seekPercentModifierInvalid')
+    shiftPendingAlone = true
     return
   }
+  shiftPendingAlone = false
   const modifiers = shortcutModifiers(event, runtime.setting.platform)
   if (modifiers.length === 0) return
   const raw = modifiers.join('+')
@@ -208,7 +216,13 @@ const handleModifierKeyDown = (event: KeyboardEvent) => {
 }
 
 function clearReleasedShift(event: KeyboardEvent) {
-  if (event.key === 'Shift') beforeShift = null
+  if (event.key === 'Shift') {
+    if (shiftPendingAlone) {
+      transientError.value = t('shortcuts.seekPercentModifierInvalid')
+    }
+    shiftPendingAlone = false
+    beforeShift = null
+  }
 }
 
 function resetToDefault() {
@@ -261,6 +275,7 @@ const {
   saving,
   confirm,
   cancel,
+  focusDialog,
   handleKeyDown
 } = useShortcutDialogControls({
   scope: uuid,
@@ -281,6 +296,7 @@ const {
     ) {
       shortcutValue.value = beforeShift
       beforeShift = null
+      shiftPendingAlone = false
       transientError.value = ''
     }
   }
@@ -288,7 +304,11 @@ const {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="focusDialog"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       :style="{
@@ -314,7 +334,7 @@ const {
         </span>
       </div>
       <div class="shortcut-preview">
-        <div class="shortcut-preview-main" :class="{ 'is-invalid': !!validationError }">
+        <div class="shortcut-preview-main" :class="{ 'is-invalid': !!displayError }">
           {{ previewMainText }}
         </div>
         <div v-if="previewExampleText" class="shortcut-preview-example">

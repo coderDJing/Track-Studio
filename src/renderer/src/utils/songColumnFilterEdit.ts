@@ -39,6 +39,18 @@ export type ColumnFilterPayload =
   | { type: 'keys'; keys: string[]; negated?: boolean }
   | { type: 'tags'; tags: FilterTag[]; negated?: boolean }
 
+export function resolveNumberColumnFilterTitle(key: string): string {
+  const specificKey = `filters.filterBy.${key}`
+  const translated = t(specificKey)
+  return translated === specificKey ? t('filters.filterByNumber') : translated
+}
+
+export function resolveNumberColumnFilterPlaceholder(key: string): string {
+  const specificKey = `filters.placeholder.${key}`
+  const translated = t(specificKey)
+  return translated === specificKey ? t('filters.numberPlaceholder') : translated
+}
+
 export function getColumnFilterFields(column: ISongsAreaColumn): ColumnFilterFieldsProps {
   const type = column.filterType || 'text'
   const numeric = type === 'bpm' || type === 'number'
@@ -57,10 +69,14 @@ export function getColumnFilterFields(column: ISongsAreaColumn): ColumnFilterFie
     initRelativeDays: column.filterDateRelativeDays,
     initNegated: column.filterNegated,
     numberTitle: numeric
-      ? t(type === 'bpm' ? 'filters.filterByBpm' : `filters.filterBy.${column.key}`)
+      ? type === 'bpm'
+        ? t('filters.filterByBpm')
+        : resolveNumberColumnFilterTitle(column.key)
       : undefined,
     numberPlaceholder: numeric
-      ? t(type === 'bpm' ? 'filters.bpmPlaceholder' : `filters.placeholder.${column.key}`)
+      ? type === 'bpm'
+        ? t('filters.bpmPlaceholder')
+        : resolveNumberColumnFilterPlaceholder(column.key)
       : undefined,
     showCuratedOnly: column.key === 'artist'
   }

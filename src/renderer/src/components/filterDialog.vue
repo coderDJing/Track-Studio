@@ -1,12 +1,10 @@
 <script setup lang="ts">
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
+import { computed, onMounted, useTemplateRef } from 'vue'
 import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
-import utils from '@renderer/utils/utils'
 import SongColumnFilterFields from './SongColumnFilterFields.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
@@ -21,17 +19,10 @@ const emit = defineEmits<{
   cancel: []
   clear: []
 }>()
-const uuid = uuidV4()
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
 useConfirmDialogPresence()
 const fields = useTemplateRef<InstanceType<typeof SongColumnFilterFields>>('fields')
 const rangeMode = computed(() => fields.value?.rangeMode ?? props.initOp === 'between')
-useSearchFocusTarget({
-  getInput: () => fields.value?.getSearchInput() ?? null,
-  scope: uuid,
-  priority: SEARCH_FOCUS_PRIORITY.dialog
-})
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const handleConfirm = () => {
   const payload = fields.value?.getPayload()
@@ -40,31 +31,37 @@ const handleConfirm = () => {
 const handleCancel = () => closeWithAnimation(() => emit('cancel'))
 const handleClear = () => closeWithAnimation(() => emit('clear'))
 
-function handleEscape(event: KeyboardEvent) {
-  event.stopPropagation()
-  if (event.isComposing || event.keyCode === 229 || event.repeat) return
-  event.preventDefault()
-  handleCancel()
-}
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, handleCancel, { focusShell: false })
+
+useSearchFocusTarget({
+  getInput: () => fields.value?.getSearchInput() ?? null,
+  scope: uuid,
+  priority: SEARCH_FOCUS_PRIORITY.dialog
+})
 
 onMounted(() => {
-  const initial = fields.value?.getSearchInput() ?? shell.value
+  const initial = fields.value?.getInitialFocusTarget() ?? shell.value
   initial?.focus({ preventScroll: true })
-  utils.setHotkeysScpoe(uuid)
-  hotkeys('E,Enter', uuid, () => {
+  hotkeys('E,Enter', uuid, (event) => {
+    if (event.isComposing || event.keyCode === 229 || event.repeat) return false
     handleConfirm()
     return false
   })
-  hotkeys('Q', uuid, () => {
+  hotkeys('Q', uuid, (event) => {
+    if (event.isComposing || event.keyCode === 229 || event.repeat) return false
     handleClear()
     return false
   })
-  hotkeys('Esc', uuid, () => {
+  hotkeys('Esc', uuid, (event) => {
+    if (event.isComposing || event.keyCode === 229 || event.repeat) return false
     handleCancel()
     return false
   })
 })
-onUnmounted(() => utils.delHotkeysScope(uuid))
 </script>
 
 <template>
@@ -72,6 +69,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
     class="dialog unselectable"
     :class="{ 'dialog-visible': dialogVisible }"
     style="font-size: 14px; color: var(--text)"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <div
       v-dialog-drag="'.dialog-title'"
@@ -122,7 +120,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
           ><button
             type="button"
             class="button"
-            @keydown.enter.stop.prevent="handleClear"
+            @keydown.enter.stop.prevent="!$event.repeat && handleClear()"
             @click="handleClear"
           >
             {{ t('filters.clearThisColumn') }} <kbd aria-hidden="true">Q</kbd>

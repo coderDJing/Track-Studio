@@ -60,6 +60,7 @@
     "traktorStorageDirSetupWhy": "这样即使删除或移动 FRKB 原曲目，Traktor 仍会使用这里的副本。",
     "traktorStorageDirSetupSettingHint": "这个目录只用于 Traktor，不会与 Rekordbox、Serato 存储目录共用。",
     "traktorStorageDirSetupPathLabel": "Traktor 曲目存放目录",
+    "traktorStorageDirSetupPathPlaceholder": "点击选择 Traktor 要引用的曲目目录",
     "traktorStorageDirSetupConfirmButton": "保存并继续",
     "externalLibraryLoadingTree": "正在读取歌单树...",
     "externalLibraryEmptyTree": "这个曲库里暂时没有可显示的歌单。",
@@ -96,6 +97,7 @@
     "seratoStorageDirSetupWhy": "这样即使删除或移动 FRKB 原曲目，Serato 仍会使用这里的副本。",
     "seratoStorageDirSetupSettingHint": "这个目录只用于 Serato，不会与 Rekordbox 存储目录共用。",
     "seratoStorageDirSetupPathLabel": "Serato 曲目存放目录",
+    "seratoStorageDirSetupPathPlaceholder": "点击选择 Serato 要引用的曲目目录",
     "seratoStorageDirSetupConfirmButton": "保存并继续",
     "externalWritePlaylistLoading": "正在读取对方播放列表…",
     "externalWritePlaylistEmpty": "暂无可用的对方播放列表",
@@ -273,6 +275,7 @@
     "engineDjStorageDirSetupWhy": "这样即使删除或移动 FRKB 原曲目，Engine DJ 仍会使用这里的副本。",
     "engineDjStorageDirSetupSettingHint": "这个目录只用于 Engine DJ，不会与 Rekordbox、Serato 存储目录共用。",
     "engineDjStorageDirSetupPathLabel": "Engine DJ 曲目存放目录",
+    "engineDjStorageDirSetupPathPlaceholder": "点击选择 Engine DJ 要引用的曲目目录",
     "engineDjStorageDirSetupConfirmButton": "保存并继续",
     "externalWriteEngineDjSection": "Engine DJ 播放列表"
   }

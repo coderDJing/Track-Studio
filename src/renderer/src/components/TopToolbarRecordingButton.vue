@@ -22,6 +22,7 @@ const emptyStatus = (): HorizontalBrowseTransportRecordingStatus => ({
 
 const recordingStatus = ref<HorizontalBrowseTransportRecordingStatus>(emptyStatus())
 const busy = ref(false)
+let localErrorSticky = false
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let durationRafId = 0
 let lastPollFrames = 0
@@ -29,10 +30,7 @@ let lastPollTimestamp = 0
 
 const isHorizontalMode = computed(() => runtime.mainWindowBrowseMode === 'horizontal')
 const hasRecordingSession = computed(
-  () =>
-    recordingStatus.value.state === 'armed' ||
-    recordingStatus.value.state === 'recording' ||
-    recordingStatus.value.state === 'error'
+  () => recordingStatus.value.state === 'armed' || recordingStatus.value.state === 'recording'
 )
 const isRecordActive = computed(
   () => recordingStatus.value.state === 'armed' || recordingStatus.value.state === 'recording'
@@ -53,7 +51,11 @@ const tooltipText = computed(() => {
   if (busy.value) return t('player.recordingBusy')
   if (recordingStatus.value.state === 'armed') return t('player.recordingArmed')
   if (recordingStatus.value.state === 'recording') return t('player.stopRecording')
-  if (recordingStatus.value.state === 'error') return t('player.recordingError')
+  if (recordingStatus.value.state === 'error') {
+    return recordingStatus.value.error
+      ? `${t('player.recordingError')}: ${recordingStatus.value.error}`
+      : t('player.recordingError')
+  }
   return t('player.startRecording')
 })
 
@@ -136,9 +138,16 @@ const refreshRecordingSnapshot = async () => {
   const status = await window.electron.ipcRenderer.invoke(
     'horizontal-browse-transport:recording-snapshot'
   )
-  recordingStatus.value = normalizeStatus(status)
-  if (status.state === 'recording') {
-    lastPollFrames = Number(status.recordedFrames) || 0
+  const normalized = normalizeStatus(status)
+  if (localErrorSticky && normalized.state === 'idle' && !normalized.error) {
+    return
+  }
+  if (normalized.state !== 'idle' || normalized.error) {
+    localErrorSticky = false
+  }
+  recordingStatus.value = normalized
+  if (normalized.state === 'recording') {
+    lastPollFrames = Number(normalized.recordedFrames) || 0
     lastPollTimestamp = Date.now()
   }
 }
@@ -180,25 +189,32 @@ const stopDurationTimer = () => {
 }
 
 const startRecording = async () => {
+  localErrorSticky = false
   const status = await window.electron.ipcRenderer.invoke(
     'horizontal-browse-transport:recording-start'
   )
-  recordingStatus.value = normalizeStatus(status)
-  lastPollFrames = Number(status.recordedFrames) || 0
+  const normalized = normalizeStatus(status)
+  recordingStatus.value = normalized
+  if (normalized.state === 'error') {
+    localErrorSticky = true
+  }
+  lastPollFrames = Number(normalized.recordedFrames) || 0
   lastPollTimestamp = Date.now()
   startPolling()
-  startDurationTimer()
 }
 
 const stopRecording = async () => {
+  localErrorSticky = false
   const status = await window.electron.ipcRenderer.invoke(
     'horizontal-browse-transport:recording-stop'
   )
   const nextStatus = normalizeStatus(status)
   recordingStatus.value = nextStatus
+  if (nextStatus.state === 'error') {
+    localErrorSticky = true
+  }
   lastPollFrames = 0
   lastPollTimestamp = 0
-  stopDurationTimer()
   if (nextStatus.recorded) {
     emitter.emit(RECORDING_LIBRARY_CHANGED_EVENT, { hasRecordings: true })
     showRecordingSavedDialog(nextStatus)
@@ -208,6 +224,21 @@ const stopRecording = async () => {
   }
   if (!isHorizontalMode.value) {
     stopPolling()
+  }
+}
+
+const stopRecordingOnModeLeave = async () => {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await stopRecording()
+  } catch (error) {
+    console.error('[horizontal-browse-recording] stop on mode leave failed', error)
+  } finally {
+    busy.value = false
+    if (!isHorizontalMode.value) {
+      stopPolling()
+    }
   }
 }
 
@@ -221,6 +252,7 @@ const toggleRecording = async () => {
       await startRecording()
     }
   } catch (error) {
+    localErrorSticky = true
     recordingStatus.value = {
       ...recordingStatus.value,
       state: 'error',
@@ -235,6 +267,7 @@ const toggleRecording = async () => {
 const handleRecordingLibraryChanged = (_event: unknown, payload?: unknown) => {
   const status = normalizeStatus(payload)
   if (status.state !== 'idle' || status.recorded || status.error) {
+    localErrorSticky = status.state === 'error'
     recordingStatus.value = status
   }
 }
@@ -243,13 +276,14 @@ watch(
   () => runtime.mainWindowBrowseMode,
   (mode) => {
     if (mode === 'horizontal') {
+      localErrorSticky = false
       void refreshRecordingSnapshot().catch(() => {})
       startPolling()
-      startDurationTimer()
       return
     }
+    localErrorSticky = false
     if (hasRecordingSession.value) {
-      void stopRecording().catch(() => {})
+      void stopRecordingOnModeLeave()
     } else {
       stopPolling()
       stopDurationTimer()
@@ -260,7 +294,10 @@ watch(
 watch(
   () => recordingStatus.value.state,
   (state) => {
-    if (state !== 'recording') {
+    if (state === 'recording') {
+      startDurationTimer()
+    } else {
+      stopDurationTimer()
       currentRecordingDuration.value = ''
     }
   }
@@ -271,7 +308,6 @@ onMounted(() => {
   if (isHorizontalMode.value) {
     void refreshRecordingSnapshot().catch(() => {})
     startPolling()
-    startDurationTimer()
   }
 })
 

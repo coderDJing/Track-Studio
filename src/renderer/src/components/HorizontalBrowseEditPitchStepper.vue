@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, useTemplateRef } from 'vue'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import { formatPitchOffset, MAX_PITCH_SEMITONES } from '@shared/keyDisplay'
 import { t } from '@renderer/utils/translate'
@@ -16,6 +16,24 @@ const emit = defineEmits<{
   step: [direction: -1 | 1]
   toggle: []
 }>()
+const stepsRef = useTemplateRef<HTMLElement>('stepsRef')
+const handleStep = async (direction: -1 | 1, event: Event) => {
+  const button = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null
+  const wasFocused =
+    typeof document !== 'undefined' && button !== null && document.activeElement === button
+  emit('step', direction)
+  if (!wasFocused) return
+  await nextTick()
+  if (
+    button.disabled &&
+    !props.disabled &&
+    (document.activeElement === document.body || document.activeElement === null)
+  ) {
+    stepsRef.value
+      ?.querySelector<HTMLButtonElement>('.edit-pitch__readout:not(:disabled)')
+      ?.focus({ preventScroll: true })
+  }
+}
 const offset = computed(() => formatPitchOffset(props.held ? 0 : props.amount))
 const optionsLabel = computed(() =>
   [
@@ -31,7 +49,7 @@ const optionsLabel = computed(() =>
 <template>
   <span class="edit-pitch" role="group" :aria-label="t('horizontalBrowse.pitch')">
     <span class="edit-pitch__label" aria-hidden="true">{{ t('horizontalBrowse.pitch') }}</span>
-    <span class="edit-pitch__steps" data-native-space-activation>
+    <span ref="stepsRef" class="edit-pitch__steps" data-native-space-activation>
       <bubbleBoxTrigger
         tag="button"
         wrapper-tag="span"
@@ -40,7 +58,7 @@ const optionsLabel = computed(() =>
         :disabled="disabled || amount <= -MAX_PITCH_SEMITONES"
         :title="t('horizontalBrowse.pitchDown')"
         :aria-label="t('horizontalBrowse.pitchDown')"
-        @click.stop="emit('step', -1)"
+        @click.stop="handleStep(-1, $event)"
         >−</bubbleBoxTrigger
       >
       <bubbleBoxTrigger
@@ -70,7 +88,7 @@ const optionsLabel = computed(() =>
         :disabled="disabled || amount >= MAX_PITCH_SEMITONES"
         :title="t('horizontalBrowse.pitchUp')"
         :aria-label="t('horizontalBrowse.pitchUp')"
-        @click.stop="emit('step', 1)"
+        @click.stop="handleStep(1, $event)"
         >+</bubbleBoxTrigger
       >
     </span>

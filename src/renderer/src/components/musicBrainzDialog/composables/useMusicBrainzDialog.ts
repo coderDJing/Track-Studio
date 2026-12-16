@@ -102,6 +102,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   })
 
   const suggestionRevision = { text: 0, fingerprint: 0 }
+  let disposed = false
   const activeTab = ref<TabKey>('text')
   const showAcoustIdPanel = ref(false)
   const acoustIdKeyInput = ref('')
@@ -118,6 +119,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
 
   async function refreshAcoustIdKeyStatus(): Promise<boolean> {
     const status = await fetchAcoustIdKeyStatus()
+    if (disposed) return false
     appKeyAvailable.value = status.hasAppKey
     userKeyAvailable.value = status.hasUserKey
     acoustIdKeyStatusLoaded.value = true
@@ -302,7 +304,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   }
 
   async function saveAcoustIdKey() {
-    if (savingAcoustIdKey.value) return
+    if (savingAcoustIdKey.value || disposed) return
     const value = acoustIdKeyInput.value.trim()
     if (!value) {
       acoustIdKeyError.value = t('metadata.acoustidKeyRequired')
@@ -314,11 +316,13 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
       try {
         await window.electron.ipcRenderer.invoke('acoustid:validateClientKey', value)
       } catch (error: unknown) {
-        acoustIdKeyError.value = mapAcoustIdClientError(getErrorMessage(error))
+        if (!disposed) acoustIdKeyError.value = mapAcoustIdClientError(getErrorMessage(error))
         return
       }
+      if (disposed) return
       const setting = JSON.parse(JSON.stringify({ ...runtime.setting, acoustIdUserKey: value }))
       const result = await window.electron.ipcRenderer.invoke('setSetting', setting)
+      if (disposed) return
       if (result?.blocked) {
         acoustIdKeyError.value = t('metadata.acoustidKeySaveFailed')
         return
@@ -330,13 +334,14 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
         await triggerFingerprintMatch()
       }
     } catch {
-      acoustIdKeyError.value = t('metadata.acoustidKeySaveFailed')
+      if (!disposed) acoustIdKeyError.value = t('metadata.acoustidKeySaveFailed')
     } finally {
       savingAcoustIdKey.value = false
     }
   }
 
   function cancelAcoustIdSetup() {
+    if (savingAcoustIdKey.value) return
     showAcoustIdPanel.value = false
     pendingFingerprintAfterKey.value = false
     acoustIdKeyError.value = ''
@@ -356,12 +361,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   }
 
   function onTabClick(tab: TabKey) {
-    if (activeTab.value === tab) {
-      if (tab === 'fingerprint') {
-        triggerFingerprintMatch()
-      }
-      return
-    }
+    if (activeTab.value === tab) return
     activeTab.value = tab
   }
 
@@ -393,7 +393,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   }
 
   async function searchMusicBrainz() {
-    if (state.searching || state.fingerprintMatching) return
+    if (state.searching || disposed) return
     const payload = buildSearchPayload()
     if (!payload) {
       state.searchError = t('metadata.musicbrainzNeedKeyword')
@@ -413,26 +413,28 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
         'musicbrainz:search',
         payload
       )) as IMusicBrainzMatch[]
+      if (disposed) return
       state.textResults = results
       state.textHasSearched = true
       if (!results.length) return
       selectMatch(results[0], 'text')
     } catch (err: unknown) {
-      state.searchError = mapError(getErrorMessage(err))
+      if (!disposed) state.searchError = mapError(getErrorMessage(err))
     } finally {
       state.searching = false
     }
   }
 
   async function triggerFingerprintMatch() {
-    if (state.fingerprintMatching || state.searching) return
+    if (state.fingerprintMatching || disposed) return
     state.fingerprintMatching = true
     let lookupPhaseTimer: ReturnType<typeof setTimeout> | null = null
     try {
       if (!(await ensureAcoustIdKeyReady(true))) {
-        state.fingerprintError = ''
+        if (!disposed) state.fingerprintError = ''
         return
       }
+      if (disposed) return
       state.fingerprintError = ''
       pendingFingerprintAfterKey.value = false
       state.fingerprintStatus = 'analyzing'
@@ -444,7 +446,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
       state.fingerprintResults = []
       state.fingerprintHasSearched = false
       lookupPhaseTimer = setTimeout(() => {
-        if (state.fingerprintMatching) {
+        if (!disposed && state.fingerprintMatching) {
           state.fingerprintStatus = 'lookup'
         }
       }, 2000)
@@ -452,13 +454,14 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
         filePath: props.filePath,
         durationSeconds: durationSeconds.value
       })) as IMusicBrainzMatch[]
+      if (disposed) return
       state.fingerprintResults = matches
       state.fingerprintHasSearched = true
       if (matches.length) {
         await selectMatch(matches[0], 'fingerprint')
       }
     } catch (err: unknown) {
-      state.fingerprintError = mapError(getErrorMessage(err))
+      if (!disposed) state.fingerprintError = mapError(getErrorMessage(err))
     } finally {
       if (lookupPhaseTimer) {
         clearTimeout(lookupPhaseTimer)
@@ -469,6 +472,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   }
 
   async function selectMatch(match: IMusicBrainzMatch, tab: TabKey = activeTab.value) {
+    if (disposed) return
     const revision = ++suggestionRevision[tab]
     state.selectedMatchKeyByTab[tab] = matchKey(match)
     state.suggestionLoadingByTab[tab] = true
@@ -479,15 +483,16 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
         recordingId: match.recordingId,
         releaseId: match.releaseId
       })) as IMusicBrainzSuggestionResult
-      if (revision !== suggestionRevision[tab]) return
+      if (disposed || revision !== suggestionRevision[tab]) return
       state.suggestionByTab[tab] = result
       applyFieldSelectionsForSuggestion(result, tab)
     } catch (err: unknown) {
-      if (revision === suggestionRevision[tab]) {
+      if (!disposed && revision === suggestionRevision[tab]) {
         state.suggestionErrorByTab[tab] = mapError(getErrorMessage(err))
       }
     } finally {
-      if (revision === suggestionRevision[tab]) state.suggestionLoadingByTab[tab] = false
+      if (!disposed && revision === suggestionRevision[tab])
+        state.suggestionLoadingByTab[tab] = false
     }
   }
 
@@ -525,8 +530,8 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
         cacheFieldSelections(prev)
       }
       restoreFieldSelections(tab)
-      if (tab === 'fingerprint') {
-        triggerFingerprintMatch()
+      if (tab === 'fingerprint' && !state.fingerprintHasSearched && !state.fingerprintMatching) {
+        void triggerFingerprintMatch()
       }
     }
   )
@@ -653,7 +658,17 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     props.confirmCallback({ payload })
   }
 
+  function handleEscape() {
+    if (savingAcoustIdKey.value) return
+    if (showAcoustIdPanel.value) {
+      cancelAcoustIdSetup()
+      return
+    }
+    handleCancel()
+  }
+
   function handleCancel() {
+    if (savingAcoustIdKey.value) return
     void cancelBackendRequests()
     props.cancelCallback()
   }
@@ -676,12 +691,22 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
 
   onMounted(() => {
     hotkeys('esc', uuid, (event) => {
+      if (event.isComposing || event.keyCode === 229 || event.repeat) return
       event.preventDefault()
-      handleCancel()
+      handleEscape()
     })
     hotkeys('enter', uuid, (event) => {
-      if ((event.target as HTMLElement)?.tagName === 'TEXTAREA') return
-      if ((event.target as HTMLElement)?.tagName === 'INPUT') return
+      if (event.isComposing || event.keyCode === 229 || event.repeat) return
+      if (showAcoustIdPanel.value || savingAcoustIdKey.value) return
+      const target = event.target as HTMLElement | null
+      if (
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'BUTTON' ||
+        target?.tagName === 'A'
+      ) {
+        return
+      }
       event.preventDefault()
       handleConfirm()
     })
@@ -691,6 +716,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
   })
 
   onUnmounted(() => {
+    disposed = true
     hotkeys.unbind('esc', uuid)
     hotkeys.unbind('enter', uuid)
     utils.delHotkeysScope(uuid)
@@ -744,6 +770,7 @@ export function useMusicBrainzDialog(props: MusicBrainzDialogProps) {
     formatSeconds,
     handleConfirm,
     handleCancel,
+    handleEscape,
     onTabClick
   }
 }

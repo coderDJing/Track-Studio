@@ -35,8 +35,44 @@ const groupOptions = computed(() =>
   categories.value.map((value) => ({ value, label: value || t('myTags.local') }))
 )
 const previousFocus = document.activeElement
+const isComposing = ref(false)
+const modifierKeys = new Set(['Shift', 'Control', 'Alt', 'Meta'])
+function pinCheckboxId(id: string) {
+  return `player-tag-pin-${id}`
+}
 function close() {
   if (!tagBusy.value) tagDialog.value = false
+}
+async function cancelCreatingGroup() {
+  creatingGroup.value = false
+  await nextTick()
+  newTagInput.value?.focus({ preventScroll: true })
+}
+async function cancelMoving() {
+  moving.value = undefined
+  await nextTick()
+  newTagInput.value?.focus({ preventScroll: true })
+}
+function handleDialogCancel() {
+  if (isComposing.value) return
+  if (deleteTarget.value) void cancelDelete()
+  else if (bindingTag.value) stopBinding(bindingTag.value)
+  else if (creatingGroup.value) void cancelCreatingGroup()
+  else if (moving.value) void cancelMoving()
+  else close()
+}
+async function togglePin(tag: PlayerTag) {
+  const previous = tag.pinned
+  await runTagAction(() => editTag({ kind: 'pin', id: tag.id, pinned: !previous }))
+  await nextTick()
+  const input = dialog.value?.querySelector<HTMLInputElement>(
+    `#${CSS.escape(pinCheckboxId(tag.id))}`
+  )
+  if (input) {
+    const current = playerTagCatalog.value.find((item) => item.id === tag.id)
+    if (current) input.checked = current.pinned
+    input.focus({ preventScroll: true })
+  }
 }
 async function askDelete(tag: PlayerTag) {
   bindingTag.value = ''
@@ -65,17 +101,19 @@ function confirmDelete() {
   })
 }
 function keydown(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229 || event.repeat) return
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    if (deleteTarget.value) void cancelDelete()
-    else if (bindingTag.value) stopBinding(bindingTag.value)
-    else if (creatingGroup.value) creatingGroup.value = false
-    else if (moving.value) moving.value = undefined
-    else close()
+  if (event.isComposing || event.keyCode === 229 || isComposing.value) {
+    if (event.key === 'Escape') event.preventDefault()
     return
   }
-  if (!bindingTag.value || tagBusy.value || event.key === 'Tab') return
+  if (event.repeat) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    handleDialogCancel()
+    return
+  }
+  if (!bindingTag.value || tagBusy.value || event.key === 'Tab' || modifierKeys.has(event.key)) {
+    return
+  }
   event.preventDefault()
   const clearing = event.key === 'Backspace' || event.key === 'Delete'
   const key = clearing ? '' : event.code.replace(/^Key/, '')
@@ -95,6 +133,11 @@ function keydown(event: KeyboardEvent) {
   void runTagAction(async () => {
     await editTag({ kind: 'key', id, key })
     bindingTag.value = ''
+  }).then(async () => {
+    await nextTick()
+    dialog.value
+      ?.querySelector<HTMLButtonElement>(`[data-bind-tag="${CSS.escape(id)}"]`)
+      ?.focus({ preventScroll: true })
   })
 }
 function add() {
@@ -152,8 +195,10 @@ onUnmounted(() => {
       ref="dialog"
       class="player-tags-dialog"
       :aria-label="t('myTags.title')"
+      @compositionstart="isComposing = true"
+      @compositionend="isComposing = false"
       @keydown.stop="keydown"
-      @cancel.prevent="deleteTarget ? cancelDelete() : close()"
+      @cancel.prevent="handleDialogCancel"
     >
       <header class="dialog-header">
         {{ t(deleteTarget ? 'myTags.deleteTitle' : 'myTags.title') }}
@@ -175,7 +220,7 @@ onUnmounted(() => {
             <button class="button button--compact" :disabled="tagBusy || !groupName.trim()">
               {{ t('myTags.createGroup') }}
             </button>
-            <button type="button" class="button button--compact" @click="creatingGroup = false">
+            <button type="button" class="button button--compact" @click="cancelCreatingGroup">
               {{ t('common.cancel') }}
             </button>
           </template>
@@ -196,7 +241,7 @@ onUnmounted(() => {
               <button class="button button--compact" :disabled="tagBusy">
                 {{ t('common.confirm') }}
               </button>
-              <button type="button" class="button button--compact" @click="moving = undefined">
+              <button type="button" class="button button--compact" @click="cancelMoving">
                 {{ t('common.cancel') }}
               </button>
             </div>
@@ -223,19 +268,19 @@ onUnmounted(() => {
               class="tag-row"
             >
               <SingleCheckbox
-                :key="tagError"
+                :id="pinCheckboxId(tag.id)"
                 :model-value="tag.pinned"
                 :disabled="tagBusy"
                 :aria-label="tag.name"
-                @change="
-                  runTagAction(() => editTag({ kind: 'pin', id: tag.id, pinned: !tag.pinned }))
-                "
+                @change="togglePin(tag)"
               >
                 {{ tag.name }}
               </SingleCheckbox>
               <button
+                type="button"
                 class="button button--compact"
                 :class="{ 'button--primary': bindingTag === tag.id }"
+                :data-bind-tag="tag.id"
                 :aria-pressed="bindingTag === tag.id"
                 :aria-label="t('myTags.bindNamed', { name: tag.name })"
                 :disabled="tagBusy"
@@ -282,11 +327,22 @@ onUnmounted(() => {
           >
             {{ t('common.cancel') }}
           </button>
-          <button type="button" class="button" :disabled="tagBusy" @click="confirmDelete">
+          <button
+            type="button"
+            class="button button--danger"
+            :disabled="tagBusy"
+            @click="confirmDelete"
+          >
             {{ t('myTags.deleteTitle') }}
           </button>
         </template>
-        <button v-else class="button" :disabled="tagBusy" @click="runTagAction(importTags)">
+        <button
+          v-else
+          type="button"
+          class="button"
+          :disabled="tagBusy"
+          @click="runTagAction(importTags)"
+        >
           {{ t('myTags.import') }}
         </button>
         <button
@@ -428,5 +484,17 @@ p {
 .error {
   color: var(--danger-text);
   overflow-wrap: anywhere;
+}
+.player-tags-dialog button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.button--danger {
+  color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger-text) 14%, var(--bg-elev));
+}
+.button--danger:hover:enabled {
+  color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger-text) 24%, var(--bg-elev));
 }
 </style>

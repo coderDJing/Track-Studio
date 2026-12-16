@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { OverlayScrollbars } from 'overlayscrollbars'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
@@ -86,6 +86,16 @@ const bindViewport = (instance: OverlayScrollbars) => {
 const setPage = (next: number) => {
   page.value = Math.min(pageCount.value, Math.max(1, next))
   if (viewport?.isConnected) viewport.scrollTop = 0
+  void nextTick(() => {
+    if (
+      shell.value &&
+      (!document.activeElement ||
+        document.activeElement === document.body ||
+        !shell.value.contains(document.activeElement))
+    ) {
+      shell.value.focus({ preventScroll: true })
+    }
+  })
 }
 watch(activeFilter, () => setPage(1))
 watch(pageCount, (count) => {

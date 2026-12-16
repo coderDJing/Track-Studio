@@ -90,6 +90,7 @@ const handleHtmlDragStart = () => setHtmlDragActive(true)
 const handleHtmlDragFinish = () => setHtmlDragActive(false)
 const handleWindowKeydown = (event: KeyboardEvent) => {
   if (!showSpotlight.value || event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   if (hotkeys.getScope() !== uuid) return
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -116,13 +117,15 @@ watch(
 
 onMounted(() => {
   hotkeys('Enter,E', uuid, (event) => {
-    if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return false
-    if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) return false
+    if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) return
+    if (event.repeat) return false
     goNext()
     return false
   })
   hotkeys('Esc', uuid, (event) => {
-    if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return false
+    if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return
+    if (event.repeat) return false
     skip()
     return false
   })

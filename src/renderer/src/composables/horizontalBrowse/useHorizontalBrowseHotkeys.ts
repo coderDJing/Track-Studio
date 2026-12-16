@@ -54,7 +54,7 @@ export const isHorizontalBrowseEditableTarget = (target: EventTarget | null) => 
   if (element.isContentEditable) return true
   return Boolean(
     element.closest(
-      'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="combobox"], [role="listbox"], .base-select__floating, [data-horizontal-browse-next-track], [data-horizontal-browse-popover]'
+      'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"], .base-select__floating, [data-horizontal-browse-next-track], [data-horizontal-browse-popover]'
     )
   )
 }
@@ -124,6 +124,16 @@ export const useHorizontalBrowseHotkeys = (params: UseHorizontalBrowseHotkeysPar
       event.code === 'Space' &&
       event.target instanceof Element &&
       event.target.closest('[data-native-space-activation]')
+    ) {
+      return false
+    }
+    if (
+      (event.code === 'ArrowLeft' ||
+        event.code === 'ArrowRight' ||
+        event.code === 'Home' ||
+        event.code === 'End') &&
+      event.target instanceof Element &&
+      event.target.closest('[role="tablist"], [role="tab"]')
     ) {
       return false
     }

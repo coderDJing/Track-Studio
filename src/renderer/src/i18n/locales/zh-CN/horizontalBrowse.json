@@ -130,6 +130,9 @@
     "deleteHotCue": "删除 Hot Cue",
     "deleteMemoryCue": "删除 Memory Cue",
     "waveformLoading": "正在加载详细波形…",
-    "waveformUnavailable": "此曲目的详细波形不可用"
+    "waveformUnavailable": "此曲目的详细波形不可用",
+    "masterTempo": "主调锁定（Master Tempo）",
+    "resetTempo": "重置速度",
+    "quantize": "节拍量化（Quantize）"
   }
 }

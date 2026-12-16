@@ -42,6 +42,9 @@
     "enterKeywordToConfirm": "请输入 {keyword} 以启用确认",
     "keywordMismatch": "输入内容不匹配，请输入 {keyword}",
     "resetToDefault": "恢复默认",
-    "clear": "清空"
+    "clear": "清空",
+    "windowMinimize": "最小化",
+    "windowMaximize": "最大化",
+    "windowRestore": "向下还原"
   }
 }

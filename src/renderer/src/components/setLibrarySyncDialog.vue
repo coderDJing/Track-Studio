@@ -3,6 +3,7 @@ import { useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import SetLibrarySyncSettings from './settingDialog/SetLibrarySyncSettings.vue'
 
@@ -10,11 +11,16 @@ const emits = defineEmits(['cancel'])
 const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const close = () => closeWithAnimation(() => emits('cancel'))
+useConfirmDialogPresence()
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close)
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"

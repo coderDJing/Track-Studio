@@ -108,7 +108,12 @@ export const loadRecentDialogSelectedSongListUUIDs = (
 ): string[] => {
   const rawValue = localStorage.getItem(resolveRecentDialogSelectedSongListStorageKey(libraryName))
   if (!rawValue) return []
-  const parsed = JSON.parse(rawValue)
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawValue)
+  } catch {
+    return []
+  }
   if (!Array.isArray(parsed)) return []
   const normalized = parsed
     .filter((item): item is string => typeof item === 'string')

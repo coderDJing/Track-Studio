@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { OverlayScrollbars } from 'overlayscrollbars'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type {
@@ -27,6 +27,9 @@ const resolvedCount = computed(
 )
 const hasUnresolved = computed(() => resolvedCount.value < props.conflicts.length)
 const sides = ['local', 'cloud'] as const
+const sectionRef = useTemplateRef<HTMLElement>('sectionRef')
+const prevButtonRef = useTemplateRef<HTMLButtonElement>('prevButtonRef')
+const nextButtonRef = useTemplateRef<HTMLButtonElement>('nextButtonRef')
 let listViewport: HTMLElement | undefined
 
 function jumpToNextUnresolved() {
@@ -62,8 +65,28 @@ function bindListViewport(instance: OverlayScrollbars) {
   listViewport.tabIndex = 0
 }
 function navigate(next: number) {
+  const active = typeof document !== 'undefined' ? document.activeElement : null
+  const wasPrev = active !== null && active === prevButtonRef.value
+  const wasNext = active !== null && active === nextButtonRef.value
   page.value = next
   if (listViewport) listViewport.scrollTop = 0
+  if (wasPrev || wasNext) {
+    void nextTick(() => {
+      if (wasPrev && page.value === 1) {
+        const fallback =
+          nextButtonRef.value && !nextButtonRef.value.disabled
+            ? nextButtonRef.value
+            : (listViewport ?? sectionRef.value)
+        fallback?.focus({ preventScroll: true })
+      } else if (wasNext && page.value === pageCount.value) {
+        const fallback =
+          prevButtonRef.value && !prevButtonRef.value.disabled
+            ? prevButtonRef.value
+            : (listViewport ?? sectionRef.value)
+        fallback?.focus({ preventScroll: true })
+      }
+    })
+  }
 }
 function display(value: SetSyncConflictValue): string {
   if (value.kind === 'text') return value.text
@@ -80,7 +103,12 @@ function display(value: SetSyncConflictValue): string {
 </script>
 
 <template>
-  <section class="conflicts" :aria-label="t('cloudSync.setLibrary.conflicts')">
+  <section
+    ref="sectionRef"
+    class="conflicts"
+    tabindex="-1"
+    :aria-label="t('cloudSync.setLibrary.conflicts')"
+  >
     <div v-if="allPads && conflicts.length > 0" class="conflict-progress-bar">
       <span aria-live="polite">
         {{
@@ -143,7 +171,7 @@ function display(value: SetSyncConflictValue): string {
       </ol>
     </OverlayScrollbarsComponent>
     <div v-if="pageCount > 1" class="page-controls">
-      <button type="button" :disabled="page === 1" @click="navigate(page - 1)">
+      <button ref="prevButtonRef" type="button" :disabled="page === 1" @click="navigate(page - 1)">
         {{ t('cloudSync.setLibrary.previousConflicts') }}
       </button>
       <span aria-live="polite">
@@ -155,7 +183,12 @@ function display(value: SetSyncConflictValue): string {
           })
         }}
       </span>
-      <button type="button" :disabled="page === pageCount" @click="navigate(page + 1)">
+      <button
+        ref="nextButtonRef"
+        type="button"
+        :disabled="page === pageCount"
+        @click="navigate(page + 1)"
+      >
         {{ t('cloudSync.setLibrary.nextConflicts') }}
       </button>
     </div>

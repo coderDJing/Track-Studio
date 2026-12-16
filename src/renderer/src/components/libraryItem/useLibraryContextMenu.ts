@@ -34,6 +34,8 @@ import {
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import {
   buildLibraryContextMenuArr,
+  buildPlaylistDeleteConfirmOptions,
+  buildPlaylistEmptyConfirmOptions,
   collectFilesForCurrentTrackOperation as collectFilesForLibraryContextOperation,
   collectSetListUuids,
   collectSetPlaylistMissingAnalysisFiles,
@@ -365,6 +367,16 @@ export function useLibraryContextMenu({
       case 'common.delete':
       case 'playlist.deletePlaylist': {
         const operateUuids = getOperateUuids()
+        const targetNodes = operateUuids
+          .map((uuid) => libraryUtils.getLibraryTreeByUUID(uuid))
+          .filter((node): node is IDir => Boolean(node))
+        if (!targetNodes.length) break
+        if (!targetNodes.every((node) => node.type === 'mixtapeList')) {
+          const res = await confirm(
+            buildPlaylistDeleteConfirmOptions(targetNodes, props.libraryName)
+          )
+          if (res !== 'confirm') break
+        }
         if (operateUuids.length === 1) {
           await deleteDir()
         } else {
@@ -381,6 +393,12 @@ export function useLibraryContextMenu({
           (uuid) => libraryUtils.getLibraryTreeByUUID(uuid)?.type === 'setList'
         )
         if (setListUuids.length > 0) {
+          const confirmRes = await confirm(buildPlaylistEmptyConfirmOptions(setListUuids, true))
+          if (confirmRes !== 'confirm') break
+          if (runtime.isProgressing) {
+            await confirmTaskBusy()
+            return
+          }
           runtime.isProgressing = true
           try {
             for (const uuid of setListUuids) {
@@ -407,6 +425,12 @@ export function useLibraryContextMenu({
         }
         const operateUuids = collectSongListUuids(getOperateUuids())
         if (!operateUuids.length) break
+        const confirmEmpty = await confirm(buildPlaylistEmptyConfirmOptions(operateUuids, false))
+        if (confirmEmpty !== 'confirm') break
+        if (runtime.isProgressing) {
+          await confirmTaskBusy()
+          return
+        }
         runtime.isProgressing = true
         try {
           for (const uuid of operateUuids) {
@@ -930,7 +954,9 @@ export function useLibraryContextMenu({
         const res = await confirm({
           confirmText: t('recycleBin.permanentlyDelete'),
           title: t('common.delete'),
-          content: [t('tracks.confirmDelete'), t('tracks.deleteHint')]
+          content: [t('tracks.confirmDelete'), t('tracks.deleteHint')],
+          destructive: true,
+          confirmOnEnter: false
         })
         if (res === 'confirm') {
           const recycleBin = runtime.libraryTree.children?.find(

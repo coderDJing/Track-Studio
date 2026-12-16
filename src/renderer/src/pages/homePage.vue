@@ -453,14 +453,34 @@ const neteaseDownloadedSummary = ref<NeteaseDownloadedSummary>({
 const neteaseSummaryText = computed(() =>
   formatNeteaseDownloadedSummary(neteaseDownloadedSummary.value)
 )
+const hasVisibleNeteaseDownloadedPane = computed(() =>
+  visiblePaneViews.value.some(
+    ({ pane }) => runtime.songsAreaPanels.panes[pane].songListUUID === NETEASE_DOWNLOADED_UUID
+  )
+)
+let neteaseSummaryReqSeq = 0
+let homePageDisposed = false
+const neteaseOrphanBusy = ref(false)
 const refreshNeteaseSummary = async () => {
-  if (runtime.songsArea.songListUUID !== NETEASE_DOWNLOADED_UUID) return
-  neteaseDownloadedSummary.value = await loadNeteaseDownloadedSummary()
+  if (!hasVisibleNeteaseDownloadedPane.value) return
+  const reqSeq = ++neteaseSummaryReqSeq
+  const summary = await loadNeteaseDownloadedSummary()
+  if (homePageDisposed || reqSeq !== neteaseSummaryReqSeq) return
+  neteaseDownloadedSummary.value = summary
+}
+const handleCleanupNeteaseOrphans = async () => {
+  if (neteaseOrphanBusy.value) return
+  neteaseOrphanBusy.value = true
+  try {
+    await cleanupNeteaseOrphans(neteaseDownloadedSummary.value)
+  } finally {
+    if (!homePageDisposed) neteaseOrphanBusy.value = false
+  }
 }
 watch(
-  () => runtime.songsArea.songListUUID,
-  (uuid) => {
-    if (uuid !== NETEASE_DOWNLOADED_UUID) return
+  hasVisibleNeteaseDownloadedPane,
+  (visible) => {
+    if (!visible) return
     void refreshNeteaseSummary()
   },
   { immediate: true }
@@ -509,6 +529,7 @@ onUnmounted(() =>
 )
 window.electron.ipcRenderer.on('netease:set-pending-updated', handleNeteaseSetPendingUpdated)
 onUnmounted(() => {
+  homePageDisposed = true
   emitter.off('netease/downloadedChanged', handleNeteaseDownloadedChanged)
   window.electron.ipcRenderer.removeListener(
     'netease:set-pending-updated',
@@ -521,7 +542,10 @@ const {
   splitSongsAreaStyle,
   splitDividerHovered,
   isSongsAreaSplitDividerResizing,
-  startSongsAreaSplitResize
+  splitDividerPercent,
+  startSongsAreaSplitResize,
+  resetSongsAreaSplitRatio,
+  handleSongsAreaSplitDividerKeydown
 } = useSongsAreaSplitDivider({
   runtime,
   isSongsAreaSplit,
@@ -859,6 +883,7 @@ const drop = async (e: DragEvent) => {
             <div v-else class="localLibraryTreePanel">
               <div
                 v-for="item of runtime.libraryTree.children"
+                :key="item.uuid"
                 v-show="
                   (icloudSongDragging &&
                   !['FilterLibrary', 'CuratedLibrary'].includes(librarySelected)
@@ -967,8 +992,9 @@ const drop = async (e: DragEvent) => {
                       ? neteaseDownloadedSummary.orphanCount
                       : 0
                   "
+                  :netease-orphan-busy="neteaseOrphanBusy"
                   @empty-recycle-bin="emptyRecycleBin(runtime)"
-                  @cleanup-netease-orphans="cleanupNeteaseOrphans(neteaseDownloadedSummary)"
+                  @cleanup-netease-orphans="handleCleanupNeteaseOrphans"
                   @close="pane === 'single' ? handleSinglePaneClose() : handleSplitPaneClose(pane)"
                 />
                 <pioneerSongsArea
@@ -989,7 +1015,13 @@ const drop = async (e: DragEvent) => {
               }"
               role="separator"
               aria-orientation="vertical"
+              tabindex="0"
+              :aria-valuenow="splitDividerPercent"
+              aria-valuemin="10"
+              aria-valuemax="90"
               @mousedown.stop.prevent="startSongsAreaSplitResize"
+              @dblclick.stop.prevent="resetSongsAreaSplitRatio"
+              @keydown="handleSongsAreaSplitDividerKeydown"
               @mouseenter="splitDividerHovered = true"
               @mouseleave="splitDividerHovered = isSongsAreaSplitDividerResizing"
             ></div>

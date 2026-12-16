@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onUnmounted, reactive, type ComponentPublicInstance } from 'vue'
+import { computed, inject, onBeforeUnmount, onUnmounted, reactive } from 'vue'
 import {
   normalizeMetadataFillSourcePreference,
   normalizeMetadataFillThresholds,
@@ -8,7 +8,6 @@ import {
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
-import bubbleBox from '@renderer/components/bubbleBox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import hintIconAsset from '@renderer/assets/hint.svg?asset'
 import confirm from '@renderer/components/confirmDialog'
@@ -90,20 +89,22 @@ function commitFillThresholds() {
   )
   fillThresholdDraft.auto = normalized.autoPercent
   fillThresholdDraft.confirm = normalized.confirmPercent
-  if (
-    runtime.setting.metadataFillAutoSimilarity === normalized.autoPercent &&
-    runtime.setting.metadataFillConfirmSimilarity === normalized.confirmPercent
-  ) {
+  const autoChanged = runtime.setting.metadataFillAutoSimilarity !== normalized.autoPercent
+  const confirmChanged = runtime.setting.metadataFillConfirmSimilarity !== normalized.confirmPercent
+  if (!autoChanged && !confirmChanged) {
     return
   }
   runtime.setting.metadataFillAutoSimilarity = normalized.autoPercent
   runtime.setting.metadataFillConfirmSimilarity = normalized.confirmPercent
-  void setSetting('metadataFillAutoSimilarity')
+  void setSetting(autoChanged ? 'metadataFillAutoSimilarity' : 'metadataFillConfirmSimilarity')
 }
 
 const unregisterFillThresholdGuard = ctx.registerBeforeLeaveGuard(() => {
   commitFillThresholds()
   return true
+})
+onBeforeUnmount(() => {
+  commitFillThresholds()
 })
 onUnmounted(() => {
   unregisterFillThresholdGuard()
@@ -122,28 +123,19 @@ const sourcePreferenceOptions = computed(() => [
   { label: t('metadata.autoFillSourceDiscogs'), value: 'discogs' as const }
 ])
 
-const fingerprintModeModel = computed<'pcm' | 'file'>({
-  get: () => runtime.setting.fingerprintMode || 'pcm',
-  set: (value) => {
-    runtime.setting.fingerprintMode = value
-  }
-})
+const fingerprintMode = computed<'pcm' | 'file'>(() => runtime.setting.fingerprintMode || 'pcm')
 
-const fpModeHintRefs = reactive<Record<string, HTMLImageElement | null>>({})
-const setFpModeHintRef = (value: string, element: HTMLImageElement | null) => {
-  if (element) fpModeHintRefs[value] = element
-}
-const bindFpModeHintRef =
-  (value: string) => (element: Element | ComponentPublicInstance | null) => {
-    setFpModeHintRef(value, element instanceof HTMLImageElement ? element : null)
-  }
-
-const onFingerprintModeChange = async () => {
-  await confirm({
+const onFingerprintModeSelect = async (nextValue: string) => {
+  const mode = nextValue === 'file' ? 'file' : 'pcm'
+  if (mode === fingerprintMode.value) return
+  const res = await confirm({
     title: t('fingerprints.mode'),
     content: [t('fingerprints.modeIncompatibleWarning')],
-    confirmShow: false
+    confirmShow: true,
+    confirmText: t('common.confirm')
   })
+  if (res !== 'confirm') return
+  runtime.setting.fingerprintMode = mode
   await setSetting('fingerprintMode')
 }
 </script>
@@ -315,29 +307,37 @@ const onFingerprintModeChange = async () => {
 
       <SettingRow id="fingerprintMode">
         <singleRadioGroup
-          v-model="fingerprintModeModel"
+          :model-value="fingerprintMode"
           name="fpMode"
           :options="[
             { label: t('fingerprints.modePCM'), value: 'pcm' },
             { label: t('fingerprints.modeFile'), value: 'file' }
           ]"
-          @change="onFingerprintModeChange()"
+          @update:model-value="onFingerprintModeSelect"
         >
           <template #option="{ opt }">
             <span class="label">{{ opt.label }}</span>
-            <img
-              :ref="bindFpModeHintRef(opt.value)"
-              :src="hintIcon"
-              class="settings-hint-icon theme-icon"
-              :draggable="false"
-            />
-            <bubbleBox
-              :dom="fpModeHintRefs[opt.value] || null"
+            <bubbleBoxTrigger
+              tag="button"
+              type="button"
+              class="settings-hint-button"
               :title="
                 opt.value === 'pcm' ? t('fingerprints.modePCMHint') : t('fingerprints.modeFileHint')
               "
+              :aria-label="
+                opt.value === 'pcm' ? t('fingerprints.modePCMHint') : t('fingerprints.modeFileHint')
+              "
               :max-width="360"
-            />
+              @mousedown.stop.prevent
+              @click.stop.prevent
+            >
+              <img
+                :src="hintIcon"
+                alt=""
+                class="settings-hint-icon theme-icon"
+                :draggable="false"
+              />
+            </bubbleBoxTrigger>
           </template>
         </singleRadioGroup>
         <div class="settings-hint">{{ t('fingerprints.modeIncompatibleWarning') }}</div>

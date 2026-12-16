@@ -1,6 +1,8 @@
 {
   "fileSelector": {
     "useSelection": "Use selection",
+    "useCurrentFolder": "Use current folder",
+    "selectAtLeastOneHint": "Select at least one file or folder first",
     "title": "Select Files/Folders",
     "searchPlaceholder": "Search files/folders...",
     "loading": "Loading...",

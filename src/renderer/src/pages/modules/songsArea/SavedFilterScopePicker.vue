@@ -557,6 +557,11 @@ function toggleTarget(option: SavedFilterScopeOption) {
 .saved-scope__footer button {
   flex-shrink: 0;
 }
+.saved-scope__missing button:focus-visible,
+.saved-scope__footer button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .saved-scope__empty {
   padding: 5px 4px;
   color: var(--text-weak);

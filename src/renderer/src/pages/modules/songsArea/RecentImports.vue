@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watchEffect } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { v4 as uuidV4 } from 'uuid'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -56,6 +56,22 @@ function handleDialogClick(event: MouseEvent) {
   }
 }
 
+async function handleClear(event: Event) {
+  const button = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  const host = button?.closest('.songs-area-root') as HTMLElement | null
+  const wasFocused =
+    typeof document !== 'undefined' && button !== null && document.activeElement === button
+  props.model.clear()
+  if (!wasFocused) return
+  await nextTick()
+  if (document.activeElement && document.activeElement !== document.body) return
+  const target =
+    host?.querySelector<HTMLElement>(
+      '.songs-area-list-viewport [tabindex="0"], .songs-area-shell [tabindex="0"], button:not(:disabled), input:not(:disabled)'
+    ) ?? host
+  target?.focus?.({ preventScroll: true })
+}
+
 function formatTime(ms: number) {
   const d = new Date(ms),
     today = new Date(),
@@ -90,7 +106,7 @@ function count(id: string, total: number) {
     <button type="button" class="button" @click="model.open">
       {{ t('playlist.switchBatch') }}
     </button>
-    <button v-if="model.marked.value" type="button" class="button" @click="model.clear">
+    <button v-if="model.marked.value" type="button" class="button" @click="handleClear">
       {{ t('playlist.clearBatch') }}
     </button>
     <button v-else type="button" class="button" @click="model.showFull">
@@ -236,5 +252,10 @@ small {
   color: var(--text-weak);
   cursor: default;
   background: transparent;
+}
+.import-batch-toolbar .button:focus-visible,
+.import-batch-dialog .button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 </style>

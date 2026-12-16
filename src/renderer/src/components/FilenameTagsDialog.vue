@@ -59,8 +59,13 @@ const selected = computed(() =>
   rows.value.filter((r) => eligible(r) && keys.some((k) => chosen(r, k)))
 )
 const hasUnsavedManualEdits = computed(() =>
-  rows.value.some((r) => eligible(r) && keys.some((k) => r.dirty[k] && changed(r, k)))
+  rows.value.some(
+    (r) => (eligible(r) || r.state === 'changed') && keys.some((k) => r.dirty[k] && changed(r, k))
+  )
 )
+
+const liveFailedCount = computed(() => rows.value.filter((r) => r.state === 'failed').length)
+const liveChangedCount = computed(() => rows.value.filter((r) => r.state === 'changed').length)
 
 const statusMessage = computed(() => {
   if (writing.value) {
@@ -73,7 +78,9 @@ const statusMessage = computed(() => {
     })
   }
   if (lastRunSummary.value) {
-    const { applied, failed, changed: changedCount } = lastRunSummary.value
+    const { applied } = lastRunSummary.value
+    const failed = liveFailedCount.value
+    const changedCount = liveChangedCount.value
     if (failed > 0 && changedCount > 0) {
       return t('metadata.filenameSummary', { applied, failed, changed: changedCount })
     }
@@ -114,10 +121,15 @@ function forceClose() {
   emit('close', updated)
 }
 
+function dismissDiscardPrompt() {
+  confirmDiscardVisible.value = false
+  void nextTick(() => dialog.value?.focus({ preventScroll: true }))
+}
+
 function requestClose() {
   if (writing.value) return
   if (confirmDiscardVisible.value) {
-    confirmDiscardVisible.value = false
+    dismissDiscardPrompt()
     return
   }
   if (hasUnsavedManualEdits.value) {
@@ -164,10 +176,23 @@ async function read(row: Row, preserveManual = false) {
       row.dirty[k] = false
     }
     row.state = 'ready'
+    if (lastRunSummary.value && liveFailedCount.value === 0 && liveChangedCount.value === 0) {
+      lastRunSummary.value = null
+    }
   } catch {
     row.state = 'unreadable'
     row.errorMessage = t('metadata.loadFailed')
   }
+}
+
+async function reloadRow(row: Row, index: number) {
+  await read(row, true)
+  if (disposed) return
+  await nextTick()
+  const rowEl = rowsContainer.value?.querySelectorAll<HTMLTableRowElement>('tbody tr')[index]
+  const focusTarget =
+    rowEl?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)') ?? dialog.value
+  focusTarget?.focus({ preventScroll: true })
 }
 
 onMounted(async () => {
@@ -287,6 +312,7 @@ const fieldLabel = (k: FilenameTag) =>
 <template>
   <dialog
     ref="dialog"
+    tabindex="-1"
     :aria-label="t('metadata.filenameDialog')"
     @cancel.prevent="handleDialogCancel"
     @compositionstart="isComposing = true"
@@ -308,7 +334,7 @@ const fieldLabel = (k: FilenameTag) =>
         </thead>
         <tbody>
           <tr
-            v-for="row in rows"
+            v-for="(row, rowIndex) in rows"
             :key="row.path"
             :class="{
               'row-problem':
@@ -340,7 +366,7 @@ const fieldLabel = (k: FilenameTag) =>
                 type="button"
                 class="button"
                 :disabled="writing"
-                @click="read(row, true)"
+                @click="reloadRow(row, rowIndex)"
               >
                 {{ t('metadata.filenameReadAgain') }}
               </button>
@@ -380,12 +406,7 @@ const fieldLabel = (k: FilenameTag) =>
     <div v-if="confirmDiscardVisible" class="discard-banner" role="alert">
       <span>{{ t('metadata.filenameDiscardPrompt') }}</span>
       <div class="discard-actions">
-        <button
-          ref="keepEditingButton"
-          type="button"
-          class="button"
-          @click="confirmDiscardVisible = false"
-        >
+        <button ref="keepEditingButton" type="button" class="button" @click="dismissDiscardPrompt">
           {{ t('metadata.keepEditing') }}
         </button>
         <button type="button" class="button button--danger" @click="forceClose">
@@ -394,7 +415,13 @@ const fieldLabel = (k: FilenameTag) =>
       </div>
     </div>
     <footer>
-      <span role="status" :class="{ 'status-warning': !!lastRunSummary }">{{ statusMessage }}</span>
+      <span
+        role="status"
+        :class="{
+          'status-warning': !!lastRunSummary && (liveFailedCount > 0 || liveChangedCount > 0)
+        }"
+        >{{ statusMessage }}</span
+      >
       <button type="button" class="button" :disabled="writing" @click="requestClose">
         {{ t(updated.length ? 'common.close' : 'common.cancel') }}
       </button>

@@ -57,6 +57,10 @@ async function toggleLock() {
   background: var(--hover);
   color: var(--text);
 }
+.analysis-lock:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
 .analysis-lock[aria-pressed='true'] {
   background: var(--shell-active-control-bg, var(--accent));
   color: var(--shell-active-control-text, #fff);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { createIcloudFolderTree, type IcloudFolderNode } from '@renderer/utils/icloudFolderTree'
 import {
   icloudDirectory,
@@ -27,15 +27,28 @@ const tree = createIcloudFolderTree({
   }
 })
 const refreshing = ref(false)
+const refreshButton = ref<HTMLButtonElement | null>(null)
 const isRootBusy = computed(() => refreshing.value || tree.root.status === 'loading')
 async function refreshNode(node: IcloudFolderNode) {
   if (node === tree.root && refreshing.value) return
+  const restoreRefreshFocus =
+    node === tree.root &&
+    typeof document !== 'undefined' &&
+    document.activeElement === refreshButton.value
   if (node === tree.root) refreshing.value = true
   try {
     await tree.refresh(node)
-    emitter.emit('icloud/refresh-directory', node.relativePath)
+    if (alive) emitter.emit('icloud/refresh-directory', node.relativePath)
   } finally {
-    if (node === tree.root) refreshing.value = false
+    if (node === tree.root) {
+      refreshing.value = false
+      if (alive && restoreRefreshFocus && typeof document !== 'undefined') {
+        await nextTick()
+        if (alive && !isRootBusy.value && document.activeElement === document.body) {
+          refreshButton.value?.focus?.({ preventScroll: true })
+        }
+      }
+    }
   }
 }
 let alive = true
@@ -84,6 +97,7 @@ onUnmounted(() => {
     <header>
       <span>{{ t('icloud.folders') }}</span
       ><button
+        ref="refreshButton"
         type="button"
         :disabled="isRootBusy"
         :aria-busy="isRootBusy"

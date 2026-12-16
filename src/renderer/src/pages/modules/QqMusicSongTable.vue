@@ -49,6 +49,7 @@ const props = defineProps<{
   id: string
   title: string
   loading: boolean
+  busy?: boolean
   error?: string
   downloadedSummary?: string
   orphanCount?: number
@@ -503,6 +504,7 @@ function drag(e: DragEvent, s: ISongInfo) {
       :show-empty-recycle-bin-button="false"
       :netease-summary-text="downloadedSummary"
       :netease-orphan-count="orphanCount"
+      :netease-orphan-busy="busy"
       @cleanup-netease-orphans="emit('cleanupDownloads')"
       @close="emit('close')"
     />

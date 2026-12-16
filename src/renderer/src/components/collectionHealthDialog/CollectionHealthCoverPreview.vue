@@ -3,7 +3,6 @@ import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vu
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import SingleCheckbox from '../singleCheckbox.vue'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import emitter from '@renderer/utils/mitt'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type {
@@ -25,7 +24,6 @@ const emits = defineEmits<{
   (e: 'configure'): void
 }>()
 
-const scope = `collection_health_cover_${Math.random().toString(36).slice(2)}`
 const previewRoot = useTemplateRef<HTMLElement>('previewRoot')
 const reviewButton = useTemplateRef<HTMLButtonElement>('reviewButton')
 const checked = ref(new Set<string>())
@@ -116,7 +114,38 @@ const closeCard = () => {
   mode.value = 'table'
 }
 
+const reviewDisabledHint = computed(() => {
+  if (props.busy) return t('collectionHealth.busy')
+  if (!unchecked.value.length) return t('collectionHealth.coverPreview.reviewEmpty')
+  return ''
+})
+
+const applyDisabledHint = computed(() => {
+  if (props.busy) return t('collectionHealth.busy')
+  if (!selected.value.length) return t('collectionHealth.coverPreview.applyDisabledEmpty')
+  return ''
+})
+
+defineExpose({
+  exitCardIfOpen() {
+    if (mode.value === 'card') {
+      closeCard()
+      return true
+    }
+    return false
+  }
+})
+
 watch(currentCard, stopPreview)
+watch(
+  [() => props.busy, currentCard],
+  ([busy]) => {
+    if (!busy && typeof document !== 'undefined' && document.activeElement === document.body) {
+      previewRoot.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
 watch(
   mode,
   (next) => {
@@ -130,7 +159,6 @@ watch(
 )
 
 onMounted(() => {
-  utils.setHotkeysScpoe(scope)
   previewRoot.value?.focus()
 })
 
@@ -172,7 +200,6 @@ const handlePreviewKey = (event: KeyboardEvent) => {
 
 onUnmounted(() => {
   stopPreview()
-  utils.delHotkeysScope(scope)
 })
 </script>
 
@@ -387,25 +414,37 @@ onUnmounted(() => {
       >
         {{ t('collectionHealth.coverPreview.back') }}
       </button>
-      <button
-        ref="reviewButton"
-        type="button"
-        class="mini-button"
+      <bubbleBoxTrigger
         v-if="mode === 'table'"
-        :disabled="!unchecked.length || busy"
-        @click="openReview"
+        tag="span"
+        class="cover-action-anchor"
+        :title="reviewDisabledHint"
       >
-        {{ t('collectionHealth.coverPreview.review') }}
-      </button>
-      <button
-        type="button"
-        class="mini-button accent"
+        <button
+          ref="reviewButton"
+          type="button"
+          class="mini-button"
+          :disabled="!unchecked.length || busy"
+          @click="openReview"
+        >
+          {{ t('collectionHealth.coverPreview.review') }}
+        </button>
+      </bubbleBoxTrigger>
+      <bubbleBoxTrigger
         v-if="mode === 'table'"
-        :disabled="!selected.length || busy"
-        @click="emits('apply', selected)"
+        tag="span"
+        class="cover-action-anchor"
+        :title="applyDisabledHint"
       >
-        {{ t('collectionHealth.coverPreview.apply', { count: selected.length }) }}
-      </button>
+        <button
+          type="button"
+          class="mini-button accent"
+          :disabled="!selected.length || busy"
+          @click="emits('apply', selected)"
+        >
+          {{ t('collectionHealth.coverPreview.apply', { count: selected.length }) }}
+        </button>
+      </bubbleBoxTrigger>
     </div>
   </div>
 </template>
@@ -653,6 +692,9 @@ onUnmounted(() => {
 }
 .cover-actions .back {
   margin-inline-end: auto;
+}
+.cover-action-anchor {
+  display: inline-flex;
 }
 .busy-note {
   color: var(--text-weak);

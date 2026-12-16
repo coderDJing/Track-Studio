@@ -24,6 +24,7 @@ import {
   type ColumnFilterPayload
 } from '@renderer/utils/songColumnFilterEdit'
 import type { ISongsAreaColumn } from 'src/types/globals'
+import confirm from '@renderer/components/confirmDialog'
 import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import utils from '@renderer/utils/utils'
@@ -40,6 +41,7 @@ const props = defineProps<{
   entryName?: string
   target: SavedFilterScope
   validateScope: boolean
+  hasRuleChanges?: boolean
   saveError?: string
   scopeOnly?: boolean
   sourceLibrary: SavedFilterLibrary
@@ -56,8 +58,13 @@ const emit = defineEmits<{
 const dialog = useTemplateRef<HTMLElement>('dialog')
 const { keepTabInDialog } = useDialogFocus(dialog)
 const nameInput = useTemplateRef<HTMLInputElement>('nameInput')
+const addOrButton = useTemplateRef<HTMLButtonElement>('addOrButton')
 const scopePicker = useTemplateRef<InstanceType<typeof SavedFilterScopePicker>>('scopePicker')
 const name = ref(props.entryName ?? '')
+const confirmingDiscard = ref(false)
+const hasUnsavedChanges = computed(
+  () => name.value.trim() !== (props.entryName ?? '').trim() || !!props.hasRuleChanges
+)
 const dialogTitle = computed(() => {
   if (props.creating) return t('savedFilters.create')
   return props.entryName
@@ -98,7 +105,33 @@ const keyNegationDraft = ref<Record<string, boolean>>({})
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const hotkeyScope = `saved-filter-editor:${crypto.randomUUID()}`
 
-function close() {
+async function close() {
+  if (confirmingDiscard.value || !dialogVisible.value) return
+  if (hasUnsavedChanges.value) {
+    const trigger = document.activeElement
+    confirmingDiscard.value = true
+    try {
+      const result = await confirm({
+        title: t('savedFilters.discardTitle'),
+        content: [t('savedFilters.discardContent')],
+        confirmText: t('savedFilters.discardConfirm'),
+        cancelText: t('savedFilters.keepEditing'),
+        confirmOnEnter: false,
+        destructive: true
+      })
+      if (result !== 'confirm') {
+        await nextTick()
+        if (trigger instanceof HTMLElement && trigger.isConnected) {
+          trigger.focus({ preventScroll: true })
+        } else {
+          dialog.value?.focus({ preventScroll: true })
+        }
+        return
+      }
+    } finally {
+      confirmingDiscard.value = false
+    }
+  }
   closeWithAnimation(() => emit('cancel'))
 }
 
@@ -178,6 +211,21 @@ function toggleCondition(groupIndex: number, key: string) {
       : undefined
 }
 
+async function addCondition(groupIndex: number, key: string) {
+  toggleCondition(groupIndex, key)
+  await nextTick()
+  const groupEl = dialog.value?.querySelectorAll('.saved-filter-editor__group')[groupIndex]
+  const form = groupEl?.querySelector('.saved-filter-editor__form')
+  const target =
+    key === 'key'
+      ? form?.querySelector<HTMLElement>('.key-sector.selected, .key-sector') ||
+        form?.querySelector<HTMLElement>('.saved-filter-editor__polarity .tag')
+      : form?.querySelector<HTMLElement>(
+          'input:not([type="radio"]):not(:disabled), [role="combobox"], button:not(:disabled)'
+        )
+  target?.focus({ preventScroll: true })
+}
+
 function changeCondition(groupIndex: number, key: string, payload: ColumnFilterPayload) {
   updateGroup(
     groupIndex,
@@ -245,7 +293,7 @@ function addGroup() {
   })
 }
 
-function removeGroup(groupIndex: number) {
+async function removeGroup(groupIndex: number) {
   if (props.groupColumns.length <= 1) return
   const nextDraft: Record<string, boolean> = {}
   for (const [entryKey, negated] of Object.entries(keyNegationDraft.value)) {
@@ -266,13 +314,22 @@ function removeGroup(groupIndex: number) {
       key: expanded.value.key
     }
   }
+  await nextTick()
+  const groups = dialog.value?.querySelectorAll('.saved-filter-editor__group')
+  const siblingIndex = Math.min(groupIndex, (groups?.length ?? 1) - 1)
+  const sibling = groups?.[siblingIndex]
+  const focusTarget =
+    sibling?.querySelector<HTMLElement>(
+      '.saved-filter-editor__remove-alt, .saved-filter-editor__condition, .saved-filter-editor__add [role="combobox"]'
+    ) ?? addOrButton.value
+  focusTarget?.focus({ preventScroll: true })
 }
 
 function cancelOnEscape(event: KeyboardEvent) {
   event.stopPropagation()
-  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (event.isComposing || event.keyCode === 229 || event.repeat || confirmingDiscard.value) return
   event.preventDefault()
-  close()
+  void close()
 }
 
 function focusFirstField() {
@@ -291,8 +348,10 @@ function focusFirstField() {
 
 onMounted(() => {
   utils.setHotkeysScpoe(hotkeyScope)
-  hotkeys('esc', hotkeyScope, () => {
-    close()
+  hotkeys('esc', hotkeyScope, (event) => {
+    if (event.isComposing || event.keyCode === 229 || event.repeat || confirmingDiscard.value)
+      return false
+    void close()
     return false
   })
 })
@@ -314,9 +373,12 @@ watch(
       ref="dialog"
       class="dialog unselectable saved-filter-editor"
       :class="{ 'dialog-visible': dialogVisible }"
+      :inert="confirmingDiscard"
+      tabindex="-1"
       role="dialog"
       aria-modal="true"
       :aria-label="dialogTitle"
+      @pointerdown.self.prevent="dialog?.focus({ preventScroll: true })"
       @keydown.esc="cancelOnEscape"
       @keydown.tab.capture="keepTabInDialog"
     >
@@ -447,11 +509,16 @@ watch(
                   :aria-label="t('savedFilters.addCondition')"
                   width="100%"
                   :show-bubble="false"
-                  @change="(key) => typeof key === 'string' && toggleCondition(groupIndex, key)"
+                  @change="(key) => typeof key === 'string' && void addCondition(groupIndex, key)"
                 />
               </div>
             </div>
-            <button type="button" class="saved-filter-editor__add-or" @click="addGroup">
+            <button
+              ref="addOrButton"
+              type="button"
+              class="saved-filter-editor__add-or"
+              @click="addGroup"
+            >
               {{ t('savedFilters.addGroup') }}
             </button>
           </div>

@@ -57,10 +57,26 @@ const lowConfidenceCount = computed(
 const kept = computed(() => reviews.value.filter((item) => item.status === 'kept').length)
 const written = computed(() => reviews.value.filter((item) => item.status === 'applied').length)
 const visited = ref(false)
+const focusShell = () => {
+  void nextTick(() => shell.value?.focus({ preventScroll: true }))
+}
 function startReview() {
   queue.value = [...pending.value]
   cursor.value = 0
   visited.value = true
+  focusShell()
+}
+function startConfirmQueue() {
+  confirming.value = true
+  focusShell()
+}
+function backFromVersionReview() {
+  queue.value = []
+  focusShell()
+}
+function backFromConfirmQueue() {
+  confirming.value = false
+  focusShell()
 }
 function finishItem(action: 'keep' | 'skip' | 'write', song?: ISongInfo) {
   const item = current.value
@@ -75,6 +91,7 @@ function finishItem(action: 'keep' | 'skip' | 'write', song?: ISongInfo) {
     else summary.searchApplied++
   }
   cursor.value++
+  focusShell()
 }
 
 const hoveredFile = shallowRef<{ anchor: HTMLElement; path: string } | null>(null)
@@ -294,7 +311,7 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
         :review="current.review"
         :position="cursor + 1"
         :total="queue.length"
-        @back="queue = []"
+        @back="backFromVersionReview"
         @skip="finishItem('skip')"
         @keep="finishItem('keep')"
         @written="(song) => finishItem('write', song)"
@@ -304,7 +321,7 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
         ref="confirmQueueRef"
         :items="summary.items"
         :summary="summary"
-        @back="confirming = false"
+        @back="backFromConfirmQueue"
       />
       <div v-else class="auto-summary-body">
         <div v-if="reviews.length" class="review-banner" :class="{ pending: pending.length }">
@@ -335,7 +352,7 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
             <strong>{{ t('metadata.confirm.pending', { count: confirmItems.length }) }}</strong>
             <div class="review-caption">{{ t('metadata.confirm.hint') }}</div>
           </div>
-          <button type="button" class="button button--primary" @click="confirming = true">
+          <button type="button" class="button button--primary" @click="startConfirmQueue">
             {{ t('metadata.confirm.start') }}
           </button>
         </div>
@@ -477,6 +494,11 @@ const resultLines = (item: IMetadataAutoFillItemResult): ResultLine[] => {
   border-inline-start: 3px solid var(--warning-text);
   border-radius: 5px;
   background: color-mix(in srgb, var(--warning-text) 7%, var(--bg-elev));
+}
+.review-banner button:focus-visible,
+summary.section-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .review-caption,
 .stats-toggle {

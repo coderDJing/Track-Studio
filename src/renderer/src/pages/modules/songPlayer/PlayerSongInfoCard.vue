@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+
 defineProps<{
   coverUrl: string
   placeholderSrc: string
@@ -22,36 +24,54 @@ const emitTextContextmenu = (event: MouseEvent, text: string) => {
   <div class="songInfo">
     <div class="cover unselectable" @contextmenu.prevent="emit('coverContextmenu', $event)">
       <img v-if="coverUrl" :src="coverUrl" style="width: 280px; height: 280px" draggable="false" />
-      <img v-else :src="placeholderSrc" style="width: 48px; height: 48px" draggable="false" />
+      <img
+        v-else
+        :src="placeholderSrc"
+        class="theme-icon"
+        style="width: 48px; height: 48px"
+        draggable="false"
+      />
     </div>
-    <div
+    <bubbleBoxTrigger
+      tag="div"
       class="info selectable"
       style="font-size: 14px"
+      :title="titleText"
+      only-when-overflow
       @contextmenu.prevent="emitTextContextmenu($event, titleText)"
     >
       {{ titleText }}
-    </div>
-    <div
+    </bubbleBoxTrigger>
+    <bubbleBoxTrigger
+      tag="div"
       class="info selectable"
       style="font-size: 12px"
+      :title="artistText"
+      only-when-overflow
       @contextmenu.prevent="emitTextContextmenu($event, artistText)"
     >
       {{ artistText }}
-    </div>
-    <div
+    </bubbleBoxTrigger>
+    <bubbleBoxTrigger
+      tag="div"
       class="info selectable"
       style="font-size: 10px"
+      :title="albumText"
+      only-when-overflow
       @contextmenu.prevent="emitTextContextmenu($event, albumText)"
     >
       {{ albumText }}
-    </div>
-    <div
+    </bubbleBoxTrigger>
+    <bubbleBoxTrigger
+      tag="div"
       class="info selectable"
       style="font-size: 10px"
+      :title="labelText"
+      only-when-overflow
       @contextmenu.prevent="emitTextContextmenu($event, labelText)"
     >
       {{ labelText }}
-    </div>
+    </bubbleBoxTrigger>
   </div>
 </template>
 

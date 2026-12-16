@@ -1029,6 +1029,9 @@ onUnmounted(() => {
         :cue-monitor-enabled="deckCueMonitorState.top"
         @cue-pointer-down="handleDeckCuePointerDown('top', $event)"
         @cue-click="handleDeckCueClick('top')"
+        @cue-hotkey="
+          (active) => (active ? handleDeckCueHotkeyDown('top') : handleDeckCueHotkeyUp('top'))
+        "
         @play-toggle="handleDeckPlayPauseToggle('top')"
         @toggle-band="handleDeckBandToggle"
         @toggle-cue-monitor="handleDeckCueMonitorToggle"
@@ -1062,6 +1065,9 @@ onUnmounted(() => {
         :cue-monitor-enabled="deckCueMonitorState.bottom"
         @cue-pointer-down="handleDeckCuePointerDown('bottom', $event)"
         @cue-click="handleDeckCueClick('bottom')"
+        @cue-hotkey="
+          (active) => (active ? handleDeckCueHotkeyDown('bottom') : handleDeckCueHotkeyUp('bottom'))
+        "
         @play-toggle="handleDeckPlayPauseToggle('bottom')"
         @toggle-band="handleDeckBandToggle"
         @toggle-cue-monitor="handleDeckCueMonitorToggle"

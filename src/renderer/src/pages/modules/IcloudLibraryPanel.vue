@@ -526,7 +526,7 @@ async function loadOnDeck(song: ISongInfo, deck: 'top' | 'bottom') {
     sourceSongListData: loaded.queue
   })
 }
-async function play(song: ISongInfo, event?: MouseEvent) {
+async function play(song: ISongInfo, event?: MouseEvent | KeyboardEvent) {
   const deck = icloudDeckForBrowseMode(runtime.mainWindowBrowseMode, Boolean(event?.shiftKey))
   if (deck) {
     await loadOnDeck(song, deck)
@@ -555,13 +555,23 @@ async function play(song: ISongInfo, event?: MouseEvent) {
   }
 }
 async function addToPlaylist(libraryName: 'FilterLibrary' | 'CuratedLibrary') {
+  if (icloudTransfer.busy) {
+    actionError.value = 'busy'
+    return
+  }
+  const token = rootToken.value
   const paths = entries.value
     .filter((entry) => selected.value.includes(keyFor(entry)))
     .map((entry) => entry.relativePath)
   if (!paths.length) return
   const choice = await selectSongListDialog({ libraryName, actionMode: 'copy' })
-  if (choice === 'cancel') return
-  const result = await copyIcloudSongs('to-local', choice.uuid, paths, rootToken.value)
+  if (choice === 'cancel' || !alive || token !== rootToken.value) return
+  if (icloudTransfer.busy) {
+    actionError.value = 'busy'
+    return
+  }
+  const result = await copyIcloudSongs('to-local', choice.uuid, paths, token)
+  if (!alive || token !== rootToken.value) return
   for (const item of result) {
     const entry = entries.value.find((row) => row.relativePath === item.source)
     if (entry && item.status === 'failed')
@@ -569,6 +579,7 @@ async function addToPlaylist(libraryName: 'FilterLibrary' | 'CuratedLibrary') {
   }
 }
 async function context(event: MouseEvent, song: ISongInfo) {
+  const token = rootToken.value
   if (!selected.value.includes(song.filePath))
     select({ shiftKey: false, metaKey: false, ctrlKey: false } as MouseEvent, song)
   const menuArr = createIcloudSongMenuArr({
@@ -579,13 +590,17 @@ async function context(event: MouseEvent, song: ISongInfo) {
   const menuSongs = songs.value.filter((item) => selected.value.includes(item.filePath))
   const handleLock = addAnalysisLockMenu(menuArr, menuSongs.map(analysisFilePath))
   const choice = await rightClickMenu({ clickEvent: event, menuArr })
-  if (choice === 'cancel' || (await handleLock(choice.menuName))) return
+  if (choice === 'cancel' || !alive || token !== rootToken.value) return
+  if (await handleLock(choice.menuName)) return
+  if (!alive || token !== rootToken.value) return
   const search = resolveMusicSearchMenuAction(choice.menuName, song)
   if (search) {
     actionError.value = ''
     if (!search.query) actionError.value = search.emptyMessageKey
-    else if (!(await openMusicSearch(search.provider, search.query)))
-      actionError.value = getMusicSearchOpenFailedMessageKey(search.provider)
+    else if (!(await openMusicSearch(search.provider, search.query))) {
+      if (alive && token === rootToken.value)
+        actionError.value = getMusicSearchOpenFailedMessageKey(search.provider)
+    }
     return
   }
   if (choice.menuName === 'icloud.play') await play(song)
@@ -595,8 +610,9 @@ async function context(event: MouseEvent, song: ISongInfo) {
     const entry = findEntry(song)
     actionError.value = ''
     if (entry)
-      await icloudInvoke('icloud:reveal', entry.relativePath, rootToken.value).catch((reason) => {
-        actionError.value = reason instanceof Error ? reason.message : 'failed'
+      await icloudInvoke('icloud:reveal', entry.relativePath, token).catch((reason) => {
+        if (alive && token === rootToken.value)
+          actionError.value = reason instanceof Error ? reason.message : 'failed'
       })
   } else {
     const selectedSongs = songs.value.filter((item) => selected.value.includes(item.filePath))
@@ -610,7 +626,7 @@ async function context(event: MouseEvent, song: ISongInfo) {
       localRelativePaths: entries.value
         .filter((entry) => selected.value.includes(keyFor(entry)) && entry.residency === 'local')
         .map((entry) => entry.relativePath.replace(/(^|\/)\.([^/]+)\.icloud$/, '$1$2')),
-      rootToken: rootToken.value,
+      rootToken: token,
       onEvicted: markEvicted,
       onAnalysisBound: rememberAnalysis
     })
@@ -753,7 +769,7 @@ function keydown(event: KeyboardEvent) {
     event.stopPropagation()
     selected.value = songs.value.map((song) => song.filePath)
   } else if (event.key === 'Delete' || event.key === 'Backspace') {
-    if (event.metaKey || event.ctrlKey || event.altKey) return
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
     event.preventDefault()
     event.stopPropagation()
     const selectedSongs = songs.value.filter((item) => selected.value.includes(item.filePath))
@@ -767,9 +783,13 @@ function keydown(event: KeyboardEvent) {
       onChanged: afterCloudWrite
     })
   } else if (event.key === 'Enter') {
+    if (event.repeat) return
     event.stopPropagation()
-    const song = songs.value.find((row) => selected.value.includes(row.filePath))
-    if (song) void play(song)
+    const song =
+      (cursorKey
+        ? songs.value.find((row) => sameRendererFilePath(row.filePath, cursorKey))
+        : undefined) || songs.value.find((row) => selected.value.includes(row.filePath))
+    if (song) void play(song, event)
   } else if (event.key === 'Escape') {
     event.stopPropagation()
     for (const song of songs.value) if (waiting(song)) cancel(song)
@@ -852,7 +872,7 @@ async function bindVisibleAnalysis(localEntries: IcloudEntry[]) {
     token,
     (relatives, activeToken) => icloudInvoke('icloud:bind-analysis', relatives, activeToken)
   )
-  if (token === rootToken.value)
+  if (alive && token === rootToken.value)
     publishIcloudBoundAnalysis(items, rememberAnalysis, notifyWaveformUpdated)
 }
 let stopAnalysisLive = () => {}
@@ -1060,7 +1080,9 @@ onUnmounted(() => {
       <summary>{{ t('icloud.failures') }}</summary>
       <p v-for="item of transferIssues" :key="item.source">
         {{ item.source }} ·
-        {{ t(item.warning ? 'icloud.metadataWarning' : `icloud.errors.${item.error || 'failed'}`) }}
+        {{
+          t(item.warning ? 'icloud.metadataWarning' : resolveIcloudErrorKey(item.error || 'failed'))
+        }}
       </p>
     </details>
   </section>

@@ -66,7 +66,6 @@ if (props.isValid) {
     props.isValid,
     (valid) => {
       if (valid) return
-      closeResult.value = 'cancel'
       requestClose('cancel')
     },
     { immediate: true }
@@ -213,7 +212,7 @@ const resolveDisabledReason = (item: IMenu) => {
   return item.disabledReason || ''
 }
 const resolveTrailingText = (item: IMenu) => {
-  if (item.disabled) return menuText(item.disabledStatusKey || 'common.loading')
+  if (item.disabled) return item.disabledStatusKey ? menuText(item.disabledStatusKey) : ''
   return item.children?.length ? '›' : item.shortcutKey
 }
 const isMenuItemOver = (item: IMenu) =>
@@ -687,5 +686,10 @@ onUnmounted(() => {
   background: transparent;
   color: var(--text);
   font: inherit;
+  cursor: pointer;
+}
+.back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 </style>

@@ -52,6 +52,7 @@
     "pausePreviewForStem": "暂停 {stem} 试听",
     "seekPreview": "点击波形试听或跳转",
     "seekPreviewForStem": "点击 {stem} 波形试听或跳转",
+    "previewPlayFailed": "试听播放失败",
     "exportAll": "导出全部",
     "exportOne": "导出",
     "exported": "已导出 {count} 个 Stem",

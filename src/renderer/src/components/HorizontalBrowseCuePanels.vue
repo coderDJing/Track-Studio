@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import { computed } from 'vue'
+import { computed, nextTick } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 import type { EngineMemoryCueAddress, ISongHotCue, ISongMemoryCue } from 'src/types/globals'
@@ -136,6 +136,55 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
   }
   emit('update:bottom-mode', mode)
 }
+
+const handleHotCueDelete = async (deck: DeckKey, slot: number, event: Event) => {
+  const button = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  const panelEl = button?.closest('.cue-panel') as HTMLElement | null
+  const wasFocused =
+    typeof document !== 'undefined' && button !== null && document.activeElement === button
+  emit('hotcue-delete', { deck, slot })
+  if (!wasFocused || !panelEl) return
+  await nextTick()
+  if (document.activeElement && document.activeElement !== document.body) return
+  const rows = Array.from(panelEl.querySelectorAll<HTMLElement>('.cue-panel__hotcue-row'))
+  const sameRowMain = rows[slot]?.querySelector<HTMLElement>(
+    '.cue-panel__hotcue-main:not(:disabled)'
+  )
+  const fallback =
+    sameRowMain ??
+    panelEl.querySelector<HTMLElement>('.cue-panel__hotcue-delete:not(:disabled)') ??
+    panelEl.querySelector<HTMLElement>('.cue-panel__hotcue-main:not(:disabled)') ??
+    panelEl.querySelector<HTMLElement>('.cue-panel__mode-btn.is-active')
+  fallback?.focus({ preventScroll: true })
+}
+
+const handleMemoryCueDelete = async (
+  deck: DeckKey,
+  index: number,
+  payload: { sec: number; engineCue?: EngineMemoryCueAddress },
+  event: Event
+) => {
+  const button = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  const panelEl = button?.closest('.cue-panel') as HTMLElement | null
+  const wasFocused =
+    typeof document !== 'undefined' && button !== null && document.activeElement === button
+  emit('memorycue-delete', { deck, sec: payload.sec, engineCue: payload.engineCue })
+  if (!wasFocused || !panelEl) return
+  await nextTick()
+  if (document.activeElement && document.activeElement !== document.body) return
+  const rows = Array.from(panelEl.querySelectorAll<HTMLElement>('.cue-panel__memory-row'))
+  const targetRow = rows[index] ?? rows[index - 1]
+  const rowDeleteButtons = targetRow
+    ? Array.from(
+        targetRow.querySelectorAll<HTMLElement>('.cue-panel__memory-delete:not(:disabled)')
+      )
+    : []
+  const target =
+    rowDeleteButtons.at(-1) ??
+    targetRow?.querySelector<HTMLElement>('.cue-panel__memory-main:not(:disabled)') ??
+    panelEl.querySelector<HTMLElement>('.cue-panel__mode-btn.is-active')
+  target?.focus({ preventScroll: true })
+}
 </script>
 
 <template>
@@ -196,7 +245,7 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
               :disabled="!panel.hotCueEditable"
               :title="t('horizontalBrowse.deleteHotCue')"
               :aria-label="t('horizontalBrowse.deleteHotCue')"
-              @click.stop="emit('hotcue-delete', { deck: panel.deck, slot: row.slot })"
+              @click.stop="handleHotCueDelete(panel.deck, row.slot, $event)"
             >
               ×
             </bubbleBoxTrigger>
@@ -213,7 +262,7 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
         >
           <div class="cue-panel__memory-rows">
             <div
-              v-for="memoryCue in panel.memoryCueRows"
+              v-for="(memoryCue, memoryIndex) in panel.memoryCueRows"
               :key="memoryCue.key"
               class="cue-panel__memory-row"
               :class="{
@@ -302,11 +351,12 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
                     : t('horizontalBrowse.deleteMemoryCue')
                 "
                 @click.stop="
-                  emit('memorycue-delete', {
-                    deck: panel.deck,
-                    sec: memoryCue.sec,
-                    engineCue: memoryCue.engineCue
-                  })
+                  handleMemoryCueDelete(
+                    panel.deck,
+                    memoryIndex,
+                    { sec: memoryCue.sec, engineCue: memoryCue.engineCue },
+                    $event
+                  )
                 "
               >
                 ×
@@ -322,6 +372,7 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
           type="button"
           class="cue-panel__mode-btn"
           :class="{ 'is-active': panel.mode === 'hot-cue' }"
+          :aria-pressed="panel.mode === 'hot-cue'"
           @click="updateMode(panel.deck, 'hot-cue')"
         >
           HOT CUE
@@ -330,6 +381,7 @@ const updateMode = (deck: DeckKey, mode: DeckCuePanelMode) => {
           type="button"
           class="cue-panel__mode-btn"
           :class="{ 'is-active': panel.mode === 'memory' }"
+          :aria-pressed="panel.mode === 'memory'"
           @click="updateMode(panel.deck, 'memory')"
         >
           MEMORY

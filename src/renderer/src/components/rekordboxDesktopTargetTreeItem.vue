@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import listIconAsset from '@renderer/assets/listIcon.svg?asset'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { IPioneerPlaylistTreeNode } from '../../../types/globals'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
 import { isWritablePlaylistNode } from '@renderer/composables/rekordboxDesktop/useRekordboxTreeUtils'
@@ -105,7 +106,13 @@ const handleKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
     event.stopPropagation()
-    if (!event.repeat) handleClick()
+    if (!event.repeat) {
+      if (event.key === 'Enter' && isSelected.value && isWritablePlaylistNode(props.node)) {
+        emit('dblClickSongList', props.node)
+      } else {
+        handleClick()
+      }
+    }
   } else if (
     (props.node.isFolder || props.node.acceptsChildPlaylists) &&
     (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
@@ -238,7 +245,14 @@ const handleDragEnd = (event: DragEvent) => {
       </div>
       <div class="nameBox">
         <div class="nameRow">
-          <span class="nameText">{{ getPlaylistNodeDisplayName(node) }}</span>
+          <bubbleBoxTrigger
+            tag="span"
+            class="nameText"
+            :title="getPlaylistNodeDisplayName(node)"
+            only-when-overflow
+          >
+            {{ getPlaylistNodeDisplayName(node) }}
+          </bubbleBoxTrigger>
           <span v-if="node.isSmartPlaylist" class="smartBadge">Smart</span>
         </div>
       </div>

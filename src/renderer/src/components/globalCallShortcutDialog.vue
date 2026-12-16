@@ -65,6 +65,7 @@ const {
   saving,
   confirm,
   cancel,
+  focusDialog,
   handleKeyDown
 } = useShortcutDialogControls({
   scope: uuid,
@@ -98,7 +99,11 @@ const {
 })
 </script>
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="focusDialog"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       style="width: 390px; min-height: 230px; display: flex; flex-direction: column"

@@ -69,7 +69,7 @@ const form = ref<ConvertDefaults>({
 
 // 依据容器/编码支持情况，尽量保留元数据；无法保留时 FFmpeg 会忽略
 const metadataHint = computed(() => t('convert.metadataHint'))
-const metadataHintRef = useTemplateRef<HTMLImageElement>('metadataHintRef')
+const metadataHintRef = useTemplateRef<HTMLButtonElement>('metadataHintRef')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const selectedFilesLabel = computed(() => {
   const count = selectedFiles.value.length
@@ -232,16 +232,36 @@ const clickChooseOutputDir = () =>
     }
   )
 
+const refocusShellIfLost = () => {
+  if (
+    typeof document !== 'undefined' &&
+    shell.value &&
+    (!document.activeElement || !shell.value.contains(document.activeElement))
+  ) {
+    shell.value.focus({ preventScroll: true })
+  }
+}
+
 const removeSelectedFile = (filePath: string) => {
   selectedFiles.value = selectedFiles.value.filter((item) => !sameRendererFilePath(item, filePath))
+  void Promise.resolve().then(() => {
+    const remaining = shell.value?.querySelector<HTMLButtonElement>('.delete-button')
+    if (remaining) remaining.focus({ preventScroll: true })
+    else
+      shell.value?.querySelector<HTMLButtonElement>('.picker-box')?.focus({ preventScroll: true })
+  })
 }
 
 const clearSelectedFiles = () => {
   selectedFiles.value = []
+  void Promise.resolve().then(() => {
+    shell.value?.querySelector<HTMLButtonElement>('.picker-box')?.focus({ preventScroll: true })
+  })
 }
 
 const loadOptions = async () => {
   loadState.value = 'loading'
+  refocusShellIfLost()
   try {
     const [setting, targetFormats] = await Promise.all([
       window.electron.ipcRenderer.invoke('getSetting'),
@@ -328,7 +348,9 @@ const handleKeydown = (event: KeyboardEvent) => {
   if (strategy.value === 'replace' || event.ctrlKey || event.altKey || event.metaKey) return
   const fromTextField =
     event.target instanceof HTMLElement &&
-    !!event.target.closest('input, select, textarea, [contenteditable], [role="combobox"]')
+    !!event.target.closest(
+      'input:not([type="checkbox"]):not([type="radio"]), select, textarea, [contenteditable], [role="combobox"]'
+    )
   if (
     (!fromTextField && event.key.toLowerCase() === 'e') ||
     (event.target === shell.value && event.key === 'Enter')
@@ -509,13 +531,15 @@ const handleKeydown = (event: KeyboardEvent) => {
             <label for="convert-checkbox-preserveMetadata" style="user-select: none">{{
               tLabel('convert.preserveMetadata')
             }}</label>
-            <img
+            <button
               ref="metadataHintRef"
-              :src="hintIcon"
-              style="width: 15px; height: 15px; margin-left: 6px"
-              :draggable="false"
-              class="theme-icon"
-            />
+              type="button"
+              class="hint-icon-btn"
+              :aria-label="metadataHint"
+              @keydown.enter.stop
+            >
+              <img :src="hintIcon" alt="" :draggable="false" class="theme-icon" />
+            </button>
             <bubbleBox :dom="metadataHintRef || undefined" :title="metadataHint" :max-width="240" />
           </div>
           <div style="margin-top: 10px">
@@ -689,6 +713,32 @@ const handleKeydown = (event: KeyboardEvent) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.hint-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin-left: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  vertical-align: middle;
+  cursor: pointer;
+
+  img {
+    width: 15px;
+    height: 15px;
+    display: block;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
 }
 
 .selected-file-name {

@@ -1,3 +1,4 @@
+import { onUnmounted, ref } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import type { SettingDialogRuntimeStore } from './context'
@@ -6,28 +7,41 @@ const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error || '')
 
 export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
+  const clearingDirtyData = ref(false)
+  const clearingAnalysisRuntime = ref(false)
+  let mounted = true
+
+  onUnmounted(() => {
+    mounted = false
+  })
+
   const clearLibraryDirtyData = async () => {
-    if (runtime.isProgressing) {
-      await confirm({
-        title: t('common.setting'),
-        content: [t('import.waitForTask')],
-        confirmShow: false
-      })
-      return
-    }
-
-    const result = await confirm({
-      confirmText: t('settings.clearDirtyData.button'),
-      title: t('common.warning'),
-      content: [
-        t('settings.clearDirtyData.confirmLine1'),
-        t('settings.clearDirtyData.confirmLine2')
-      ]
-    })
-    if (result !== 'confirm') return
-
+    if (clearingDirtyData.value) return
+    clearingDirtyData.value = true
     try {
+      if (runtime.isProgressing) {
+        await confirm({
+          title: t('common.setting'),
+          content: [t('import.waitForTask')],
+          confirmShow: false
+        })
+        return
+      }
+
+      const result = await confirm({
+        confirmText: t('settings.clearDirtyData.button'),
+        title: t('common.warning'),
+        content: [
+          t('settings.clearDirtyData.confirmLine1'),
+          t('settings.clearDirtyData.confirmLine2')
+        ],
+        destructive: true,
+        confirmOnEnter: false
+      })
+      if (result !== 'confirm' || !mounted) return
+
       const response = await window.electron.ipcRenderer.invoke('library:clear-dirty-data')
+      if (!mounted) return
       const sqliteRows = Number(response?.database?.removedRows || 0)
       const libraryItems = Number(response?.libraryCache?.removedCount || 0)
       const userDataItems = Number(response?.userDataCache?.removedCount || 0)
@@ -44,39 +58,49 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
         confirmShow: false
       })
     } catch (error) {
-      await confirm({
-        title: t('common.error'),
-        content: [t('settings.clearDirtyData.failed'), getErrorMessage(error)],
-        confirmShow: false
-      })
+      if (mounted) {
+        await confirm({
+          title: t('common.error'),
+          content: [t('settings.clearDirtyData.failed'), getErrorMessage(error)],
+          confirmShow: false
+        })
+      }
+    } finally {
+      clearingDirtyData.value = false
     }
   }
 
   const clearAnalysisRuntime = async () => {
-    if (runtime.isProgressing) {
-      await confirm({
-        title: t('common.setting'),
-        content: [t('import.waitForTask')],
-        confirmShow: false
-      })
-      return
-    }
-
-    const result = await confirm({
-      confirmText: t('settings.clearAnalysisRuntime.button'),
-      title: t('common.warning'),
-      content: [
-        t('settings.clearAnalysisRuntime.confirmLine1'),
-        t('settings.clearAnalysisRuntime.confirmLine2')
-      ],
-      textAlign: 'left',
-      innerWidth: 620,
-      innerHeight: 0
-    })
-    if (result !== 'confirm') return
-
+    if (clearingAnalysisRuntime.value) return
+    clearingAnalysisRuntime.value = true
+    let markedProgressing = false
     try {
+      if (runtime.isProgressing) {
+        await confirm({
+          title: t('common.setting'),
+          content: [t('import.waitForTask')],
+          confirmShow: false
+        })
+        return
+      }
+
+      const result = await confirm({
+        confirmText: t('settings.clearAnalysisRuntime.button'),
+        title: t('common.warning'),
+        content: [
+          t('settings.clearAnalysisRuntime.confirmLine1'),
+          t('settings.clearAnalysisRuntime.confirmLine2')
+        ],
+        destructive: true,
+        confirmOnEnter: false,
+        textAlign: 'left',
+        innerWidth: 620,
+        innerHeight: 0
+      })
+      if (result !== 'confirm' || !mounted) return
+
       runtime.isProgressing = true
+      markedProgressing = true
       const response = await window.electron.ipcRenderer.invoke('analysis-runtime:clear-local')
       const preferredRaw =
         response?.preferred && typeof response.preferred === 'object'
@@ -146,6 +170,7 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
       runtime.analysisRuntime.available =
         nextPreferred.alreadyAvailable || nextState.status === 'ready'
 
+      if (!mounted) return
       if (response?.success !== true) {
         await confirm({
           title: t('common.warning'),
@@ -189,20 +214,25 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
         innerHeight: 0
       })
     } catch (error) {
-      await confirm({
-        title: t('common.error'),
-        content: [t('settings.clearAnalysisRuntime.failed'), getErrorMessage(error)],
-        confirmShow: false,
-        textAlign: 'left',
-        innerWidth: 620,
-        innerHeight: 0
-      })
+      if (mounted) {
+        await confirm({
+          title: t('common.error'),
+          content: [t('settings.clearAnalysisRuntime.failed'), getErrorMessage(error)],
+          confirmShow: false,
+          textAlign: 'left',
+          innerWidth: 620,
+          innerHeight: 0
+        })
+      }
     } finally {
-      runtime.isProgressing = false
+      if (markedProgressing) runtime.isProgressing = false
+      clearingAnalysisRuntime.value = false
     }
   }
 
   return {
+    clearingDirtyData,
+    clearingAnalysisRuntime,
     clearLibraryDirtyData,
     clearAnalysisRuntime
   }

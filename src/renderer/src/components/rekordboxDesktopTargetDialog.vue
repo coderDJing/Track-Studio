@@ -14,6 +14,7 @@ import {
 } from 'vue'
 import hotkeys from 'hotkeys-js'
 import listIconAsset from '@renderer/assets/listIcon.svg?asset'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import RekordboxDesktopTargetTreeItem from '@renderer/components/rekordboxDesktopTargetTreeItem.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useDialogFocus } from '@renderer/composables/useDialogFocus'
@@ -103,13 +104,17 @@ const selectedArea = ref<'recent' | 'tree' | ''>('')
 const navIndex = ref(-1)
 const flashArea = ref('')
 const recentRowRefs = new Map<string, HTMLElement>()
+let treeLoadVersion = 0
+let flashTimer: number | null = null
 
-let recentSelectedPlaylistIds = loadRecentDialogSelectedSongListUUIDs(
-  RECENT_LIBRARY_KEY,
-  runtime.setting.recentDialogSelectedSongListMaxCount ?? 10
+const recentSelectedPlaylistIds = ref<string[]>(
+  loadRecentDialogSelectedSongListUUIDs(
+    RECENT_LIBRARY_KEY,
+    runtime.setting.recentDialogSelectedSongListMaxCount ?? 10
+  )
 )
-if (recentSelectedPlaylistIds.length > 0) {
-  runtime.dialogSelectedSongListUUID = recentSelectedPlaylistIds[0]
+if (recentSelectedPlaylistIds.value.length > 0) {
+  runtime.dialogSelectedSongListUUID = recentSelectedPlaylistIds.value[0]
   selectedArea.value = 'recent'
 }
 
@@ -150,20 +155,11 @@ const searchKeyword = computed(() => normalizeKeyword(playlistSearch.value))
 
 const recentPlaylistArr = computed<PseudoSongList[]>(() => {
   const result: PseudoSongList[] = []
-  const invalidIds: string[] = []
-  for (const item of recentSelectedPlaylistIds) {
+  for (const item of recentSelectedPlaylistIds.value) {
     const node = findNodeById(rawTreeNodes.value, Number(item) || 0)
-    if (!isWritablePlaylistNode(node)) {
-      invalidIds.push(item)
-      continue
+    if (isWritablePlaylistNode(node)) {
+      result.push(toPseudoSongList(node))
     }
-    result.push(toPseudoSongList(node))
-  }
-  if (invalidIds.length > 0) {
-    recentSelectedPlaylistIds = recentSelectedPlaylistIds.filter(
-      (item) => !invalidIds.includes(item)
-    )
-    persistRecentDialogSelectedSongListUUIDs(RECENT_LIBRARY_KEY, recentSelectedPlaylistIds)
   }
   return result
 })
@@ -172,10 +168,16 @@ const allSongListArr = computed<PseudoSongList[]>(() =>
   allPlaylistNodes.value.map(toPseudoSongList)
 )
 
+const visibleNavSongListArr = computed<PseudoSongList[]>(() =>
+  flattenPlayableNodes(visibleTreeNodes.value, renderedExpandedFolderIds.value).map(
+    toPseudoSongList
+  )
+)
+
 const visibleCombinedNavList = computed<DialogNavItem[]>(() =>
   buildVisibleCombinedNavList(
     recentPlaylistArr.value,
-    allSongListArr.value,
+    visibleNavSongListArr.value,
     String(playlistSearch.value || '')
   )
 )
@@ -246,13 +248,42 @@ const filteredAllSongListIds = computed(() =>
     .map((item) => item.uuid)
 )
 
+const selectedWritableNode = computed(() => {
+  const selectedId = String(runtime.dialogSelectedSongListUUID || '').trim()
+  if (!selectedId) return null
+  const selectionVisible = !searchKeyword.value || filteredAllSongListIds.value.includes(selectedId)
+  if (!selectionVisible) return null
+  const node = findNodeById(rawTreeNodes.value, Number(selectedId) || 0)
+  return isWritablePlaylistNode(node) ? node : null
+})
+
+const canConfirmSelection = computed(
+  () => !dialogWriting.value && !loading.value && !loadError.value && !!selectedWritableNode.value
+)
+
+const confirmDisabledHint = computed(() => {
+  if (dialogWriting.value) return t('rekordboxDesktop.writingInProgress')
+  if (loading.value) return t('rekordboxDesktop.loadingPlaylistTree')
+  if (loadError.value) return loadError.value
+  if (!selectedWritableNode.value) return t('library.selectPlaylist')
+  return ''
+})
+
+const clearFlashTimer = () => {
+  if (flashTimer !== null) {
+    window.clearInterval(flashTimer)
+    flashTimer = null
+  }
+}
+
 const flashBorder = (name: string) => {
+  clearFlashTimer()
   flashArea.value = name
   let count = 0
-  const interval = window.setInterval(() => {
+  flashTimer = window.setInterval(() => {
     count += 1
     if (count >= 3) {
-      window.clearInterval(interval)
+      clearFlashTimer()
       flashArea.value = ''
     }
   }, 500)
@@ -280,15 +311,25 @@ const syncRuntimeDesktopTree = (result: LoadTreeResult) => {
 }
 
 const loadTree = async (preferredPlaylistId = Number(runtime.dialogSelectedSongListUUID) || 0) => {
+  const version = ++treeLoadVersion
   loading.value = true
   loadError.value = ''
   try {
     const result = (await window.electron.ipcRenderer.invoke(
       buildRekordboxSourceChannel('desktop', 'load-tree')
     )) as LoadTreeResult
+    if (version !== treeLoadVersion) return
     rawTreeNodes.value = Array.isArray(result?.treeNodes)
       ? result.treeNodes.filter((node) => !node.isAllTracks)
       : []
+
+    const validRecentIds = recentSelectedPlaylistIds.value.filter((item) =>
+      isWritablePlaylistNode(findNodeById(rawTreeNodes.value, Number(item) || 0))
+    )
+    if (validRecentIds.length !== recentSelectedPlaylistIds.value.length) {
+      recentSelectedPlaylistIds.value = validRecentIds
+      persistRecentDialogSelectedSongListUUIDs(RECENT_LIBRARY_KEY, validRecentIds)
+    }
 
     const nextSelectedId =
       preferredPlaylistId > 0 &&
@@ -302,12 +343,13 @@ const loadTree = async (preferredPlaylistId = Number(runtime.dialogSelectedSongL
     }
     syncRuntimeDesktopTree(result)
   } catch (error) {
+    if (version !== treeLoadVersion) return
     loadError.value =
       error instanceof Error ? error.message : String(error || t('common.unknownError'))
     rawTreeNodes.value = []
     runtime.dialogSelectedSongListUUID = ''
   } finally {
-    loading.value = false
+    if (version === treeLoadVersion) loading.value = false
   }
 }
 
@@ -403,18 +445,11 @@ const confirmHandle = () => {
     return
   }
 
-  if (recentSelectedPlaylistIds.indexOf(selectedId) === -1) {
-    recentSelectedPlaylistIds.unshift(selectedId)
-  } else {
-    recentSelectedPlaylistIds.unshift(
-      recentSelectedPlaylistIds.splice(recentSelectedPlaylistIds.indexOf(selectedId), 1)[0]
-    )
-  }
+  const nextRecent = recentSelectedPlaylistIds.value.filter((item) => item !== selectedId)
+  nextRecent.unshift(selectedId)
   const maxCount = runtime.setting.recentDialogSelectedSongListMaxCount ?? 10
-  while (recentSelectedPlaylistIds.length > maxCount) {
-    recentSelectedPlaylistIds.pop()
-  }
-  persistRecentDialogSelectedSongListUUIDs(RECENT_LIBRARY_KEY, recentSelectedPlaylistIds)
+  recentSelectedPlaylistIds.value = nextRecent.slice(0, maxCount)
+  persistRecentDialogSelectedSongListUUIDs(RECENT_LIBRARY_KEY, recentSelectedPlaylistIds.value)
 
   closeWithAnimation(() => {
     props.confirmCallback({
@@ -543,8 +578,8 @@ onMounted(() => {
     if (!event.repeat && !event.isComposing && event.keyCode !== 229) confirmHandle()
     return false
   })
-  hotkeys('Esc', uuid, () => {
-    cancel()
+  hotkeys('Esc', uuid, (event) => {
+    if (!event.repeat && !event.isComposing && event.keyCode !== 229) cancel()
     return false
   })
   utils.setHotkeysScpoe(uuid)
@@ -555,6 +590,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  treeLoadVersion++
+  clearFlashTimer()
   utils.delHotkeysScope(uuid)
   runtime.dialogSelectedSongListUUID = ''
   runtime.selectSongListDialogShow = false
@@ -565,6 +602,7 @@ onUnmounted(() => {
   <div
     class="dialog unselectable rekordboxDesktopTargetDialog"
     :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <div
       ref="shell"
@@ -687,7 +725,14 @@ onUnmounted(() => {
                       <img class="songlist-icon" :src="listIconAsset" />
                     </div>
                     <div class="nameRow">
-                      <span class="nameText">{{ item.dirName }}</span>
+                      <bubbleBoxTrigger
+                        tag="span"
+                        class="nameText"
+                        :title="item.dirName"
+                        only-when-overflow
+                      >
+                        {{ item.dirName }}
+                      </bubbleBoxTrigger>
                     </div>
                   </div>
                   <div class="libraryDropSpace"></div>
@@ -715,6 +760,7 @@ onUnmounted(() => {
                       :expanded-ids="renderedExpandedFolderIds"
                       :selected-playlist-id="Number(runtime.dialogSelectedSongListUUID) || 0"
                       :interaction-disabled="dialogWriting"
+                      keyboard-selection
                       :drag-target-node-id="dragTarget?.nodeId || null"
                       :drag-target-approach="dragTarget?.approach || ''"
                       :drag-source-id="dragSourceId"
@@ -742,6 +788,7 @@ onUnmounted(() => {
                         class="button button--compact"
                         style="margin-top: 8px"
                         :disabled="dialogWriting"
+                        @keydown.enter.stop
                         @click="void loadTree()"
                       >
                         {{ t('common.retry') }}
@@ -781,7 +828,8 @@ onUnmounted(() => {
 
       <DialogActionFooter
         :action-label="t('rekordboxDesktop.confirmAction')"
-        :action-disabled="dialogWriting"
+        :action-disabled="!canConfirmSelection"
+        :action-disabled-hint="confirmDisabledHint"
         :cancel-disabled="dialogWriting"
         @confirm="confirmHandle"
         @cancel="cancel"

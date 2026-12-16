@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
-import utils from '@renderer/utils/utils'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { nextTick, onMounted, onUnmounted, ref, useId, useTemplateRef } from 'vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { t } from '@renderer/utils/translate'
 
 const props = defineProps<{
@@ -18,10 +16,9 @@ const props = defineProps<{
   closeCallback: () => void
 }>()
 
+useConfirmDialogPresence()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
-const titleId = useId()
 const inputValue = ref(String(props.defaultValue || ''))
 const inputRef = ref<HTMLInputElement | null>(null)
 const phase = ref<'editing' | 'submitting' | 'closing'>('editing')
@@ -29,6 +26,7 @@ const errorMessage = ref('')
 const errorId = useId()
 const flashInput = ref(false)
 let flashTimer: ReturnType<typeof setTimeout> | null = null
+let disposed = false
 
 const clearFlashTimer = () => {
   if (flashTimer !== null) {
@@ -57,17 +55,23 @@ const handleConfirm = async () => {
   }
   phase.value = 'submitting'
   errorMessage.value = ''
+  shell.value?.focus({ preventScroll: true })
   try {
-    if (await props.confirmCallback(value)) {
+    const confirmed = await props.confirmCallback(value)
+    if (disposed) return
+    if (confirmed) {
       phase.value = 'closing'
       closeWithAnimation(props.closeCallback)
       return
     }
   } catch (error) {
+    if (disposed) return
     errorMessage.value = error instanceof Error ? error.message : String(error)
   }
+  if (disposed) return
   phase.value = 'editing'
   await nextTick()
+  if (disposed) return
   inputRef.value?.focus()
 }
 
@@ -77,7 +81,10 @@ const handleCancel = () => {
   closeWithAnimation(props.cancelCallback)
 }
 
-const scope = uuidV4()
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, handleCancel, {
+  focusShell: false
+})
+
 const handleInputKeydown = (event: KeyboardEvent) => {
   if (event.isComposing || event.keyCode === 229) return
   event.preventDefault()
@@ -87,22 +94,21 @@ const handleInputKeydown = (event: KeyboardEvent) => {
 }
 
 onMounted(() => {
-  hotkeys('Esc', scope, (event) => {
-    event.preventDefault()
-    if (!event.repeat) handleCancel()
-  })
-  utils.setHotkeysScpoe(scope)
   inputRef.value?.focus()
   inputRef.value?.select()
 })
 onUnmounted(() => {
+  disposed = true
   clearFlashTimer()
-  utils.delHotkeysScope(scope)
 })
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -112,6 +118,7 @@ onUnmounted(() => {
       aria-modal="true"
       :aria-labelledby="titleId"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
       <div :id="titleId" class="dialog-title dialog-header">{{ dialogTitle }}</div>
       <div class="content">
@@ -120,6 +127,7 @@ onUnmounted(() => {
           v-model="inputValue"
           class="dialog-input"
           :class="{ 'is-flashing': flashInput, 'is-invalid': Boolean(errorMessage) }"
+          :aria-label="placeholder || dialogTitle"
           :placeholder="placeholder"
           :disabled="phase !== 'editing'"
           :aria-invalid="Boolean(errorMessage)"
@@ -128,7 +136,9 @@ onUnmounted(() => {
           @keydown.enter.stop="handleInputKeydown"
           @keydown.esc.stop="handleInputKeydown"
         />
-        <p v-if="errorMessage" :id="errorId" class="input-error" role="alert">{{ errorMessage }}</p>
+        <p v-if="errorMessage" :id="errorId" class="input-error selectable" role="alert">
+          {{ errorMessage }}
+        </p>
       </div>
       <DialogActionFooter
         :action-label="confirmText || t('common.create')"

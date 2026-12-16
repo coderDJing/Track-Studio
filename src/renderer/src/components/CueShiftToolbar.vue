@@ -10,6 +10,12 @@ const status = computed(() => {
   if (!ms) return t('audioEdit.shiftDrag')
   return t(ms < 0 ? 'audioEdit.shiftEarlier' : 'audioEdit.shiftLater', { ms: Math.abs(ms) })
 })
+const handleInputEnter = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (!props.shift.canApply) return
+  event.preventDefault()
+  props.shift.apply()
+}
 </script>
 <template>
   <div class="cue-shift" role="group" :aria-label="t('audioEdit.shiftCues')">
@@ -29,6 +35,7 @@ const status = computed(() => {
         :aria-label="t('audioEdit.shiftOffset')"
         :aria-invalid="!!shift.error"
         spellcheck="false"
+        @keydown.enter="handleInputEnter"
       />
       <span>ms</span>
       <BubbleBoxTrigger
@@ -117,6 +124,14 @@ button {
   padding: 0 7px;
 }
 button:hover:enabled {
+  border-color: var(--accent);
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+input:focus {
   border-color: var(--accent);
 }
 input {

@@ -752,9 +752,15 @@ onUnmounted(() => {
   box-shadow: none;
 }
 
+:global(.theme-light) .deck-info-action--master.is-active {
+  color: #8a5a00;
+  border-color: color-mix(in srgb, #8a5a00 55%, var(--border));
+  background: color-mix(in srgb, #bf8803 16%, var(--bg-elev));
+}
+
 .deck-info-action.is-failed {
-  color: var(--danger, #d96a6a);
-  border-color: var(--danger, #d96a6a);
-  background: color-mix(in srgb, var(--danger, #d96a6a) 10%, transparent);
+  color: var(--danger-text);
+  border-color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger-text) 10%, transparent);
 }
 </style>

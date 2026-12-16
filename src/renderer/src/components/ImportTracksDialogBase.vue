@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onUnmounted, onMounted, useTemplateRef, reactive } from 'vue'
-import type { ComponentPublicInstance } from 'vue'
+import { ref, computed, onUnmounted, onMounted, useTemplateRef } from 'vue'
 import type { PropType } from 'vue'
 import type { LibraryTransferActionMode } from '@renderer/utils/libraryTransfer'
 import singleCheckbox from './singleCheckbox.vue'
@@ -11,19 +10,19 @@ import selectSongListDialog from './selectSongListDialog.vue'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import hintIconAsset from '@renderer/assets/hint.svg?asset'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import customFileSelector from './customFileSelector/customFileSelector.vue'
 import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
-import utils from '../utils/utils'
 import { t, tLabel, toLibraryDisplayName } from '@renderer/utils/translate'
 import { uniqueRendererFilePaths } from '@renderer/utils/filePathComparison'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 const hintIcon = hintIconAsset
 
 type Mode = 'scan' | 'drop' | 'playlistImport' | 'neteaseCopy'
 
-const uuid = uuidV4()
+useConfirmDialogPresence()
 const props = defineProps({
   mode: { type: String as () => Mode, required: true },
   libraryName: { type: String, default: 'FilterLibrary' },
@@ -90,33 +89,31 @@ if (isNeteaseCopyMode()) {
     settingData.value = defaultCopySettings()
   }
 } else {
-  let localStorageData = localStorage.getItem('scanNewSongDialog')
-  if (localStorageData == null) {
-    localStorage.setItem(
-      'scanNewSongDialog',
-      JSON.stringify({
-        isDeleteSourceFile: true,
-        isComparisonSongFingerprint: true,
-        isPushSongFingerprintLibrary: true,
-        deduplicateMode: 'library'
-      })
-    )
-    localStorageData = JSON.stringify({
-      isDeleteSourceFile: true,
-      isComparisonSongFingerprint: true,
-      isPushSongFingerprintLibrary: true,
-      deduplicateMode: 'library'
-    })
+  const defaultScanSettings = {
+    isDeleteSourceFile: true,
+    isComparisonSongFingerprint: true,
+    isPushSongFingerprintLibrary: true,
+    deduplicateMode: 'library' as const
   }
-  const parsedLocalStorageData = JSON.parse(localStorageData) as Partial<SettingData>
-  settingData.value = {
-    isDeleteSourceFile: parsedLocalStorageData.isDeleteSourceFile ?? true,
-    isComparisonSongFingerprint: parsedLocalStorageData.isComparisonSongFingerprint ?? true,
-    isPushSongFingerprintLibrary: parsedLocalStorageData.isPushSongFingerprintLibrary ?? true,
-    deduplicateMode:
-      parsedLocalStorageData.deduplicateMode ??
-      ((parsedLocalStorageData.isComparisonSongFingerprint ?? true) ? 'library' : 'none'),
-    removeFromPlaylist: false
+  try {
+    const localStorageData = localStorage.getItem('scanNewSongDialog')
+    if (localStorageData == null) {
+      localStorage.setItem('scanNewSongDialog', JSON.stringify(defaultScanSettings))
+      settingData.value = { ...defaultScanSettings, removeFromPlaylist: false }
+    } else {
+      const parsedLocalStorageData = JSON.parse(localStorageData) as Partial<SettingData> | null
+      settingData.value = {
+        isDeleteSourceFile: parsedLocalStorageData?.isDeleteSourceFile ?? true,
+        isComparisonSongFingerprint: parsedLocalStorageData?.isComparisonSongFingerprint ?? true,
+        isPushSongFingerprintLibrary: parsedLocalStorageData?.isPushSongFingerprintLibrary ?? true,
+        deduplicateMode:
+          parsedLocalStorageData?.deduplicateMode ??
+          ((parsedLocalStorageData?.isComparisonSongFingerprint ?? true) ? 'library' : 'none'),
+        removeFromPlaylist: false
+      }
+    }
+  } catch {
+    settingData.value = { ...defaultScanSettings, removeFromPlaylist: false }
   }
 }
 
@@ -137,6 +134,9 @@ const clickChooseDir = async () => {
 
 const onFileSelectorConfirm = (paths: string[]) => {
   selectedPaths.value = uniqueRendererFilePaths(paths)
+  if (selectedPaths.value.length > 0 && validationError.value === 'selectedPaths') {
+    validationError.value = ''
+  }
   customFileSelectorVisible.value = false
 }
 
@@ -186,6 +186,9 @@ const selectSongListDialogConfirm = (uuid: string) => {
   let songListSelectedPathArr = dirPath.split('/')
   songListSelectedPathArr.shift()
   songListSelected.value = songListSelectedPathArr.join('\\')
+  if (validationError.value === 'songListPathVal') {
+    validationError.value = ''
+  }
   selectSongListDialogShow.value = false
 }
 
@@ -212,6 +215,8 @@ const emits = defineEmits(['cancel'])
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const flashArea = ref('') // 控制动画是否正在播放
+const validationError = ref<'' | 'selectedPaths' | 'songListPathVal'>('')
+const closing = ref(false)
 let flashTimer: ReturnType<typeof setInterval> | null = null
 const clearFlashTimer = () => {
   if (flashTimer !== null) {
@@ -239,16 +244,25 @@ const songListSelectedDisplay = computed(() => {
 })
 
 const confirm = () => {
+  if (closing.value) return
   if (props.mode === 'scan') {
     if (selectedPaths.value.length === 0) {
+      validationError.value = 'selectedPaths'
       if (!flashArea.value) flashBorder('selectedPaths')
+      fileSelectRef.value?.scrollIntoView?.({ block: 'nearest' })
+      fileSelectRef.value?.focus({ preventScroll: true })
       return
     }
   }
   if (!songListSelected.value) {
+    validationError.value = 'songListPathVal'
     if (!flashArea.value) flashBorder('songListPathVal')
+    songListSelectRef.value?.scrollIntoView?.({ block: 'nearest' })
+    songListSelectRef.value?.focus({ preventScroll: true })
     return
   }
+  validationError.value = ''
+  closing.value = true
 
   if (props.mode === 'playlistImport' || props.mode === 'neteaseCopy') {
     persistSettings()
@@ -310,6 +324,8 @@ const confirm = () => {
 }
 
 const cancel = () => {
+  if (closing.value) return
+  closing.value = true
   persistSettings()
   // 取消时清空当前已选，确保下次新打开为空
   selectedPaths.value = []
@@ -319,18 +335,6 @@ const cancel = () => {
   })
 }
 
-const hint2Ref = useTemplateRef<HTMLImageElement>('hint2Ref')
-const removeAfterCopyHintRef = useTemplateRef<HTMLImageElement>('removeAfterCopyHintRef')
-const compareFingerprintHintRef = useTemplateRef<HTMLImageElement>('compareFingerprintHintRef')
-// 为单选项的 hint 采用映射存储，避免动态 ref 失效
-const dedupOptionHintRefs = reactive<Record<string, HTMLImageElement | null>>({})
-function setDedupOptionHintRef(value: string, el: HTMLImageElement | null) {
-  if (el) dedupOptionHintRefs[value] = el
-}
-const bindDedupOptionHintRef =
-  (value: string) => (el: Element | ComponentPublicInstance | null) => {
-    setDedupOptionHintRef(value, el instanceof HTMLImageElement ? el : null)
-  }
 const estimateText = ref('')
 const showFingerprintOptions = computed(
   () =>
@@ -344,30 +348,25 @@ const innerStyle = computed(() =>
     : 'width: 500px; height: 530px; display: flex; flex-direction: column'
 )
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
+const { titleId: uuid, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
 const fileSelectRef = useTemplateRef<HTMLButtonElement>('fileSelectRef')
 const songListSelectRef = useTemplateRef<HTMLButtonElement>('songListSelectRef')
 const isInteractiveShortcutTarget = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
+  typeof Element !== 'undefined' &&
+  target instanceof Element &&
   Boolean(
     target.closest(
       'button, a, input, textarea, select, [role="button"], [role="checkbox"], [role="radio"], [contenteditable]:not([contenteditable="false"])'
     )
   )
 onMounted(() => {
-  shell.value?.focus?.({ preventScroll: true })
   hotkeys('E,Enter', uuid, (event) => {
-    if (isDestructiveAction.value || event.isComposing || event.keyCode === 229) return
+    if (isDestructiveAction.value || event.repeat || event.isComposing || event.keyCode === 229)
+      return
     if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
     event.preventDefault()
     confirm()
   })
-  hotkeys('Esc', uuid, (event) => {
-    if (event.isComposing || event.keyCode === 229) return
-    event.preventDefault()
-    cancel()
-  })
-  utils.setHotkeysScpoe(uuid)
   if (props.getPlaylistEstimate) {
     Promise.resolve()
       .then(props.getPlaylistEstimate)
@@ -380,11 +379,14 @@ onMounted(() => {
 
 onUnmounted(() => {
   clearFlashTimer()
-  utils.delHotkeysScope(uuid)
 })
 </script>
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -395,6 +397,7 @@ onUnmounted(() => {
       :aria-labelledby="`${uuid}-title`"
       :style="innerStyle"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc.stop="handleEscape"
     >
       <div :id="`${uuid}-title`" class="dialog-title dialog-header">
         <span v-if="props.mode === 'neteaseCopy'">
@@ -443,6 +446,10 @@ onUnmounted(() => {
               ref="fileSelectRef"
               class="chooseDirDiv flashing-border"
               :class="{ 'is-flashing': flashArea == 'selectedPaths' }"
+              :aria-invalid="validationError === 'selectedPaths'"
+              :aria-describedby="
+                validationError === 'selectedPaths' ? `${uuid}-paths-error` : undefined
+              "
               type="button"
               @keydown.enter.stop
               @click="clickChooseDir()"
@@ -454,6 +461,14 @@ onUnmounted(() => {
               :title="selectedPathsDisplay || t('library.clickToSelect')"
               :max-width="320"
             />
+            <p
+              v-if="validationError === 'selectedPaths'"
+              :id="`${uuid}-paths-error`"
+              class="import-field-error selectable"
+              role="alert"
+            >
+              {{ t('library.selectFilesAndFolders') }}
+            </p>
           </div>
         </template>
 
@@ -463,6 +478,10 @@ onUnmounted(() => {
             ref="songListSelectRef"
             class="chooseDirDiv flashing-border"
             :class="{ 'is-flashing': flashArea == 'songListPathVal' }"
+            :aria-invalid="validationError === 'songListPathVal'"
+            :aria-describedby="
+              validationError === 'songListPathVal' ? `${uuid}-playlist-error` : undefined
+            "
             type="button"
             @keydown.enter.stop
             @click="clickChooseSongList()"
@@ -474,6 +493,14 @@ onUnmounted(() => {
             :title="songListSelectedDisplay || t('library.clickToSelect')"
             :max-width="320"
           />
+          <p
+            v-if="validationError === 'songListPathVal'"
+            :id="`${uuid}-playlist-error`"
+            class="import-field-error selectable"
+            role="alert"
+          >
+            {{ t('library.selectPlaylist') }}
+          </p>
         </div>
 
         <div
@@ -509,15 +536,10 @@ onUnmounted(() => {
               id="import-checkbox-removeAfterCopy"
               v-model="settingData.removeFromPlaylist"
             />
-            <img
-              ref="removeAfterCopyHintRef"
-              :src="hintIcon"
-              style="width: 15px; height: 15px"
-              :draggable="false"
-              class="theme-icon"
-            />
-            <bubbleBox
-              :dom="removeAfterCopyHintRef || undefined"
+            <bubbleBoxTrigger
+              tag="button"
+              type="button"
+              class="import-hint-button"
               :title="
                 t(
                   props.copySource === 'qqmusic'
@@ -525,8 +547,19 @@ onUnmounted(() => {
                     : 'netease.removeAfterCopyHint'
                 )
               "
+              :aria-label="
+                t(
+                  props.copySource === 'qqmusic'
+                    ? 'qqMusic.removeAfterCopyHint'
+                    : 'netease.removeAfterCopyHint'
+                )
+              "
               :max-width="280"
-            />
+              @mousedown.stop.prevent
+              @click.stop.prevent
+            >
+              <img :src="hintIcon" alt="" class="theme-icon import-hint-icon" :draggable="false" />
+            </bubbleBoxTrigger>
           </div>
         </template>
 
@@ -543,18 +576,18 @@ onUnmounted(() => {
             id="import-checkbox-addToFingerprintLibrary"
             v-model="settingData.isPushSongFingerprintLibrary"
           />
-          <img
-            ref="hint2Ref"
-            :src="hintIcon"
-            style="width: 15px; height: 15px"
-            :draggable="false"
-            class="theme-icon"
-          />
-          <bubbleBox
-            :dom="hint2Ref || undefined"
+          <bubbleBoxTrigger
+            tag="button"
+            type="button"
+            class="import-hint-button"
             :title="t('library.fingerprintHint')"
+            :aria-label="t('library.fingerprintHint')"
             :max-width="240"
-          />
+            @mousedown.stop.prevent
+            @click.stop.prevent
+          >
+            <img :src="hintIcon" alt="" class="theme-icon import-hint-icon" :draggable="false" />
+          </bubbleBoxTrigger>
         </div>
 
         <div v-if="props.mode === 'neteaseCopy'" style="margin-top: 20px">
@@ -571,18 +604,18 @@ onUnmounted(() => {
             :model-value="settingData.deduplicateMode !== 'none'"
             @update:model-value="setCompareFingerprint"
           />
-          <img
-            ref="compareFingerprintHintRef"
-            :src="hintIcon"
-            style="width: 15px; height: 15px"
-            :draggable="false"
-            class="theme-icon"
-          />
-          <bubbleBox
-            :dom="compareFingerprintHintRef || undefined"
+          <bubbleBoxTrigger
+            tag="button"
+            type="button"
+            class="import-hint-button"
             :title="t('netease.compareFingerprintHint')"
+            :aria-label="t('netease.compareFingerprintHint')"
             :max-width="280"
-          />
+            @mousedown.stop.prevent
+            @click.stop.prevent
+          >
+            <img :src="hintIcon" alt="" class="theme-icon import-hint-icon" :draggable="false" />
+          </bubbleBoxTrigger>
         </div>
 
         <div v-if="showFingerprintOptions && props.mode !== 'neteaseCopy'" style="margin-top: 20px">
@@ -601,24 +634,32 @@ onUnmounted(() => {
           >
             <template #option="{ opt }">
               <span class="label">{{ opt.label }}</span>
-              <template v-if="opt.value !== 'none'">
+              <bubbleBoxTrigger
+                v-if="opt.value !== 'none'"
+                tag="button"
+                type="button"
+                class="import-hint-button import-hint-button--inline"
+                :title="
+                  opt.value === 'library'
+                    ? t('library.deduplicateHint')
+                    : t('library.deduplicateBatchHint')
+                "
+                :aria-label="
+                  opt.value === 'library'
+                    ? t('library.deduplicateHint')
+                    : t('library.deduplicateBatchHint')
+                "
+                :max-width="320"
+                @mousedown.stop.prevent
+                @click.stop.prevent
+              >
                 <img
-                  :ref="bindDedupOptionHintRef(opt.value)"
                   :src="hintIcon"
-                  style="width: 14px; height: 14px; margin-left: 6px"
+                  alt=""
+                  class="theme-icon import-hint-icon import-hint-icon--small"
                   :draggable="false"
-                  class="theme-icon"
                 />
-                <bubbleBox
-                  :dom="dedupOptionHintRefs[opt.value] || null"
-                  :title="
-                    opt.value === 'library'
-                      ? t('library.deduplicateHint')
-                      : t('library.deduplicateBatchHint')
-                  "
-                  :max-width="320"
-                />
-              </template>
+              </bubbleBoxTrigger>
             </template>
           </singleRadioGroup>
         </div>
@@ -754,5 +795,46 @@ button.chooseDirDiv {
 
 .netease-import-estimate__note {
   margin-top: 6px;
+}
+
+.import-field-error {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--danger-text);
+}
+
+button.chooseDirDiv[aria-invalid='true'] {
+  border-color: var(--danger-text);
+}
+
+.import-hint-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+}
+
+.import-hint-button--inline {
+  margin-left: 4px;
+}
+
+.import-hint-icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.import-hint-icon--small {
+  width: 14px;
+  height: 14px;
 }
 </style>

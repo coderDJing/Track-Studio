@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, useTemplateRef } from 'vue'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import {
@@ -6,6 +7,9 @@ import {
   type DownloadTaskAction,
   type DownloadTaskView
 } from '@renderer/composables/useDownloadTasks'
+
+const pillButtonRef = useTemplateRef<HTMLButtonElement>('pillButtonRef')
+const minimizeButtonRef = useTemplateRef<HTMLButtonElement>('minimizeButtonRef')
 
 const {
   tasks,
@@ -20,6 +24,18 @@ const {
   runAction
 } = useDownloadTasks()
 
+const handleExpand = async () => {
+  expand()
+  await nextTick()
+  minimizeButtonRef.value?.focus({ preventScroll: true })
+}
+
+const handleMinimize = async () => {
+  minimize()
+  await nextTick()
+  pillButtonRef.value?.focus({ preventScroll: true })
+}
+
 const barStyle = (task: DownloadTaskView) => ({
   width: `${Math.max(0, Math.min(100, task.percent ?? 0))}%`
 })
@@ -33,17 +49,25 @@ const hasBar = (task: DownloadTaskView) =>
 
 const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
   action.disabled === true || isRetrying(task.id)
+
+const actionDisabledHint = (task: DownloadTaskView, action: DownloadTaskAction) => {
+  if (!actionDisabled(task, action)) return ''
+  if (action.disabled && action.disabledHint) return action.disabledHint
+  if (isRetrying(task.id)) return t('common.loading')
+  return ''
+}
 </script>
 
 <template>
   <div v-if="hasTasks" class="download-tasks">
     <button
       v-if="collapsed"
+      ref="pillButtonRef"
       class="download-tasks__pill"
       :class="{ 'download-tasks__pill--failed': hasFailed }"
       type="button"
       :aria-label="t('downloadTasks.expand')"
-      @click="expand"
+      @click="handleExpand"
     >
       <span v-if="isBusy" class="download-tasks__spinner" aria-hidden="true"></span>
       <span
@@ -64,32 +88,27 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
       <div class="download-tasks__header">
         <span class="download-tasks__title">{{ t('downloadTasks.panelTitle') }}</span>
         <bubbleBoxTrigger
-          tag="button"
-          class="download-tasks__minimize"
-          type="button"
+          tag="span"
+          class="download-tasks__anchor"
           :title="t('downloadTasks.minimize')"
-          :aria-label="t('downloadTasks.minimize')"
-          @click="minimize"
         >
-          <span class="download-tasks__minimize-glyph" aria-hidden="true"></span>
+          <button
+            ref="minimizeButtonRef"
+            class="download-tasks__minimize"
+            type="button"
+            :aria-label="t('downloadTasks.minimize')"
+            @click="handleMinimize"
+          >
+            <span class="download-tasks__minimize-glyph" aria-hidden="true"></span>
+          </button>
         </bubbleBoxTrigger>
       </div>
       <div v-for="task of tasks" :key="task.id" class="download-tasks__row">
         <div class="download-tasks__row-main">
           <span class="download-tasks__label">{{ task.label }}</span>
-          <bubbleBoxTrigger
-            v-if="task.error"
-            tag="span"
-            class="download-tasks__status download-tasks__status--failed"
-            :title="task.error"
-            :aria-label="task.error"
-          >
-            {{ task.statusText }}
-          </bubbleBoxTrigger>
           <span
-            v-else
             class="download-tasks__status"
-            :class="`download-tasks__status--${task.status}`"
+            :class="`download-tasks__status--${task.error ? 'failed' : task.status}`"
           >
             {{ task.statusText }}
           </span>
@@ -117,18 +136,27 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
         >
           {{ task.detail }}
         </bubbleBoxTrigger>
+        <div v-if="task.error" class="download-tasks__error selectable" role="alert">
+          {{ task.error }}
+        </div>
         <div v-if="task.actions.length" class="download-tasks__actions">
-          <button
+          <bubbleBoxTrigger
             v-for="action of task.actions"
             :key="action.id"
-            class="button button--compact"
-            :class="{ 'button--primary': action.primary }"
-            type="button"
-            :disabled="actionDisabled(task, action)"
-            @click="runAction(task, action.id)"
+            tag="span"
+            class="download-tasks__anchor"
+            :title="actionDisabledHint(task, action)"
           >
-            {{ action.label }}
-          </button>
+            <button
+              class="button button--compact"
+              :class="{ 'button--primary': action.primary }"
+              type="button"
+              :disabled="actionDisabled(task, action)"
+              @click="runAction(task, action.id)"
+            >
+              {{ action.label }}
+            </button>
+          </bubbleBoxTrigger>
         </div>
       </div>
     </div>
@@ -200,6 +228,25 @@ const actionDisabled = (task: DownloadTaskView, action: DownloadTaskAction) =>
   border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
   background: color-mix(in srgb, var(--accent) 10%, var(--bg));
   color: var(--text);
+}
+
+.download-tasks__anchor {
+  display: inline-flex;
+}
+
+.download-tasks__pill:focus-visible,
+.download-tasks__minimize:focus-visible,
+.download-tasks__actions .button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.download-tasks__error {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .download-tasks__minimize-glyph {

@@ -199,6 +199,11 @@ async function execute(action: UsbSyncAction) {
     success.value = tr(action === 'restore' || action === 'undo' ? 'restored' : 'verified')
   })
 }
+function dismissExecuteError() {
+  error.value = ''
+  errorSource.value = ''
+  shell.value?.focus({ preventScroll: true })
+}
 onMounted(() => {
   void load()
 })
@@ -235,10 +240,7 @@ onMounted(() => {
               type="button"
               class="usb-sync-error-dismiss"
               :aria-label="t('common.close')"
-              @click="
-                error = ''
-                errorSource = ''
-              "
+              @click="dismissExecuteError"
             >
               ×
             </button>

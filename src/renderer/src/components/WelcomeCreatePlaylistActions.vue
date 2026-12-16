@@ -48,13 +48,20 @@ const selectedImportLibrary = computed<NewSongsImportLibrary | null>(() => {
 const isCreationNudgeActive = ref(false)
 const creationNudgeStyle = ref<Record<string, string>>({})
 let creationNudgeTimer: ReturnType<typeof setTimeout> | null = null
+let creationNudgeRafId: number | null = null
 let creationNudgeOrigin: { x: number; y: number } | null = null
+let welcomeActionsDisposed = false
+let welcomeActionPending = false
 
 const clearCreationNudge = () => {
   isCreationNudgeActive.value = false
   creationNudgeStyle.value = {}
   if (creationNudgeTimer) clearTimeout(creationNudgeTimer)
   creationNudgeTimer = null
+  if (creationNudgeRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(creationNudgeRafId)
+  }
+  creationNudgeRafId = null
 }
 
 const startCreationNudge = (target: HTMLElement) => {
@@ -80,10 +87,16 @@ const startCreationNudge = (target: HTMLElement) => {
 
 const handleWelcomePlaylistCreated = (payload: unknown) => {
   const uuid = (payload as WelcomePlaylistCreatedPayload | null)?.uuid
-  if (!uuid || !creationNudgeOrigin) return
+  if (!uuid || !creationNudgeOrigin || welcomeActionsDisposed) return
+  if (creationNudgeRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(creationNudgeRafId)
+    creationNudgeRafId = null
+  }
 
   let attempts = 0
   const findTargetInput = () => {
+    creationNudgeRafId = null
+    if (welcomeActionsDisposed) return
     const target = document.querySelector<HTMLElement>(
       `[data-welcome-created-playlist-input="${uuid}"]`
     )
@@ -92,37 +105,52 @@ const handleWelcomePlaylistCreated = (payload: unknown) => {
       return
     }
     attempts += 1
-    if (attempts < 6) requestAnimationFrame(findTargetInput)
+    if (attempts < 6) creationNudgeRafId = requestAnimationFrame(findTargetInput)
   }
-  requestAnimationFrame(findTargetInput)
+  creationNudgeRafId = requestAnimationFrame(findTargetInput)
 }
 
 const createPlaylistFromWelcome = async (
   kind: WelcomePlaylistAction['kind'],
   event: MouseEvent
 ) => {
-  if (kind === 'pasteSet') {
-    const { openPastedSet } = await import('./pastedSetDialog')
-    openPastedSet()
-    return
-  }
-  const origin = event.currentTarget
-  await requestUserGuideStep('songsSource')
-  if (origin instanceof HTMLElement) {
-    const originRect = origin.getBoundingClientRect()
-    creationNudgeOrigin = {
-      x: originRect.left + originRect.width / 2,
-      y: originRect.top + originRect.height / 2
+  if (welcomeActionPending) return
+  welcomeActionPending = true
+  try {
+    if (kind === 'pasteSet') {
+      const { openPastedSet } = await import('./pastedSetDialog')
+      if (welcomeActionsDisposed) return
+      openPastedSet()
+      return
     }
+    const origin = event.currentTarget
+    await requestUserGuideStep('songsSource')
+    if (welcomeActionsDisposed) return
+    if (typeof HTMLElement !== 'undefined' && origin instanceof HTMLElement) {
+      const originRect = origin.getBoundingClientRect()
+      creationNudgeOrigin = {
+        x: originRect.left + originRect.width / 2,
+        y: originRect.top + originRect.height / 2
+      }
+    }
+    emitter.emit('welcome:create-playlist', kind)
+  } finally {
+    welcomeActionPending = false
   }
-  emitter.emit('welcome:create-playlist', kind)
 }
 
 const importNewSongsFromWelcome = async () => {
+  if (welcomeActionPending) return
   const libraryName = selectedImportLibrary.value
   if (!libraryName) return
-  await requestUserGuideStep('songsSource')
-  await openNewSongsImport(libraryName, { openSongListAfterImport: true })
+  welcomeActionPending = true
+  try {
+    await requestUserGuideStep('songsSource')
+    if (welcomeActionsDisposed) return
+    await openNewSongsImport(libraryName, { openSongListAfterImport: true })
+  } finally {
+    welcomeActionPending = false
+  }
 }
 
 onMounted(() => {
@@ -130,6 +158,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  welcomeActionsDisposed = true
   emitter.off('welcome:playlist-created', handleWelcomePlaylistCreated)
   clearCreationNudge()
 })
@@ -282,6 +311,11 @@ onUnmounted(() => {
   &:hover {
     background: var(--vscode-btn-hover, var(--hover));
     border-color: var(--accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 
   &:active {

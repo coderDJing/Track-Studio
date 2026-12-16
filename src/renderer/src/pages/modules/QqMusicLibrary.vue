@@ -197,6 +197,10 @@ const name = computed(() => {
 const showError = (e: unknown) => {
   error.value = e instanceof Error ? e.message : String(e)
 }
+const dismissError = () => {
+  error.value = ''
+  qqCatalog.error = ''
+}
 const paneError = computed(() => error.value || qqCatalog.error || '')
 const paneLoading = computed(
   () => loading.value || (!paneError.value && requestedId.value !== active.value)
@@ -544,17 +548,18 @@ async function saveTracks(id: string, mids: string[]) {
   }
 }
 async function cleanOrphans() {
+  if (importing.value || !live) return
   importing.value = true
   const owner = qqLastView.owner
   try {
     const mids: string[] = await api.invoke('qqmusic:orphans')
-    if (owner !== qqLastView.owner) return
+    if (!live || owner !== qqLastView.owner) return
     if (!mids.length) {
       notice.value = t('qqMusic.noOrphans')
       return
     }
     const downloads = await readQqPlaylistTracks('downloaded')
-    if (owner !== qqLastView.owner) return
+    if (!live || owner !== qqLastView.owner) return
     const names = new Map(downloads.map((track) => [track.mid, track.title]))
     const content = [
       t('qqMusic.orphanConfirm', { count: mids.length }),
@@ -565,16 +570,20 @@ async function cleanOrphans() {
         title: t('qqMusic.cleanOrphans'),
         content,
         confirmText: t('qqMusic.cleanOrphans'),
-        confirmShow: true
-      })) !== 'confirm'
+        confirmShow: true,
+        destructive: true
+      })) !== 'confirm' ||
+      !live ||
+      owner !== qqLastView.owner
     )
       return
     const stillMissing = new Set<string>(await api.invoke('qqmusic:orphans'))
-    if (owner !== qqLastView.owner) return
+    if (!live || owner !== qqLastView.owner) return
     await deleteQqLocalTracks(mids.filter((mid) => stillMissing.has(mid)))
+    if (!live || owner !== qqLastView.owner) return
     await sync()
   } catch (e) {
-    showError(e)
+    if (live) showError(e)
   } finally {
     importing.value = false
   }
@@ -583,23 +592,29 @@ async function signIn() {
   if (await openLogin('qqmusic')) await sync({ sessionChanged: true })
 }
 async function signOut() {
-  if (
-    (await confirm({
-      title: t('qqMusic.logout'),
-      content: [t('netease.logoutConfirm')],
-      confirmText: t('qqMusic.logout'),
-      confirmShow: true
-    })) !== 'confirm'
-  )
-    return
+  if (importing.value) return
+  importing.value = true
   try {
+    if (
+      (await confirm({
+        title: t('qqMusic.logout'),
+        content: [t('netease.logoutConfirm')],
+        confirmText: t('qqMusic.logout'),
+        confirmShow: true,
+        destructive: true
+      })) !== 'confirm' ||
+      !live
+    )
+      return
     await api.invoke('qqmusic:logout')
     ++epoch
     await sync({ sessionChanged: true })
     if (live && runtime.libraryAreaSelected === 'QqMusicLibrary' && !runtime.songsArea.songListUUID)
       selectList('downloaded')
   } catch (e) {
-    showError(e)
+    if (live) showError(e)
+  } finally {
+    importing.value = false
   }
 }
 const dropLibrary = computed(() =>
@@ -697,15 +712,36 @@ async function songMenu(event: MouseEvent, clicked: QqTrack, initial: QqTrack[])
   const destination = targetFor(choice.menuName)
   try {
     if (destination) {
-      await importQqTracks(id, mids, destination, undefined, editable(id))
-      await sync()
-    } else if (choice.menuName === 'tracks.exportTracks') await exportQqTracks(id, mids)
-    else if (choice.menuName === 'qqMusic.download') await saveTracks(id, downloadMids)
-    else if (choice.menuName === 'netease.removeLocalFile')
-      await changeSource(id, choice.menuName, localMids)
-    else if (choice.menuName === 'netease.removeFromPlaylist')
-      await changeSource(id, choice.menuName, mids)
-    else if (choice.menuName === 'tracks.showInFileExplorer') {
+      importing.value = true
+      try {
+        await importQqTracks(id, mids, destination, undefined, editable(id))
+        await sync()
+      } finally {
+        importing.value = false
+      }
+    } else if (choice.menuName === 'tracks.exportTracks') {
+      importing.value = true
+      try {
+        await exportQqTracks(id, mids)
+      } finally {
+        importing.value = false
+      }
+    } else if (choice.menuName === 'qqMusic.download') await saveTracks(id, downloadMids)
+    else if (choice.menuName === 'netease.removeLocalFile') {
+      importing.value = true
+      try {
+        await changeSource(id, choice.menuName, localMids)
+      } finally {
+        importing.value = false
+      }
+    } else if (choice.menuName === 'netease.removeFromPlaylist') {
+      importing.value = true
+      try {
+        await changeSource(id, choice.menuName, mids)
+      } finally {
+        importing.value = false
+      }
+    } else if (choice.menuName === 'tracks.showInFileExplorer') {
       const local = await readLocalQqTrack(row.mid)
       if (local?.localFilePath && isValid()) api.send('show-item-in-folder', local.localFilePath)
     } else if (choice.menuName === 'playlist.calculateSetDuration') {
@@ -795,7 +831,14 @@ async function treeMenu(event: MouseEvent, id: string) {
       }
     } else if (choice.menuName === 'qqMusic.sync') await sync()
     else if (choice.menuName === 'qqMusic.cleanOrphans') await cleanOrphans()
-    else if (edit && choice.menuName === edit) await changeSource(id, edit)
+    else if (edit && choice.menuName === edit) {
+      importing.value = true
+      try {
+        await changeSource(id, edit)
+      } finally {
+        importing.value = false
+      }
+    }
   } catch (e) {
     if (currentView()) showError(e)
   }
@@ -893,7 +936,7 @@ onUnmounted(() => {
         type="button"
         class="notice-dismiss"
         :aria-label="t('common.close')"
-        @click="error = ''"
+        @click="dismissError"
       >
         ×
       </button>
@@ -918,6 +961,7 @@ onUnmounted(() => {
       pane === 'single' || requestedId === 'downloaded' ? name : t('qqMusic.name') + ' / ' + name
     "
     :loading="paneLoading"
+    :busy="importing"
     :error="paneError"
     :downloaded-summary="active === 'downloaded' ? downloadedSummary : ''"
     :orphan-count="orphanMids.size"
@@ -984,7 +1028,7 @@ onUnmounted(() => {
           type="button"
           class="notice-dismiss"
           :aria-label="t('common.close')"
-          @click="error = ''"
+          @click="dismissError"
         >
           ×
         </button>
@@ -992,94 +1036,4 @@ onUnmounted(() => {
     </template>
   </QqMusicSongTable>
 </template>
-<style scoped>
-.qq-tree-panel {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  background: var(--bg-chrome);
-  overflow: hidden;
-}
-.qq-membership {
-  margin-inline-start: 6px;
-  color: var(--text-weak);
-  font-size: 11px;
-  font-weight: normal;
-}
-.download-summary {
-  font-size: 13px;
-  border-bottom: 1px solid var(--border);
-  padding: 6px 9px;
-}
-.download-summary summary {
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.download-summary-main {
-  min-width: 0;
-  flex: 1;
-}
-.download-summary-action {
-  margin-inline-start: 8px;
-  color: var(--text-weak);
-}
-.download-summary ul {
-  list-style: none;
-  margin: 6px 0 0;
-  padding: 0;
-  max-height: 145px;
-  overflow: auto;
-}
-.download-summary li {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  padding: 3px 0;
-}
-.notice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text-weak);
-  padding: 8px 9px;
-  border-bottom: 1px solid var(--border);
-}
-.notice.is-error {
-  color: var(--danger-text);
-}
-.notice-text {
-  min-width: 0;
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-.notice-dismiss {
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: inherit;
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.notice-dismiss:hover {
-  background: var(--hover);
-}
-.notice-dismiss:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-</style>
+<style scoped src="./QqMusicLibrary.css"></style>

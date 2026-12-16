@@ -141,7 +141,9 @@ async function showMenu(event: MouseEvent, entryId: string) {
   const decision = await confirm({
     confirmText: t('savedFilters.remove'),
     title: t('savedFilters.remove'),
-    content: [t('savedFilters.removeConfirm', { name: entry.name })]
+    content: [t('savedFilters.removeConfirm', { name: entry.name })],
+    confirmOnEnter: false,
+    destructive: true
   })
   if (decision !== 'confirm' || libraryUuid !== runtime.libraryTree.uuid) return
   try {

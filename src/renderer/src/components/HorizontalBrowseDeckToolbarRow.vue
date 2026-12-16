@@ -255,7 +255,9 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
             class="overview__transport-btn"
             :class="{ 'is-active': props.masterTempoEnabled }"
             :disabled="!props.songPresent"
-            title="Master Tempo"
+            :title="t('horizontalBrowse.masterTempo')"
+            :aria-label="t('horizontalBrowse.masterTempo')"
+            :aria-pressed="Boolean(props.masterTempoEnabled)"
             @click="emit('toggle-master-tempo')"
           >
             MT
@@ -266,7 +268,8 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
             type="button"
             class="overview__transport-btn"
             :disabled="!props.songPresent"
-            title="Reset Tempo"
+            :title="t('horizontalBrowse.resetTempo')"
+            :aria-label="t('horizontalBrowse.resetTempo')"
             @click="emit('reset-tempo')"
           >
             RES
@@ -280,8 +283,9 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
             class="overview__transport-btn"
             :class="{ 'is-active': props.quantizeEnabled }"
             :disabled="!props.songPresent"
-            title="Quantize"
-            aria-label="Quantize"
+            :title="t('horizontalBrowse.quantize')"
+            :aria-label="t('horizontalBrowse.quantize')"
+            :aria-pressed="Boolean(props.quantizeEnabled)"
             @click="emit('toggle-quantize')"
           >
             Q
@@ -304,8 +308,9 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
           class="overview__transport-btn"
           :class="{ 'is-active': props.quantizeEnabled }"
           :disabled="!props.songPresent"
-          title="Quantize"
-          aria-label="Quantize"
+          :title="t('horizontalBrowse.quantize')"
+          :aria-label="t('horizontalBrowse.quantize')"
+          :aria-pressed="Boolean(props.quantizeEnabled)"
           @click="emit('toggle-quantize')"
         >
           Q
@@ -546,6 +551,11 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
 .overview__transport-btn:hover:not(:disabled) {
   border-color: var(--accent);
   background: var(--hover);
+}
+
+.overview__transport-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .overview__transport-btn.is-active {

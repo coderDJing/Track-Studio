@@ -415,7 +415,7 @@ const saveHint = () => {
 }
 
 .audio-edit-toolbar__status.is-error {
-  color: var(--danger, #d84a4a);
+  color: var(--danger-text);
 }
 
 .audio-edit-toolbar__status.is-busy {

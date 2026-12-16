@@ -25,7 +25,15 @@ const menu = useTemplateRef<HTMLDivElement>('menu')
 onMounted(() => menu.value?.querySelector('button')?.focus())
 
 const handleKeydown = (event: KeyboardEvent) => {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
+  if (
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.isComposing ||
+    event.keyCode === 229
+  )
+    return
   const buttons = Array.from(menu.value?.querySelectorAll('button') ?? [])
   if (!buttons.length) return
   const index = buttons.findIndex((button) => button === document.activeElement)
@@ -62,16 +70,17 @@ const handleKeydown = (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <div ref="menu" class="more-menu unselectable" @keydown="handleKeydown">
+  <div ref="menu" class="more-menu unselectable" role="menu" @keydown="handleKeydown">
     <div class="more-menu__content">
       <div class="more-menu__section">
-        <button type="button" class="menuButton" @click="emit('action', 'export')">
+        <button type="button" role="menuitem" class="menuButton" @click="emit('action', 'export')">
           <span>{{ exportTrackLabel }}</span>
         </button>
       </div>
       <div class="more-menu__section">
         <button
           type="button"
+          role="menuitem"
           v-if="!isReadOnly"
           class="menuButton"
           @click="emit('action', 'moveToFilter')"
@@ -85,6 +94,7 @@ const handleKeydown = (event: KeyboardEvent) => {
         </button>
         <button
           type="button"
+          role="menuitem"
           v-if="!isReadOnly"
           class="menuButton"
           @click="emit('action', 'moveToCurated')"
@@ -96,7 +106,12 @@ const handleKeydown = (event: KeyboardEvent) => {
             <span class="shortcut-icon" aria-hidden="true"></span><span>E</span>
           </div>
         </button>
-        <button type="button" class="menuButton" @click="emit('action', 'copyToFilter')">
+        <button
+          type="button"
+          role="menuitem"
+          class="menuButton"
+          @click="emit('action', 'copyToFilter')"
+        >
           <div>
             <span>{{ t('library.copyToFilter') }}</span>
           </div>
@@ -104,7 +119,12 @@ const handleKeydown = (event: KeyboardEvent) => {
             <span class="shortcut-icon" aria-hidden="true"></span><span>Q</span>
           </div>
         </button>
-        <button type="button" class="menuButton" @click="emit('action', 'copyToCurated')">
+        <button
+          type="button"
+          role="menuitem"
+          class="menuButton"
+          @click="emit('action', 'copyToCurated')"
+        >
           <div>
             <span>{{ t('library.copyToCurated') }}</span>
           </div>
@@ -112,15 +132,25 @@ const handleKeydown = (event: KeyboardEvent) => {
             <span class="shortcut-icon" aria-hidden="true"></span><span>E</span>
           </div>
         </button>
-        <button type="button" class="menuButton" @click="emit('action', 'addToSet')">
+        <button
+          type="button"
+          role="menuitem"
+          class="menuButton"
+          @click="emit('action', 'addToSet')"
+        >
           <span>{{ t('library.addToSet') }}</span>
         </button>
-        <button type="button" class="menuButton" @click="emit('action', 'addToMixtape')">
+        <button
+          type="button"
+          role="menuitem"
+          class="menuButton"
+          @click="emit('action', 'addToMixtape')"
+        >
           <span>{{ mixtapeLabel }}</span>
         </button>
       </div>
       <div v-if="!isReadOnly || canDeleteLocalDownload" class="more-menu__section">
-        <button type="button" class="menuButton" @click="emit('action', 'delete')">
+        <button type="button" role="menuitem" class="menuButton" @click="emit('action', 'delete')">
           <div>
             <span
               >{{
@@ -140,6 +170,7 @@ const handleKeydown = (event: KeyboardEvent) => {
         </button>
         <button
           type="button"
+          role="menuitem"
           v-if="canDeleteAllAbove"
           class="menuButton"
           @click="emit('action', 'deleteAllAbove')"
@@ -150,7 +181,12 @@ const handleKeydown = (event: KeyboardEvent) => {
         </button>
       </div>
       <div v-if="canReveal" class="more-menu__section">
-        <button type="button" class="menuButton" @click="emit('action', 'showInExplorer')">
+        <button
+          type="button"
+          role="menuitem"
+          class="menuButton"
+          @click="emit('action', 'showInExplorer')"
+        >
           <span>{{ t('tracks.showInFileExplorer') }}</span>
         </button>
       </div>

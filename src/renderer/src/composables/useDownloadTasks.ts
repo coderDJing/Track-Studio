@@ -41,6 +41,7 @@ export type DownloadTaskAction = {
   label: string
   primary?: boolean
   disabled?: boolean
+  disabledHint?: string
 }
 
 export type DownloadTaskView = {
@@ -235,17 +236,24 @@ const retryComponent = async (id: OptionalComponentId) => {
   }
 }
 
+let openingReleaseNotes = false
 const openReleaseNotes = async () => {
-  const { version, releaseDate, channel, releaseNotes, releaseNotesLoading } = appUpdate
-  const { default: openReleaseNotesDialog } =
-    await import('@renderer/components/releaseNotesDialog')
-  await openReleaseNotesDialog({
-    version,
-    releaseDate,
-    channel,
-    releaseNotes,
-    loading: releaseNotesLoading && !releaseNotes
-  })
+  if (openingReleaseNotes) return
+  openingReleaseNotes = true
+  try {
+    const { version, releaseDate, channel, releaseNotes, releaseNotesLoading } = appUpdate
+    const { default: openReleaseNotesDialog } =
+      await import('@renderer/components/releaseNotesDialog')
+    await openReleaseNotesDialog({
+      version,
+      releaseDate,
+      channel,
+      releaseNotes,
+      loading: releaseNotesLoading && !releaseNotes
+    })
+  } finally {
+    openingReleaseNotes = false
+  }
 }
 
 const dismissTask = (taskId: string) => {
@@ -336,7 +344,8 @@ const buildUpdateTask = (
           {
             id: 'release-notes',
             label: t('downloadTasks.viewReleaseNotes'),
-            disabled: appUpdate.releaseNotesLoading && !appUpdate.releaseNotes
+            disabled: appUpdate.releaseNotesLoading && !appUpdate.releaseNotes,
+            disabledHint: t('update.releaseNotesLoading')
           },
           { id: 'dismiss', label: t('downloadTasks.later') }
         ]
@@ -410,7 +419,8 @@ const buildUpdateTask = (
           {
             id: 'release-notes',
             label: t('downloadTasks.viewReleaseNotes'),
-            disabled: appUpdate.releaseNotesLoading && !appUpdate.releaseNotes
+            disabled: appUpdate.releaseNotesLoading && !appUpdate.releaseNotes,
+            disabledHint: t('update.releaseNotesLoading')
           },
           { id: 'dismiss', label: t('downloadTasks.later') }
         ]
@@ -732,6 +742,7 @@ export const resetDownloadTasksForTests = () => {
   })
   dismissedIds.clear()
   retryingIds.clear()
+  openingReleaseNotes = false
   appUpdateSynced = false
   collapsed.value = false
 }

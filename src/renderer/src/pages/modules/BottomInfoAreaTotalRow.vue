@@ -253,7 +253,7 @@ const playlistTotalDaysHoursSeconds = computed(() =>
     <div v-else-if="selectedSongCount > 0" class="selected-count-text">{{ selectedSongsText }}</div>
     <template v-if="isSplitView && manualPendingAnalysisCount <= 0">
       <bubbleBoxTrigger
-        v-if="splitLeftPendingCount > 0"
+        v-if="splitLeftPendingCount > 0 && firstSplitLeftPendingFile"
         tag="button"
         type="button"
         class="selected-count-text pending-analysis-button"
@@ -263,8 +263,11 @@ const playlistTotalDaysHoursSeconds = computed(() =>
       >
         {{ t('bottomInfo.pendingAnalysisLeft', { count: splitLeftPendingCount }) }}
       </bubbleBoxTrigger>
+      <span v-else-if="splitLeftPendingCount > 0" class="selected-count-text">
+        {{ t('bottomInfo.pendingAnalysisLeft', { count: splitLeftPendingCount }) }}
+      </span>
       <bubbleBoxTrigger
-        v-if="splitRightPendingCount > 0"
+        v-if="splitRightPendingCount > 0 && firstSplitRightPendingFile"
         tag="button"
         type="button"
         class="selected-count-text pending-analysis-button"
@@ -274,10 +277,13 @@ const playlistTotalDaysHoursSeconds = computed(() =>
       >
         {{ t('bottomInfo.pendingAnalysisRight', { count: splitRightPendingCount }) }}
       </bubbleBoxTrigger>
+      <span v-else-if="splitRightPendingCount > 0" class="selected-count-text">
+        {{ t('bottomInfo.pendingAnalysisRight', { count: splitRightPendingCount }) }}
+      </span>
     </template>
     <template v-else-if="isPioneerView">
       <bubbleBoxTrigger
-        v-if="displayPioneerPendingAnalysisCount > 0"
+        v-if="displayPioneerPendingAnalysisCount > 0 && firstPioneerPendingAnalysisFile"
         tag="button"
         type="button"
         class="selected-count-text pending-analysis-button"
@@ -287,10 +293,13 @@ const playlistTotalDaysHoursSeconds = computed(() =>
       >
         {{ t('bottomInfo.pendingAnalysis', { count: displayPioneerPendingAnalysisCount }) }}
       </bubbleBoxTrigger>
+      <span v-else-if="displayPioneerPendingAnalysisCount > 0" class="selected-count-text">
+        {{ t('bottomInfo.pendingAnalysis', { count: displayPioneerPendingAnalysisCount }) }}
+      </span>
     </template>
     <template v-else>
       <bubbleBoxTrigger
-        v-if="displayPendingAnalysisCount > 0"
+        v-if="displayPendingAnalysisCount > 0 && firstPendingAnalysisFile"
         tag="button"
         type="button"
         class="selected-count-text pending-analysis-button"
@@ -306,8 +315,13 @@ const playlistTotalDaysHoursSeconds = computed(() =>
       >
         {{ t('bottomInfo.pendingAnalysis', { count: displayPendingAnalysisCount }) }}
       </bubbleBoxTrigger>
+      <span v-else-if="displayPendingAnalysisCount > 0" class="selected-count-text">
+        {{ t('bottomInfo.pendingAnalysis', { count: displayPendingAnalysisCount }) }}
+      </span>
     </template>
-    <div class="total-text">{{ totalDurationLabel }}{{ playlistTotalDaysHoursSeconds }}</div>
+    <div v-if="displaySongs.length > 0" class="total-text">
+      {{ totalDurationLabel }}{{ playlistTotalDaysHoursSeconds }}
+    </div>
   </div>
 </template>
 <style lang="scss" scoped src="./BottomInfoAreaTotalRow.scss"></style>

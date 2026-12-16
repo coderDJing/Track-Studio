@@ -53,6 +53,8 @@ export const useUltraStemModel = () => {
   const loading = ref(true)
   const loadError = ref(false)
   const removing = ref(false)
+  let mounted = false
+  let refreshRevision = 0
 
   const statusText = computed(() => {
     if (loading.value && !info.value) return t('settings.ultraStemModel.statusChecking')
@@ -68,23 +70,26 @@ export const useUltraStemModel = () => {
   })
 
   const refresh = async () => {
+    const revision = ++refreshRevision
     loading.value = true
     loadError.value = false
     try {
       const response = await window.electron.ipcRenderer.invoke('demucs-model:get-ultra-status')
+      if (!mounted || revision !== refreshRevision) return
       const parsed = parseUltraModelInfo(response)
       info.value = parsed
       loadError.value = !parsed || Boolean(parsed.error)
     } catch {
+      if (!mounted || revision !== refreshRevision) return
       info.value = null
       loadError.value = true
     } finally {
-      loading.value = false
+      if (mounted && revision === refreshRevision) loading.value = false
     }
   }
 
   const handleDownloadState = (_event: unknown, payload: unknown) => {
-    if (!payload || typeof payload !== 'object') return
+    if (!mounted || !payload || typeof payload !== 'object') return
     const source = payload as Record<string, unknown>
     const status = source.status
     if (
@@ -97,6 +102,8 @@ export const useUltraStemModel = () => {
     ) {
       return
     }
+    refreshRevision += 1
+    loading.value = false
     const archiveSize = Math.max(0, Number(source.archiveSize) || 0)
     info.value = {
       archiveSize: archiveSize || info.value?.archiveSize || 0,
@@ -110,25 +117,27 @@ export const useUltraStemModel = () => {
 
   const remove = async () => {
     if (!info.value?.alreadyAvailable || removing.value) return
-    const confirmed = await confirm({
-      confirmText: t('settings.ultraStemModel.removeButton'),
-      title: t('common.warning'),
-      content: [
-        t('settings.ultraStemModel.removeConfirmLine1', {
-          size: formatAnalysisRuntimeBytes(info.value.installedSize)
-        }),
-        t('settings.ultraStemModel.removeConfirmLine2')
-      ],
-      destructive: true,
-      textAlign: 'left',
-      innerWidth: 560,
-      innerHeight: 0
-    })
-    if (confirmed !== 'confirm' || removing.value) return
-
     removing.value = true
     try {
+      const confirmed = await confirm({
+        confirmText: t('settings.ultraStemModel.removeButton'),
+        title: t('common.warning'),
+        content: [
+          t('settings.ultraStemModel.removeConfirmLine1', {
+            size: formatAnalysisRuntimeBytes(info.value.installedSize)
+          }),
+          t('settings.ultraStemModel.removeConfirmLine2')
+        ],
+        destructive: true,
+        confirmOnEnter: false,
+        textAlign: 'left',
+        innerWidth: 560,
+        innerHeight: 0
+      })
+      if (confirmed !== 'confirm' || !mounted) return
+
       const result = await window.electron.ipcRenderer.invoke('demucs-model:remove-ultra')
+      if (!mounted) return
       if (result?.busy === true) {
         await confirm({
           title: t('common.setting'),
@@ -147,22 +156,27 @@ export const useUltraStemModel = () => {
       }
       await refresh()
     } catch (error) {
-      await confirm({
-        title: t('common.error'),
-        content: [t('settings.ultraStemModel.removeFailed'), getErrorMessage(error)],
-        confirmShow: false
-      })
+      if (mounted) {
+        await confirm({
+          title: t('common.error'),
+          content: [t('settings.ultraStemModel.removeFailed'), getErrorMessage(error)],
+          confirmShow: false
+        })
+      }
     } finally {
       removing.value = false
     }
   }
 
   onMounted(() => {
+    mounted = true
     void refresh()
     window.electron.ipcRenderer.on('demucs-model-download-state', handleDownloadState)
   })
 
   onUnmounted(() => {
+    mounted = false
+    refreshRevision += 1
     window.electron.ipcRenderer.removeListener('demucs-model-download-state', handleDownloadState)
   })
 

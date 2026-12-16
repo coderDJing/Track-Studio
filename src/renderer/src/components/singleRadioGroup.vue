@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, type CSSProperties } from 'vue'
+import { computed, nextTick, useId, type CSSProperties } from 'vue'
 
 interface Option {
   label: string
@@ -21,13 +21,7 @@ defineSlots<{
   'after-option'?: (props: { index: number }) => unknown
 }>()
 
-const current = computed({
-  get: () => props.modelValue,
-  set: (v: string) => {
-    emits('update:modelValue', v)
-    emits('change', v)
-  }
-})
+const fallbackName = useId()
 
 const optionFontSizeVar = computed(() => {
   const v = props.optionFontSize
@@ -39,24 +33,35 @@ const groupStyle = computed<CSSProperties>(() => ({
   '--radio-option-font-size': optionFontSizeVar.value
 }))
 
-const currentModel = computed<string>({
-  get: () => current.value,
-  set: (value) => {
-    current.value = value
-  }
-})
+function handleRadioChange(value: string, event: Event) {
+  emits('update:modelValue', value)
+  emits('change', value)
+  const input = event.currentTarget as HTMLInputElement | null
+  if (!input) return
+  void nextTick(() => {
+    const group = input.closest?.('.radio-group')
+    if (group) {
+      group.querySelectorAll<HTMLInputElement>('input[type="radio"]').forEach((radio) => {
+        radio.checked = radio.value === props.modelValue
+      })
+    } else {
+      input.checked = input.value === props.modelValue
+    }
+  })
+}
 </script>
 
 <template>
-  <div class="radio-group" :aria-disabled="!!disabled" :style="groupStyle">
+  <div class="radio-group" role="radiogroup" :aria-disabled="!!disabled" :style="groupStyle">
     <template v-for="(opt, index) in options" :key="opt.value">
       <label class="radio">
         <input
-          v-model="currentModel"
           type="radio"
-          :name="name || 'single-radio-group'"
+          :name="name || fallbackName"
           :value="opt.value"
+          :checked="modelValue === opt.value"
           :disabled="disabled"
+          @change="handleRadioChange(opt.value, $event)"
         />
         <span class="dot"></span>
         <slot name="option" :opt="opt">

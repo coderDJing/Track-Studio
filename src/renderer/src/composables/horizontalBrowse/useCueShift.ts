@@ -2,10 +2,12 @@ import { computed, onBeforeUnmount, reactive, ref, watch, type InjectionKey } fr
 import { resolveSongHotCueDisplayColor, resolveSongHotCueDisplayLabel } from '@shared/hotCues'
 import { resolveSongMemoryCueDisplayColor, songMemoryCueKey } from '@shared/memoryCues'
 import { cueShiftBounds, offsetCues } from '@shared/cueShift'
+import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import type { HorizontalBrowseModeShellWaveformStackModel } from '@renderer/components/horizontalBrowseModeShellWaveformStackTypes'
 
 export function useCueShift(model: HorizontalBrowseModeShellWaveformStackModel) {
+  const runtime = useRuntimeStore()
   const edit = model.audioEdit
   const { hotCues, memoryCues, planDurationSec, clips } = edit.session
   const referenceId = ref('')
@@ -88,15 +90,23 @@ export function useCueShift(model: HorizontalBrowseModeShellWaveformStackModel) 
     }
   }
   const onKey = (event: KeyboardEvent) => {
-    if (active.value && event.key === 'Escape') {
+    if (
+      active.value &&
+      event.key === 'Escape' &&
+      !event.defaultPrevented &&
+      !event.isComposing &&
+      event.keyCode !== 229 &&
+      !event.repeat &&
+      runtime.openConfirmDialogCount === 0
+    ) {
       event.preventDefault()
       event.stopImmediatePropagation()
       close()
     }
   }
-  window.addEventListener('keydown', onKey, true)
+  if (typeof window !== 'undefined') window.addEventListener('keydown', onKey, true)
   onBeforeUnmount(() => {
-    window.removeEventListener('keydown', onKey, true)
+    if (typeof window !== 'undefined') window.removeEventListener('keydown', onKey, true)
     close()
   })
   watch(

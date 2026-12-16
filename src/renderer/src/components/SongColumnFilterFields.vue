@@ -335,11 +335,23 @@ watch(
   },
   { flush: 'sync' }
 )
+const getInitialFocusTarget = (): HTMLElement | null => {
+  if (includeKeywordInputRef.value) return includeKeywordInputRef.value
+  return (
+    root.value?.querySelector<HTMLElement>(
+      'input:not([type="radio"]):not(:disabled), [role="combobox"]:not([aria-disabled="true"]), button:not(:disabled)'
+    ) ?? null
+  )
+}
 onMounted(() => {
-  if (props.live)
-    root.value?.querySelector<HTMLElement>('input:not([type="radio"]), [role="combobox"]')?.focus()
+  if (props.live) getInitialFocusTarget()?.focus()
 })
-defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputRef.value })
+defineExpose({
+  rangeMode,
+  getPayload,
+  getSearchInput: () => includeKeywordInputRef.value,
+  getInitialFocusTarget
+})
 </script>
 
 <template>

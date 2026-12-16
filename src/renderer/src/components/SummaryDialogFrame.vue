@@ -20,8 +20,10 @@ const close = () => closeWithAnimation(() => emit('close'))
 onMounted(() => {
   body.value?.focus({ preventScroll: true })
   hotkeys('esc', titleId, (event) => {
+    if (event.repeat || event.isComposing || event.keyCode === 229) return false
     event.preventDefault()
     close()
+    return false
   })
   utils.setHotkeysScpoe(titleId)
 })
@@ -29,7 +31,11 @@ onUnmounted(() => utils.delHotkeysScope(titleId))
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -37,6 +43,7 @@ onUnmounted(() => utils.delHotkeysScope(titleId))
       role="dialog"
       aria-modal="true"
       :aria-labelledby="titleId"
+      tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
     >
       <div :id="titleId" class="dialog-title dialog-header">{{ title }}</div>

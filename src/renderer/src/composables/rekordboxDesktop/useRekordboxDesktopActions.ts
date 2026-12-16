@@ -232,7 +232,9 @@ export function useRekordboxDesktopActions(
       content: lines,
       innerWidth: 620,
       innerHeight: 0,
-      textAlign: 'left'
+      textAlign: 'left',
+      confirmOnEnter: false,
+      destructive: true
     })
     if (result !== 'confirm') return
     await deleteNode(node)

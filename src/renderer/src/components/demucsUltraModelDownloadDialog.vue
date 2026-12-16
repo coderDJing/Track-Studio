@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { t } from '@renderer/utils/translate'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { formatAnalysisRuntimeBytes } from '@renderer/utils/analysisRuntimeDownloadUi'
@@ -38,8 +39,10 @@ const emit = defineEmits<{
 
 const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition(160)
+useConfirmDialogPresence()
 const info = ref<UltraModelInfo | null>(null)
 const starting = ref(false)
+let disposed = false
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -94,9 +97,9 @@ const isReady = computed(
   () => info.value?.alreadyAvailable === true || info.value?.state.status === 'ready'
 )
 const archiveSize = computed(() => Math.max(0, info.value?.archiveSize || 0))
+const isFailed = computed(() => info.value?.state.status === 'failed' || Boolean(info.value?.error))
 const showProgress = computed(
-  () =>
-    starting.value || isDownloading.value || isReady.value || info.value?.state.status === 'failed'
+  () => starting.value || isDownloading.value || isReady.value || isFailed.value
 )
 const downloadStatusText = computed(() => {
   const state = info.value?.state
@@ -128,10 +131,11 @@ const primaryLabel = computed(() => {
 const refreshInfo = async () => {
   try {
     const response = await window.electron.ipcRenderer.invoke('demucs-model:get-ultra-status')
+    if (disposed) return
     const next = parseInfo(response)
     if (next) info.value = next
   } catch {
-    info.value = null
+    if (!disposed) info.value = null
   }
 }
 
@@ -146,17 +150,24 @@ const startDownload = async () => {
   if (isDownloading.value || starting.value) return
   starting.value = true
   try {
-    await window.electron.ipcRenderer.invoke('demucs-model:download-ultra')
-    await refreshInfo()
+    const response = (await window.electron.ipcRenderer.invoke('demucs-model:download-ultra')) as
+      { started?: boolean; info?: unknown } | undefined
+    if (disposed) return
+    const next = parseInfo(response?.info)
+    if (next) info.value = next
+    else await refreshInfo()
+    if (disposed) return
     if (isReady.value) {
       emit('ready')
       closeWithAnimation(() => emit('close'))
       return
     }
-    // 下载进度统一进右下角下载卡片，弹窗只负责确认与状态说明。
-    closeWithAnimation(() => emit('close'))
+    if (isDownloading.value && response?.started !== false) {
+      // 下载进度统一进右下角下载卡片，弹窗只负责确认与状态说明。
+      closeWithAnimation(() => emit('close'))
+    }
   } catch {
-    await refreshInfo()
+    if (!disposed) await refreshInfo()
   } finally {
     starting.value = false
   }
@@ -164,13 +175,13 @@ const startDownload = async () => {
 
 const closeDialog = () => {
   // 下载进度已经交给右下角卡片，弹窗随时可以关。
-  if (starting.value) return
   closeWithAnimation(() => emit('close'))
 }
 
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, closeDialog)
 
 const handleDownloadState = (_event: unknown, payload: unknown) => {
+  if (disposed) return
   const state = parseState(payload)
   if (!state) return
   info.value = {
@@ -193,12 +204,17 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposed = true
   window.electron.ipcRenderer.removeListener('demucs-model-download-state', handleDownloadState)
 })
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -228,11 +244,14 @@ onUnmounted(() => {
           :class="{
             'is-active': isDownloading,
             'is-ready': isReady,
-            'is-failed': info?.state.status === 'failed'
+            'is-failed': isFailed
           }"
         >
-          <div class="demucs-ultra-download-dialog__progress-head">
-            <span>{{ downloadStatusText }}</span>
+          <div
+            class="demucs-ultra-download-dialog__progress-head"
+            :role="isFailed ? 'alert' : 'status'"
+          >
+            <span class="selectable">{{ downloadStatusText }}</span>
           </div>
         </section>
       </div>
@@ -247,13 +266,7 @@ onUnmounted(() => {
         >
           {{ primaryLabel }}
         </button>
-        <button
-          type="button"
-          class="button"
-          :class="{ disabled: starting }"
-          :disabled="starting"
-          @click="closeDialog"
-        >
+        <button type="button" class="button" @click="closeDialog">
           {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
         </button>
       </div>
@@ -321,9 +334,8 @@ onUnmounted(() => {
 
 .demucs-ultra-download-dialog__progress-head span:first-child {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .button.disabled {

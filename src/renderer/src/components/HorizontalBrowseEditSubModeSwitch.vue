@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { useTemplateRef } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 
-defineProps<{
+const props = defineProps<{
   mode: 'audio' | 'grid'
   disabled?: boolean
   audioDisabled?: boolean
@@ -11,18 +12,53 @@ defineProps<{
 const emit = defineEmits<{
   (event: 'update:mode', value: 'audio' | 'grid'): void
 }>()
+
+const tablistRef = useTemplateRef<HTMLElement>('tablistRef')
+
+const handleTablistKeydown = (event: KeyboardEvent) => {
+  if (props.disabled || event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight' &&
+    event.key !== 'Home' &&
+    event.key !== 'End'
+  ) {
+    return
+  }
+  event.preventDefault()
+  event.stopPropagation()
+  const enabledModes: Array<'audio' | 'grid'> = props.audioDisabled ? ['grid'] : ['audio', 'grid']
+  if (enabledModes.length <= 1) return
+  let nextMode: 'audio' | 'grid'
+  if (event.key === 'Home') nextMode = enabledModes[0]
+  else if (event.key === 'End') nextMode = enabledModes[enabledModes.length - 1]
+  else nextMode = props.mode === 'audio' ? 'grid' : 'audio'
+  if (nextMode !== props.mode) emit('update:mode', nextMode)
+  tablistRef.value
+    ?.querySelector<HTMLButtonElement>(`button[data-mode="${nextMode}"]:not(:disabled)`)
+    ?.focus({ preventScroll: true })
+}
 </script>
 
 <template>
-  <div class="edit-submode" role="tablist" :aria-label="t('audioEdit.audioMode')">
+  <div
+    ref="tablistRef"
+    class="edit-submode"
+    role="tablist"
+    data-native-space-activation
+    :aria-label="t('audioEdit.audioMode')"
+    @keydown="handleTablistKeydown"
+  >
     <bubbleBoxTrigger
       wrapper-tag="span"
       wrapper-class="edit-submode__anchor"
       tag="button"
       type="button"
       role="tab"
+      data-mode="audio"
       class="edit-submode__button"
       :class="{ 'is-active': mode === 'audio' }"
+      :tabindex="disabled || audioDisabled ? -1 : mode === 'audio' ? 0 : -1"
       :disabled="disabled || audioDisabled"
       :title="t(audioDisabled ? 'pioneerUsb.grid.audioDisabled' : 'audioEdit.audioMode')"
       :aria-label="t('audioEdit.audioMode')"
@@ -37,8 +73,10 @@ const emit = defineEmits<{
       tag="button"
       type="button"
       role="tab"
+      data-mode="grid"
       class="edit-submode__button"
       :class="{ 'is-active': mode === 'grid' }"
+      :tabindex="disabled ? -1 : mode === 'grid' || audioDisabled ? 0 : -1"
       :disabled="disabled"
       :title="t('audioEdit.gridMode')"
       :aria-label="t('audioEdit.gridMode')"
@@ -93,6 +131,11 @@ const emit = defineEmits<{
 .edit-submode__button:hover:not(:disabled):not(.is-active) {
   color: var(--text);
   background: var(--hover);
+}
+
+.edit-submode__button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .edit-submode__button:disabled {

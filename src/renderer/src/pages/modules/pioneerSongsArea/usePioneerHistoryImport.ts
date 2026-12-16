@@ -62,14 +62,28 @@ async function acceptPreview(preview: Preview, changed = false) {
   return count > 0 && result === 'confirm'
 }
 
+let activeHistoryImport = false
+
 export function usePioneerHistoryImport(runtime: ReturnType<typeof useRuntimeStore>) {
   const busy = ref(false)
   const message = ref('')
   let messageTimer: ReturnType<typeof setTimeout> | undefined
-  onUnmounted(() => clearTimeout(messageTimer))
+  let disposed = false
+  onUnmounted(() => {
+    disposed = true
+    clearTimeout(messageTimer)
+  })
 
   async function addHistoryToSet(source: PioneerUsbHistorySource) {
-    if (busy.value || runtime.isProgressing || runtime.selectSongListDialogShow) return
+    if (
+      activeHistoryImport ||
+      busy.value ||
+      runtime.isProgressing ||
+      runtime.selectSongListDialogShow
+    ) {
+      return
+    }
+    activeHistoryImport = true
     busy.value = true
     clearTimeout(messageTimer)
     message.value = ''
@@ -77,10 +91,11 @@ export function usePioneerHistoryImport(runtime: ReturnType<typeof useRuntimeSto
       const { rootPath, libraryType, playlistId } = source
       const request = { rootPath, libraryType, playlistId }
       const initial = await readOrImportHistory(request)
+      if (disposed) return
       if (initial.status !== 'preview' || !(await acceptPreview(initial))) return
-      if (runtime.isProgressing || runtime.selectSongListDialogShow) return
+      if (disposed || runtime.isProgressing || runtime.selectSongListDialogShow) return
       const target = await selectSongList({ libraryName: 'SetLibrary', actionMode: 'copy' })
-      if (target === 'cancel' || runtime.isProgressing) return
+      if (disposed || target === 'cancel' || runtime.isProgressing) return
 
       const targetNode = libraryUtils.getLibraryTreeByUUID(target.uuid)
       if (targetNode?.type !== 'setList') {
@@ -99,38 +114,46 @@ export function usePioneerHistoryImport(runtime: ReturnType<typeof useRuntimeSto
             acceptedMissingRows: preview.missing.map(({ rowKey }) => rowKey)
           })
           if (result.status === 'destination-unavailable') {
-            await showError(t('library.setDestinationUnavailable'))
+            if (!disposed) await showError(t('library.setDestinationUnavailable'))
             break
           }
           if (result.status === 'imported') {
             emitter.emit('playlistContentChanged', { uuids: [target.uuid] })
             emitter.emit('setList/itemsChanged', { uuids: [target.uuid] })
-            message.value = t('pioneer.historyImportedSummary', {
+            const summaryText = t('pioneer.historyImportedSummary', {
               name: targetNode.dirName,
               count: result.count
             })
-            messageTimer = setTimeout(() => (message.value = ''), 3200)
-            if (result.completeHistory) {
+            if (!disposed) {
+              message.value = summaryText
+              messageTimer = setTimeout(() => {
+                if (!disposed) message.value = ''
+              }, 3200)
+            }
+            if (!disposed && result.completeHistory) {
               await deletePioneerUsbHistory(runtime, source, result.completeHistory.name, {
-                summary: message.value,
+                summary: summaryText,
                 count: result.count,
                 entriesHash: result.completeHistory.entriesHash
               })
             }
             break
           }
+          if (disposed) break
           const changed =
             result.rowKeys.length !== preview.rowKeys.length ||
             result.rowKeys.some((key, index) => key !== preview.rowKeys[index])
           if (!(await acceptPreview(result, changed))) break
+          if (disposed) break
           preview = result
         }
       } finally {
         runtime.isProgressing = false
       }
     } catch (error) {
-      await showError(error)
+      if (!disposed) await showError(error)
     } finally {
+      activeHistoryImport = false
       busy.value = false
     }
   }

@@ -21,7 +21,7 @@
           :style="panelStyle"
           @click.stop
           @keydown.esc.stop.prevent="dismissPanel"
-          @keydown.tab="closePanel"
+          @keydown.tab.prevent="closeAndRefocusTrigger"
         >
           <div
             ref="svRef"
@@ -169,6 +169,7 @@ const emitColor = (commit: boolean) => {
   hexDraft.value = hex
   emit('update:modelValue', hex)
   if (commit) {
+    emittedChangeDuringOpen = true
     emit('change', hex)
   }
 }
@@ -245,6 +246,7 @@ const onHuePointerDown = (event: PointerEvent) => {
 }
 
 let hexEdited = false
+let emittedChangeDuringOpen = false
 let initialColor = DEFAULT_ACCENT_COLOR
 const hexInvalid = ref(false)
 
@@ -278,6 +280,7 @@ const commitHex = (keepInvalidOnEnter = false) => {
     hsv.v = next.v
     hexDraft.value = color
     emit('update:modelValue', color)
+    emittedChangeDuringOpen = true
     emit('change', color)
   } else if (keepInvalidOnEnter) {
     hexInvalid.value = true
@@ -296,6 +299,7 @@ const onHexBlur = () => {
 const openPanel = () => {
   initialColor = normalizedValue.value
   hexEdited = false
+  emittedChangeDuringOpen = false
   hexInvalid.value = false
   const next = hexToHsv(initialColor)
   hsv.h = next.h
@@ -316,10 +320,15 @@ watch(
   { flush: 'post' }
 )
 
-const closePanel = () => {
+const closePanel = (commitPending = true) => {
   if (!isOpen.value) return
+  if (commitPending) commitHex(false)
   hexInvalid.value = false
   isOpen.value = false
+}
+const closeAndRefocusTrigger = () => {
+  closePanel(true)
+  triggerRef.value?.focus({ preventScroll: true })
 }
 watch(
   isOpen,
@@ -330,7 +339,9 @@ watch(
 )
 
 const dismissPanel = () => {
+  const shouldEmitRevert = emittedChangeDuringOpen
   hexEdited = false
+  emittedChangeDuringOpen = false
   hexInvalid.value = false
   const revert = hexToHsv(initialColor)
   hsv.h = revert.h
@@ -338,7 +349,8 @@ const dismissPanel = () => {
   hsv.v = revert.v
   hexDraft.value = initialColor
   emit('update:modelValue', initialColor)
-  closePanel()
+  if (shouldEmitRevert) emit('change', initialColor)
+  closePanel(false)
   triggerRef.value?.focus({ preventScroll: true })
 }
 
@@ -347,6 +359,15 @@ const togglePanel = () => {
     closePanel()
   } else {
     openPanel()
+  }
+}
+
+const handleGlobalKeydown = (event: KeyboardEvent) => {
+  if (!isOpen.value || event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    dismissPanel()
   }
 }
 
@@ -359,10 +380,12 @@ const handleInteractionOutside = (event: Event) => {
 
 onMounted(() => {
   document.addEventListener('pointerdown', handleInteractionOutside, true)
+  window.addEventListener('keydown', handleGlobalKeydown, true)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', handleInteractionOutside, true)
+  window.removeEventListener('keydown', handleGlobalKeydown, true)
   finishDrag?.(false)
 })
 </script>
@@ -396,6 +419,11 @@ onBeforeUnmount(() => {
 
 .color-picker__trigger--active {
   border-color: var(--text);
+}
+
+.color-picker__trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .color-picker__trigger-fill {

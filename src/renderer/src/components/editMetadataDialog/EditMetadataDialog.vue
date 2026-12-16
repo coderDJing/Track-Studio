@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, useTemplateRef, watch } from 'vue'
+import { nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { useDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
@@ -71,6 +71,33 @@ const {
 })
 
 const saveAlert = useTemplateRef<HTMLElement>('saveAlert')
+const chooseCoverBtn = useTemplateRef<HTMLButtonElement>('chooseCoverBtn')
+const removeCoverBtn = useTemplateRef<HTMLButtonElement>('removeCoverBtn')
+const restoreCoverBtn = useTemplateRef<HTMLButtonElement>('restoreCoverBtn')
+
+async function handleRemoveCover() {
+  onRemoveCover()
+  await nextTick()
+  if (showRestoreButton.value && !isRestoreDisabled.value && !isWavFile.value) {
+    restoreCoverBtn.value?.focus({ preventScroll: true })
+  } else if (canEdit.value && !isWavFile.value) {
+    chooseCoverBtn.value?.focus({ preventScroll: true })
+  } else {
+    shell.value?.focus({ preventScroll: true })
+  }
+}
+
+async function handleRestoreCover() {
+  onRestoreCover()
+  await nextTick()
+  if (!isRemoveDisabled.value && !isWavFile.value) {
+    removeCoverBtn.value?.focus({ preventScroll: true })
+  } else if (canEdit.value && !isWavFile.value) {
+    chooseCoverBtn.value?.focus({ preventScroll: true })
+  } else {
+    shell.value?.focus({ preventScroll: true })
+  }
+}
 watch(
   errorMessage,
   (message) => {
@@ -124,7 +151,11 @@ function updateScrollFocus(instance: OverlayScrollbars) {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -358,6 +389,7 @@ function updateScrollFocus(instance: OverlayScrollbars) {
                     </div>
                     <div class="cover-actions">
                       <button
+                        ref="chooseCoverBtn"
                         type="button"
                         class="button"
                         :disabled="!canEdit || isWavFile"
@@ -367,21 +399,23 @@ function updateScrollFocus(instance: OverlayScrollbars) {
                         {{ t('metadata.chooseCover') }}
                       </button>
                       <button
+                        ref="removeCoverBtn"
                         type="button"
                         class="button"
                         :disabled="isRemoveDisabled || isWavFile"
-                        @keydown.enter.stop="runDialogShortcut($event, onRemoveCover)"
-                        @click="onRemoveCover"
+                        @keydown.enter.stop="runDialogShortcut($event, handleRemoveCover)"
+                        @click="handleRemoveCover"
                       >
                         {{ t('metadata.removeCover') }}
                       </button>
                       <button
                         v-if="showRestoreButton"
+                        ref="restoreCoverBtn"
                         type="button"
                         class="button"
                         :disabled="isRestoreDisabled || isWavFile"
-                        @keydown.enter.stop="runDialogShortcut($event, onRestoreCover)"
-                        @click="onRestoreCover"
+                        @keydown.enter.stop="runDialogShortcut($event, handleRestoreCover)"
+                        @click="handleRestoreCover"
                       >
                         {{ t('metadata.restoreCover') }}
                       </button>
@@ -540,7 +574,8 @@ function updateScrollFocus(instance: OverlayScrollbars) {
   min-width: 80px;
 }
 
-.content .button:focus-visible {
+.content .button:focus-visible,
+.save-status .button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

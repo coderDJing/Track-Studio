@@ -28,6 +28,7 @@ const emit = defineEmits<{
 const DRAG_DISTANCE = 180
 const CLICK_DRAG_THRESHOLD_PX = 3
 const FEEDBACK_HOLD_MS = 650
+const DOUBLE_CLICK_MUTE_DELAY_MS = 200
 const dragStartX = ref(0)
 const dragStartY = ref(0)
 const dragStartValue = ref(0)
@@ -36,8 +37,17 @@ const dragMoved = ref(false)
 const lastNonZeroVolume = ref(0.8)
 const wheelFeedbackActive = ref(false)
 let wheelFeedbackTimer: ReturnType<typeof setTimeout> | null = null
+let clickMuteTimer: ReturnType<typeof setTimeout> | null = null
+let capturedElement: HTMLElement | null = null
 const dragging = computed(() => dragPointer.value !== null)
 const activeFeedback = computed(() => dragging.value || wheelFeedbackActive.value)
+
+const clearClickMuteTimer = () => {
+  if (clickMuteTimer) {
+    clearTimeout(clickMuteTimer)
+    clickMuteTimer = null
+  }
+}
 
 const clearWheelFeedbackTimer = () => {
   if (wheelFeedbackTimer) {
@@ -99,6 +109,15 @@ const updateDragVolume = (clientX: number, clientY: number) => {
 }
 
 const cleanupPointerTracking = () => {
+  const pointerId = dragPointer.value
+  if (capturedElement && pointerId !== null) {
+    try {
+      if (capturedElement.hasPointerCapture?.(pointerId)) {
+        capturedElement.releasePointerCapture(pointerId)
+      }
+    } catch {}
+  }
+  capturedElement = null
   dragPointer.value = null
   dragMoved.value = false
   window.removeEventListener('pointermove', handlePointerMove)
@@ -109,12 +128,21 @@ const cleanupPointerTracking = () => {
 
 const handlePointerDown = (event: PointerEvent) => {
   if (props.disabled || dragging.value || event.button !== 0 || !event.isPrimary) return
+  if (event.detail >= 2) clearClickMuteTimer()
   event.preventDefault()
+  const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  target?.focus({ preventScroll: true })
   dragStartX.value = event.clientX
   dragStartY.value = event.clientY
   dragStartValue.value = safeVolume.value
   dragMoved.value = false
   dragPointer.value = event.pointerId
+  if (target?.setPointerCapture) {
+    try {
+      target.setPointerCapture(event.pointerId)
+      capturedElement = target
+    } catch {}
+  }
   window.addEventListener('pointermove', handlePointerMove)
   window.addEventListener('pointerup', handlePointerUp)
   window.addEventListener('pointercancel', handlePointerCancel)
@@ -139,10 +167,19 @@ const handlePointerUp = (event: PointerEvent) => {
   if (event.pointerId !== dragPointer.value) return
   const wasClick = !dragMoved.value
   cleanupPointerTracking()
-  if (wasClick) toggleMute()
+  if (wasClick) {
+    clearClickMuteTimer()
+    if (event.detail < 2) {
+      clickMuteTimer = setTimeout(() => {
+        clickMuteTimer = null
+        toggleMute()
+      }, DOUBLE_CLICK_MUTE_DELAY_MS)
+    }
+  }
 }
 
 const handleDoubleClick = () => {
+  clearClickMuteTimer()
   if (props.disabled) return
   emitVolume(1)
   pulseFeedback()
@@ -211,6 +248,7 @@ watch(
 onUnmounted(() => {
   cleanupPointerTracking()
   clearWheelFeedbackTimer()
+  clearClickMuteTimer()
 })
 </script>
 
@@ -233,6 +271,7 @@ onUnmounted(() => {
     :force-visible="activeFeedback"
     :style="dialStyle"
     @pointerdown="handlePointerDown"
+    @lostpointercapture="cleanupPointerTracking"
     @dblclick.stop.prevent="handleDoubleClick"
     @wheel="handleWheel"
     @keydown="handleKeydown"

@@ -462,6 +462,12 @@ watch(
     a:hover {
       text-decoration: underline;
     }
+
+    a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 2px;
+    }
   }
 }
 

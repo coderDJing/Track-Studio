@@ -21,7 +21,12 @@ export async function removeQqPlayerDownloads(
     title: string
     content: string[]
     confirmShow: boolean
-  }) => Promise<boolean> = async (prompt) => (await confirm({...prompt, confirmText: t('netease.removeLocalFile')})) === 'confirm'
+  }) => Promise<boolean> = async (prompt) =>
+    (await confirm({
+      ...prompt,
+      confirmText: t('netease.removeLocalFile'),
+      destructive: prompt.confirmShow
+    })) === 'confirm'
 ) {
   const runtime = useRuntimeStore()
   const data = runtime.playingData
@@ -118,7 +123,16 @@ export async function changeQqMusicSource(id: string, action: string, mids?: str
   } else {
     const content = [t(promptKey, { title, count: mids?.length ?? playlist?.count ?? 0 })]
     if (deleteLocal) content.push(t('qqMusic.trashCount', { count: local.length }))
-    if ((await confirm({ title: t(action), content, confirmText: t(action), confirmShow: true })) !== 'confirm') return
+    if (
+      (await confirm({
+        title: t(action),
+        content,
+        confirmText: t(action),
+        confirmShow: true,
+        destructive: true
+      })) !== 'confirm'
+    )
+      return
   }
   if (owner !== qqCatalog.status?.viewKey) return false
   try {

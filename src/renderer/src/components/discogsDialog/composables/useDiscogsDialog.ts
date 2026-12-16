@@ -1,7 +1,5 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { t } from '@renderer/utils/translate'
-import hotkeys from 'hotkeys-js'
-import utils from '@renderer/utils/utils'
 import {
   DISCOGS_TOKEN_LOGIN_URL,
   fetchDiscogsTokenStatus,
@@ -86,6 +84,7 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
   })
 
   let suggestionRevision = 0
+  let disposed = false
   const showTokenPanel = ref(false)
   const tokenInput = ref('')
   const tokenError = ref('')
@@ -97,6 +96,7 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
 
   async function refreshTokenStatus(): Promise<boolean> {
     const status = await fetchDiscogsTokenStatus()
+    if (disposed) return false
     tokenAvailable.value = status.hasToken
     tokenStatusLoaded.value = true
     return status.hasToken
@@ -214,12 +214,14 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
         catalogNumber: query.catalogNumber.trim() || undefined,
         barcode: query.barcode.trim() || undefined
       })) as IDiscogsMatch[]
+      if (disposed) return
       state.results = Array.isArray(results) ? results : []
       state.hasSearched = true
       if (state.results.length) {
         await selectMatch(state.results[0])
       }
     } catch (error) {
+      if (disposed) return
       const message = getErrorMessage(error)
       if (message.includes('DISCOGS_TOKEN_MISSING') || message.includes('DISCOGS_TOKEN_INVALID')) {
         showTokenPanel.value = true
@@ -227,7 +229,7 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
       state.searchError = mapSearchError(message)
       state.hasSearched = true
     } finally {
-      state.searching = false
+      if (!disposed) state.searching = false
     }
   }
 
@@ -248,16 +250,16 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
         releaseId: match.releaseId,
         trackTitle: query.title.trim() || undefined
       })) as IDiscogsSuggestionResult
-      if (revision !== suggestionRevision) return
+      if (disposed || revision !== suggestionRevision) return
       state.suggestion = suggestion
       syncFieldSelections(suggestion)
     } catch (error) {
-      if (revision !== suggestionRevision) return
+      if (disposed || revision !== suggestionRevision) return
       state.suggestion = null
       syncFieldSelections(null)
       state.suggestionError = mapSearchError(getErrorMessage(error))
     } finally {
-      if (revision === suggestionRevision) state.suggestionLoading = false
+      if (!disposed && revision === suggestionRevision) state.suggestionLoading = false
     }
   }
 
@@ -283,8 +285,10 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
     savingToken.value = true
     try {
       await window.electron.ipcRenderer.invoke('discogs:validateToken', value)
+      if (disposed) return
       const setting = JSON.parse(JSON.stringify({ ...runtime.setting, discogsUserToken: value }))
       const result = await window.electron.ipcRenderer.invoke('setSetting', setting)
+      if (disposed) return
       if (result === false) {
         tokenError.value = t('metadata.discogsTokenSaveFailed')
         return
@@ -294,9 +298,9 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
       showTokenPanel.value = false
       await searchDiscogs()
     } catch (error) {
-      tokenError.value = mapDiscogsClientError(getErrorMessage(error))
+      if (!disposed) tokenError.value = mapDiscogsClientError(getErrorMessage(error))
     } finally {
-      savingToken.value = false
+      if (!disposed) savingToken.value = false
     }
   }
 
@@ -400,28 +404,14 @@ export function useDiscogsDialog(props: DiscogsDialogProps) {
   }
 
   onMounted(() => {
-    hotkeys('esc', uuid, (event) => {
-      event.preventDefault()
-      handleCancel()
-    })
-    hotkeys('enter', uuid, (event) => {
-      if (event.isComposing || event.keyCode === 229) return
-      const target = event.target as HTMLElement | null
-      if (target?.closest('textarea, input, button, a, select, [role="button"], [role="checkbox"]'))
-        return
-      event.preventDefault()
-      handleConfirm()
-    })
-    utils.setHotkeysScpoe(uuid)
     void refreshTokenStatus().then((ok) => {
-      if (ok) autoSearch()
+      if (!disposed && ok) autoSearch()
     })
   })
 
   onUnmounted(() => {
-    hotkeys.unbind('esc', uuid)
-    hotkeys.unbind('enter', uuid)
-    utils.delHotkeysScope(uuid)
+    disposed = true
+    suggestionRevision += 1
     void cancelBackendRequests()
   })
 

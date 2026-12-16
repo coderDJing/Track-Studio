@@ -15,6 +15,7 @@ interface UseLibraryItemEditingOptions {
     on: (event: string, handler: (payload: unknown) => void) => void
     off: (event: string, handler: (payload: unknown) => void) => void
   }
+  onRenameCancelFocus?: () => void
 }
 
 export function useLibraryItemEditing({
@@ -22,7 +23,8 @@ export function useLibraryItemEditing({
   fatherDirDataRef,
   runtime,
   props,
-  emitter
+  emitter,
+  onRenameCancelFocus
 }: UseLibraryItemEditingOptions) {
   const getDirData = () => dirDataRef.value
   const getFatherDirData = () => fatherDirDataRef.value
@@ -199,6 +201,7 @@ export function useLibraryItemEditing({
     renameDivValue.value = ''
     renameInputHintShow.value = false
     renameDivShow.value = false
+    onRenameCancelFocus?.()
   }
 
   const renameMyInputHandleInput = (event?: Event) => {

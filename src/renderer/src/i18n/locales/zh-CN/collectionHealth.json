@@ -106,7 +106,8 @@
       "skip": "跳过",
       "preview": "试听",
       "cardProgress": "{index} / {total}",
-      "reviewEmpty": "没有还没勾选的封面"
+      "reviewEmpty": "没有还没勾选的封面",
+      "applyDisabledEmpty": "请先勾选要写入的封面"
     },
     "album": {
       "hint": "“统一为这条”只写专辑标签，不改文件名和音频内容",

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, useTemplateRef } from 'vue'
 import welcomeLogoAsset from '@renderer/assets/welcomeLogo.png?asset'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { t } from '@renderer/utils/translate'
 import type { UserGuideAudience } from '@shared/userGuide'
@@ -12,6 +13,7 @@ const emit = defineEmits<{
 const welcomeLogo = welcomeLogoAsset
 const shell = useTemplateRef<HTMLElement>('shell')
 const firstChoice = useTemplateRef<HTMLButtonElement>('firstChoice')
+useConfirmDialogPresence()
 const { titleId, keepTabInDialog } = useScopedDialogFocus(shell, undefined, { focusShell: false })
 
 onMounted(() => {
@@ -20,7 +22,10 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="user-guide-identity-mask unselectable">
+  <div
+    class="user-guide-identity-mask unselectable"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       class="user-guide-identity-shell"

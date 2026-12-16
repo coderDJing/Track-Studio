@@ -24,6 +24,8 @@ const props = defineProps<{
   songLists: BatchRenameSongListTarget[]
   tracks?: IBatchRenameTrackInput[]
   selectedPresetId?: string
+  initialScannedTracks?: IBatchRenameTrackInput[]
+  initialFailedPlaylists?: BatchRenameSongListTarget[]
 }>()
 
 const emits = defineEmits<{
@@ -53,6 +55,7 @@ const {
   resolvePreviewStatusLabel,
   sampleItems,
   sampleLoading,
+  subDialogOpen,
   failedPlaylists,
   scannedTrackCount,
   scanTracks,
@@ -68,7 +71,9 @@ const {
 } = usePlaylistBatchRenameDialog({
   songLists: props.songLists,
   tracks: props.tracks || [],
-  selectedPresetId: props.selectedPresetId
+  selectedPresetId: props.selectedPresetId,
+  initialScannedTracks: props.initialScannedTracks,
+  initialFailedPlaylists: props.initialFailedPlaylists
 })
 
 const presetOptions = computed(() =>
@@ -315,20 +320,33 @@ function closeManager(presetId: string | null) {
   closeWithAnimation(() => emits('close', presetId))
 }
 
-let deciding = false
+const deciding = ref(false)
+const dialogBusy = computed(() => closing.value || deciding.value || subDialogOpen.value)
+watch(
+  dialogBusy,
+  async (busy, wasBusy) => {
+    if (wasBusy && !busy && !closing.value) {
+      await nextTick()
+      if (document.activeElement === document.body) {
+        shell.value?.focus({ preventScroll: true })
+      }
+    }
+  },
+  { flush: 'post' }
+)
 const handleCancel = async () => {
-  if (deciding || closing.value) return
-  deciding = true
+  if (dialogBusy.value) return
+  deciding.value = true
   try {
     if (await canLeavePreset()) closeManager(null)
   } finally {
-    deciding = false
+    deciding.value = false
   }
 }
 
 const handleConfirm = async () => {
-  if (deciding || closing.value) return
-  deciding = true
+  if (dialogBusy.value) return
+  deciding.value = true
   try {
     if (templateError.value) {
       await confirm({
@@ -344,7 +362,7 @@ const handleConfirm = async () => {
     }
     closeManager(selectedPresetId.value)
   } finally {
-    deciding = false
+    deciding.value = false
   }
 }
 
@@ -383,7 +401,12 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :inert="closing" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :inert="dialogBusy"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner"
@@ -422,17 +445,33 @@ onUnmounted(() => {
                 :model-value="selectedPresetId"
                 :options="presetOptions"
                 width="min(240px, 100%)"
+                :disabled="dialogBusy"
                 :aria-label="t('batchRename.presetListTitle')"
                 @change="(value) => (typeof value === 'string' ? switchPreset(value) : null)"
               />
               <div class="toolbar-actions">
-                <button type="button" class="button" @click="handleCreatePreset">
+                <button
+                  type="button"
+                  class="button"
+                  :disabled="dialogBusy"
+                  @click="handleCreatePreset"
+                >
                   {{ t('batchRename.createPreset') }}
                 </button>
-                <button type="button" class="button" @click="beginRenamePreset">
+                <button
+                  type="button"
+                  class="button"
+                  :disabled="dialogBusy"
+                  @click="beginRenamePreset"
+                >
                   {{ t('batchRename.renamePreset') }}
                 </button>
-                <button type="button" class="button danger" @click="removeOrResetPreset">
+                <button
+                  type="button"
+                  class="button danger"
+                  :disabled="dialogBusy"
+                  @click="removeOrResetPreset"
+                >
                   {{
                     t(
                       isBuiltinPresetSelected
@@ -542,8 +581,9 @@ onUnmounted(() => {
 
       <DialogActionFooter
         :action-label="t(draftChanged ? 'batchRename.savePreset' : 'batchRename.usePreset')"
-        :action-disabled="scanning || !!templateError"
+        :action-disabled="scanning || dialogBusy || !!templateError"
         :action-disabled-hint="scanning ? t('batchRename.scanningTitle') : templateError"
+        :cancel-disabled="dialogBusy"
         hide-shortcuts
         @confirm="handleConfirm"
         @cancel="handleCancel"

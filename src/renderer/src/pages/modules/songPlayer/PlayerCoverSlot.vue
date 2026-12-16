@@ -70,7 +70,7 @@ const placeholderStyle = () => ({
           v-else
           :key="'placeholder'"
           :src="placeholderSrc"
-          class="player-cover-slot__placeholder"
+          class="player-cover-slot__placeholder theme-icon"
           :style="placeholderStyle()"
           draggable="false"
         />

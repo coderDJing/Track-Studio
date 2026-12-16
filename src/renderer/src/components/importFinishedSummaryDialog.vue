@@ -56,9 +56,9 @@ const showOverviewSection = computed(() => {
         <div v-if="summary.transferSkippedCount">
           {{ t('import.transferSkipped', { count: summary.transferSkippedCount }) }}
         </div>
-        <details v-if="summary.transferFailures?.length">
+        <details v-if="summary.transferFailures?.length" class="transfer-failures">
           <summary>{{ t('import.failedFiles') }}</summary>
-          <ul>
+          <ul class="selectable">
             <li v-for="failure in summary.transferFailures" :key="failure.path">
               {{ failure.path }} — {{ failure.reason }}
             </li>

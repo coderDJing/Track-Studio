@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
+import { nextTick, onUnmounted, ref } from 'vue'
 import { t } from '@renderer/utils/translate'
 
 const props = defineProps<{ method: 'sms' | 'email'; ticket: string }>()
 const emit = defineEmits<{ success: []; error: [message: string]; web: [] }>()
+const codeInput = ref<HTMLInputElement | null>(null)
+const submitButton = ref<HTMLButtonElement | null>(null)
+const sendButton = ref<HTMLButtonElement | null>(null)
 const phone = ref('')
 const country = ref('86')
 const email = ref('')
@@ -18,6 +21,7 @@ function fail(error: unknown) {
 }
 async function send() {
   if (!props.ticket || busy.value || cooldown.value) return
+  const hadFocus = document.activeElement === sendButton.value
   busy.value = true
   try {
     await window.electron.ipcRenderer.invoke('netease:login-sms', {
@@ -35,10 +39,17 @@ async function send() {
     fail(error)
   } finally {
     busy.value = false
+    if (mounted && hadFocus) {
+      await nextTick()
+      if (mounted && document.activeElement === document.body) {
+        ;(cooldown.value > 0 ? codeInput.value : sendButton.value)?.focus({ preventScroll: true })
+      }
+    }
   }
 }
 async function submit() {
   if (!props.ticket || busy.value) return
+  const hadSubmitFocus = document.activeElement === submitButton.value
   busy.value = true
   try {
     const fields =
@@ -54,6 +65,12 @@ async function submit() {
     fail(error)
   } finally {
     busy.value = false
+    if (mounted && hadSubmitFocus) {
+      await nextTick()
+      if (mounted && document.activeElement === document.body) {
+        submitButton.value?.focus({ preventScroll: true })
+      }
+    }
   }
 }
 onUnmounted(() => {
@@ -90,13 +107,19 @@ onUnmounted(() => {
         >{{ t('netease.smsCode') }}
         <span class="code-line"
           ><input
+            ref="codeInput"
             v-model.trim="code"
             inputmode="numeric"
             autocomplete="one-time-code"
             maxlength="8"
             required
           />
-          <button type="button" :disabled="busy || !ticket || !phone || cooldown > 0" @click="send">
+          <button
+            ref="sendButton"
+            type="button"
+            :disabled="busy || !ticket || !phone || cooldown > 0"
+            @click="send"
+          >
             {{ cooldown ? t('netease.resendAfter', { seconds: cooldown }) : t('netease.sendCode') }}
           </button></span
         >
@@ -112,7 +135,9 @@ onUnmounted(() => {
         }}<input v-model="password" type="password" autocomplete="current-password" required
       /></label>
     </template>
-    <button type="submit" :disabled="busy || !ticket">{{ t('netease.signIn') }}</button>
+    <button ref="submitButton" type="submit" :disabled="busy || !ticket">
+      {{ t('netease.signIn') }}
+    </button>
     <button type="button" class="web-option" :disabled="busy || !ticket" @click="emit('web')">
       {{ t('netease.useWebsite') }}
     </button>

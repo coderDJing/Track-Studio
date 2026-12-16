@@ -175,11 +175,46 @@ export const useSongsAreaSplitDivider = (params: UseSongsAreaSplitDividerParams)
     document.body.classList.remove(SONGS_AREA_SPLIT_RESIZE_BODY_CLASS)
   })
 
+  const splitDividerPercent = computed(() =>
+    Math.round(clampSongsAreaSplitRatio(params.runtime.layoutConfig.songsAreaSplitLeftRatio) * 100)
+  )
+
+  const resetSongsAreaSplitRatio = () => {
+    if (params.runtime.layoutConfig.songsAreaSplitLeftRatio === 0.5) return
+    params.runtime.layoutConfig.songsAreaSplitLeftRatio = 0.5
+    params.persistLayoutConfig()
+  }
+
+  const handleSongsAreaSplitDividerKeydown = (event: KeyboardEvent) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      resetSongsAreaSplitRatio()
+      return
+    }
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    syncSongsAreaSplitWidth()
+    const current = clampSongsAreaSplitRatio(params.runtime.layoutConfig.songsAreaSplitLeftRatio)
+    const step = event.shiftKey ? 0.1 : 0.05
+    let next = current
+    if (event.key === 'ArrowLeft') next = clampSongsAreaSplitRatio(current - step)
+    else if (event.key === 'ArrowRight') next = clampSongsAreaSplitRatio(current + step)
+    else if (event.key === 'Home') next = clampSongsAreaSplitRatio(0)
+    else if (event.key === 'End') next = clampSongsAreaSplitRatio(1)
+    if (next !== params.runtime.layoutConfig.songsAreaSplitLeftRatio) {
+      params.runtime.layoutConfig.songsAreaSplitLeftRatio = next
+      params.persistLayoutConfig()
+    }
+  }
+
   return {
     splitSongsAreaRef,
     splitSongsAreaStyle,
     splitDividerHovered,
     isSongsAreaSplitDividerResizing,
-    startSongsAreaSplitResize
+    splitDividerPercent,
+    startSongsAreaSplitResize,
+    resetSongsAreaSplitRatio,
+    handleSongsAreaSplitDividerKeydown
   }
 }

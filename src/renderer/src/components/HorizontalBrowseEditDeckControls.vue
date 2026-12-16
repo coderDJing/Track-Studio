@@ -211,6 +211,11 @@ const handleBeatStepChange = (value: string | number | boolean | null | undefine
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
 }
 
+.edit-deck-controls__button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .edit-deck-controls__button:disabled {
   cursor: default;
   opacity: 0.36;

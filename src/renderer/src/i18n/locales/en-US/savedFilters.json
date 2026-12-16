@@ -62,6 +62,10 @@
     "removeGroup": "Remove",
     "exportToFolder": "Export to folder",
     "exportEmpty": "This smart playlist has no tracks to export.",
-    "exportFailed": "Could not export the smart playlist."
+    "exportFailed": "Could not export the smart playlist.",
+    "discardTitle": "Discard unsaved changes",
+    "discardContent": "This smart playlist has unsaved edits. Closing now will discard them.",
+    "discardConfirm": "Discard changes",
+    "keepEditing": "Keep editing"
   }
 }

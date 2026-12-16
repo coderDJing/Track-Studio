@@ -345,15 +345,19 @@ const totalHits = computed(() => props.groups.length)
   border-radius: 4px;
   padding: 3px 8px;
   cursor: pointer;
-  &:hover {
+  &:hover:not(:disabled) {
     color: #ffffff;
     border-color: var(--accent);
     background-color: var(--accent);
   }
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
   &.primary {
     border-color: var(--accent);
     color: var(--accent);
-    &:hover {
+    &:hover:not(:disabled) {
       color: #ffffff;
     }
   }

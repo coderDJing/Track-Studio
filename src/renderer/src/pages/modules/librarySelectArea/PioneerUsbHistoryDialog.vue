@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref, useTemplateRef } from 'vue'
+import { ref, useTemplateRef } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import rightClickMenu from '@renderer/components/rightClickMenu'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
@@ -25,6 +26,7 @@ const select = (id: number) => {
 const cancel = () => {
   if (!busy.value) closeWithAnimation(() => emit('cancel'))
 }
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
 
 async function openSessionMenu(event: MouseEvent, session: IPioneerPlaylistTreeNode) {
   if (busy.value) return
@@ -32,7 +34,15 @@ async function openSessionMenu(event: MouseEvent, session: IPioneerPlaylistTreeN
   try {
     const menu = await rightClickMenu({
       clickEvent: event,
-      menuArr: [[{ menuName: 'pioneer.deleteHistory', disabled: runtime.isProgressing }]]
+      menuArr: [
+        [
+          {
+            menuName: 'pioneer.deleteHistory',
+            disabled: runtime.isProgressing,
+            disabledReasonKey: runtime.isProgressing ? 'import.waitForTask' : undefined
+          }
+        ]
+      ]
     })
     if (menu === 'cancel' || runtime.isProgressing) return
     if (await props.deleteSession(session)) {
@@ -42,25 +52,27 @@ async function openSessionMenu(event: MouseEvent, session: IPioneerPlaylistTreeN
     busy.value = false
   }
 }
-
-onMounted(() => {
-  shell.value?.focus()
-})
 </script>
 
 <template>
-  <div class="dialog" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <section
       ref="shell"
       v-dialog-drag="'.dialog-title'"
       class="inner history-dialog"
       role="dialog"
       aria-modal="true"
-      :aria-label="t('pioneer.history')"
+      :aria-labelledby="titleId"
+      :aria-busy="busy"
       tabindex="-1"
-      @keydown.esc.stop.prevent="cancel"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
-      <div class="dialog-title dialog-header">{{ t('pioneer.history') }}</div>
+      <div :id="titleId" class="dialog-title dialog-header">{{ t('pioneer.history') }}</div>
       <div class="history-dialog-content">
         <bubbleBoxTrigger class="history-source" :title="sourceName" :only-when-overflow="true">
           {{ sourceName }}
@@ -73,7 +85,7 @@ onMounted(() => {
             tag="button"
             type="button"
             class="history-session"
-            wrapper-tag="div"
+            :disabled="busy"
             :title="getPlaylistNodeDisplayName(session)"
             :only-when-overflow="true"
             @click="select(session.id)"
@@ -84,7 +96,9 @@ onMounted(() => {
         </div>
       </div>
       <div class="dialog-footer">
-        <button type="button" class="button" @click="cancel">{{ t('common.close') }}</button>
+        <button type="button" class="button" :disabled="busy" @click="cancel">
+          {{ t('common.close') }}
+        </button>
       </div>
     </section>
   </div>

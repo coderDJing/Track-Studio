@@ -17,7 +17,7 @@ const emit = defineEmits<{
 
 <template>
   <selectSongListDialog
-    v-if="props.visible"
+    v-if="props.visible && props.libraryName"
     :library-name="props.libraryName"
     :action-mode="props.actionMode"
     @confirm="emit('confirm', $event)"

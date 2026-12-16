@@ -1,5 +1,17 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watchEffect, computed, type Ref } from 'vue'
+import {
+  ref,
+  nextTick,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+  watchEffect,
+  computed,
+  type Ref
+} from 'vue'
+import { v4 as uuidV4 } from 'uuid'
+import utils from '@renderer/utils/utils'
+import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import type {
   SetPreflightProgress,
@@ -9,6 +21,8 @@ import type {
 const props = defineProps<{ uuid: string; name: string; visible: Ref<boolean> }>()
 const emit = defineEmits<{ close: []; hide: []; locate: [id: string] }>()
 const dialog = ref<HTMLDialogElement>()
+const runtime = useRuntimeStore()
+const scope = uuidV4()
 const state = ref<'running' | 'done' | 'stopped' | 'failed'>('running')
 const pendingStop = ref(false)
 const total = ref(0),
@@ -16,16 +30,60 @@ const total = ref(0),
   track = ref('')
 const issues = ref<SetPreflightIssue[]>([])
 let current = '',
-  disposeListener: (() => void) | undefined
+  disposeListener: (() => void) | undefined,
+  modalActive = false,
+  opener: Element | null = null
+
+function activateModalPresence() {
+  if (modalActive) return
+  modalActive = true
+  opener = typeof document !== 'undefined' ? document.activeElement : null
+  runtime.openConfirmDialogCount += 1
+  utils.setHotkeysScpoe(scope)
+}
+
+function releaseModalPresence() {
+  if (!modalActive) return
+  modalActive = false
+  runtime.openConfirmDialogCount = Math.max(0, runtime.openConfirmDialogCount - 1)
+  utils.delHotkeysScope(scope)
+  if (opener instanceof HTMLElement && opener.isConnected) {
+    opener.focus({ preventScroll: true })
+  }
+  opener = null
+}
+
+function keepFocusInsideDialog() {
+  if (!props.visible.value) return
+  const el = dialog.value
+  if (!el || !el.open) return
+  if (
+    typeof document !== 'undefined' &&
+    (!document.activeElement || !el.contains(document.activeElement))
+  ) {
+    el.focus({ preventScroll: true })
+  }
+}
+
 watchEffect(
   () => {
     const el = dialog.value
     if (!el) return
-    if (props.visible.value && !el.open) el.showModal()
-    if (!props.visible.value && el.open) el.close()
+    if (props.visible.value && !el.open) {
+      activateModalPresence()
+      el.showModal()
+    }
+    if (!props.visible.value && el.open) {
+      el.close()
+      releaseModalPresence()
+    }
   },
   { flush: 'post' }
 )
+watch([state, pendingStop], async () => {
+  await nextTick()
+  keepFocusInsideDialog()
+})
 const summary = computed(() => {
   const counts = { total: total.value, checked: checked.value, count: issues.value.length }
   if (state.value === 'running') return t('playlist.preflightChecking', counts)
@@ -99,11 +157,13 @@ onBeforeUnmount(() => {
   stop()
   current = ''
   disposeListener?.()
+  releaseModalPresence()
 })
 </script>
 <template>
   <dialog
     ref="dialog"
+    tabindex="-1"
     :aria-label="t('playlist.preflightTitle')"
     @cancel.prevent="dismiss"
     @keydown.stop
@@ -141,7 +201,7 @@ onBeforeUnmount(() => {
               }}</small>
             </td>
             <td>
-              <button class="button" @click="emit('locate', issue.itemId)">
+              <button type="button" class="button" @click="emit('locate', issue.itemId)">
                 {{ t('playlist.preflightLocate') }}
               </button>
             </td>
@@ -150,10 +210,19 @@ onBeforeUnmount(() => {
       </table>
     </div>
     <footer>
-      <button v-if="state === 'running'" class="button" :disabled="pendingStop" @click="stop">
-        {{ t('playlist.preflightStop') }}</button
-      ><button v-else class="button" @click="run">{{ t('playlist.preflightAgain') }}</button>
-      <button class="button" @click="dismiss">
+      <button
+        v-if="state === 'running'"
+        type="button"
+        class="button"
+        :disabled="pendingStop"
+        :aria-busy="pendingStop"
+        @click="stop"
+      >
+        {{ t(pendingStop ? 'playlist.preflightStopping' : 'playlist.preflightStop') }}</button
+      ><button v-else type="button" class="button" @click="run">
+        {{ t('playlist.preflightAgain') }}
+      </button>
+      <button type="button" class="button" @click="dismiss">
         {{ t(state === 'running' ? 'playlist.preflightHide' : 'common.close') }}
       </button>
     </footer>

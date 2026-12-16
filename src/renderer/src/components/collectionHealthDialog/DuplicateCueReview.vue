@@ -481,6 +481,11 @@ footer button:disabled {
   opacity: 0.5;
   cursor: default;
 }
+footer button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 @media (max-width: 550px) {
   .review-scroll {
     padding: 14px;

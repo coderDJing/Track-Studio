@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, ref } from 'vue'
+import { inject, onUnmounted, ref } from 'vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import confirm from '@renderer/components/confirmDialog'
 import dangerConfirmWithInput from '@renderer/components/dangerConfirmWithInputDialog'
@@ -16,9 +16,16 @@ const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
 
 const { runtime, setSetting, cancel, isDevOrPrerelease } = ctx
-const { songFingerprintListLength, clearTracksFingerprintLibrary } = useFingerprintLibrary(runtime)
-const { clearLibraryDirtyData, clearAnalysisRuntime } = useMaintenanceActions(runtime)
+const { songFingerprintListLength, clearingFingerprintLibrary, clearTracksFingerprintLibrary } =
+  useFingerprintLibrary(runtime)
+const { clearingDirtyData, clearingAnalysisRuntime, clearLibraryDirtyData, clearAnalysisRuntime } =
+  useMaintenanceActions(runtime)
 const resettingCloudData = ref(false)
+let mounted = true
+
+onUnmounted(() => {
+  mounted = false
+})
 
 const openCloudSyncSettings = () => {
   cancel()
@@ -27,41 +34,43 @@ const openCloudSyncSettings = () => {
 
 const clearCloudFingerprints = async () => {
   if (resettingCloudData.value) return
-  if (runtime.isProgressing) {
-    await confirm({
-      title: t('common.setting'),
-      content: [t('import.waitForTask')],
-      confirmShow: false
-    })
-    return
-  }
-
-  const config = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
-  const userKey = config?.userKey || ''
-  if (!userKey) {
-    await confirm({
-      title: t('cloudSync.settings'),
-      content: [t('cloudSync.needUserKeyBeforeDanger')],
-      confirmShow: false
-    })
-    openCloudSyncSettings()
-    return
-  }
-
-  const danger = await dangerConfirmWithInput({
-    title: t('cloudSync.reset.title'),
-    confirmText: t('cloudSync.reset.short'),
-    description: t('cloudSync.reset.description'),
-    confirmKeyword: 'DELETE',
-    placeholder: 'DELETE'
-  })
-  if (danger === 'cancel') return
-
   resettingCloudData.value = true
   try {
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('common.setting'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
+
+    const config = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
+    if (!mounted) return
+    const userKey = config?.userKey || ''
+    if (!userKey) {
+      await confirm({
+        title: t('cloudSync.settings'),
+        content: [t('cloudSync.needUserKeyBeforeDanger')],
+        confirmShow: false
+      })
+      if (mounted) openCloudSyncSettings()
+      return
+    }
+
+    const danger = await dangerConfirmWithInput({
+      title: t('cloudSync.reset.title'),
+      confirmText: t('cloudSync.reset.short'),
+      description: t('cloudSync.reset.description'),
+      confirmKeyword: 'DELETE',
+      placeholder: 'DELETE'
+    })
+    if (danger === 'cancel' || !mounted) return
+
     const response = await window.electron.ipcRenderer.invoke('cloudSync/resetUserData', {
       notes: 'reset from client'
     })
+    if (!mounted) return
     if (response?.success) {
       await confirm({
         title: t('common.success'),
@@ -73,11 +82,13 @@ const clearCloudFingerprints = async () => {
       await confirm({ title: t('common.error'), content: [t(messageKey)], confirmShow: false })
     }
   } catch {
-    await confirm({
-      title: t('common.error'),
-      content: [t('cloudSync.errors.cannotConnect')],
-      confirmShow: false
-    })
+    if (mounted) {
+      await confirm({
+        title: t('common.error'),
+        content: [t('cloudSync.errors.cannotConnect')],
+        confirmShow: false
+      })
+    }
   } finally {
     resettingCloudData.value = false
   }
@@ -108,6 +119,8 @@ const clearCloudFingerprints = async () => {
           <button
             type="button"
             class="settings-inline-button settings-inline-button--danger"
+            :disabled="clearingFingerprintLibrary"
+            :aria-busy="clearingFingerprintLibrary"
             @click="clearTracksFingerprintLibrary()"
           >
             {{ t('fingerprints.clearShort') }}
@@ -145,6 +158,8 @@ const clearCloudFingerprints = async () => {
           <button
             type="button"
             class="settings-inline-button settings-inline-button--danger"
+            :disabled="clearingDirtyData"
+            :aria-busy="clearingDirtyData"
             @click="clearLibraryDirtyData()"
           >
             {{ t('settings.clearDirtyData.button') }}
@@ -160,6 +175,8 @@ const clearCloudFingerprints = async () => {
           <button
             type="button"
             class="settings-inline-button settings-inline-button--danger"
+            :disabled="clearingAnalysisRuntime"
+            :aria-busy="clearingAnalysisRuntime"
             @click="clearAnalysisRuntime()"
           >
             {{ t('settings.clearAnalysisRuntime.button') }}

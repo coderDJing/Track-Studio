@@ -49,6 +49,7 @@
     "createNamed": "Create “{name}”",
     "unreadable": "{n} files could not be read. Show paths",
     "applyImport": "Import tags",
+    "applyImportDisabledHint": "Select a target tag for at least one hashtag first",
     "importDone": "Applied the selected tags to {n} tracks.",
     "rescan": "Read again",
     "shortcutAdded": "Added tag “{name}” to {n} tracks",

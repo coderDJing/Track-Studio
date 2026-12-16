@@ -339,19 +339,21 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     const id = requestId.value
     if (!hits.length || !id || actionBusy.value) return
     if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
-    if (hits.length > 120) {
-      const result = await confirm({
-        confirmText: t('collectionHealth.noCover.tooManyTitle'),
-        title: t('collectionHealth.noCover.tooManyTitle'),
-        content: [t('collectionHealth.noCover.tooManyConfirm', { count: hits.length })],
-        textAlign: 'left'
-      })
-      if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
-      if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
-    }
     actionBusy.value = true
-    runtime.isProgressing = true
+    let probingCovers = false
     try {
+      if (hits.length > 120) {
+        const result = await confirm({
+          confirmText: t('collectionHealth.noCover.tooManyTitle'),
+          title: t('collectionHealth.noCover.tooManyTitle'),
+          content: [t('collectionHealth.noCover.tooManyConfirm', { count: hits.length })],
+          textAlign: 'left'
+        })
+        if (result !== 'confirm' || disposed || requestId.value !== id) return
+        if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
+      }
+      runtime.isProgressing = true
+      probingCovers = true
       const response = (await window.electron.ipcRenderer.invoke(
         'collection-health:preview-covers',
         {
@@ -404,7 +406,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         confirmShow: false
       })
     } finally {
-      runtime.isProgressing = false
+      if (probingCovers) runtime.isProgressing = false
       actionBusy.value = false
     }
   }
@@ -492,17 +494,19 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     const id = requestId.value
     if (!coverUndo.value.length || !id || actionBusy.value) return
     if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
-    const result = await confirm({
-      confirmText: t('collectionHealth.noCover.undoTitle'),
-      title: t('collectionHealth.noCover.undoTitle'),
-      content: [t('collectionHealth.noCover.undoConfirm', { count: coverUndo.value.length })],
-      textAlign: 'left'
-    })
-    if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
-    if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
     actionBusy.value = true
-    runtime.isProgressing = true
+    let writing = false
     try {
+      const result = await confirm({
+        confirmText: t('collectionHealth.noCover.undoTitle'),
+        title: t('collectionHealth.noCover.undoTitle'),
+        content: [t('collectionHealth.noCover.undoConfirm', { count: coverUndo.value.length })],
+        textAlign: 'left'
+      })
+      if (result !== 'confirm' || disposed || requestId.value !== id) return
+      if (runtime.isProgressing) return showActionFailure(t('import.waitForTask'))
+      runtime.isProgressing = true
+      writing = true
       const response = (await window.electron.ipcRenderer.invoke('collection-health:drop-covers', {
         requestId: id,
         tracks: coverUndo.value
@@ -543,7 +547,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         confirmShow: false
       })
     } finally {
-      runtime.isProgressing = false
+      if (writing) runtime.isProgressing = false
       actionBusy.value = false
     }
   }
@@ -571,36 +575,36 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   const markGroupNotDuplicate = async (group: CollectionHealthDuplicateGroup) => {
     const id = requestId.value
     if (!id || actionBusy.value) return
-    const versions = group.confidence === 'versions'
-    const result = await confirm({
-      confirmText: t(
-        versions
-          ? 'collectionHealth.duplicates.markVersions'
-          : 'collectionHealth.duplicates.markNotDuplicate'
-      ),
-      title: t(
-        versions
-          ? 'collectionHealth.duplicates.markVersions'
-          : 'collectionHealth.duplicates.markNotDuplicate'
-      ),
-      content: [
-        t(
-          versions
-            ? 'collectionHealth.duplicates.markVersionsConfirm'
-            : 'collectionHealth.duplicates.markConfirm',
-          { count: group.tracks.length }
-        ),
-        t(
-          versions
-            ? 'collectionHealth.duplicates.markVersionsHint'
-            : 'collectionHealth.duplicates.markHint'
-        )
-      ],
-      textAlign: 'left'
-    })
-    if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
     actionBusy.value = true
     try {
+      const versions = group.confidence === 'versions'
+      const result = await confirm({
+        confirmText: t(
+          versions
+            ? 'collectionHealth.duplicates.markVersions'
+            : 'collectionHealth.duplicates.markNotDuplicate'
+        ),
+        title: t(
+          versions
+            ? 'collectionHealth.duplicates.markVersions'
+            : 'collectionHealth.duplicates.markNotDuplicate'
+        ),
+        content: [
+          t(
+            versions
+              ? 'collectionHealth.duplicates.markVersionsConfirm'
+              : 'collectionHealth.duplicates.markConfirm',
+            { count: group.tracks.length }
+          ),
+          t(
+            versions
+              ? 'collectionHealth.duplicates.markVersionsHint'
+              : 'collectionHealth.duplicates.markHint'
+          )
+        ],
+        textAlign: 'left'
+      })
+      if (result !== 'confirm' || disposed || requestId.value !== id) return
       const next = (await window.electron.ipcRenderer.invoke(
         'collection-health:mark-not-duplicate',
         { requestId: id, groupId: group.groupId }
@@ -620,17 +624,19 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   const removeTrack = async (hit: CollectionHealthTrackHit) => {
     const id = requestId.value
     if (!id || actionBusy.value) return
-    const result = await confirm({
-      title: t('collectionHealth.removeTrackTitle'),
-      content: [
-        t('collectionHealth.removeTrackConfirm', { name: hit.title || hit.fileName }),
-        t('collectionHealth.removeTrackHint')
-      ],
-      confirmText: t('collectionHealth.removeTrack')
-    })
-    if (result !== 'confirm' || requestId.value !== id || actionBusy.value) return
     actionBusy.value = true
     try {
+      const result = await confirm({
+        title: t('collectionHealth.removeTrackTitle'),
+        content: [
+          t('collectionHealth.removeTrackConfirm', { name: hit.title || hit.fileName }),
+          t('collectionHealth.removeTrackHint')
+        ],
+        confirmText: t('collectionHealth.removeTrack'),
+        destructive: true,
+        confirmOnEnter: false
+      })
+      if (result !== 'confirm' || disposed || requestId.value !== id) return
       const response = (await window.electron.ipcRenderer.invoke(
         'collection-health:remove-tracks',
         { requestId: id, tracks: [refOf(hit)] }

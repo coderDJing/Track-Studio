@@ -25,13 +25,17 @@ const importFailed = ref('')
 const previewFailed = ref('')
 const playing = ref('')
 const progress = ref(0)
+const seeking = ref(false)
+const seekDraft = ref(0)
 let generation = 0
 
 function stop() {
+  seeking.value = false
   if (playing.value) emitter.emit('waveform-preview:stop', { reason: 'explicit' })
 }
 function play(row: PioneerUsbRecording, startPercent = 0) {
   previewFailed.value = ''
+  seeking.value = false
   progress.value = startPercent
   emitter.emit('waveform-preview:play', { filePath: row.filePath, startPercent, streamOnly: true })
 }
@@ -46,9 +50,11 @@ function state({
 }) {
   playing.value =
     active && rows.value.some((row) => sameRendererFilePath(row.filePath, filePath)) ? filePath : ''
+  if (!playing.value) seeking.value = false
   if (reason === 'error') previewFailed.value = filePath
 }
 function update({ filePath, percent }: { filePath: string; percent: number }) {
+  if (seeking.value) return
   if (sameRendererFilePath(playing.value, filePath)) progress.value = percent
 }
 emitter.on('waveform-preview:state', state)
@@ -105,9 +111,30 @@ async function importRecording(row: PioneerUsbRecording) {
     if (id === generation) importing.value = ''
   }
 }
+function onSeekStart() {
+  seeking.value = true
+  seekDraft.value = progress.value
+}
+function onSeekInput(event: Event) {
+  if (event.target instanceof HTMLInputElement) {
+    seeking.value = true
+    seekDraft.value = event.target.valueAsNumber
+  }
+}
+function onSeekEnd() {
+  seeking.value = false
+}
 function seek(row: PioneerUsbRecording, event: Event) {
+  seeking.value = false
   if (event.target instanceof HTMLInputElement) play(row, event.target.valueAsNumber)
 }
+
+const refreshDisabledHint = computed(() => {
+  if (loading.value) return t('pioneer.readingRecordings')
+  if (importing.value) return t('pioneer.importingRecording')
+  return ''
+})
+const importDisabledHint = computed(() => (importing.value ? t('pioneer.importingRecording') : ''))
 </script>
 
 <template>
@@ -118,9 +145,11 @@ function seek(row: PioneerUsbRecording, event: Event) {
   >
     <header>
       <span>{{ visible.length }} / {{ rows.length }}</span>
-      <button type="button" :disabled="loading || !!importing" @click="refresh">
-        {{ t('pioneer.refreshRecordings') }}
-      </button>
+      <bubbleBoxTrigger tag="span" class="action-anchor" :title="refreshDisabledHint">
+        <button type="button" :disabled="loading || !!importing" @click="refresh">
+          {{ t('pioneer.refreshRecordings') }}
+        </button>
+      </bubbleBoxTrigger>
     </header>
     <p v-if="loading" role="status">{{ t('pioneer.readingRecordings') }}</p>
     <p v-else-if="failed" role="alert">{{ t('pioneer.readRecordingError') }}</p>
@@ -152,20 +181,22 @@ function seek(row: PioneerUsbRecording, event: Event) {
             )
           }}
         </button>
-        <button
+        <bubbleBoxTrigger
           v-if="!imported.has(row.filePath)"
-          type="button"
-          :disabled="!!importing"
-          @click="importRecording(row)"
+          tag="span"
+          class="action-anchor"
+          :title="importDisabledHint"
         >
-          {{
-            t(
-              sameRendererFilePath(importing, row.filePath)
-                ? 'pioneer.importingRecording'
-                : 'pioneer.importRecording'
-            )
-          }}
-        </button>
+          <button type="button" :disabled="!!importing" @click="importRecording(row)">
+            {{
+              t(
+                sameRendererFilePath(importing, row.filePath)
+                  ? 'pioneer.importingRecording'
+                  : 'pioneer.importRecording'
+              )
+            }}
+          </button>
+        </bubbleBoxTrigger>
       </div>
       <input
         v-if="sameRendererFilePath(playing, row.filePath)"
@@ -173,9 +204,19 @@ function seek(row: PioneerUsbRecording, event: Event) {
         min="0"
         max="1"
         step="0.0001"
-        :value="progress"
+        :value="seeking ? seekDraft : progress"
         :aria-label="t('pioneer.recordingPosition')"
+        @pointerdown="onSeekStart"
+        @input="onSeekInput"
         @change="seek(row, $event)"
+        @pointerup="onSeekEnd"
+        @pointercancel="onSeekEnd"
+        @blur="onSeekEnd"
+        @keydown.left.stop
+        @keydown.right.stop
+        @keydown.up.stop
+        @keydown.down.stop
+        @keydown.space.stop
       />
       <p v-if="imported.has(row.filePath)" role="status">
         {{ t('pioneer.importedRecording', { name: imported.get(row.filePath) }) }}
@@ -236,6 +277,10 @@ function seek(row: PioneerUsbRecording, event: Event) {
   .actions {
     margin-top: 6px;
     flex-wrap: wrap;
+  }
+  .action-anchor {
+    display: inline-flex;
+    align-items: center;
   }
   button {
     color: var(--text);

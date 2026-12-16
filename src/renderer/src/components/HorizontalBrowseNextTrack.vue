@@ -181,10 +181,13 @@ const toggleHidePlayed = () => {
   hidePlayed.value = !hidePlayed.value
 }
 
-const clear = () => {
+const clear = (restoreFocus = false) => {
   stopOwnedPreview()
+  const wasOpen = isOpen.value
   isOpen.value = false
-  if (typeof document !== 'undefined' && document.activeElement === trigger.value) {
+  if (restoreFocus && wasOpen) {
+    trigger.value?.focus({ preventScroll: true })
+  } else if (typeof document !== 'undefined' && document.activeElement === trigger.value) {
     trigger.value?.blur()
   }
 }
@@ -347,9 +350,30 @@ watch(
   },
   { flush: 'post' }
 )
-onMounted(() => document.addEventListener('pointerdown', handleOutsidePointer, true))
+const handleDocumentKeydown = (event: KeyboardEvent) => {
+  if (
+    !isOpen.value ||
+    event.key !== 'Escape' ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.repeat
+  ) {
+    return
+  }
+  if (typeof document !== 'undefined' && document.querySelector('.base-select__floating')) return
+  event.preventDefault()
+  event.stopPropagation()
+  clear(true)
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', handleOutsidePointer, true)
+  document.addEventListener('keydown', handleDocumentKeydown, true)
+})
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', handleOutsidePointer, true)
+  document.removeEventListener('keydown', handleDocumentKeydown, true)
   clear()
 })
 </script>
@@ -385,7 +409,7 @@ onBeforeUnmount(() => {
       :style="panelStyle"
       :aria-labelledby="`${panelId}-label`"
       tabindex="-1"
-      @keydown.esc.stop.prevent="clear()"
+      @keydown.esc.stop.prevent="clear(true)"
     >
       <header class="next-track-head">
         <div class="next-track-heading">
@@ -400,7 +424,7 @@ onBeforeUnmount(() => {
           class="next-track-close"
           :title="t('common.close')"
           :aria-label="t('common.close')"
-          @click="clear()"
+          @click="clear(true)"
         >
           <span aria-hidden="true">×</span>
         </bubbleBoxTrigger>
