@@ -2,7 +2,11 @@ import { openMixtapeTrack } from '@renderer/utils/openMixtapeTrack'
 import { analysisFilePath } from '@renderer/utils/analysisLockState'
 import { addAnalysisLockMenu } from '@renderer/utils/analysisLockActions'
 import { isCloudListActive, isCloudSong } from '@renderer/utils/activeSongListContext'
-import { refreshIcloudState, openIcloudExport } from '@renderer/utils/icloudLibrary'
+import {
+  refreshIcloudState,
+  openIcloudExport,
+  openIcloudExportGroups
+} from '@renderer/utils/icloudLibrary'
 import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
 
 import { Ref, ref } from 'vue'
@@ -65,9 +69,18 @@ import {
   createNeteaseSetStreamMenuArr,
   createNeteaseStreamMenuArr,
   createRecycleMenuArr,
+  createSavedFilterMenuArr,
   createSetMenuArr,
   withoutRecordingAnalysisMenus
 } from './songItemContextMenuMenus'
+import { getSavedFilterTrackKey } from '@renderer/stores/savedSongFilters'
+import {
+  buildSavedFilterBpmFixTrackSources,
+  collectSavedFilterSourceUuids,
+  groupSavedFilterPathsForIcloudExport,
+  resolveLocalSavedFilterLibrary,
+  type SavedFilterContextMenuGuard
+} from './savedFilterContextActions'
 import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
 import type { LibraryTransferActionMode } from '@renderer/utils/libraryTransfer'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
@@ -105,7 +118,8 @@ interface MetadataBatchUpdatedAction {
 export function useSongItemContextMenu(
   songsAreaHostElementRef: Ref<InstanceType<typeof OverlayScrollbarsComponent> | null>, // For scrolling
   songsAreaState: ISongsAreaPaneRuntimeState,
-  syncSongsAreaScrollMetrics?: () => void
+  syncSongsAreaScrollMetrics?: () => void,
+  savedFilter?: SavedFilterContextMenuGuard
 ) {
   const getErrorMessage = (error: unknown) =>
     error instanceof Error ? error.message : String(error || t('common.unknownError'))
@@ -115,20 +129,34 @@ export function useSongItemContextMenu(
       p,
       isWindowsPathPlatform(runtime.setting.platform || runtime.platform)
     )
+  const getSavedFilterLibrary = () =>
+    savedFilter?.active.value
+      ? resolveLocalSavedFilterLibrary(savedFilter.query.value?.sourceLibrary)
+      : null
+  const isSavedFilterView = () => getSavedFilterLibrary() !== null
   const isMixtapeView = () =>
     libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)?.type === 'mixtapeList'
   const isSetView = () =>
     libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)?.type === 'setList'
+  const isEffectiveMixtapeView = () =>
+    isMixtapeView() || getSavedFilterLibrary() === 'MixtapeLibrary'
+  const isEffectiveSetView = () => isSetView() || getSavedFilterLibrary() === 'SetLibrary'
+  const isEffectiveLocalSongListView = () => {
+    const library = getSavedFilterLibrary()
+    return library === 'FilterLibrary' || library === 'CuratedLibrary'
+  }
   const getRowKey = (song: ISongInfo) =>
-    isMixtapeView() && song.mixtapeItemId
-      ? song.mixtapeItemId
-      : isSetView() && song.setItemId
-        ? song.setItemId
-        : song.filePath
+    isSavedFilterView()
+      ? getSavedFilterTrackKey(song)
+      : isMixtapeView() && song.mixtapeItemId
+        ? song.mixtapeItemId
+        : isSetView() && song.setItemId
+          ? song.setItemId
+          : song.filePath
   const resolveSelectedKeys = () => songsAreaState.selectedSongFilePath
   const resolveSelectedFilePaths = (keys?: string[]) => {
     const selectedKeys = keys ?? resolveSelectedKeys()
-    if (!isMixtapeView() && !isSetView()) {
+    if (!isEffectiveMixtapeView() && !isEffectiveSetView()) {
       return selectedKeys.filter((p) => typeof p === 'string' && p.length > 0)
     }
     const map = new Map<string, string>()
@@ -145,7 +173,7 @@ export function useSongItemContextMenu(
       .filter((p) => typeof p === 'string' && p.length > 0)
   }
   const resolveSelectedItemIds = (keys?: string[]) => {
-    if (!isMixtapeView()) return []
+    if (!isEffectiveMixtapeView()) return []
     const selectedKeys = keys ?? resolveSelectedKeys()
     const available = new Set(
       songsAreaState.songInfoArr
@@ -155,7 +183,7 @@ export function useSongItemContextMenu(
     return selectedKeys.filter((key) => available.has(key))
   }
   const resolveSelectedSetItemIds = (keys?: string[]) => {
-    if (!isSetView()) return []
+    if (!isEffectiveSetView()) return []
     const selectedKeys = keys ?? resolveSelectedKeys()
     const available = new Set(
       songsAreaState.songInfoArr
@@ -166,7 +194,7 @@ export function useSongItemContextMenu(
   }
   const resolveSelectedSongs = (keys?: string[]) => {
     const selectedKeys = keys ?? resolveSelectedKeys()
-    if (isMixtapeView() || isSetView()) {
+    if (isEffectiveMixtapeView() || isEffectiveSetView()) {
       const selectedKeySet = new Set(selectedKeys)
       return songsAreaState.songInfoArr.filter((item) => selectedKeySet.has(getRowKey(item)))
     }
@@ -190,7 +218,12 @@ export function useSongItemContextMenu(
 
   const resolveCuratedArtistMatches = (currentSong: ISongInfo) => {
     if (runtime.setting.enableCuratedArtistTracking === false) return []
-    if (runtime.libraryAreaSelected !== 'FilterLibrary') return []
+    const savedFilterLibrary = getSavedFilterLibrary()
+    if (savedFilterLibrary) {
+      if (savedFilterLibrary !== 'FilterLibrary') return []
+    } else if (runtime.libraryAreaSelected !== 'FilterLibrary') {
+      return []
+    }
     const favorites = runtime.curatedArtistFavorites || []
     const matchedArtists: string[] = []
     const seen = new Set<string>()
@@ -219,8 +252,17 @@ export function useSongItemContextMenu(
     | MetadataBatchUpdatedAction
     | null
   > => {
+    if (savedFilter?.active.value && savedFilter.sourceChanging.value) return null
     const request = ++contextMenuRequest
     const songListUUID = songsAreaState.songListUUID
+    const savedFilterLibrary = getSavedFilterLibrary()
+    const savedFilterRevisionAtOpen = savedFilter?.sourceRevision.value
+    const isContextCurrent = () =>
+      request === contextMenuRequest &&
+      songListUUID === songsAreaState.songListUUID &&
+      (!savedFilter?.active.value ||
+        (!savedFilter.sourceChanging.value &&
+          savedFilter.sourceRevision.value === savedFilterRevisionAtOpen))
     const isRecycleBinView = songsAreaState.songListUUID === RECYCLE_BIN_UUID
     const isRecordingLibraryView = songsAreaState.songListUUID === RECORDING_LIBRARY_UUID
     const isExternalView = songsAreaState.songListUUID === EXTERNAL_PLAYLIST_UUID
@@ -233,7 +275,8 @@ export function useSongItemContextMenu(
     }
 
     const selectedSongsForMenu = resolveSelectedSongs()
-    const setHasNeteaseStream = isSetView() && selectedSongsForMenu.some(isNeteaseStreamSong)
+    const setHasNeteaseStream =
+      isEffectiveSetView() && selectedSongsForMenu.some(isNeteaseStreamSong)
     /**
      * 网易云歌单里的行只有 `frkb-preview://` 流地址。
      * 需要真实文件的操作（分析、改名、转码、写 DVS 播放列表）先落成 `.store/` 文件再继续；
@@ -249,24 +292,26 @@ export function useSongItemContextMenu(
       if (!songs) return null
       return songs.map((item) => item.filePath).filter((filePath) => Boolean(filePath))
     }
-    const baseMenuArr = isMixtapeView()
-      ? createMixtapeMenuArr()
-      : isRecycleBinView
-        ? createRecycleMenuArr()
-        : isNeteaseStreamView
-          ? createNeteaseStreamMenuArr(song.neteaseDownloaded === true, {
-              canRemoveFromPlaylist: canRemoveTracksFromNeteasePlaylist(
-                runtime.libraryTree,
-                songsAreaState.songListUUID
-              )
-            })
-          : isNeteaseDownloadedView
-            ? createNeteaseDownloadedMenuArr(songsAreaState.songListUUID)
-            : isSetView()
-              ? setHasNeteaseStream
-                ? createNeteaseSetStreamMenuArr()
-                : createSetMenuArr(songsAreaState.songListUUID)
-              : createDefaultMenuArr(songsAreaState.songListUUID)
+    const baseMenuArr = savedFilterLibrary
+      ? createSavedFilterMenuArr(savedFilterLibrary, { setHasNeteaseStream })
+      : isMixtapeView()
+        ? createMixtapeMenuArr()
+        : isRecycleBinView
+          ? createRecycleMenuArr()
+          : isNeteaseStreamView
+            ? createNeteaseStreamMenuArr(song.neteaseDownloaded === true, {
+                canRemoveFromPlaylist: canRemoveTracksFromNeteasePlaylist(
+                  runtime.libraryTree,
+                  songsAreaState.songListUUID
+                )
+              })
+            : isNeteaseDownloadedView
+              ? createNeteaseDownloadedMenuArr(songsAreaState.songListUUID)
+              : isSetView()
+                ? setHasNeteaseStream
+                  ? createNeteaseSetStreamMenuArr()
+                  : createSetMenuArr(songsAreaState.songListUUID)
+                : createDefaultMenuArr(songsAreaState.songListUUID)
     const menuWithSourceLabel = isRecordingLibraryView
       ? withoutRecordingAnalysisMenus(baseMenuArr)
       : baseMenuArr
@@ -304,7 +349,10 @@ export function useSongItemContextMenu(
       !isExternalView &&
       !isNeteaseStreamView &&
       !isNeteaseDownloadedView &&
-      (localNode?.type === 'songList' || isSetView()) &&
+      (localNode?.type === 'songList' ||
+        isSetView() ||
+        isEffectiveLocalSongListView() ||
+        isEffectiveSetView()) &&
       priorityPaths.length > 0
     ) {
       const analysisGroup = menuArr.find((group) =>
@@ -323,12 +371,11 @@ export function useSongItemContextMenu(
       ancestry.add(localLibrary.uuid)
       localLibrary = libraryUtils.getFatherLibraryTreeByUUID(localLibrary.uuid)
     }
-    if (
-      !isRecycleBinView &&
-      !isExternalView &&
-      localNode?.type === 'songList' &&
-      ['FilterLibrary', 'CuratedLibrary'].includes(localLibrary?.dirName || '')
-    ) {
+    const isLocalFilterOrCuratedSongList =
+      (localNode?.type === 'songList' &&
+        ['FilterLibrary', 'CuratedLibrary'].includes(localLibrary?.dirName || '')) ||
+      isEffectiveLocalSongListView()
+    if (!isRecycleBinView && !isExternalView && isLocalFilterOrCuratedSongList) {
       menuArr.push([{ menuName: 'metadata.filenameMenu' }])
       const [versionResult, icloudResult] = await Promise.allSettled([
         songsAreaState.selectedSongFilePath.length === 1 && !song.fileMissing
@@ -342,12 +389,15 @@ export function useSongItemContextMenu(
         versions = versionResult.value
         menuArr.push([{ menuName: 'tracks.viewTrackVersions' }])
       }
-      if (icloudResult.status === 'fulfilled' && icloudResult.value?.visible) {
+      const canExportToIcloud =
+        !savedFilterLibrary || groupSavedFilterPathsForIcloudExport(selectedSongsForMenu).length > 0
+      if (icloudResult.status === 'fulfilled' && icloudResult.value?.visible && canExportToIcloud) {
         menuArr.push([{ menuName: 'icloud.exportCloud' }])
       }
     }
-    if (request !== contextMenuRequest || songListUUID !== songsAreaState.songListUUID) return null
-    const blockAction = isSetView() ? setOrderBlockMenuAction(selectedSongsForMenu) : null
+    if (!isContextCurrent()) return null
+    const blockAction =
+      !savedFilterLibrary && isSetView() ? setOrderBlockMenuAction(selectedSongsForMenu) : null
     if (blockAction) {
       menuArr.splice(1, 0, [
         {
@@ -367,7 +417,8 @@ export function useSongItemContextMenu(
       clickEvent: event
     })
 
-    if (result === 'cancel' || isCloudListActive() || isCloudSong(song)) return null
+    if (result === 'cancel' || !isContextCurrent() || isCloudListActive() || isCloudSong(song))
+      return null
     if (await handleLock(result.menuName)) return null
     if (
       result.menuName === 'playlist.setAutoOrderLockBlock' ||
@@ -419,6 +470,12 @@ export function useSongItemContextMenu(
       return null
     }
     if (result.menuName === 'icloud.exportCloud') {
+      if (savedFilterLibrary) {
+        const selected = resolveSelectedSongs()
+        const groups = groupSavedFilterPathsForIcloudExport(selected.length ? selected : [song])
+        if (groups.length) openIcloudExportGroups(groups)
+        return null
+      }
       const paths = resolveSelectedFilePaths()
       openIcloudExport(songsAreaState.songListUUID, paths.length ? paths : [song.filePath])
       return null
@@ -487,13 +544,15 @@ export function useSongItemContextMenu(
         runtime,
         songsAreaHostElementRef,
         syncSongsAreaScrollMetrics,
-        isMixtapeView,
-        isSetView,
+        isMixtapeView: isEffectiveMixtapeView,
+        isSetView: isEffectiveSetView,
         isRecycleBinView,
         isExternalView,
+        savedFilterLibrary,
         normalizePath,
         getRowKey,
         resolveSelectedKeys,
+        resolveSelectedSongs,
         resolveSelectedFilePaths,
         resolveSelectedItemIds,
         resolveSelectedSetItemIds
@@ -502,7 +561,10 @@ export function useSongItemContextMenu(
 
     switch (result.menuName) {
       case 'savedFilters.locateInMixtape':
-        openMixtapeTrack(songListUUID, song.mixtapeItemId)
+        openMixtapeTrack(
+          savedFilterLibrary ? song.savedFilterSourceUuid : songListUUID,
+          song.mixtapeItemId
+        )
         return null
       case 'recycleBin.restoreToOriginal': {
         const paths = await restoreRecycleBinSelection(runtime, resolveSelectedFilePaths())
@@ -614,12 +676,14 @@ export function useSongItemContextMenu(
           await startNeteaseAudioConvert(resolveSelectedSongs(), runtime.setting.audioExt)
           return null
         }
+        const selected = resolveSelectedSongs()
         const files = resolveSelectedFilePaths()
         try {
           await startAudioConvertFromFiles({
             files,
             allowedSourceExts: runtime.setting.audioExt,
-            songListUUID: songsAreaState.songListUUID
+            songListUUID: savedFilterLibrary ? undefined : songsAreaState.songListUUID,
+            songListUUIDs: savedFilterLibrary ? collectSavedFilterSourceUuids(selected) : undefined
           })
         } catch {
           // 忽略错误，由主进程统一上报
@@ -634,6 +698,18 @@ export function useSongItemContextMenu(
           selectedSongsForMenu.some(isNeteaseStreamSong)
         ) {
           await startNeteaseBpmFix(resolveSelectedSongs())
+          return null
+        }
+        if (savedFilterLibrary) {
+          const trackSources = buildSavedFilterBpmFixTrackSources(resolveSelectedSongs())
+          if (trackSources.length === 0) return null
+          const { startBpmFix } = await import('@renderer/utils/bpmFixActions')
+          await startBpmFix({
+            filePaths: trackSources.map((item) => item.filePath),
+            songListUUID: trackSources[0].songListUUID,
+            songListPath: trackSources[0].songListPath,
+            trackSources
+          })
           return null
         }
         const files = await resolveLocalFilePathsForAction()
@@ -765,12 +841,14 @@ export function useSongItemContextMenu(
         return handleSongExportMenuAction(result.menuName, {
           songsAreaState,
           runtime,
-          isSetView,
-          isMixtapeView,
+          isSetView: isEffectiveSetView,
+          isMixtapeView: isEffectiveMixtapeView,
           isExternalView,
           isNeteaseView: isNeteaseStreamView || isNeteaseDownloadedView,
+          savedFilterLibrary,
           hasStreamSong:
             isNeteaseStreamSong(song) || selectedSongsForMenu.some(isNeteaseStreamSong),
+          normalizePath,
           resolveSelectedSongs,
           resolveLocalSongsForAction
         })
@@ -820,7 +898,35 @@ export function useSongItemContextMenu(
     return null // Default return if no dialog action
   }
 
+  const deleteSelectedSongs = async () => {
+    const savedFilterLibrary = getSavedFilterLibrary()
+    if (!savedFilterLibrary || savedFilter?.sourceChanging.value) return null
+    const selected = resolveSelectedSongs()
+    if (!selected.length) return null
+    const menuName =
+      savedFilterLibrary === 'SetLibrary' ? 'library.removeFromSet' : 'tracks.deleteTracks'
+    return await handleSongDeleteMenuAction(menuName, selected[0], {
+      songsAreaState,
+      runtime,
+      songsAreaHostElementRef,
+      syncSongsAreaScrollMetrics,
+      isMixtapeView: isEffectiveMixtapeView,
+      isSetView: isEffectiveSetView,
+      isRecycleBinView: false,
+      isExternalView: false,
+      savedFilterLibrary,
+      normalizePath,
+      getRowKey,
+      resolveSelectedKeys,
+      resolveSelectedSongs,
+      resolveSelectedFilePaths,
+      resolveSelectedItemIds,
+      resolveSelectedSetItemIds
+    })
+  }
+
   return {
-    showAndHandleSongContextMenu
+    showAndHandleSongContextMenu,
+    deleteSelectedSongs
   }
 }

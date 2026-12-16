@@ -6,7 +6,15 @@ import {
   isSavedSongFilterUuid,
   useSavedSongFiltersStore
 } from '@renderer/stores/savedSongFilters'
-import { verifySavedFilterTracksForSet, verifySavedMixtapeTracks } from './savedFilterTracks'
+import {
+  verifySavedFilterTracksForSet,
+  verifySavedLocalTracks,
+  verifySavedMixtapeTracks
+} from './savedFilterTracks'
+import {
+  collectSavedFilterSourceUuids,
+  resolveLocalSavedFilterLibrary
+} from './savedFilterContextActions'
 import { ref } from 'vue'
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
@@ -147,6 +155,16 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
     songsAreaState.selectedSongFilePath.every((key) => saved.keys.has(key))
   let dialogSelection: ReturnType<typeof captureSelection> | null = null
 
+  const resolveDefaultActionModeForSongList = (songListUUID: string): LibraryTransferActionMode => {
+    if (isSavedSongFilterUuid(songListUUID)) {
+      const sourceLibrary = resolveLocalSavedFilterLibrary(
+        savedFilters.get(runtime.libraryTree.uuid, songListUUID)?.sourceLibrary
+      )
+      return sourceLibrary === 'SetLibrary' || sourceLibrary === 'MixtapeLibrary' ? 'copy' : 'move'
+    }
+    return resolveLibraryTransferActionModeForSongList(songListUUID)
+  }
+
   const initiateMoveSongs = async (
     libraryName: MoveSongsLibraryName,
     actionMode?: LibraryTransferActionMode
@@ -155,7 +173,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
     const selection = captureSelection()
     targetLibraryName.value = libraryName
     dialogActionMode.value =
-      actionMode ?? resolveLibraryTransferActionModeForSongList(songsAreaState.songListUUID)
+      actionMode ?? resolveDefaultActionModeForSongList(songsAreaState.songListUUID)
     const sourceSongListUUID = songsAreaState.songListUUID
     const isNeteaseSource =
       isNeteasePlaylistUuid(sourceSongListUUID) || sourceSongListUUID === NETEASE_DOWNLOADED_UUID
@@ -176,16 +194,25 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
     isDialogVisible.value = true
   }
 
-  const resolveSourceRowKey = (sourceNodeType: string | undefined, song: ISongInfo) => {
+  const resolveSourceRowKey = (
+    sourceNodeType: string | undefined,
+    song: ISongInfo,
+    isSavedFilter = false
+  ) => {
+    if (isSavedFilter) return getSavedFilterTrackKey(song)
     if (sourceNodeType === 'mixtapeList' && song.mixtapeItemId) return song.mixtapeItemId
     return song.setItemId || song.filePath
   }
 
-  const resolveSelectedSongsByRowKey = (selectedKeys: string[], sourceNodeType?: string) => {
+  const resolveSelectedSongsByRowKey = (
+    selectedKeys: string[],
+    sourceNodeType?: string,
+    isSavedFilter = false
+  ) => {
     const songByKey = new Map<string, ISongInfo>()
     const songByPath = new RendererFilePathMap<ISongInfo>()
     for (const song of songsAreaState.songInfoArr) {
-      const rowKey = resolveSourceRowKey(sourceNodeType, song)
+      const rowKey = resolveSourceRowKey(sourceNodeType, song, isSavedFilter)
       if (rowKey) songByKey.set(rowKey, song)
       if (song.filePath && !songByPath.has(song.filePath)) {
         songByPath.set(song.filePath, song)
@@ -224,42 +251,63 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
     const sourceNode = libraryUtils.getLibraryTreeByUUID(sourceSongListUUID)
     const isSetTarget = targetNode?.type === 'setList' || targetLibraryName.value === 'SetLibrary'
     const isSavedFilter = isSavedSongFilterUuid(sourceSongListUUID)
-    if (
-      isSavedFilter &&
-      targetNode?.type === 'mixtapeList' &&
-      savedFilters.get(runtime.libraryTree.uuid, sourceSongListUUID)?.sourceLibrary ===
-        'MixtapeLibrary'
-    ) {
+    const savedFilterLibrary = isSavedFilter
+      ? resolveLocalSavedFilterLibrary(
+          savedFilters.get(runtime.libraryTree.uuid, sourceSongListUUID)?.sourceLibrary
+        )
+      : null
+    if (isSavedFilter && !savedFilterLibrary) return
+    if (isSavedFilter && targetNode?.type === 'mixtapeList') {
       const selectedKeys = new Set(normalizeUniqueStrings(songsAreaState.selectedSongFilePath))
       const selected = songsAreaState.songInfoArr.filter((song) =>
         selectedKeys.has(getSavedFilterTrackKey(song))
       )
+      const isMixtapeSavedFilter = savedFilterLibrary === 'MixtapeLibrary'
       const tracks =
         selected.length === selectedKeys.size
-          ? await verifySavedMixtapeTracks(selected).catch(() => [])
+          ? await (
+              isMixtapeSavedFilter
+                ? verifySavedMixtapeTracks(selected)
+                : verifySavedFilterTracksForSet(selected)
+            ).catch(() => [])
           : []
       if (songsAreaState.songListUUID !== sourceSongListUUID) return
       const showReuseError = () =>
         confirm({
           title: t('common.error'),
-          content: [t('savedFilters.mixtapeReuseFailed')],
+          content: [
+            t(isMixtapeSavedFilter ? 'savedFilters.mixtapeReuseFailed' : 'savedFilters.addFailed')
+          ],
           confirmShow: false
         })
       if (!tracks.length) {
         await showReuseError()
         return
       }
-      const items = tracks.map((song) => ({
+      const rawItems = tracks.map((song) => ({
         filePath: song.filePath,
-        originPlaylistUuid: song.mixtapeOriginPlaylistUuid,
-        originPathSnapshot: song.mixtapeOriginPathSnapshot,
+        originPlaylistUuid: isMixtapeSavedFilter
+          ? song.mixtapeOriginPlaylistUuid
+          : song.savedFilterSourceUuid,
+        originPathSnapshot: isMixtapeSavedFilter
+          ? song.mixtapeOriginPathSnapshot
+          : song.originalPlaylistPath ||
+            libraryUtils.buildDisplayPathByUuid(song.savedFilterSourceUuid || ''),
         info: buildSongSnapshot(song.filePath, song)
       }))
+      const items = isMixtapeSavedFilter
+        ? rawItems
+        : rawItems.filter((item) => !isNoBpmSong(item.info))
+      const skippedLocalNoBpm = rawItems.length - items.length
+      if (!items.length) {
+        emitNoBpmMixtapeHint(skippedLocalNoBpm)
+        return
+      }
       const result = (await window.electron.ipcRenderer
         .invoke('mixtape:append', toIpcCloneablePayload({ playlistId: targetSongListUUID, items }))
         .catch(() => null)) as MixtapeAppendResult | null
       const inserted = result?.inserted ?? 0
-      const skipped = result?.skippedNoBpm ?? 0
+      const skipped = skippedLocalNoBpm + (result?.skippedNoBpm ?? 0)
       if (!inserted) {
         if (skipped) emitNoBpmMixtapeHint(skipped)
         else await showReuseError()
@@ -274,7 +322,6 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       })
       return
     }
-    if (isSavedFilter && targetNode?.type !== 'setList') return
     if (
       sourceActionMode === 'move' &&
       targetSongListUUID === songsAreaState.songListUUID &&
@@ -322,13 +369,21 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
           content: [t('savedFilters.addFailed')],
           confirmShow: false
         })
-      const selectedSongs = resolveSelectedSongsByRowKey(selectedKeys, sourceNode?.type)
+      const selectedSongs = resolveSelectedSongsByRowKey(
+        selectedKeys,
+        sourceNode?.type,
+        isSavedFilter
+      )
       if (isSavedFilter && selectedSongs.length !== selectedKeys.length) {
         await showSavedFilterAddError()
         return
       }
       const tracks = isSavedFilter
-        ? await verifySavedFilterTracksForSet(selectedSongs).catch(() => [])
+        ? await (
+            savedFilterLibrary === 'MixtapeLibrary'
+              ? verifySavedMixtapeTracks(selectedSongs)
+              : verifySavedFilterTracksForSet(selectedSongs)
+          ).catch(() => [])
         : selectedSongs
       if (isSavedFilter && songsAreaState.songListUUID !== sourceSongListUUID) return
       if (tracks.length === 0) {
@@ -505,10 +560,27 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
     }
 
     if (sourceActionMode === 'copy') {
-      let selectedSourceItems = resolveSelectedSongsByRowKey(
-        normalizeUniqueStrings(selectedPaths),
-        sourceNode?.type
-      ).map((song) => ({
+      let selectedSourceSongs = resolveSelectedSongsByRowKey(
+        normalizeUniqueStrings(isSavedFilter ? [...selection.keys] : selectedPaths),
+        sourceNode?.type,
+        isSavedFilter
+      )
+      if (isSavedFilter) {
+        const verified = await (
+          savedFilterLibrary === 'MixtapeLibrary'
+            ? verifySavedMixtapeTracks(selectedSourceSongs)
+            : savedFilterLibrary === 'SetLibrary'
+              ? verifySavedFilterTracksForSet(selectedSourceSongs)
+              : verifySavedLocalTracks(selectedSourceSongs)
+        ).catch(() => [])
+        if (songsAreaState.songListUUID !== sourceSongListUUID) return
+        const uniqueByPath = new RendererFilePathMap<ISongInfo>()
+        for (const song of verified) {
+          if (!uniqueByPath.has(song.filePath)) uniqueByPath.set(song.filePath, song)
+        }
+        selectedSourceSongs = [...uniqueByPath.values()]
+      }
+      let selectedSourceItems = selectedSourceSongs.map((song) => ({
         filePath: song.filePath,
         song
       }))
@@ -548,20 +620,42 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       return
     }
 
+    let pathsToMove = selectedPaths
+    let movedSavedFilterSongsByPath: RendererFilePathMap<ISongInfo> | null = null
+    if (isSavedFilter) {
+      if (savedFilterLibrary !== 'FilterLibrary' && savedFilterLibrary !== 'CuratedLibrary') return
+      const selectedSongs = resolveSelectedSongsByRowKey(
+        normalizeUniqueStrings([...selection.keys]),
+        undefined,
+        true
+      )
+      const verified = await verifySavedLocalTracks(selectedSongs).catch(() => [])
+      if (songsAreaState.songListUUID !== sourceSongListUUID) return
+      const eligible = verified.filter((song) => song.savedFilterSourceUuid !== targetSongListUUID)
+      if (!eligible.length) {
+        clearSelection()
+        return
+      }
+      movedSavedFilterSongsByPath = new RendererFilePathMap(
+        eligible.map((song) => [song.filePath, song] as const)
+      )
+      pathsToMove = sortFilePathsByVisibleSongOrder(eligible.map((song) => song.filePath))
+    }
+
     const moveTransaction = await prepareSongMove({
       sourceSongListUUID,
       sourceSongs: songsAreaState.songInfoArr,
-      filePaths: selectedPaths
+      filePaths: pathsToMove
     })
     let moveSummary: MoveSongsToDirSummary
     try {
       moveSummary = (await window.electron.ipcRenderer.invoke(
         'moveSongsToDir',
-        selectedPaths,
+        pathsToMove,
         libraryUtils.findDirPathByUuid(targetSongListUUID),
         {
           returnSummary: true,
-          curatedArtistNames: selectedPaths.map(
+          curatedArtistNames: pathsToMove.map(
             (filePath: string) => songMap.get(filePath)?.artist || ''
           )
         }
@@ -576,7 +670,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
     const movedSourcePathSet = new Set(
       moveSummary.movedEntries.map((item) => normalizePath(item.sourcePath))
     )
-    const failedSourcePaths = selectedPaths.filter(
+    const failedSourcePaths = pathsToMove.filter(
       (filePath) => !movedSourcePathSet.has(normalizePath(filePath))
     )
     if (failedSourcePaths.length > 0) {
@@ -614,7 +708,10 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       remainingAfterMove.length > 0
     ) {
       const nextSong = remainingAfterMove[Math.min(firstMovedIndex, remainingAfterMove.length - 1)]
-      const nextKey = nextSong?.setItemId || nextSong?.filePath
+      const nextKey =
+        isSavedFilter && nextSong
+          ? getSavedFilterTrackKey(nextSong)
+          : nextSong?.setItemId || nextSong?.filePath
       if (nextKey) {
         songsAreaState.selectedSongFilePath.splice(
           0,
@@ -626,7 +723,18 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
 
     // 同步通知源/目标歌单数量刷新
     try {
-      const affected = [sourceSongListUUID, targetSongListUUID].filter(Boolean)
+      const affected = isSavedFilter
+        ? Array.from(
+            new Set([
+              ...collectSavedFilterSourceUuids(
+                moveSummary.movedEntries
+                  .map(({ sourcePath }) => movedSavedFilterSongsByPath?.get(sourcePath))
+                  .filter((song): song is ISongInfo => Boolean(song))
+              ),
+              targetSongListUUID
+            ])
+          ).filter(Boolean)
+        : [sourceSongListUUID, targetSongListUUID].filter(Boolean)
       emitter.emit('playlistContentChanged', { uuids: affected })
     } catch {}
 

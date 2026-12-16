@@ -8,12 +8,18 @@ import exportDialog from '@renderer/components/exportDialog'
 import { openRekordboxDesktopPlaylistForSelectedTracks } from '@renderer/utils/rekordboxDesktopPlaylist'
 import { openExternalLibraryPlaylistForSelectedTracks } from '@renderer/utils/externalLibraryPlaylist'
 import { openRekordboxXmlExportForSelectedTracks } from '@renderer/utils/rekordboxXmlExport'
-import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
+import { RendererFilePathSet, rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import { exportTracksToFolder, showFolderExportSummary } from '@renderer/utils/folderExport'
 import { mapNeteaseSongsToLocalFiles } from '@renderer/utils/neteaseLocalFiles'
 import { exportStreamingTracksToRekordboxXml } from '@renderer/utils/neteaseLocalActions'
 import emitter from '@renderer/utils/mitt'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import {
+  buildSavedFilterSongListPathMap,
+  collectSavedFilterSourceUuids,
+  groupSavedFilterSongsBySourceUuid,
+  type LocalSavedFilterLibrary
+} from './savedFilterContextActions'
 
 const externalPlaylistKinds = {
   'library.writeToSeratoPlaylist': 'serato',
@@ -33,7 +39,9 @@ interface ExportContext {
   isMixtapeView: () => boolean
   isExternalView: boolean
   isNeteaseView: boolean
+  savedFilterLibrary?: LocalSavedFilterLibrary | null
   hasStreamSong: boolean
+  normalizePath?: (path: string | undefined | null) => string
   resolveSelectedSongs: () => ISongInfo[]
   resolveLocalSongsForAction: () => Promise<ISongInfo[] | null>
 }
@@ -55,10 +63,12 @@ const resolveCoreLibraryName = (
 }
 
 function applyExportRemoval(
-  { songsAreaState, runtime, isMixtapeView }: ExportContext,
+  ctx: ExportContext,
   removed: { itemIds: string[] } | { paths: string[] },
-  songListUUID = songsAreaState.songListUUID
+  songListUUID = ctx.songsAreaState.songListUUID,
+  affectedSongs: ISongInfo[] = []
 ) {
+  const { songsAreaState, runtime, isMixtapeView, savedFilterLibrary } = ctx
   const { playingData } = runtime
   const active = songListUUID === songsAreaState.songListUUID
   const removedKeys =
@@ -82,7 +92,28 @@ function applyExportRemoval(
       playingData.playingSong = null
   }
   emitter.emit('songsRemoved', { listUUID: songListUUID, ...removed })
-  emitter.emit('playlistContentChanged', { uuids: [songListUUID] })
+  if (savedFilterLibrary) {
+    const matchedSongs = affectedSongs.filter(isRemoved)
+    const affectedSourceUuids = collectSavedFilterSourceUuids(matchedSongs)
+    if ('itemIds' in removed) {
+      for (const group of groupSavedFilterSongsBySourceUuid(matchedSongs)) {
+        const groupItemIds = group.songs
+          .map((song) => song.setItemId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        if (groupItemIds.length) {
+          emitter.emit('songsRemoved', { listUUID: group.sourceUuid, itemIds: groupItemIds })
+        }
+      }
+      if (affectedSourceUuids.length) {
+        emitter.emit('setList/itemsChanged', { uuids: affectedSourceUuids })
+      }
+    }
+    if (affectedSourceUuids.length) {
+      emitter.emit('playlistContentChanged', { uuids: affectedSourceUuids })
+    }
+  } else {
+    emitter.emit('playlistContentChanged', { uuids: [songListUUID] })
+  }
   return active ? { action: 'songsRemoved' as const, ...removed } : null
 }
 
@@ -124,9 +155,14 @@ async function exportToDirectory(ctx: ExportContext) {
     )
     let removal: ReturnType<typeof applyExportRemoval> = null
     if (isSet && result?.removedSetItemIds.length) {
-      removal = applyExportRemoval(ctx, { itemIds: result.removedSetItemIds }, sourceUuid)
+      removal = applyExportRemoval(
+        ctx,
+        { itemIds: result.removedSetItemIds },
+        sourceUuid,
+        resolvedSongs
+      )
     } else if (!isSet && result?.removedPaths.length) {
-      removal = applyExportRemoval(ctx, { paths: result.removedPaths }, sourceUuid)
+      removal = applyExportRemoval(ctx, { paths: result.removedPaths }, sourceUuid, resolvedSongs)
     }
     await showFolderExportSummary(result)
     return songsAreaState.songListUUID === sourceUuid ? removal : null
@@ -136,9 +172,15 @@ async function exportToDirectory(ctx: ExportContext) {
 }
 
 async function exportToXml(ctx: ExportContext) {
-  const { songsAreaState, runtime } = ctx
+  const { songsAreaState, runtime, savedFilterLibrary } = ctx
   const netease = ctx.isNeteaseView || ctx.hasStreamSong
-  const sourceLibraryName = netease ? '' : resolveCoreLibraryName(songsAreaState.songListUUID)
+  const sourceLibraryName = netease
+    ? ''
+    : savedFilterLibrary === 'FilterLibrary' ||
+        savedFilterLibrary === 'CuratedLibrary' ||
+        savedFilterLibrary === 'SetLibrary'
+      ? savedFilterLibrary
+      : resolveCoreLibraryName(songsAreaState.songListUUID)
   if (!netease && !sourceLibraryName) {
     await confirm({
       title: t('rekordboxXmlExport.failureTitle'),
@@ -177,7 +219,9 @@ async function exportToXml(ctx: ExportContext) {
           Array.isArray(summary.removedSetItemIds) &&
           summary.removedSetItemIds.length
           ? { itemIds: summary.removedSetItemIds }
-          : { paths: summary.sourceFilePaths }
+          : { paths: summary.sourceFilePaths },
+        songsAreaState.songListUUID,
+        selectedSongs
       )
     }
     return null
@@ -187,7 +231,14 @@ async function exportToXml(ctx: ExportContext) {
 }
 
 async function writePlaylist(menuName: PlaylistAction, ctx: ExportContext) {
-  const { runtime, songsAreaState, resolveLocalSongsForAction, isExternalView, isMixtapeView } = ctx
+  const {
+    runtime,
+    songsAreaState,
+    resolveLocalSongsForAction,
+    isExternalView,
+    isMixtapeView,
+    savedFilterLibrary
+  } = ctx
   const selectedSongs = await resolveLocalSongsForAction()
   if (!selectedSongs || !selectedSongs.length) {
     await confirm({
@@ -204,11 +255,25 @@ async function writePlaylist(menuName: PlaylistAction, ctx: ExportContext) {
     const keepSourceTracks =
       ctx.isNeteaseView || selectedSongs.some((item) => Boolean(item.neteaseSongId))
     const localPath = libraryUtils.findDirPathByUuid(songsAreaState.songListUUID) || ''
-    const localSource =
-      !keepSourceTracks &&
-      !isExternalView &&
-      !isMixtapeView() &&
-      /^library\/(FilterLibrary|CuratedLibrary|SetLibrary)\//.test(localPath.replaceAll('\\', '/'))
+    const savedFilterDeleteSource =
+      !keepSourceTracks && !isExternalView && !isMixtapeView() && savedFilterLibrary
+        ? savedFilterLibrary === 'SetLibrary'
+          ? {}
+          : {
+              songListPathByFilePath: buildSavedFilterSongListPathMap(
+                selectedSongs,
+                ctx.normalizePath ?? ((p) => rendererFilePathKey(String(p || '')))
+              )
+            }
+        : undefined
+    const localSource = savedFilterLibrary
+      ? savedFilterDeleteSource
+      : !keepSourceTracks &&
+          !isExternalView &&
+          !isMixtapeView() &&
+          /^library\/(FilterLibrary|CuratedLibrary|SetLibrary)\//.test(
+            localPath.replaceAll('\\', '/')
+          )
         ? { songListPath: localPath }
         : undefined
     const summary =
@@ -222,17 +287,29 @@ async function writePlaylist(menuName: PlaylistAction, ctx: ExportContext) {
             tracks: selectedSongs,
             songListUUID: songsAreaState.songListUUID,
             forceKeepSourceTracks: keepSourceTracks,
-            deletePayload: {
-              songListPath: isExternalView
-                ? undefined
-                : libraryUtils.findDirPathByUuid(songsAreaState.songListUUID),
-              sourceType: isExternalView ? 'external' : undefined
-            }
+            deletePayload: savedFilterLibrary
+              ? savedFilterDeleteSource
+              : {
+                  songListPath: isExternalView
+                    ? undefined
+                    : libraryUtils.findDirPathByUuid(songsAreaState.songListUUID),
+                  sourceType: isExternalView ? 'external' : undefined
+                }
           })
     if (summary?.removedSetItemIds?.length)
-      return applyExportRemoval(ctx, { itemIds: summary.removedSetItemIds })
+      return applyExportRemoval(
+        ctx,
+        { itemIds: summary.removedSetItemIds },
+        songsAreaState.songListUUID,
+        selectedSongs
+      )
     if (summary?.removedSourceFilePaths?.length)
-      return applyExportRemoval(ctx, { paths: summary.removedSourceFilePaths })
+      return applyExportRemoval(
+        ctx,
+        { paths: summary.removedSourceFilePaths },
+        songsAreaState.songListUUID,
+        selectedSongs
+      )
     return null
   } finally {
     runtime.isProgressing = false

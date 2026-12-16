@@ -80,11 +80,18 @@ export type BpmFixSnapshot = {
   lockSaveCopy?: boolean
 }
 
+export type BpmFixTrackSource = {
+  filePath: string
+  songListUUID: string
+  songListPath: string
+}
+
 export type BpmFixStart = {
   filePaths: string[]
   songListUUID: string
   songListPath: string
   outputDir?: string
+  trackSources?: BpmFixTrackSource[]
 }
 
 export type BpmFixRuntime = {

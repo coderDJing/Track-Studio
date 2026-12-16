@@ -14,6 +14,7 @@ import type { SupportedAudioFormat } from '@shared/audioFormats'
 type StartAudioConvertFromFilesArgs = {
   files: string[]
   songListUUID?: string
+  songListUUIDs?: string[]
   allowedSourceExts: string[]
   presetTargetFormat?: SupportedAudioFormat
   lockTargetFormat?: boolean
@@ -168,6 +169,7 @@ export const collectFilesForAudioConvert = async (songLists: SongListScanRequest
 export const startAudioConvertFromFiles = async ({
   files,
   songListUUID,
+  songListUUIDs,
   allowedSourceExts,
   presetTargetFormat,
   lockTargetFormat = false,
@@ -221,7 +223,8 @@ export const startAudioConvertFromFiles = async ({
   const receipt = await requestAudioConversion({
     files: filesToConvert,
     options: dialogResult,
-    songListUUID
+    songListUUID,
+    songListUUIDs
   })
 
   return { status: receipt ? 'started' : 'failed', files: filesToConvert }

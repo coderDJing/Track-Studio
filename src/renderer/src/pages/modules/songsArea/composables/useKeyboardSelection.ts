@@ -59,6 +59,7 @@ interface UseKeyboardSelectionParams {
   scheduleSweepCovers?: () => void
   readOnly?: boolean
   onDeleteSelection?: () => Promise<void>
+  onDeleteSavedFilterSelection?: () => Promise<unknown>
 }
 
 export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
@@ -333,7 +334,13 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
   }
 
   async function handleDeleteKey() {
-    if (isSeparateLibraryActive() || isSavedSongFilterUuid(songsAreaState.songListUUID)) return
+    if (isSeparateLibraryActive()) return
+    if (isSavedSongFilterUuid(songsAreaState.songListUUID)) {
+      if (runtime.focusArea === 'songsArea') {
+        await params.onDeleteSavedFilterSelection?.()
+      }
+      return false
+    }
     const activeSongsAreaState = songsAreaState
     const selectedKeys = [...activeSongsAreaState.selectedSongFilePath]
     if (!selectedKeys.length) return false

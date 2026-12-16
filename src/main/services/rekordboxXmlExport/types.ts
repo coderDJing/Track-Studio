@@ -38,6 +38,7 @@ export type RekordboxXmlExportResolvedTrack = {
   hotCues?: ISongHotCue[]
   memoryCues?: ISongMemoryCue[]
   setItemId?: string
+  setPlaylistUuid?: string
 }
 
 export type RekordboxXmlExportSourceVersion = Pick<

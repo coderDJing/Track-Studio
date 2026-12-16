@@ -7,6 +7,7 @@ import type {
   BpmFixOptions,
   BpmFixSnapshot,
   BpmFixStart,
+  BpmFixTrackSource,
   BpmFixRuntime,
   BpmFixTrackOptions,
   BpmFixAutomaticOptions
@@ -46,12 +47,20 @@ type Job = BpmFixProcessJob & {
   owner: WebContents
   snapshot: BpmFixSnapshot
   playlist?: BpmFixPlaylist
+  trackPlaylists?: Map<string, BpmFixPlaylist>
   runtime?: BpmFixRuntime
   args?: string[]
   sources: Map<string, BpmFixSource>
   analyses: Map<string, Record<string, unknown>>
   working?: Promise<void>
   destroyed: () => void
+}
+const normalizeBpmFixPathKey = (filePath: string) =>
+  process.platform === 'win32' ? path.normalize(filePath).toLowerCase() : path.normalize(filePath)
+const getTrackPlaylist = (job: Job, trackId: string): BpmFixPlaylist => {
+  const playlist = job.trackPlaylists?.get(trackId) ?? job.playlist
+  if (!playlist) throw new Error('BPM_FIX_INVALID_PLAYLIST')
+  return playlist
 }
 let activeJob: Job | null = null
 export const isBpmFixBusy = () => !!activeJob?.working
@@ -169,8 +178,9 @@ const analyzeBatch = async (job: Job, automatic?: BpmFixAutomaticOptions) => {
       track.status = 'analyzing'
       progress(job, 'analyzing', 0)
       try {
+        const playlist = getTrackPlaylist(job, track.id)
         const source = await readBpmFixSourceIdentity(track.filePath)
-        assertBpmFixPlaylistTrack(job.playlist!, source.realPath)
+        assertBpmFixPlaylistTrack(playlist, source.realPath)
         job.sources.set(track.id, source)
         const result = await runTrack(
           job,
@@ -273,7 +283,7 @@ export const prepareBpmFix = async (owner: WebContents, value: unknown) => {
   const input = value as BpmFixStart
   const seen = new Set<string>()
   const paths = input.filePaths.filter((p) => {
-    const key = process.platform === 'win32' ? path.normalize(p).toLowerCase() : path.normalize(p)
+    const key = normalizeBpmFixPathKey(p)
     if (seen.has(key)) return false
     seen.add(key)
     return true
@@ -303,8 +313,45 @@ export const prepareBpmFix = async (owner: WebContents, value: unknown) => {
   }
   activeJob = job
   try {
-    job.playlist = await resolveBpmFixPlaylist(input)
-    if (job.playlist.kind === 'external') job.snapshot.lockSaveCopy = true
+    const hasOutputDir = typeof input.outputDir === 'string' && input.outputDir.trim().length > 0
+    if (!hasOutputDir && Array.isArray(input.trackSources) && input.trackSources.length > 0) {
+      const sourceByPath = new Map<string, BpmFixTrackSource>()
+      for (const item of input.trackSources) {
+        if (
+          !isRecord(item) ||
+          typeof item.filePath !== 'string' ||
+          !path.isAbsolute(item.filePath) ||
+          typeof item.songListUUID !== 'string' ||
+          !item.songListUUID ||
+          typeof item.songListPath !== 'string' ||
+          !item.songListPath
+        )
+          throw new Error('BPM_FIX_INVALID_PLAYLIST')
+        const key = normalizeBpmFixPathKey(item.filePath)
+        if (!sourceByPath.has(key)) sourceByPath.set(key, item as BpmFixTrackSource)
+      }
+      const playlistBySourceKey = new Map<string, BpmFixPlaylist>()
+      const trackPlaylists = new Map<string, BpmFixPlaylist>()
+      for (const track of job.snapshot.tracks) {
+        const trackSource = sourceByPath.get(normalizeBpmFixPathKey(track.filePath))
+        if (!trackSource) throw new Error('BPM_FIX_INVALID_PLAYLIST')
+        const cacheKey = `${trackSource.songListUUID}\0${trackSource.songListPath}`
+        let resolved = playlistBySourceKey.get(cacheKey)
+        if (!resolved) {
+          resolved = await resolveBpmFixPlaylist({
+            filePaths: [track.filePath],
+            songListUUID: trackSource.songListUUID,
+            songListPath: trackSource.songListPath
+          })
+          playlistBySourceKey.set(cacheKey, resolved)
+        }
+        trackPlaylists.set(track.id, resolved)
+      }
+      job.trackPlaylists = trackPlaylists
+    } else {
+      job.playlist = await resolveBpmFixPlaylist(input)
+      if (job.playlist.kind === 'external') job.snapshot.lockSaveCopy = true
+    }
   } catch (error) {
     activeJob = null
     throw error
@@ -376,7 +423,6 @@ const repairBatch = async (job: Job, options: BpmFixOptions, automatic = false) 
   let folder = ''
   let finalStatus: BpmFixSnapshot['status'] = 'completed'
   try {
-    const playlist = job.playlist!
     folder = await fs.mkdtemp(path.join(app.getPath('temp'), 'frkb-bpm-fix-'))
     for (const [index, track] of job.snapshot.tracks.entries()) {
       assertRunning(job)
@@ -389,6 +435,7 @@ const repairBatch = async (job: Job, options: BpmFixOptions, automatic = false) 
       track.status = 'repairing'
       progress(job, 'planning', 0)
       try {
+        const playlist = getTrackPlaylist(job, track.id)
         const source = job.sources.get(track.id)!
         await assertBpmFixSourceUnchanged(source)
         assertBpmFixPlaylistTrack(playlist, source.realPath)

@@ -10,6 +10,7 @@ vi.mock('@renderer/utils/libraryTransfer', () => ({
 import {
   createDefaultMenuArr,
   createRecycleMenuArr,
+  createSavedFilterMenuArr,
   createNeteaseDownloadedMenuArr,
   createNeteaseSetStreamMenuArr,
   createNeteaseStreamMenuArr
@@ -69,5 +70,67 @@ describe('NetEase song context menus: re-analyze availability', () => {
   it('does not show re-analyze for pending or preview rows inside a SET', () => {
     const names = menuNames(createNeteaseSetStreamMenuArr())
     expect(names).not.toContain('tracks.clearTrackCache')
+  })
+})
+
+describe('local smart playlist context menus', () => {
+  it.each(['FilterLibrary', 'CuratedLibrary'] as const)(
+    'exposes the full track menu except deleteAllAbove for %s smart playlists',
+    (sourceLibrary) => {
+      const names = menuNames(createSavedFilterMenuArr(sourceLibrary))
+      expect(names).toContain('tracks.exportTracks')
+      expect(names).toContain('rekordboxDesktop.menuCreatePlaylistFromSelectedTracks')
+      expect(names).toContain('rekordboxXmlExport.menuExportSelectedTracks')
+      expect(names).toContain('library.writeToSeratoPlaylist')
+      expect(names).toContain('library.writeToTraktorPlaylist')
+      expect(names).toContain('library.writeToEngineDjPlaylist')
+      expect(names).toContain('library.moveToFilter')
+      expect(names).toContain('library.moveToCurated')
+      expect(names).toContain('library.copyToFilter')
+      expect(names).toContain('library.copyToCurated')
+      expect(names).toContain('library.addToSet')
+      expect(names).toContain('library.addToMixtape')
+      expect(names).toContain('tracks.deleteTracks')
+      expect(names).toContain('tracks.editMetadata')
+      expect(names).toContain('metadata.autoFillMenu')
+      expect(names).toContain('tracks.convertFormat')
+      expect(names).toContain('tracks.clearTrackCache')
+      expect(names).toContain('stemSeparation.menu')
+      expect(names).toContain('bpmFix.menu')
+      expect(names).not.toContain('tracks.deleteAllAbove')
+    }
+  )
+
+  it('uses copy-only transfers and removeFromSet for SetLibrary smart playlists', () => {
+    const names = menuNames(createSavedFilterMenuArr('SetLibrary'))
+    expect(names).toContain('library.copyToFilter')
+    expect(names).toContain('library.copyToCurated')
+    expect(names).toContain('library.removeFromSet')
+    expect(names).not.toContain('library.moveToFilter')
+    expect(names).not.toContain('library.moveToCurated')
+    expect(names).not.toContain('tracks.deleteAllAbove')
+    expect(names).not.toContain('tracks.deleteTracks')
+
+    const streamNames = menuNames(
+      createSavedFilterMenuArr('SetLibrary', { setHasNeteaseStream: true })
+    )
+    expect(streamNames).toContain('netease.downloadToLocal')
+    expect(streamNames).toContain('library.removeFromSet')
+    expect(streamNames).not.toContain('tracks.clearTrackCache')
+  })
+
+  it('keeps Mixtape actions including locateInMixtape for MixtapeLibrary smart playlists', () => {
+    const names = menuNames(createSavedFilterMenuArr('MixtapeLibrary'))
+    expect(names).toContain('savedFilters.locateInMixtape')
+    expect(names).toContain('tracks.exportTracks')
+    expect(names).toContain('library.copyToFilter')
+    expect(names).toContain('library.copyToCurated')
+    expect(names).toContain('library.addToSet')
+    expect(names).toContain('library.addToMixtape')
+    expect(names).toContain('tracks.deleteTracks')
+    expect(names).toContain('tracks.editMetadata')
+    expect(names).toContain('tracks.clearTrackCache')
+    expect(names).toContain('bpmFix.menu')
+    expect(names).not.toContain('tracks.deleteAllAbove')
   })
 })

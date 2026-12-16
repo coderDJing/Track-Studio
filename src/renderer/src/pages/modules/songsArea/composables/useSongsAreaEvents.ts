@@ -24,6 +24,7 @@ import {
   type SongPatchFn
 } from './songListPatchHelpers'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import { isSavedSongFilterUuid, useSavedSongFiltersStore } from '@renderer/stores/savedSongFilters'
 import { markGlobalSongSearchDirty } from '@renderer/utils/globalSongSearchEvents'
 import type { OpenSongListOptions } from './useSongsLoader'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
@@ -368,14 +369,22 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     const listUUID = payload?.listUUID
     const itemIds: string[] = Array.isArray(payload?.itemIds) ? payload.itemIds : []
     const currentListUUID = songsAreaState.songListUUID
-    const isMixtapeView = libraryUtils.getLibraryTreeByUUID(currentListUUID)?.type === 'mixtapeList'
-    const isSetView = libraryUtils.getLibraryTreeByUUID(currentListUUID)?.type === 'setList'
+    const savedFilterSourceLibrary = isSavedSongFilterUuid(currentListUUID)
+      ? useSavedSongFiltersStore().get(runtime.libraryTree.uuid, currentListUUID)?.sourceLibrary
+      : undefined
+    const isSavedMixtapeView = savedFilterSourceLibrary === 'MixtapeLibrary'
+    const isSavedSetView = savedFilterSourceLibrary === 'SetLibrary'
+    const isMixtapeView =
+      libraryUtils.getLibraryTreeByUUID(currentListUUID)?.type === 'mixtapeList' ||
+      isSavedMixtapeView
+    const isSetView =
+      libraryUtils.getLibraryTreeByUUID(currentListUUID)?.type === 'setList' || isSavedSetView
     const resolveItemId = (song: ISongInfo) =>
       isMixtapeView ? song.mixtapeItemId || '' : isSetView ? song.setItemId || '' : ''
 
     if (itemIds.length > 0) {
       if (!isMixtapeView && !isSetView) return
-      if (listUUID && listUUID !== currentListUUID) return
+      if (!isSavedMixtapeView && !isSavedSetView && listUUID && listUUID !== currentListUUID) return
       invalidatePendingSongListLoads()
       const idSet = new Set(itemIds)
       const removedPathSet = new Set(
