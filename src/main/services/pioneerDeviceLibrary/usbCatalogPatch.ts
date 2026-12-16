@@ -81,6 +81,21 @@ export function patchDeviceCatalog(bytes: Buffer, before: UsbCatalog, after: Usb
     if (!same(old.get(id)?.members, members)) updates.set(id, members)
   }
   if (updates.size) updateMembers(db, 12, updates)
+  if (db.hasTable(5)) {
+    const existingKeys = new Set(db.rows(5).map((row) => db.u32(row, 0)))
+    for (const keyRow of after.key) {
+      const keyId = n(keyRow, 'key_id')
+      if (keyId > 0 && !existingKeys.has(keyId)) {
+        const text = deviceText(String(keyRow.name ?? ''))
+        const record = Buffer.alloc(8 + Math.ceil(text.length / 4) * 4)
+        record.writeUInt32LE(keyId, 0)
+        record.writeUInt32LE(keyId, 4)
+        text.copy(record, 8)
+        db.appendRow(5, record)
+        existingKeys.add(keyId)
+      }
+    }
+  }
   const tracks = catalogIndex(after.content, 'content_id')
   const previousTracks = catalogIndex(before.content, 'content_id')
   for (const row of db.rows(0)) {
@@ -88,14 +103,18 @@ export function patchDeviceCatalog(bytes: Buffer, before: UsbCatalog, after: Usb
     if (!track) throw new Error('更新时曲目编号发生变化')
     if (
       track.analysisDataFilePath !== db.string(row, db.u16(row, 94 + 28)) ||
+      track.djComment !== db.string(row, db.u16(row, 94 + 32)) ||
       track.rating !== db.u8(row, 89) ||
-      track.bpmx100 !== db.u32(row, 56)
+      track.bpmx100 !== db.u32(row, 56) ||
+      track.key_id !== db.u32(row, 0x20)
     ) {
       const old = previousTracks.get(n(track, 'content_id'))!
       const record = deviceTrackRecord({
         ...old,
         rating: n(track, 'rating'),
         bpmx100: n(track, 'bpmx100'),
+        key_id: n(track, 'key_id'),
+        djComment: track.djComment,
         analysisDataFilePath: track.analysisDataFilePath
       })
       db.deleteRow(row)

@@ -41,7 +41,10 @@ import { openRekordboxDesktopPlaylistForSelectedTracks } from '@renderer/utils/r
 import { openExternalLibraryPlaylistForSelectedTracks } from '@renderer/utils/externalLibraryPlaylist'
 import { openRekordboxXmlExportForSelectedTracks } from '@renderer/utils/rekordboxXmlExport'
 import { startAudioConvertFromFiles } from '@renderer/utils/audioConvertActions'
-import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
+import {
+  isReadOnlyRekordboxDesktopSource,
+  startTrackReanalysisWithDjSources
+} from '@renderer/utils/djFrkbAnalysis'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
 import { useStreamingPlayerMenu } from './useStreamingPlayerMenu'
@@ -83,6 +86,12 @@ const isReadOnlyPlaybackSource = computed(() =>
   isExternalDjPlaybackSource(
     runtime.playingData.playingSongListUUID,
     runtime.playingData.playingSong
+  )
+)
+const isReadOnlyDesktopAnalysisSource = computed(() =>
+  isReadOnlyRekordboxDesktopSource(
+    runtime.playingData.playingSong,
+    runtime.playingData.playingSongListUUID
   )
 )
 const moreMenuShow = ref(false)
@@ -518,7 +527,7 @@ const handleClearTrackCache = async () => {
     : song
   const filePath = String(targetSong?.filePath || '').trim()
   if (!filePath || !targetSong) return
-  await promptAndStartTrackReanalysis([filePath], [targetSong])
+  await startTrackReanalysisWithDjSources([targetSong])
 }
 
 const handleDesktopPlaylist = async (kind: 'rekordbox' | 'serato' | 'traktor' | 'engineDj') => {
@@ -1053,7 +1062,7 @@ const { hasPrev, hasNext } = usePlayerMediaSession({
           </div>
           <div style="padding: 5px 5px">
             <button
-              v-if="!isStreamOnlySong || streamOnlyDownloaded"
+              v-if="(!isStreamOnlySong || streamOnlyDownloaded) && !isReadOnlyDesktopAnalysisSource"
               type="button"
               role="menuitem"
               class="menuButton"

@@ -7,9 +7,90 @@ import type {
   ISongMemoryCue
 } from '../../../types/globals'
 import { isEngineMemoryCueAddress } from '../../../shared/memoryCues'
+import { upsertFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
+import { normalizeCamelotKey } from '../../../shared/keyDisplay'
 import type { PioneerUsbWriteOperation } from '../../../shared/pioneerUsbWrite'
 import type { PioneerUsbSongEdit } from '../../../shared/pioneerUsbEditing'
-import { createSongBeatGridMapV2FromRekordboxEntries } from '../../../shared/songBeatGridMapV2'
+import {
+  createSongBeatGridMapV2FromRekordboxEntries,
+  normalizeSongBeatGridMapV2
+} from '../../../shared/songBeatGridMapV2'
+
+export const ENGINE_KEYS = [
+  'C',
+  'Am',
+  'G',
+  'Em',
+  'D',
+  'Bm',
+  'A',
+  'F#m',
+  'E',
+  'C#m',
+  'B',
+  'G#m',
+  'F#',
+  'Ebm',
+  'Db',
+  'Bbm',
+  'Ab',
+  'Fm',
+  'Eb',
+  'Cm',
+  'Bb',
+  'Gm',
+  'F',
+  'Dm'
+] as const
+
+export function resolveEngineKeyIndex(keyText: string): number {
+  const target = normalizeCamelotKey(keyText)
+  if (!target) throw new Error('不支持写入该调性')
+  const index = ENGINE_KEYS.findIndex((candidate) => normalizeCamelotKey(candidate) === target)
+  if (index < 0) throw new Error('不支持写入该调性')
+  return index
+}
+
+function encodeEngineBeatGridBank(value: unknown, rate: number, samples: number) {
+  const map = normalizeSongBeatGridMapV2(value, { allowSingleClip: true })
+  if (!map?.clips.length || !(rate > 0 && samples > 0 && Number.isFinite(samples)))
+    throw new Error('无法写入 Engine DJ 拍网')
+  const markers: { sample: number; beat: number }[] = []
+  for (const [i, clip] of map.clips.entries()) {
+    const step = (60 * rate) / clip.bpm
+    const offset = Math.ceil(((clip.startSec - clip.anchorSec) * rate) / step - 1e-6)
+    const sample = clip.anchorSec * rate + offset * step
+    const phase = offset - clip.downbeatBeatOffset
+    const previous = markers.at(-1)
+    let beat = phase
+    if (previous) {
+      const previousStep = (60 * rate) / map.clips[i - 1].bpm
+      beat = previous.beat + Math.round((sample - previous.sample) / previousStep)
+      if (
+        beat <= previous.beat ||
+        (beat - phase) % 4 !== 0 ||
+        Math.abs(previous.sample + (beat - previous.beat) * previousStep - sample) >
+          Math.max(2, rate * 0.001)
+      )
+        throw new Error('此分段拍网含有 Engine DJ 无法表示的节拍跳变')
+    }
+    markers.push({ sample, beat })
+    if (i === map.clips.length - 1) {
+      const count = Math.max(1, Math.ceil((samples - sample) / step))
+      markers.push({ sample: sample + count * step, beat: beat + count })
+    }
+  }
+  const bankBuf = Buffer.alloc(8 + 24 * markers.length)
+  bankBuf.writeBigUInt64BE(BigInt(markers.length))
+  markers.forEach((marker, index) => {
+    const pos = 8 + 24 * index
+    bankBuf.writeDoubleLE(marker.sample, pos)
+    bankBuf.writeBigInt64LE(BigInt(marker.beat), pos + 8)
+    bankBuf.writeInt32LE(markers[index + 1] ? markers[index + 1].beat - marker.beat : 0, pos + 16)
+    bankBuf.writeInt32LE(index === markers.length - 1 ? 1 : 0, pos + 20)
+  })
+  return { bank: bankBuf, initialBpm: map.clips[0].bpm }
+}
 
 const sameMs = (a: number, b: number) => Math.round(a * 1000) === Math.round(b * 1000)
 
@@ -180,6 +261,23 @@ export function readPerformance(
 // partially set loops and firmware extension bytes survive a round trip.
 export function editPerformance(db: DatabaseSync, id: number, edit: PioneerUsbSongEdit) {
   const table = performanceTable(db)
+  if (edit.kind === 'set-energy-comment') {
+    const trackRow = db.prepare('SELECT comment FROM Track WHERE id=?').get(id)
+    if (!trackRow) throw new Error('找不到目标曲目')
+    const nextComment = upsertFrkbEnergyCommentTag(
+      typeof trackRow.comment === 'string' ? trackRow.comment : '',
+      edit.commentTag
+    )
+    db.prepare('UPDATE Track SET comment=?, isPerfomanceDataOfPackedTrackChanged=1 WHERE id=?').run(
+      nextComment,
+      id
+    )
+    const verifyRow = db.prepare('SELECT comment FROM Track WHERE id=?').get(id)
+    if (!verifyRow || verifyRow.comment !== nextComment) {
+      throw new Error('Engine DJ 曲目备注读回不一致')
+    }
+    return table ? readPerformance(db, table, id) : {}
+  }
   if (!table) throw new Error('此曲库没有 Engine DJ 分析数据')
   const row = performanceRow(db, table, id)
   if (!row) throw new Error('找不到曲目分析')
@@ -204,6 +302,43 @@ export function editPerformance(db: DatabaseSync, id: number, edit: PioneerUsbSo
     for (const marker of parsed.banks[1])
       bytes.writeDoubleLE(marker.sample + (edit.offsetMs * parsed.rate) / 1000, marker.offset)
     db.prepare(`UPDATE ${table} SET beatData=? WHERE ${idColumn}=?`).run(pack(bytes), id)
+  } else if (edit.kind === 'replace-grid') {
+    if (db.prepare('SELECT isBeatGridLocked AS locked FROM Track WHERE id=?').get(id)?.locked)
+      throw new Error('此曲目的拍网已锁定')
+    const bytes = unpack(row.beatData)
+    const parsed = grid(bytes)
+    const bank0End = 25 + 24 * parsed.banks[0].length
+    const bank1End = bank0End + 8 + 24 * parsed.banks[1].length
+    const { bank: bank1, initialBpm } = encodeEngineBeatGridBank(
+      edit.beatGridMap,
+      parsed.rate,
+      parsed.samples
+    )
+    const header = Buffer.from(bytes.subarray(0, 17))
+    header[16] = 1
+    const nextBeatData = Buffer.concat([
+      header,
+      bytes.subarray(17, bank0End),
+      bank1,
+      bytes.subarray(bank1End)
+    ])
+    grid(nextBeatData)
+    db.prepare(`UPDATE ${table} SET beatData=? WHERE ${idColumn}=?`).run(pack(nextBeatData), id)
+    db.prepare('UPDATE Track SET bpmAnalyzed=?, bpm=? WHERE id=?').run(
+      initialBpm,
+      Math.round(initialBpm),
+      id
+    )
+  } else if (edit.kind === 'set-key') {
+    const keyIndex = resolveEngineKeyIndex(edit.key)
+    db.prepare('UPDATE Track SET key=? WHERE id=?').run(keyIndex, id)
+    if (row.trackData instanceof Uint8Array && row.trackData.length >= 5) {
+      const trackBytes = unpack(row.trackData)
+      if (trackBytes.length >= 20) {
+        trackBytes.writeInt32BE(keyIndex, 16)
+        db.prepare(`UPDATE ${table} SET trackData=? WHERE ${idColumn}=?`).run(pack(trackBytes), id)
+      }
+    }
   } else {
     const trackData = unpack(row.trackData)
     const rate = trackData.readDoubleBE()

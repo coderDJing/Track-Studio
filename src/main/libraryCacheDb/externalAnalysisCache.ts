@@ -11,13 +11,27 @@ import type { ISongInfo } from '../../types/globals'
 import { stripBeatThisDebugInfo } from './pathResolvers'
 import { stripSongCoreAnalysisFields, type SongCoreAnalysisClearFields } from './songCache'
 import { buildLiteSongInfo } from '../services/songInfoLite'
+import {
+  USB_RESIDENT_SOURCE_KIND,
+  clearUsbResidentEntryForReanalysis,
+  loadUsbResidentEntry,
+  loadUsbResidentWaveform,
+  removeUsbResidentEntry,
+  resolveUsbResidentContextByFilePath,
+  upsertUsbResidentEntry,
+  upsertUsbResidentWaveform
+} from './usbResidentAnalysisStore'
 
 const EXTERNAL_ANALYSIS_DEVICE_TABLE = 'external_analysis_devices'
 const EXTERNAL_ANALYSIS_CACHE_TABLE = 'external_analysis_cache'
 const EXTERNAL_ANALYSIS_CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000
 
 export type ExternalAnalysisSourceKind =
-  'rekordbox-usb' | 'rekordbox-desktop' | 'external-playback' | 'icloud'
+  | 'rekordbox-usb'
+  | 'rekordbox-desktop'
+  | 'external-playback'
+  | 'icloud'
+  | typeof USB_RESIDENT_SOURCE_KIND
 
 export type ExternalAnalysisContext = {
   sourceKind: ExternalAnalysisSourceKind
@@ -124,7 +138,8 @@ const normalizeSourceKind = (value: unknown): ExternalAnalysisSourceKind | '' =>
   value === 'rekordbox-usb' ||
   value === 'rekordbox-desktop' ||
   value === 'external-playback' ||
-  value === 'icloud'
+  value === 'icloud' ||
+  value === USB_RESIDENT_SOURCE_KIND
     ? value
     : ''
 
@@ -434,9 +449,13 @@ export async function loadExternalAnalysisCacheEntry(
   context: Partial<ExternalAnalysisContext> | null | undefined,
   stat?: { size: number; mtimeMs: number } | null
 ): Promise<ExternalAnalysisCacheEntry | null | undefined> {
-  const db = getLibraryDb()
   const normalized = normalizeContext(context)
-  if (!db || !normalized) return undefined
+  if (!normalized) return undefined
+  if (normalized.sourceKind === USB_RESIDENT_SOURCE_KIND) {
+    return loadUsbResidentEntry(normalized, stat)
+  }
+  const db = getLibraryDb()
+  if (!db) return undefined
   try {
     const row = db
       .prepare<ExternalAnalysisCacheRow>(
@@ -474,6 +493,14 @@ export async function loadExternalAnalysisCacheEntryByFilePath(
   const context = resolveExternalAnalysisContext(filePath)
   if (context) {
     return loadExternalAnalysisCacheEntry(context, stat)
+  }
+  const usbContext = resolveUsbResidentContextByFilePath(filePath)
+  if (usbContext) {
+    const usbEntry = await loadUsbResidentEntry(usbContext, stat)
+    if (usbEntry) {
+      registerExternalAnalysisContext(usbContext)
+      return usbEntry
+    }
   }
 
   const db = getLibraryDb()
@@ -519,9 +546,16 @@ export async function loadExternalAnalysisWaveformCacheDataByFilePath(
   filePath: string,
   stat?: { size: number; mtimeMs: number } | null
 ): Promise<MixxxWaveformData | null | undefined> {
-  const db = getLibraryDb()
   const normalizedFilePath = String(filePath || '').trim()
-  if (!db || !normalizedFilePath) return undefined
+  if (!normalizedFilePath) return undefined
+  const activeContext =
+    resolveExternalAnalysisContext(normalizedFilePath) ||
+    resolveUsbResidentContextByFilePath(normalizedFilePath)
+  if (activeContext?.sourceKind === USB_RESIDENT_SOURCE_KIND) {
+    return loadUsbResidentWaveform(activeContext, stat)
+  }
+  const db = getLibraryDb()
+  if (!db) return undefined
   try {
     const context = resolveExternalAnalysisContext(normalizedFilePath)
     const row = context
@@ -558,9 +592,11 @@ export async function touchExternalAnalysisCacheEntrySeen(
   context: Partial<ExternalAnalysisContext> | null | undefined,
   now = Date.now()
 ) {
-  const db = getLibraryDb()
   const normalized = normalizeContext(context)
-  if (!db || !normalized) return false
+  if (!normalized) return false
+  if (normalized.sourceKind === USB_RESIDENT_SOURCE_KIND) return true
+  const db = getLibraryDb()
+  if (!db) return false
   try {
     const result = db
       .prepare(
@@ -594,9 +630,13 @@ export async function upsertExternalAnalysisCacheEntry(
   info: ISongInfo,
   options?: ExternalAnalysisWriteOptions
 ) {
-  const db = getLibraryDb()
   const normalized = normalizeContext(context)
-  if (!db || !normalized) return false
+  if (!normalized) return false
+  if (normalized.sourceKind === USB_RESIDENT_SOURCE_KIND) {
+    return upsertUsbResidentEntry(normalized, stat, info, options)
+  }
+  const db = getLibraryDb()
+  if (!db) return false
   if (!Number.isFinite(stat?.size) || !Number.isFinite(stat?.mtimeMs)) return false
   try {
     const now = Date.now()
@@ -694,9 +734,13 @@ export async function upsertExternalAnalysisWaveformCacheEntry(
   stat: { size: number; mtimeMs: number },
   data: MixxxWaveformData
 ) {
-  const db = getLibraryDb()
   const normalized = normalizeContext(context)
-  if (!db || !normalized) return false
+  if (!normalized) return false
+  if (normalized.sourceKind === USB_RESIDENT_SOURCE_KIND) {
+    return upsertUsbResidentWaveform(normalized, stat, data)
+  }
+  const db = getLibraryDb()
+  if (!db) return false
   if (!Number.isFinite(stat?.size) || !Number.isFinite(stat?.mtimeMs)) return false
   if (!Number.isFinite(data?.sampleRate) || data.sampleRate <= 0) return false
   if (!Number.isFinite(data?.step) || data.step <= 0) return false
@@ -759,9 +803,13 @@ export async function clearExternalAnalysisCacheForReanalysis(
   fields: SongCoreAnalysisClearFields,
   clearWaveform: boolean
 ) {
-  const db = getLibraryDb()
   const normalized = normalizeContext(context)
-  if (!db || !normalized) return false
+  if (!normalized) return false
+  if (normalized.sourceKind === USB_RESIDENT_SOURCE_KIND) {
+    return clearUsbResidentEntryForReanalysis(normalized, stat, fields, clearWaveform)
+  }
+  const db = getLibraryDb()
+  if (!db) return false
   try {
     const existing = await loadExternalAnalysisCacheEntry(normalized, stat)
     const info = stripSongCoreAnalysisFields(
@@ -790,9 +838,14 @@ export async function clearExternalAnalysisCacheForReanalysis(
 export async function removeExternalAnalysisCacheEntry(
   context: Partial<ExternalAnalysisContext> | null | undefined
 ) {
-  const db = getLibraryDb()
   const normalized = normalizeContext(context)
-  if (!db || !normalized) return false
+  if (!normalized) return false
+  if (normalized.sourceKind === USB_RESIDENT_SOURCE_KIND) {
+    unregisterExternalAnalysisContexts(normalized.filePath)
+    return removeUsbResidentEntry(normalized)
+  }
+  const db = getLibraryDb()
+  if (!db) return false
   try {
     db.prepare(
       `DELETE FROM ${EXTERNAL_ANALYSIS_CACHE_TABLE}

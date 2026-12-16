@@ -140,6 +140,17 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     beatGridMap: track.beatGridMap,
     rekordboxGridEntries: track.rekordboxGridEntries?.map((entry) => ({ ...entry })),
     beatGridSource: track.beatGridMap?.source,
+    ...(track.frkbAnalysis
+      ? {
+          frkbAnalysis: track.frkbAnalysis,
+          energyScore: track.energyScore,
+          energyAlgorithmVersion: track.energyAlgorithmVersion,
+          energyAnalysis: track.energyAnalysis,
+          energySourceGridSignature: track.energySourceGridSignature,
+          songStructure: track.songStructure,
+          structureAttempt: track.structureAttempt
+        }
+      : {}),
     externalSourceName: params.selectedSourceName.value,
     timeBasisOffsetMs: track.timeBasisOffsetMs,
     hotCues: Array.isArray(track.hotCues) ? track.hotCues.map((cue) => ({ ...cue })) : [],

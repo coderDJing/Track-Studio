@@ -86,6 +86,8 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
       'tracks.clearTrackCache',
       'tracks.lockAnalysis',
       'tracks.unlockAnalysis',
+      'tracks.writeFrkbAnalysisToDevice',
+      'tracks.restoreUsbNativeAnalysis',
       'tracks.analyzeMissingTracks',
       'tracks.reanalyzePlaylist',
       'fingerprints.analyzeAndAdd',

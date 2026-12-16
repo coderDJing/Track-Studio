@@ -18,6 +18,11 @@ import {
 } from '@shared/songListItemCompare'
 import { isPlayHistoryNodeId } from '@shared/playHistory'
 import type { ExternalLibraryKind } from '@shared/externalLibrary'
+import {
+  isSameDjFrkbOverlay,
+  mergeDjFrkbOverlayIntoSong,
+  mergeDjFrkbOverlayIntoTrack
+} from './djFrkbOverlayMerge'
 import type {
   IPioneerPlaylistTrack,
   IRekordboxSourceKind,
@@ -81,7 +86,7 @@ const areJsonValuesEqual = (a: unknown, b: unknown): boolean => {
   return true
 }
 
-const mergeRuntimeTrack = (
+const mergeDeviceRuntimeTrack = (
   current: IPioneerPlaylistTrack,
   next: IPioneerPlaylistTrack
 ): IPioneerPlaylistTrack => {
@@ -115,6 +120,22 @@ const mergeRuntimeTrack = (
   }
 }
 
+const mergeRuntimeTrack = (
+  current: IPioneerPlaylistTrack,
+  next: IPioneerPlaylistTrack
+): IPioneerPlaylistTrack => {
+  const merged = mergeDeviceRuntimeTrack(current, next)
+  const withOverlay = mergeDjFrkbOverlayIntoTrack(merged, current, next)
+  if (withOverlay === merged) return merged
+  return merged === current &&
+    isSameDjFrkbOverlay(current, withOverlay) &&
+    areJsonValuesEqual(withOverlay.beatGridMap, current.beatGridMap) &&
+    areJsonValuesEqual(withOverlay.rekordboxGridEntries, current.rekordboxGridEntries) &&
+    withOverlay.bpm === current.bpm
+    ? current
+    : withOverlay
+}
+
 const mergeRuntimeTracks = (
   currentTracks: IPioneerPlaylistTrack[],
   runtimeTracks: IPioneerPlaylistTrack[]
@@ -134,22 +155,29 @@ export const patchSongInfoRuntime = (
   song: ISongInfo,
   track: IPioneerPlaylistTrack,
   updateIdentity = false
-): ISongInfo => ({
-  ...song,
-  mixtapeItemId: updateIdentity ? track.rowKey : song.mixtapeItemId,
-  bpm: track.bpm ?? song.bpm,
-  beatGridMap: track.beatGridMap ?? song.beatGridMap,
-  rekordboxGridEntries: track.rekordboxGridEntries
-    ? track.rekordboxGridEntries.map((entry) => ({ ...entry }))
-    : song.rekordboxGridEntries,
-  beatGridSource: track.beatGridMap?.source ?? song.beatGridSource,
-  timeBasisOffsetMs: track.timeBasisOffsetMs ?? song.timeBasisOffsetMs,
-  hotCues: Array.isArray(track.hotCues) ? track.hotCues.map((cue) => ({ ...cue })) : song.hotCues,
-  memoryCues: Array.isArray(track.memoryCues)
-    ? track.memoryCues.map((cue) => ({ ...cue }))
-    : song.memoryCues,
-  fileMissing: track.fileMissing === true ? true : song.fileMissing
-})
+): ISongInfo =>
+  mergeDjFrkbOverlayIntoSong(
+    {
+      ...song,
+      mixtapeItemId: updateIdentity ? track.rowKey : song.mixtapeItemId,
+      bpm: track.bpm ?? song.bpm,
+      beatGridMap: track.beatGridMap ?? song.beatGridMap,
+      rekordboxGridEntries: track.rekordboxGridEntries
+        ? track.rekordboxGridEntries.map((entry) => ({ ...entry }))
+        : song.rekordboxGridEntries,
+      beatGridSource: track.beatGridMap?.source ?? song.beatGridSource,
+      timeBasisOffsetMs: track.timeBasisOffsetMs ?? song.timeBasisOffsetMs,
+      hotCues: Array.isArray(track.hotCues)
+        ? track.hotCues.map((cue) => ({ ...cue }))
+        : song.hotCues,
+      memoryCues: Array.isArray(track.memoryCues)
+        ? track.memoryCues.map((cue) => ({ ...cue }))
+        : song.memoryCues,
+      fileMissing: track.fileMissing === true ? true : song.fileMissing
+    },
+    song,
+    track
+  )
 
 const matchRuntimeTrack = (
   song: ISongInfo,
@@ -341,7 +369,10 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
         hotCues: track.hotCues,
         memoryCues: track.memoryCues,
         bpm: track.bpm,
-        fileMissing: track.fileMissing
+        fileMissing: track.fileMissing,
+        ...(track.frkbAnalysis?.fields.includes('grid')
+          ? { externalBeatGridPreference: 'frkb-manual' as const }
+          : {})
       }))
     if (tracksChanged && gridPayloads.length) {
       emitter.emit('horizontalBrowse/shared-grid-batch-updated', gridPayloads)
@@ -739,9 +770,51 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
   })
   if (getCurrentScope()) onScopeDispose(stopPlayHistoryReload)
 
+  // FRKB 分析结果变化后只重读受影响的行：runtime 读取时主进程会重新叠加本机结果。
+  let frkbRefreshPaths = new Set<string>()
+  let frkbRefreshRunning: Promise<void> | null = null
+  const refreshFrkbAnalysisRows = (filePaths: string[]): Promise<void> => {
+    for (const filePath of filePaths) {
+      const key = normalizePath(filePath)
+      if (key) frkbRefreshPaths.add(key)
+    }
+    if (frkbRefreshRunning) return frkbRefreshRunning
+    frkbRefreshRunning = (async () => {
+      try {
+        while (frkbRefreshPaths.size) {
+          const keys = frkbRefreshPaths
+          frkbRefreshPaths = new Set()
+          if (params.selectedExternalKind.value || params.selectedSourceKind.value === 'desktop')
+            return
+          const sourceCacheKey = params.selectedSourceCacheKey.value
+          const playlistId = params.selectedPlaylistId.value
+          const rootPath = params.selectedSourceRootPath.value
+          const rows = params.originalTracks.value.filter((track) =>
+            keys.has(normalizePath(track.filePath))
+          )
+          if (!rows.length || !params.isCurrentPlaylistLoadTarget(sourceCacheKey, playlistId))
+            continue
+          const result = (await window.electron.ipcRenderer.invoke(
+            buildRekordboxSourceChannel('usb', 'attach-playlist-tracks-runtime'),
+            rootPath,
+            rows
+          )) as { tracks?: IPioneerPlaylistTrack[] }
+          if (!params.isCurrentPlaylistLoadTarget(sourceCacheKey, playlistId)) continue
+          await applyRuntimeTracks(Array.isArray(result?.tracks) ? result.tracks : [])
+        }
+      } catch (error) {
+        console.error('[pioneerSongsArea] refresh FRKB analysis rows failed', error)
+      } finally {
+        frkbRefreshRunning = null
+      }
+    })()
+    return frkbRefreshRunning
+  }
+
   return {
     loadPlaylistTracks,
     refreshPlaylistTracks,
+    refreshFrkbAnalysisRows,
     resetPlaylistLoadIdentity: () => {
       playlistTracksRequestToken += 1
       displayedSourceCacheKey = ''

@@ -35,6 +35,8 @@ export type UsbLibraryMutation = {
   deleteTrackIds: number[]
   cueUpdates: { trackId: number; hotCues: PioneerUsbCue[]; memoryCues: PioneerUsbCue[] }[]
   gridUpdates: { trackId: number; offsetMs: number; bpm100?: number; advanced?: boolean }[]
+  keyUpdates: { trackId: number; key: string; keyId?: number; keyName?: string }[]
+  commentUpdates: { trackId: number; commentTag: string }[]
 }
 
 export const emptyUsbMutation = (): UsbLibraryMutation => ({
@@ -44,5 +46,7 @@ export const emptyUsbMutation = (): UsbLibraryMutation => ({
   deletePlaylistIds: [],
   deleteTrackIds: [],
   cueUpdates: [],
-  gridUpdates: []
+  gridUpdates: [],
+  keyUpdates: [],
+  commentUpdates: []
 })

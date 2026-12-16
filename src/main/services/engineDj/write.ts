@@ -165,10 +165,15 @@ export async function stageEngineWrite(
       )
         throw new Error('设备曲目已变化')
       const runtime = editPerformance(db, source.trackId, edit)
-      if (edit.kind === 'shift-grid')
+      if (edit.kind === 'shift-grid' || edit.kind === 'replace-grid')
         song.result.rekordboxGridEntries = runtime.rekordboxGridEntries
-      else Object.assign(song.result, { hotCues: runtime.hotCues, memoryCues: runtime.memoryCues })
-    } else if (op.kind === 'shift-grid') {
+      else if (edit.kind !== 'set-key' && edit.kind !== 'set-energy-comment')
+        Object.assign(song.result, { hotCues: runtime.hotCues, memoryCues: runtime.memoryCues })
+    } else if (
+      op.kind === 'shift-grid' ||
+      op.kind === 'set-key' ||
+      op.kind === 'set-energy-comment'
+    ) {
       editPerformance(db, op.trackId, op)
     } else if (op.kind === 'set-cues') {
       replacePerformanceCues(db, op)

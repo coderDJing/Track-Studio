@@ -48,6 +48,8 @@ export type PioneerUsbWriteOperation =
       offsetMs: number
       plan?: import('./pioneerUsbGrid').UsbGridPlan
     }
+  | { kind: 'set-key'; trackId: number; key: string }
+  | { kind: 'set-energy-comment'; trackId: number; commentTag: string }
 
 export type PioneerUsbWriteRequest = {
   usbUuid?: string

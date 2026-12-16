@@ -1,5 +1,9 @@
 {
   "pioneerUsb": {
+    "clearFrkbAnalysis": "Clear FRKB analysis data",
+    "clearFrkbAnalysisConfirm": "FRKB analysis stored in .frkb on this USB drive for {count} tracks (about {size}) will be deleted. Native Rekordbox / Engine library data is not affected.",
+    "clearFrkbAnalysisEmpty": "This USB drive has no FRKB analysis data stored in .frkb",
+    "clearFrkbAnalysisDone": "Cleared FRKB analysis of {count} tracks",
     "reorder": "Save playlist track order",
     "selectionChanged": "The selection or playlist contents have changed. Select the tracks again and retry.",
     "incompleteOrder": "Saving the order requires the complete playlist. Clear all filters and retry.",

@@ -6,8 +6,13 @@ import type {
   PioneerUsbSongEditResult
 } from '../../../shared/pioneerUsbEditing'
 import { upsertSongHotCueDefinition } from '../../../shared/hotCues'
+import { isValidFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
+import { resolveCanonicalClassicKey } from '../../../shared/keyDisplay'
 import { upsertSongMemoryCueDefinition } from '../../../shared/memoryCues'
-import { createSongBeatGridMapV2FromRekordboxEntries } from '../../../shared/songBeatGridMapV2'
+import {
+  createSongBeatGridMapV2FromRekordboxEntries,
+  normalizeSongBeatGridMapV2
+} from '../../../shared/songBeatGridMapV2'
 import { emitSongHotCuesUpdated } from '../songHotCueEvents'
 import { emitSongMemoryCuesUpdated } from '../songMemoryCueEvents'
 import { emitSongGridUpdated } from '../songGridEvents'
@@ -39,8 +44,18 @@ export const createUsbSongEditResolver =
     )
     if (!track || pathKey(resolveUsbFile(root, track.filePath)) !== pathKey(request.filePath))
       throw new Error('U 盘曲目已变化，请重新加载曲目')
+    if (request.edit.kind === 'set-key')
+      return { kind: 'set-key', trackId: track.id, key: request.edit.key }
+    if (request.edit.kind === 'set-energy-comment')
+      return {
+        kind: 'set-energy-comment',
+        trackId: track.id,
+        commentTag: request.edit.commentTag
+      }
     const analyze = resolveUsbFile(root, track.analyzePath)
     onAnalyzePath(analyze)
+    if (request.edit.kind === 'replace-grid')
+      throw new Error('整份替换拍网请通过 rekordbox 网格计划提交')
     if (request.edit.kind === 'shift-grid')
       return {
         kind: 'shift-grid',
@@ -136,7 +151,10 @@ const runEdit = async (
         'delete-hot-cue',
         'add-memory-cue',
         'delete-memory-cue',
-        'shift-grid'
+        'shift-grid',
+        'replace-grid',
+        'set-key',
+        'set-energy-comment'
       ].includes(request.edit.kind)
     )
       throw new Error('无效 U 盘曲目编辑请求')
@@ -160,6 +178,20 @@ const runEdit = async (
       throw new Error('网格平移必须使用整数毫秒')
     if (edit.kind === 'shift-grid' && edit.plan && source.libraryType === 'engineLibrary')
       throw new Error('此网格操作只支持 rekordbox')
+    if (edit.kind === 'replace-grid' && source.libraryType !== 'engineLibrary')
+      throw new Error('此网格替换操作仅用于 Engine DJ')
+    if (
+      edit.kind === 'replace-grid' &&
+      !normalizeSongBeatGridMapV2(edit.beatGridMap, { allowSingleClip: true })
+    )
+      throw new Error('无效的拍网数据')
+    if (
+      edit.kind === 'set-key' &&
+      (typeof edit.key !== 'string' || !resolveCanonicalClassicKey(edit.key))
+    )
+      throw new Error('不支持写入该调性')
+    if (edit.kind === 'set-energy-comment' && !isValidFrkbEnergyCommentTag(edit.commentTag))
+      throw new Error('无效的能量备注标签')
     const result: PioneerUsbSongEditResult = { filePath: request.filePath }
     let analyze = ''
     const committed = await executePioneerUsbWrite(
@@ -203,10 +235,10 @@ const runEdit = async (
         beatGridMap,
         ...(result.usbScope
           ? { usbScope: result.usbScope, bpm: result.rekordboxGridEntries[0]?.bpm }
-          : {}),
+          : { bpm: result.rekordboxGridEntries[0]?.bpm }),
         rekordboxGridEntries: result.rekordboxGridEntries
       })
-    } else {
+    } else if (result.hotCues || result.memoryCues) {
       emitSongHotCuesUpdated(result)
       emitSongMemoryCuesUpdated(result)
     }

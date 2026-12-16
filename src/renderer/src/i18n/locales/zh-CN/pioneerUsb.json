@@ -1,5 +1,9 @@
 {
   "pioneerUsb": {
+    "clearFrkbAnalysis": "清除 FRKB 分析数据",
+    "clearFrkbAnalysisConfirm": "将删除这块 U 盘 .frkb 目录中保存的 {count} 首曲目 FRKB 分析结果（约 {size}）。Rekordbox / Engine 曲库原有数据不受影响。",
+    "clearFrkbAnalysisEmpty": "这块 U 盘没有保存过 FRKB 分析结果",
+    "clearFrkbAnalysisDone": "已清除 {count} 首曲目的 FRKB 分析结果",
     "reorder": "保存歌单曲目顺序",
     "selectionChanged": "曲目选择或歌单内容已改变，请重新选择后重试。",
     "incompleteOrder": "保存顺序需要完整歌单，请先清除筛选后重试。",

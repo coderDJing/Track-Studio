@@ -198,6 +198,7 @@ export function createSongListItemComparator(
     left.pioneerUsbSource?.libraryType === right.pioneerUsbSource?.libraryType &&
     normalizeComparableText(left.pioneerUsbSource?.rootPath) ===
       normalizeComparableText(right.pioneerUsbSource?.rootPath) &&
+    normalizeComparableJson(left.frkbAnalysis) === normalizeComparableJson(right.frkbAnalysis) &&
     normalizeComparableNumber(left.deletedAtMs) === normalizeComparableNumber(right.deletedAtMs) &&
     normalizeComparableText(left.savedFilterSourceUuid) ===
       normalizeComparableText(right.savedFilterSourceUuid) &&
@@ -353,6 +354,8 @@ export function createSongListItemComparator(
         normalizeComparableText(right.pioneerUsbSource?.rootPath)
     )
       fields.push('pioneerUsbSource')
+    if (normalizeComparableJson(left.frkbAnalysis) !== normalizeComparableJson(right.frkbAnalysis))
+      fields.push('frkbAnalysis')
     pushIfNumberDiff('deletedAtMs')
     pushIfTextDiff('originalPlaylistPath')
     pushIfTextDiff('savedFilterSourceUuid')

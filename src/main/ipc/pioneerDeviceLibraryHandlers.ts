@@ -60,6 +60,9 @@ import type { PioneerRecordingSource, PioneerUsbRecording } from '../../shared/p
 import { getRecordingLibraryRootAbs } from '../recordingLibraryService'
 import { RECORDING_LIBRARY_CHANGED_EVENT } from '../../shared/recordingLibrary'
 import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
+import { applyDjFrkbOverlay, stripDjFrkbOverlay } from '../services/djLibraryFrkbAnalysis/overlay'
+import { scheduleDjFrkbSourceVerify } from '../services/djLibraryFrkbAnalysis/cleanup'
+import { flushAndEvictUsbResidentRoot } from '../libraryCacheDb'
 
 async function checkRecordingDrive({ rootPath, usbUuid }: PioneerRecordingSource) {
   const drives = await listPioneerRemovableDrives()
@@ -226,13 +229,41 @@ export function registerPioneerDeviceLibraryHandlers() {
   ipcMain.handle('pioneer-device-library:edit-song', (event, request: PioneerUsbSongEditRequest) =>
     editPioneerUsbSong(request, event.sender.id)
   )
+  const stagedWriteSources = new Map<
+    string,
+    { rootPath: string; libraryType: PioneerUsbWriteRequest['libraryType'] }
+  >()
   ipcMain.handle(
     'pioneer-device-library:prepare-write',
-    async (event, request: PioneerUsbWriteRequest, id?: string) =>
-      trackUsbWrite(event.sender, id, () => preparePioneerUsbWrite(request, event.sender.id))
+    async (event, request: PioneerUsbWriteRequest, id?: string) => {
+      const prepared = await trackUsbWrite(event.sender, id, () =>
+        preparePioneerUsbWrite(request, event.sender.id)
+      )
+      if (prepared?.ok && prepared.result?.token && request?.rootPath) {
+        stagedWriteSources.set(prepared.result.token, {
+          rootPath: request.rootPath,
+          libraryType: request.libraryType
+        })
+      }
+      return prepared
+    }
   )
-  ipcMain.handle('pioneer-device-library:apply-write', async (event, token: string, id?: string) =>
-    trackUsbWrite(event.sender, id, () => applyPioneerUsbWrite(token, event.sender.id))
+  ipcMain.handle(
+    'pioneer-device-library:apply-write',
+    async (event, token: string, id?: string) => {
+      const source = stagedWriteSources.get(token)
+      stagedWriteSources.delete(token)
+      const applied = await trackUsbWrite(event.sender, id, () =>
+        applyPioneerUsbWrite(token, event.sender.id)
+      )
+      if (applied?.ok && source) {
+        scheduleDjFrkbSourceVerify(
+          { kind: 'usb', rootPath: source.rootPath, libraryType: source.libraryType },
+          true
+        )
+      }
+      return applied
+    }
   )
   const mimeFromExt = (ext: string) =>
     ext === '.png'
@@ -253,7 +284,10 @@ export function registerPioneerDeviceLibraryHandlers() {
   )
 
   ipcMain.handle('pioneer-device-library:eject-drive', async (_event, rootPath: string) => {
-    return await withPioneerUsbExclusive(rootPath, () => ejectPioneerRemovableDrive(rootPath))
+    return await withPioneerUsbExclusive(rootPath, async () => {
+      await flushAndEvictUsbResidentRoot(rootPath)
+      return ejectPioneerRemovableDrive(rootPath)
+    })
   })
 
   ipcMain.handle(
@@ -297,16 +331,20 @@ export function registerPioneerDeviceLibraryHandlers() {
   ipcMain.handle(
     'pioneer-device-library:load-tree',
     async (_event, rootPath: string, libraryType?: UsbBrowseLibraryType, usbUuid?: string) => {
-      if (libraryType === 'engineLibrary')
-        return readMatchingPioneerUsb(
+      if (libraryType === 'engineLibrary') {
+        const tree = await readMatchingPioneerUsb(
           rootPath,
           usbUuid,
           () => getPioneerDeviceWorkerPool().readEngineTree(rootPath),
           true
         )
+        scheduleDjFrkbSourceVerify({ kind: 'usb', rootPath, libraryType })
+        return tree
+      }
       const loaded = await readMatchingPioneerUsb(rootPath, usbUuid, () =>
         loadPioneerPlaylistTreeByDrivePath(rootPath, libraryType)
       )
+      scheduleDjFrkbSourceVerify({ kind: 'usb', rootPath, libraryType: 'deviceLibrary' })
       return {
         ...loaded,
         treeNodes: addPioneerHistoryToTree(buildPioneerPlaylistTree(loaded.nodes), loaded.history)
@@ -329,16 +367,35 @@ export function registerPioneerDeviceLibraryHandlers() {
     }
   )
 
+  const overlayLoadedTracks = async <T extends { tracks: IPioneerPlaylistTrack[] }>(
+    rootPath: string,
+    libraryType: UsbBrowseLibraryType | undefined,
+    loaded: T
+  ): Promise<T> => ({
+    ...loaded,
+    tracks: await applyDjFrkbOverlay(
+      {
+        kind: 'usb',
+        rootPath,
+        libraryType: libraryType === 'engineLibrary' ? 'engineLibrary' : 'deviceLibrary'
+      },
+      loaded.tracks
+    )
+  })
+
   ipcMain.handle(
     'pioneer-device-library:load-playlist-tracks',
     async (_event, rootPath: string, playlistId: number, libraryType?: UsbBrowseLibraryType) => {
-      if (libraryType === 'engineLibrary')
-        return withPioneerUsbRead(rootPath, () =>
+      if (libraryType === 'engineLibrary') {
+        const loaded = await withPioneerUsbRead(rootPath, () =>
           getPioneerDeviceWorkerPool().readEngineTracks(rootPath, playlistId)
         )
-      return await withPioneerUsbRead(rootPath, () =>
+        return overlayLoadedTracks(rootPath, libraryType, loaded)
+      }
+      const loaded = await withPioneerUsbRead(rootPath, () =>
         loadPioneerPlaylistTracksByDrivePath(rootPath, playlistId, libraryType)
       )
+      return overlayLoadedTracks(rootPath, libraryType, loaded)
     }
   )
 
@@ -351,18 +408,21 @@ export function registerPioneerDeviceLibraryHandlers() {
       libraryType?: UsbBrowseLibraryType,
       usbUuid?: string
     ) => {
-      if (libraryType === 'engineLibrary')
-        return readMatchingPioneerUsb(
+      if (libraryType === 'engineLibrary') {
+        const loaded = await readMatchingPioneerUsb(
           rootPath,
           usbUuid,
           () => getPioneerDeviceWorkerPool().readEngineTracks(rootPath, playlistId, false),
           true
         )
-      return await readMatchingPioneerUsb(rootPath, usbUuid, () =>
+        return overlayLoadedTracks(rootPath, libraryType, loaded)
+      }
+      const loaded = await readMatchingPioneerUsb(rootPath, usbUuid, () =>
         loadPioneerPlaylistTracksByDrivePath(rootPath, playlistId, libraryType, {
           includeRuntime: false
         })
       )
+      return overlayLoadedTracks(rootPath, libraryType, loaded)
     }
   )
 
@@ -375,31 +435,38 @@ export function registerPioneerDeviceLibraryHandlers() {
       options?: { requireCues?: boolean; includePhrase?: boolean },
       usbUuid?: string
     ) => {
-      const rows = Array.isArray(tracks) ? (tracks as IPioneerPlaylistTrack[]) : []
+      // 先去掉上一次叠加的 FRKB 层，再读设备数据，最后按本机缓存重新叠加。
+      const rows = Array.isArray(tracks)
+        ? (tracks as IPioneerPlaylistTrack[]).map(stripDjFrkbOverlay)
+        : []
       if (
         rows.some((t) => t.rowKey?.startsWith('engine:') || t.analyzePath?.startsWith('engine-dj/'))
       ) {
         return {
-          tracks: await readMatchingPioneerUsb(
-            rootPath,
-            usbUuid,
-            () => getPioneerDeviceWorkerPool().engineRuntime(rootPath, rows),
-            true
+          tracks: await applyDjFrkbOverlay(
+            { kind: 'usb', rootPath, libraryType: 'engineLibrary' },
+            await readMatchingPioneerUsb(
+              rootPath,
+              usbUuid,
+              () => getPioneerDeviceWorkerPool().engineRuntime(rootPath, rows),
+              true
+            )
           )
         }
       }
       const nextTracks = await readMatchingPioneerUsb(rootPath, usbUuid, () =>
-        attachPioneerPlaylistRuntime(
-          String(rootPath || '').trim(),
-          Array.isArray(tracks) ? (tracks as IPioneerPlaylistTrack[]) : [],
-          {
-            includeCues: true,
-            requireCues: options?.requireCues === true,
-            includePhrase: options?.includePhrase === true
-          }
-        )
+        attachPioneerPlaylistRuntime(String(rootPath || '').trim(), rows, {
+          includeCues: true,
+          requireCues: options?.requireCues === true,
+          includePhrase: options?.includePhrase === true
+        })
       )
-      return { tracks: nextTracks }
+      return {
+        tracks: await applyDjFrkbOverlay(
+          { kind: 'usb', rootPath, libraryType: 'deviceLibrary' },
+          nextTracks
+        )
+      }
     }
   )
 

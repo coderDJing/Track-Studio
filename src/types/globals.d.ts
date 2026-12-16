@@ -138,6 +138,8 @@ interface ISongInfo {
   pioneerAnalyzePath?: string | null
   pioneerDeviceRootPath?: string | null
   pioneerUsbSource?: import('../shared/pioneerUsbEditing').PioneerUsbSongSource
+  /** DJ 外部曲库曲目上已叠加的 FRKB 分析项（只存本机，未写入设备）。 */
+  frkbAnalysis?: import('../shared/djFrkbAnalysis').DjFrkbAnalysisMarker
   deletedAtMs?: number
   originalPlaylistPath?: string | null
   savedFilterSourceUuid?: string
@@ -331,6 +333,13 @@ interface IPioneerPlaylistTrack {
   hotCues?: ISongHotCue[]
   memoryCues?: ISongMemoryCue[]
   fileMissing?: boolean
+  energyScore?: number
+  energyAlgorithmVersion?: number
+  energyAnalysis?: SongEnergyAnalysisV5
+  energySourceGridSignature?: string
+  songStructure?: SongStructureAnalysis
+  structureAttempt?: import('../shared/songStructureEngine/projection').StructureAttempt
+  frkbAnalysis?: import('../shared/djFrkbAnalysis').DjFrkbAnalysisMarker
 }
 
 interface IRekordboxBeatGridEntry {

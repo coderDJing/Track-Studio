@@ -20,7 +20,14 @@ import { requiresPioneerUsbDeleteConfirmation } from '../../../shared/pioneerUsb
 import { isPioneerUsbWriteRoot } from './deviceDetection'
 import { isWindowsProcessRunning, probeWindowsUsbWriteRoot } from './windowsUsbWriteProbe'
 import { UsbPdbEditor, pruneUsbPdbExtTracks } from './usbPdbEditor'
-import { readUsbOneLibrarySnapshot, mutateUsbOneLibraryCopy } from './usbOneLibrary'
+import {
+  readUsbOneLibraryKeys,
+  readUsbOneLibrarySnapshot,
+  mutateUsbOneLibraryCopy
+} from './usbOneLibrary'
+import { resolvePioneerUsbKeyAssignment } from './usbKeyResolution'
+import { isValidFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
+import { resolveCanonicalClassicKey } from '../../../shared/keyDisplay'
 import { prepareUsbCatalog } from './usbCatalogWrite'
 import { validateUsbCues, writeUsbAnlzCues, validateUsbAnlzMpegCueFamily } from './usbAnlzWrite'
 import { isKnownUsbThreeEx } from './usbThreeEx'
@@ -148,7 +155,9 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
       'delete-playlist',
       'delete-history',
       'set-cues',
-      'shift-grid'
+      'shift-grid',
+      'set-key',
+      'set-energy-comment'
     ].includes(operation.kind)
   )
     throw new Error('未知 U 盘写入操作')
@@ -224,6 +233,13 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
     (!Number.isSafeInteger(operation.offsetMs) || Math.abs(operation.offsetMs) > 60000)
   )
     throw new Error('网格平移必须为整数毫秒且不超过 60 秒')
+  if (
+    operation.kind === 'set-key' &&
+    (typeof operation.key !== 'string' || !resolveCanonicalClassicKey(operation.key))
+  )
+    throw new Error('不支持写入该调性')
+  if (operation.kind === 'set-energy-comment' && !isValidFrkbEnergyCommentTag(operation.commentTag))
+    throw new Error('无效的能量备注标签')
 }
 
 const withUsbLock = async <T>(root: string, task: () => Promise<T>): Promise<T> => {
@@ -526,6 +542,20 @@ export const prepareUsbWriteFiles = async (
       }
     }
     const mutations = planUsbWrite(active, request.libraryType, request.operation, unified)
+    if (action.kind === 'set-key') {
+      const pdbKeys = pdb && mutations.deviceLibrary ? pdb.readKeys() : undefined
+      const oneKeys = mutations.oneLibrary ? readUsbOneLibraryKeys(stagedOneLibrary) : undefined
+      const assigned =
+        pdbKeys && oneKeys
+          ? resolvePioneerUsbKeyAssignment(action.key, pdbKeys, oneKeys)
+          : resolvePioneerUsbKeyAssignment(action.key, pdbKeys || oneKeys || [])
+      for (const type of Object.keys(active) as PioneerUsbLibraryType[]) {
+        for (const update of mutations[type]!.keyUpdates) {
+          update.keyId = assigned.keyId
+          update.keyName = assigned.keyName
+        }
+      }
+    }
     const advanced = new Map<string, Buffer>()
     if (action.kind === 'shift-grid') {
       for (const type of Object.keys(active) as PioneerUsbLibraryType[]) {

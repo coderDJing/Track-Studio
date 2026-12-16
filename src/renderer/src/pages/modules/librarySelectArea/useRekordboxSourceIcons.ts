@@ -36,6 +36,7 @@ import { buildPioneerDriveEjectErrorContent } from './pioneerDriveEjectError'
 import { buildPioneerDriveIcons, groupPioneerDriveIcons } from './groupPioneerDriveIcons'
 import {
   buildSourceBusyMenuItem,
+  clearPioneerDriveFrkbAnalysis,
   openPioneerDriveHistory,
   showPioneerDriveContextMenu
 } from './pioneerDriveContextMenu'
@@ -922,6 +923,8 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       await scanFingerprintsForPioneerDriveIcon(item)
       return
     }
+    if (result.menuName === 'pioneerUsb.clearFrkbAnalysis')
+      return clearPioneerDriveFrkbAnalysis(item)
     if (result.menuName === 'library.ejectUsbDrive') {
       await ejectPioneerDriveIcon(item)
     }

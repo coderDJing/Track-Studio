@@ -47,6 +47,7 @@ import { useParentRafSampler } from '@renderer/pages/modules/songsArea/composabl
 import { usePioneerDesktopPlaylistActions } from './pioneerSongsArea/usePioneerDesktopPlaylistActions'
 import { usePioneerUsbPlaylistActions } from './pioneerSongsArea/usePioneerUsbPlaylistActions'
 import { usePioneerPlaylistTracks } from './pioneerSongsArea/usePioneerPlaylistTracks'
+import { usePioneerFrkbAnalysisRefresh } from './pioneerSongsArea/usePioneerFrkbAnalysisRefresh'
 import { usePioneerSongDrag } from './pioneerSongsArea/usePioneerSongDrag'
 import { usePioneerSongContextMenu } from './pioneerSongsArea/usePioneerSongContextMenu'
 import { usePioneerSongsPlaceholder } from './pioneerSongsArea/usePioneerSongsPlaceholder'
@@ -94,6 +95,7 @@ const savedFilter = computed(() => {
     entry.sourceKey === getDjSavedFilterSourceKey(source.browser)
   )
     return entry
+  return undefined
 })
 const savedFilterColumns = computed(() =>
   savedFilter.value
@@ -537,24 +539,35 @@ const isCurrentPlaylistLoadTarget = (sourceCacheKey: string, playlistId: number)
   selectedSourceCacheKey.value === sourceCacheKey &&
   selectedPlaylistId.value === playlistId
 
-const { loadPlaylistTracks, refreshPlaylistTracks, resetPlaylistLoadIdentity } =
-  usePioneerPlaylistTracks({
-    selectedSourceCacheKey,
-    currentPlaybackListKey,
-    selectedPlaylistId,
-    selectedSourceKind,
-    selectedExternalKind,
-    selectedSourceRootPath,
-    selectedLibraryType,
-    originalTracks,
-    visibleSongs,
-    loading,
-    selectedRowKeys,
-    applyFiltersAndSorting,
-    applyFiltersAndSortingMerged,
-    isCurrentPlaylistLoadTarget,
-    emitPioneerSongsAreaLog
-  })
+const {
+  loadPlaylistTracks,
+  refreshPlaylistTracks,
+  refreshFrkbAnalysisRows,
+  resetPlaylistLoadIdentity
+} = usePioneerPlaylistTracks({
+  selectedSourceCacheKey,
+  currentPlaybackListKey,
+  selectedPlaylistId,
+  selectedSourceKind,
+  selectedExternalKind,
+  selectedSourceRootPath,
+  selectedLibraryType,
+  originalTracks,
+  visibleSongs,
+  loading,
+  selectedRowKeys,
+  applyFiltersAndSorting,
+  applyFiltersAndSortingMerged,
+  isCurrentPlaylistLoadTarget,
+  emitPioneerSongsAreaLog
+})
+usePioneerFrkbAnalysisRefresh({
+  enabled: computed(() => !isExternalSource.value && !isDesktopSource.value),
+  originalTracks,
+  savedFilterActive: computed(() => Boolean(savedFilter.value)),
+  refreshRows: refreshFrkbAnalysisRows,
+  refreshSavedView: () => void savedView.refresh()
+})
 
 const handleDjPlaylistRefresh = (payload?: { sourceKey: string; playlistId: number }) => {
   if (!isDesktopSource.value && !isExternalSource.value && !savedUsbSource.value) return

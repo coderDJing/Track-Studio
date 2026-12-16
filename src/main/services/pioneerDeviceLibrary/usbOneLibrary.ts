@@ -17,6 +17,8 @@ import {
   readUsbOneLibraryBankCueIds,
   readUsbOneLibraryDeletedBankCueIds
 } from './usbOneLibraryCueProfile'
+import { resolvePioneerUsbKeyAssignment, type UsbKeyTableRow } from './usbKeyResolution'
+import { upsertFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
 
 const baseColumns: Record<string, string[]> = {
   content: ['content_id', 'path', 'analysisDataFilePath', 'image_id'],
@@ -323,6 +325,20 @@ function deleteTracks(
   db.prepare('UPDATE property SET numberOfContents = (SELECT COUNT(*) FROM content)').run()
 }
 
+export function readUsbOneLibraryKeys(databasePath: string): UsbKeyTableRow[] {
+  const db = openUsbOneLibraryDatabase(databasePath, true)
+  try {
+    const schema = usbOneLibrarySchema(db)
+    if (!schema.has('key')) return []
+    requireUsbOneLibraryColumns(schema, 'key', ['key_id', 'name'])
+    return usbOneLibraryRows(db, 'SELECT key_id, name FROM key')
+      .map((row) => ({ id: Number(row.key_id), name: String(row.name || '') }))
+      .filter((row) => Number.isInteger(row.id) && row.id > 0)
+  } finally {
+    db.close()
+  }
+}
+
 export function mutateUsbOneLibraryCopy(
   databasePath: string,
   mutation: UsbLibraryMutation,
@@ -334,7 +350,9 @@ export function mutateUsbOneLibraryCopy(
     mutation.additions.length ||
     mutation.reorders.length ||
     mutation.deleteTrackIds.length ||
-    mutation.deletePlaylistIds.length
+    mutation.deletePlaylistIds.length ||
+    mutation.keyUpdates.length ||
+    mutation.commentUpdates.length
   )
   // Playlist edits already require a writable private copy. Reuse that connection
   // for validation and mutation instead of deriving the SQLCipher key twice.
@@ -382,10 +400,15 @@ export function mutateUsbOneLibraryCopy(
         throw new Error('歌单变更与删除操作冲突')
       }
     }
-    for (const change of [...mutation.cueUpdates, ...mutation.gridUpdates]) {
+    for (const change of [
+      ...mutation.cueUpdates,
+      ...mutation.gridUpdates,
+      ...mutation.keyUpdates,
+      ...mutation.commentUpdates
+    ]) {
       assertTracks([change.trackId])
       if (mutation.deleteTrackIds.includes(change.trackId))
-        throw new Error('标点/网格变更与曲目删除冲突')
+        throw new Error('标点/网格/调性/备注变更与曲目删除冲突')
     }
     for (const change of mutation.gridUpdates) {
       if (!Number.isSafeInteger(change.offsetMs) || Math.abs(change.offsetMs) > 60000) {
@@ -399,6 +422,8 @@ export function mutateUsbOneLibraryCopy(
     const onlyAnlzChanges =
       anlzOnlyAnalysis &&
       !mutation.gridUpdates.some((change) => change.bpm100 !== undefined) &&
+      !mutation.keyUpdates.length &&
+      !mutation.commentUpdates.length &&
       !mutation.removals.length &&
       !mutation.additions.length &&
       !mutation.reorders.length &&
@@ -522,6 +547,87 @@ export function mutateUsbOneLibraryCopy(
               .get(change.trackId, change.bpm100)
           )
             throw new Error('OneLibrary 网格 BPM 读回不一致')
+        }
+      }
+      if (mutation.keyUpdates.length) {
+        requireUsbOneLibraryColumns(schema, 'content', ['key_id'])
+        requireUsbOneLibraryColumns(schema, 'key', ['key_id', 'name'])
+        const unknownKeyRequired = (schema.get('key') || []).filter(
+          (column) =>
+            column.name !== 'key_id' &&
+            column.name !== 'name' &&
+            column.notnull &&
+            column.dflt_value == null
+        )
+        const currentKeys: UsbKeyTableRow[] = usbOneLibraryRows(db, 'SELECT key_id, name FROM key')
+          .map((row) => ({ id: Number(row.key_id), name: String(row.name || '') }))
+          .filter((row) => Number.isInteger(row.id) && row.id > 0)
+        const hasInfoCounters =
+          (schema.get('content') || []).some((col) => col.name === 'hasModified') &&
+          (schema.get('content') || []).some((col) => col.name === 'informationUpdateCount')
+        const updateContentKey = hasInfoCounters
+          ? db.prepare(
+              `UPDATE content SET key_id = ?, hasModified = 1,
+               informationUpdateCount = COALESCE(informationUpdateCount, 0) + 1
+               WHERE content_id = ?`
+            )
+          : db.prepare('UPDATE content SET key_id = ? WHERE content_id = ?')
+        for (const change of mutation.keyUpdates) {
+          const assigned =
+            change.keyId !== undefined && change.keyName
+              ? { keyId: change.keyId, keyName: change.keyName }
+              : resolvePioneerUsbKeyAssignment(change.key, currentKeys)
+          const existing = currentKeys.find((item) => item.id === assigned.keyId)
+          if (existing && existing.name !== assigned.keyName) {
+            throw new Error('OneLibrary 调性 ID 与现有名称冲突')
+          }
+          if (!existing) {
+            if (unknownKeyRequired.length) {
+              throw new Error('OneLibrary 调性表有未知必填字段，拒绝新增调性')
+            }
+            db.prepare('INSERT INTO key (key_id, name) VALUES (?, ?)').run(
+              assigned.keyId,
+              assigned.keyName
+            )
+            currentKeys.push({ id: assigned.keyId, name: assigned.keyName })
+          }
+          updateContentKey.run(assigned.keyId, change.trackId)
+          if (
+            !db
+              .prepare('SELECT 1 FROM content WHERE content_id = ? AND key_id = ?')
+              .get(change.trackId, assigned.keyId)
+          ) {
+            throw new Error('OneLibrary 曲目调性读回不一致')
+          }
+        }
+      }
+      if (mutation.commentUpdates.length) {
+        requireUsbOneLibraryColumns(schema, 'content', ['djComment'])
+        const hasInfoCounters =
+          (schema.get('content') || []).some((col) => col.name === 'hasModified') &&
+          (schema.get('content') || []).some((col) => col.name === 'informationUpdateCount')
+        const readCurrentComment = db.prepare<[number], { djComment?: unknown }>(
+          'SELECT djComment FROM content WHERE content_id = ?'
+        )
+        const updateComment = hasInfoCounters
+          ? db.prepare(
+              `UPDATE content SET djComment = ?, hasModified = 1,
+               informationUpdateCount = COALESCE(informationUpdateCount, 0) + 1
+               WHERE content_id = ?`
+            )
+          : db.prepare('UPDATE content SET djComment = ? WHERE content_id = ?')
+        for (const change of mutation.commentUpdates) {
+          const row = readCurrentComment.get(change.trackId)
+          const current = typeof row?.djComment === 'string' ? row.djComment : ''
+          const nextComment = upsertFrkbEnergyCommentTag(current, change.commentTag)
+          updateComment.run(nextComment, change.trackId)
+          if (
+            !db
+              .prepare('SELECT 1 FROM content WHERE content_id = ? AND djComment = ?')
+              .get(change.trackId, nextComment)
+          ) {
+            throw new Error('OneLibrary 曲目备注读回不一致')
+          }
         }
       }
       readSnapshot(db)

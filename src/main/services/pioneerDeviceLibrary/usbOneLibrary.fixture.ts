@@ -4,7 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { emptyUsbMutation } from './usbWriteModel'
 import type { UsbLibraryMutation } from './usbWriteModel'
-import { mutateUsbOneLibraryCopy, readUsbOneLibrarySnapshot } from './usbOneLibrary'
+import {
+  mutateUsbOneLibraryCopy,
+  readUsbOneLibraryKeys,
+  readUsbOneLibrarySnapshot
+} from './usbOneLibrary'
 import { openUsbOneLibraryDatabase } from './usbOneLibraryConnection'
 import { createUsbOneLibraryFixture } from './usbOneLibraryFixtureSupport'
 import { assertNativeBankCueProfileCases } from './usbOneLibraryBankCue.fixture'
@@ -699,6 +703,45 @@ function runCases() {
     ),
     [{ hasModified: 1, analysisDataUpdateCount: 8 }]
   )
+
+  const keyCopy = copyFixture('key-update')
+  assert.throws(
+    () =>
+      mutateUsbOneLibraryCopy(
+        keyCopy,
+        { ...emptyUsbMutation(), keyUpdates: [{ trackId: 1, key: 'Ebm' }] },
+        root
+      ),
+    /表结构/
+  )
+  const keyDb = openUsbOneLibraryDatabase(keyCopy, false)
+  keyDb.exec(
+    "CREATE TABLE key (key_id INTEGER PRIMARY KEY, name TEXT); INSERT INTO key VALUES (2, 'Am'); ALTER TABLE content ADD COLUMN key_id INTEGER; ALTER TABLE content ADD COLUMN djComment TEXT; UPDATE content SET djComment = 'Club mix' WHERE content_id = 1"
+  )
+  keyDb.close()
+  mutateUsbOneLibraryCopy(
+    keyCopy,
+    {
+      ...emptyUsbMutation(),
+      keyUpdates: [
+        { trackId: 1, key: 'Ebm' },
+        { trackId: 2, key: '8A' }
+      ],
+      commentUpdates: [{ trackId: 1, commentTag: '[E82 D76]' }]
+    },
+    root
+  )
+  const keysAfter = readUsbOneLibraryKeys(keyCopy)
+  const ebmRow = keysAfter.find((row) => row.name === 'Ebm')
+  assert.ok(ebmRow, 'expected Ebm key row in OneLibrary')
+  assert.equal(ebmRow.id, 3)
+  assert.deepEqual(
+    query(keyCopy, 'SELECT key_id, djComment, hasModified FROM content WHERE content_id = 1'),
+    [{ key_id: 3, djComment: '[E82 D76] Club mix', hasModified: 1 }]
+  )
+  assert.deepEqual(query(keyCopy, 'SELECT key_id FROM content WHERE content_id = 2'), [
+    { key_id: 2 }
+  ])
 
   const unknown = copyFixture('unknown-reference')
   const db = openUsbOneLibraryDatabase(unknown, false)

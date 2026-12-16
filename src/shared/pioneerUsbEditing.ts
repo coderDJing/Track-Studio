@@ -39,6 +39,12 @@ export type PioneerUsbSongEdit =
   | { kind: 'add-memory-cue'; cue: ISongMemoryCue; newLoop?: boolean }
   | { kind: 'delete-memory-cue'; sec: number; engineCue?: EngineMemoryCueAddress }
   | { kind: 'shift-grid'; offsetMs: number; plan?: import('./pioneerUsbGrid').UsbGridPlan }
+  /** 天龙 U 盘：用 FRKB 网格替换调整后网格。Pioneer 走 shift-grid 的 replace 命令。 */
+  | { kind: 'replace-grid'; beatGridMap: import('./songBeatGridMapV2').SongBeatGridMapV2 }
+  /** 写入调性；key 为 FRKB 调性文本（如 "Am"、"Db"）。 */
+  | { kind: 'set-key'; key: string }
+  /** 在曲目备注开头写入或更新能量/舞池分标签（如 "[E82 D76]"），保留原有备注正文。 */
+  | { kind: 'set-energy-comment'; commentTag: string }
 
 export type PioneerUsbSongEditRequest = {
   source: PioneerUsbSongSource

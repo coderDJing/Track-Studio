@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, type Ref } from 'vue'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
+import { hasDjFrkbAnalysisField } from '@shared/djFrkbAnalysis'
 import type { ISongInfo, ISongsAreaColumn } from '../../../../../../types/globals'
 
 export interface SongCellHoverBubbleBridge {
@@ -37,10 +38,15 @@ const target = computed(() => {
       ) {
         return null
       }
+      const alwaysShow =
+        song.externalSourceKind === 'usb' &&
+        ((colKey === 'bpm' && hasDjFrkbAnalysisField(song, 'grid')) ||
+          (colKey === 'key' && hasDjFrkbAnalysisField(song, 'key')))
       return {
         key,
         dom,
-        title: props.bridge.getCellTitle(song, colKey)
+        title: props.bridge.getCellTitle(song, colKey),
+        alwaysShow
       }
     }
   }
@@ -54,6 +60,6 @@ const target = computed(() => {
     :key="target.key"
     :dom="target.dom"
     :title="target.title"
-    :only-when-overflow="true"
+    :only-when-overflow="!target.alwaysShow"
   />
 </template>

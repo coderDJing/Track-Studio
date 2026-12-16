@@ -4,6 +4,7 @@ import confirm from '@renderer/components/confirmDialog'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import { attachAppContext } from '@renderer/utils/appContext'
 import { openDjPlaylistSource } from '@renderer/utils/djPlaylist'
+import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import { deletePioneerUsbHistory, removeHistoryFromTree } from '@renderer/utils/pioneerUsbHistory'
@@ -38,6 +39,7 @@ export function showPioneerDriveContextMenu(
       [importArtistsItem],
       [buildSourceBusyMenuItem('similarTracks.menu', sourceBusy, readingReason)],
       [buildSourceBusyMenuItem('fingerprints.scanLibraryToFingerprint', sourceBusy, readingReason)],
+      [buildSourceBusyMenuItem('pioneerUsb.clearFrkbAnalysis', sourceBusy, readingReason)],
       [
         buildSourceBusyMenuItem(
           'library.ejectUsbDrive',
@@ -138,4 +140,52 @@ export async function openPioneerDriveHistory(
       confirmShow: false
     })
   }
+}
+
+const formatByteSize = (bytes: number) => {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes || 0))} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export async function clearPioneerDriveFrkbAnalysis(item: PioneerDriveIcon) {
+  const source = {
+    kind: 'usb' as const,
+    rootPath: item.path,
+    libraryType: item.libraryType
+  }
+  const summary = (await window.electron.ipcRenderer.invoke(
+    'dj-frkb-analysis:summary',
+    source
+  )) as { count?: number; bytes?: number }
+  const count = Number(summary?.count) || 0
+  if (!count) {
+    await confirm({
+      title: t('dialog.hint'),
+      content: [t('pioneerUsb.clearFrkbAnalysisEmpty')],
+      confirmShow: false
+    })
+    return
+  }
+  const accepted = await confirm({
+    title: t('pioneerUsb.clearFrkbAnalysis'),
+    confirmText: t('common.confirm'),
+    content: [
+      t('pioneerUsb.clearFrkbAnalysisConfirm', {
+        count,
+        size: formatByteSize(Number(summary?.bytes) || 0)
+      })
+    ],
+    confirmOnEnter: false
+  })
+  if (accepted !== 'confirm') return
+  const cleared = (await window.electron.ipcRenderer.invoke('dj-frkb-analysis:clear', source)) as {
+    removed?: number
+  }
+  emitter.emit('pioneerUsb/changed', { rootPath: item.path })
+  await confirm({
+    title: t('pioneerUsb.clearFrkbAnalysis'),
+    content: [t('pioneerUsb.clearFrkbAnalysisDone', { count: Number(cleared?.removed) || count })],
+    confirmShow: false
+  })
 }

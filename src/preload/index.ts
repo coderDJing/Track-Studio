@@ -324,6 +324,7 @@ const invokePrefixes = [
   'dev-songlist-trace:',
   'demucs-model:',
   'discogs:',
+  'dj-frkb-analysis:',
   'externalPlaylist:',
   'fingerprints:',
   'horizontal-browse-transport:',

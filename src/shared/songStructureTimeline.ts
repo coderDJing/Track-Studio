@@ -36,7 +36,11 @@ const resolveBaseSongStructure = (
   song: ISongInfo | null | undefined
 ): { durationSec: number; sections: RawStructureSection[] } | null => {
   if (!song) return null
-  const native = song.externalSourceKind === 'usb' ? song.rekordboxPhrase : undefined
+  // 用户对 U 盘曲目主动执行过 FRKB 段落分析时，优先显示本机结果。
+  const native =
+    song.externalSourceKind === 'usb' && !song.frkbAnalysis?.fields.includes('structure')
+      ? song.rekordboxPhrase
+      : undefined
   if (native) {
     // A native grid edit moves the same PSSI beat positions on the playback timeline.
     const timeline = song.rekordboxGridEntries?.length
