@@ -39,6 +39,20 @@ function choose(shape: BandFade) {
   last.value = shape
   if (!fades?.[shape]) emit('apply', param, shape, strength)
 }
+const allShapeChoices = ['fadeOut', 'crossfade', 'fadeIn', 'swap'] as const
+function onShapeWheel(event: WheelEvent) {
+  if (disabled) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const currentChoice = timing ? 'swap' : active.value
+  const idx = currentChoice ? allShapeChoices.indexOf(currentChoice) : -1
+  const nextIdx =
+    idx < 0 ? 1 : Math.max(0, Math.min(allShapeChoices.length - 1, idx + (delta > 0 ? 1 : -1)))
+  const next = allShapeChoices[nextIdx]
+  if (!next || next === currentChoice) return
+  if (next === 'swap') emit('swap', param)
+  else choose(next)
+}
 function wheelStrength(event: WheelEvent) {
   if (disabled || !active.value || !event.deltaY) return
   const current = fades?.[active.value] ?? 100
@@ -60,30 +74,32 @@ function wheelSwapGap(event: WheelEvent) {
 <template>
   <div class="band-fades" role="group" :aria-label="t('mixtape.studio.precision.bandFades')">
     <span>{{ lane }}</span>
-    <button
-      v-for="shape in shapes"
-      :key="shape"
-      type="button"
-      :data-band-fade="shape"
-      :disabled="disabled"
-      :aria-pressed="active === shape"
-      @click="choose(shape)"
-    >
-      {{ t('mixtape.studio.precision.' + shape) }}
-    </button>
-    <BubbleBoxTrigger
-      tag="button"
-      wrapper-tag="span"
-      type="button"
-      data-band-fade="swap"
-      :aria-pressed="!!timing"
-      :title="t('mixtape.studio.swapHint', { lane })"
-      :disabled="disabled"
-      @click="emit('swap', param)"
-    >
-      <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M1 2h7v8h11M1 10h11V2h7" /></svg>
-      {{ t('mixtape.studio.swapAction') }}
-    </BubbleBoxTrigger>
+    <div class="band-shapes" @wheel.prevent="onShapeWheel">
+      <button
+        v-for="shape in shapes"
+        :key="shape"
+        type="button"
+        :data-band-fade="shape"
+        :disabled="disabled"
+        :aria-pressed="active === shape"
+        @click="choose(shape)"
+      >
+        {{ t('mixtape.studio.precision.' + shape) }}
+      </button>
+      <BubbleBoxTrigger
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        data-band-fade="swap"
+        :aria-pressed="!!timing"
+        :title="t('mixtape.studio.swapHint', { lane })"
+        :disabled="disabled"
+        @click="emit('swap', param)"
+      >
+        <svg viewBox="0 0 20 12" aria-hidden="true"><path d="M1 2h7v8h11M1 10h11V2h7" /></svg>
+        {{ t('mixtape.studio.swapAction') }}
+      </BubbleBoxTrigger>
+    </div>
     <div
       v-if="timing"
       class="swap-gaps"
@@ -147,6 +163,11 @@ button {
   border-radius: 3px;
   padding: 2px 6px;
   cursor: pointer;
+}
+.band-shapes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .fade-strength,
 .swap-gaps {

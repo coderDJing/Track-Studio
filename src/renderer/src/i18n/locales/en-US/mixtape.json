@@ -424,6 +424,9 @@
       "chapterShortcuts": "Chapters dialog copy text & download file",
       "fxPointWheel": "Nudge FX curve point level with wheel (Shift for fine step)",
       "scratchPreview": "Toggle audition in Scratch editor & VST3 rack",
+      "vocalFitShortcuts": "Vocal Fit audition candidates, swap roles & insert",
+      "peakDecisionShortcuts": "Peak clipping dialog limit, keep level & jump to peak",
+      "harmonizeProposals": "Harmonize cycle order proposals & apply immediately",
       "allCategories": "All",
       "export": "Confirm export",
       "cancelExport": "Cancel export",
@@ -991,7 +994,9 @@
       "detail": "Peak +{db} dBFS. Jump to the peak to edit the envelope.",
       "keep": "Export at current level",
       "limit": "Limit and export",
-      "enable": "Master limiter (−0.1 dBFS)"
+      "enable": "Master limiter (−0.1 dBFS)",
+      "recommendedTrim": "Safe ceiling trim {trim} dB",
+      "jumpHint": "Jump to peak timestamp to adjust gain"
     },
     "libraryFit": {
       "comparingLibrary": "Comparing phrases in track {n} · {title}",

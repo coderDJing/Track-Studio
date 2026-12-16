@@ -190,7 +190,8 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         label: 'mixtape.shortcuts.pasteSample',
         chords: ['Mod+V'],
         hint: 'mixtape.shortcuts.seekFocus'
-      }
+      },
+      { label: 'mixtape.shortcuts.vocalFitShortcuts', chords: ['1–9', 'Space', 'S', 'Enter'] }
     ]
   },
   {
@@ -248,11 +249,13 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
     title: 'mixtape.shortcuts.dialogs',
     rows: [
       { label: 'mixtape.shortcuts.previewAudition', chords: ['↑', '↓', 'Space', 'Enter'] },
+      { label: 'mixtape.shortcuts.harmonizeProposals', chords: ['[', ']', 'Mod+Enter'] },
       {
         label: 'mixtape.shortcuts.bounceShortcuts',
         chords: ['1–3', 'Space', 'Mod+Enter', 'Mod+E']
       },
       { label: 'mixtape.shortcuts.chapterShortcuts', chords: ['Enter', 'Mod+S'] },
+      { label: 'mixtape.shortcuts.peakDecisionShortcuts', chords: ['L', 'K', 'J'] },
       { label: 'mixtape.shortcuts.export', chords: ['Enter', 'E'] },
       { label: 'mixtape.shortcuts.cancelExport', chords: ['Esc'] },
       { label: 'mixtape.shortcuts.closeDialog', chords: ['Esc'] }

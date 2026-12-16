@@ -424,6 +424,9 @@
       "chapterShortcuts": "章节弹窗复制文本与导出文件",
       "fxPointWheel": "效果器包络控制点滚轮调电平（Shift 精细调节）",
       "scratchPreview": "搓盘编辑器与 VST3 机架试听切换",
+      "vocalFitShortcuts": "试叠人声候选试听、对调与放入时间线",
+      "peakDecisionShortcuts": "峰值超限弹窗限幅导出、原样导出与跳到峰值",
+      "harmonizeProposals": "和谐混音切换候选方案与立即套用",
       "allCategories": "全部",
       "export": "确认导出",
       "cancelExport": "取消导出",
@@ -991,7 +994,9 @@
       "detail": "峰值 +{db} dBFS。点时间回到工程里调整增益。",
       "keep": "按原电平导出",
       "limit": "限幅后导出",
-      "enable": "总线限幅（−0.1 dBFS）"
+      "enable": "总线限幅（−0.1 dBFS）",
+      "recommendedTrim": "建议衰减 {trim} dB",
+      "jumpHint": "跳转到峰值位置调整增益"
     },
     "libraryFit": {
       "comparingLibrary": "正在比对第 {n} 首的乐句 · {title}",

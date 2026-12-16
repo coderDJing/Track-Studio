@@ -13,9 +13,18 @@ function change(view: SampleView) {
   if (view === 'full') props.views.delete(props.id)
   else props.views.set(props.id, view)
 }
+function onViewWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const current = props.views.get(props.id) ?? 'full'
+  const idx = options.findIndex((opt) => opt.id === current)
+  if (idx < 0) return
+  const next = options[Math.max(0, Math.min(options.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next.id !== current) change(next.id)
+}
 </script>
 <template>
-  <div class="sample-views" @pointerdown.stop @mousedown.stop>
+  <div class="sample-views" @pointerdown.stop @mousedown.stop @wheel.prevent.stop="onViewWheel">
     <BubbleBoxTrigger
       v-for="option of options"
       :key="option.id"

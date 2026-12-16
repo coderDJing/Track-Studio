@@ -80,8 +80,9 @@ function resetBeat() {
         @change="commit"
         @wheel.prevent="wheelBeat"
         @dblclick="resetBeat"
+        @keydown.home.prevent="resetBeat"
       />
-      <output>{{ position }}</output>
+      <output @wheel.prevent="wheelBeat" @dblclick="resetBeat">{{ position }}</output>
     </template>
   </div>
 </template>
@@ -108,5 +109,6 @@ input[type='range'] {
 output {
   font-variant-numeric: tabular-nums;
   color: var(--text);
+  cursor: ew-resize;
 }
 </style>
