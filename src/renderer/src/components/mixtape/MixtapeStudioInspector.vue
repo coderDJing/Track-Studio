@@ -230,12 +230,33 @@ const transitionMeta = computed(() => {
         ? keys[0]
         : `${keys[0]} → ${keys[1]}`
       : ''
+  let energyText = ''
+  let energyTrend: 'lift' | 'cool' | 'steady' | '' = ''
+  if (props.row.items.length === 2) {
+    const outEnergy = props.row.items[0].track.energyScore
+    const inEnergy = props.row.items[1].track.energyScore
+    if (
+      typeof outEnergy === 'number' &&
+      Number.isFinite(outEnergy) &&
+      typeof inEnergy === 'number' &&
+      Number.isFinite(inEnergy)
+    ) {
+      const outPct = Math.round(outEnergy * 100)
+      const inPct = Math.round(inEnergy * 100)
+      const diff = inPct - outPct
+      energyTrend = diff >= 8 ? 'lift' : diff <= -8 ? 'cool' : 'steady'
+      const arrow = energyTrend === 'lift' ? '↑' : energyTrend === 'cool' ? '↓' : '→'
+      energyText = `${outPct}% → ${inPct}% ${arrow}`
+    }
+  }
   return {
     overlapSec,
     overlapText: overlapSec > 0 ? formatTransitionTime(overlapSec) : '',
     bpmText,
     bpmWarn,
     keyText,
+    energyText,
+    energyTrend,
     compatible: props.row.compatible
   }
 })
@@ -489,6 +510,18 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
             )
           "
           >{{ transitionMeta.keyText }}</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          v-if="transitionMeta.energyText"
+          tag="span"
+          class="studio-inspector-pill"
+          :class="{
+            'is-energy-lift': transitionMeta.energyTrend === 'lift',
+            'is-energy-cool': transitionMeta.energyTrend === 'cool'
+          }"
+          data-transition-energy
+          :title="t('mixtape.studio.inspectorEnergyHint')"
+          >{{ transitionMeta.energyText }}</BubbleBoxTrigger
         >
         <BubbleBoxTrigger
           v-if="transitionClash"

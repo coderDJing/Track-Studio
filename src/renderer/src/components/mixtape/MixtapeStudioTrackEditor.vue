@@ -477,6 +477,19 @@ const currentStemIsolateMode = computed(() =>
           >*</BubbleBoxTrigger
         >
       </span>
+      <BubbleBoxTrigger
+        v-if="
+          typeof current.track.energyScore === 'number' &&
+          Number.isFinite(current.track.energyScore)
+        "
+        tag="span"
+        class="bpm-badge"
+        data-track-energy-badge
+        :title="t('mixtape.studio.setJourneyEnergy')"
+      >
+        {{ t('mixtape.studio.setJourneyEnergy') }}
+        {{ Math.round(current.track.energyScore * 100) }}%
+      </BubbleBoxTrigger>
       <div
         v-if="gridStatus?.pinned && gridStatus.currentGrid && sourceGrids && currentTrackBpm > 0"
         class="track-step-nav"
