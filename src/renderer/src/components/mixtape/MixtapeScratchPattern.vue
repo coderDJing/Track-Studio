@@ -160,6 +160,18 @@ function onScratchKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     stepPreset(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+  } else if (event.key === 'Home' || event.key === 'End') {
+    const list = patterns.value
+    const choice = event.key === 'Home' ? list[0] : list.at(-1)
+    if (choice && !props.fx.busy && choice.key !== key.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      write({ pattern: choice.pattern, easing: choice.easing })
+    }
+  } else if (event.key === '0') {
+    event.preventDefault()
+    event.stopPropagation()
+    resetEasing()
   } else if (event.key === 'r' || event.key === 'R') {
     event.preventDefault()
     event.stopPropagation()

@@ -33,9 +33,10 @@ const filteredGroups = computed(() => {
 })
 function onSearchKeydown(event: KeyboardEvent) {
   event.stopPropagation()
-  if (event.key === 'Enter') {
+  if (event.key === 'Enter' || event.key === 'ArrowDown') {
     event.preventDefault()
     searchInput.value?.blur()
+    panel.value?.focus({ preventScroll: true })
     return
   }
   if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -116,6 +117,13 @@ function onGuidePanelKeydown(event: KeyboardEvent) {
     event.stopPropagation()
     stepCategory(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
   } else if (!inSearch && !event.altKey) {
+    if (event.key === '/') {
+      event.preventDefault()
+      event.stopPropagation()
+      searchInput.value?.focus({ preventScroll: true })
+      searchInput.value?.select()
+      return
+    }
     scrollGuide(event)
   }
 }

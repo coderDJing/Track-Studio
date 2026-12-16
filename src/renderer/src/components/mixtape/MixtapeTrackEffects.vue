@@ -92,6 +92,17 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
     return
   }
   if (!vstActive.value && !editor.value?.browsingPlugins) {
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      const digitMatch = /^Digit([1-6])$/.exec(event.code)
+      if (digitMatch) {
+        const nextBars = blockBarOptions[Number(digitMatch[1]) - 1]
+        if (nextBars) {
+          event.preventDefault()
+          bars.value = nextBars
+        }
+        return
+      }
+    }
     if (
       (event.key === 'Home' || event.key === 'End') &&
       !event.ctrlKey &&

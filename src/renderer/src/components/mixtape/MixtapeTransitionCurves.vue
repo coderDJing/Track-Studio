@@ -74,6 +74,19 @@ function seekCompareRows(event: PointerEvent) {
   const ratio = Math.max(0, Math.min(1, (event.clientX - plotLeft) / plotWidth))
   props.mix.transitionAudio.seek(props.pair.start + ratio * (props.pair.end - props.pair.start))
 }
+function wheelCompareRows(event: WheelEvent) {
+  if (!event.altKey || !(props.pair.end > props.pair.start)) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  event.preventDefault()
+  event.stopPropagation()
+  const beatSpan = beats.value.length >= 2 ? Math.max(0.1, beats.value[1] - beats.value[0]) : 0.5
+  const stepSec = (event.shiftKey ? beatSpan * 0.25 : beatSpan) * (delta > 0 ? 1 : -1)
+  const base = Math.max(props.pair.start, Math.min(props.pair.end, props.mix.playheadSec.value))
+  props.mix.transitionAudio.seek(
+    Math.max(props.pair.start, Math.min(props.pair.end, base + stepSec))
+  )
+}
 </script>
 <template>
   <div class="compare-curves" :aria-label="mix.t('mixtape.audition.curves')">
@@ -82,7 +95,7 @@ function seekCompareRows(event: PointerEvent) {
         <span>{{ i === 0 ? 'A' : 'B' }}</span
         >{{ mix.resolveTrackTitle(item.track) }}
       </header>
-      <div class="compare-rows" @pointerdown.capture="seekCompareRows">
+      <div class="compare-rows" @pointerdown.capture="seekCompareRows" @wheel="wheelCompareRows">
         <MixtapeTransitionCurveRow
           v-for="lane in lanes"
           :key="lane"

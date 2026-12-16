@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onScopeDispose } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { formatTransitionTime } from '@shared/playerTime'
 import {
   fxDropRange,
   type EffectGrid,
@@ -52,6 +53,21 @@ const target = computed(() => {
   const bars = props.bars && p.preset ? p.preset.beats / 4 : props.bars
   return fxDropRange(props.grid, ratio, p.free, bars)
 })
+const dropLabel = computed(() => {
+  const p = pointer.value
+  const range = target.value
+  if (!p || !range) return ''
+  const title =
+    'plugin' in p
+      ? p.plugin.name
+      : (p.preset?.name ?? t('mixtape.studio.transitionEffects.' + p.effect))
+  const gridSpan = props.grid.end - props.grid.start
+  if (!(gridSpan > 0)) return title
+  const dropStartSec = props.grid.start + range.start * gridSpan
+  const dropSpanSec = Math.max(0, (range.end - range.start) * gridSpan)
+  return `${title} · ${formatTransitionTime(dropStartSec)} · ${dropSpanSec.toFixed(1)}s`
+})
+
 function drop() {
   const p = pointer.value
   const range = target.value
@@ -75,11 +91,7 @@ onScopeDispose(props.source.register(drop))
       class="fx-drop-preview"
       :style="{ left: target.start * 100 + '%', width: (target.end - target.start) * 100 + '%' }"
     >
-      <span>{{
-        'plugin' in pointer
-          ? pointer.plugin.name
-          : (pointer.preset?.name ?? t('mixtape.studio.transitionEffects.' + pointer.effect))
-      }}</span>
+      <span>{{ dropLabel }}</span>
     </div>
   </div>
 </template>

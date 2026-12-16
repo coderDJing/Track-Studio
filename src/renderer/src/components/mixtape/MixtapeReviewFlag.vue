@@ -4,19 +4,18 @@ defineProps<{ marked: boolean; label: string; disabled?: boolean; playback?: boo
 defineEmits<{ activate: [] }>()
 function handleFlagKeydown(event: KeyboardEvent) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-  if (
-    event.key !== '[' &&
-    event.key !== ']' &&
-    event.key !== 'ArrowLeft' &&
-    event.key !== 'ArrowRight'
-  )
-    return
+  if (!['[', ']', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   const host = (event.currentTarget as HTMLElement | null)?.parentElement
   const flags = host ? [...host.querySelectorAll<HTMLButtonElement>('button.review-flag')] : []
   if (flags.length < 2) return
   const idx = flags.indexOf(event.currentTarget as HTMLButtonElement)
-  const next = flags[idx + (event.key === ']' || event.key === 'ArrowRight' ? 1 : -1)]
-  if (!next) return
+  const next =
+    event.key === 'Home'
+      ? flags[0]
+      : event.key === 'End'
+        ? flags.at(-1)
+        : flags[idx + (event.key === ']' || event.key === 'ArrowRight' ? 1 : -1)]
+  if (!next || next === event.currentTarget) return
   event.preventDefault()
   event.stopPropagation()
   next.focus({ preventScroll: true })

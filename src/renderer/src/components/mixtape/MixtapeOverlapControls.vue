@@ -153,6 +153,23 @@ function wheelQuickBars(event: WheelEvent) {
     quickBars[Math.max(0, Math.min(quickBars.length - 1, nearestIdx + (delta > 0 ? 1 : -1)))]
   if (next && Math.abs(next - current.value) > 0.05) applyQuickBars(next)
 }
+function onCustomBarsKeydown(event: KeyboardEvent) {
+  if (props.locked || props.busy || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home') {
+    event.preventDefault()
+    custom.value = 8
+  } else if (
+    event.key === 'ArrowUp' ||
+    event.key === 'ArrowDown' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown'
+  ) {
+    event.preventDefault()
+    const isPage = event.key === 'PageUp' || event.key === 'PageDown'
+    const dir = event.key === 'ArrowUp' || event.key === 'PageUp' ? 1 : -1
+    stepCustomBars(dir * (isPage ? 8 : event.shiftKey ? 4 : 1))
+  }
+}
 function onOverlapKeydown(event: KeyboardEvent) {
   if (
     props.locked ||
@@ -190,6 +207,9 @@ function onOverlapKeydown(event: KeyboardEvent) {
   } else if (event.code === 'KeyI') {
     event.preventDefault()
     emit('toggleLoop', 'incoming')
+  } else if (event.key === '0' || event.code === 'KeyR') {
+    event.preventDefault()
+    mode.value = 'current'
   }
 }
 </script>
@@ -222,10 +242,7 @@ function onOverlapKeydown(event: KeyboardEvent) {
       :aria-label="t('mixtape.studio.overlap.length')"
       @wheel.prevent="wheelCustomBars"
       @dblclick="!locked && !busy && (custom = 8)"
-      @keydown.up.exact.prevent="stepCustomBars(1)"
-      @keydown.down.exact.prevent="stepCustomBars(-1)"
-      @keydown.shift.up.prevent="stepCustomBars(4)"
-      @keydown.shift.down.prevent="stepCustomBars(-4)"
+      @keydown="onCustomBarsKeydown"
     />
     <div
       class="quick-bars"

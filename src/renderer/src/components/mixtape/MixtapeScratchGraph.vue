@@ -74,20 +74,42 @@ function nudgeHandleWheel(index: number, event: WheelEvent) {
 }
 function onNodeKeydown(moveIndex: number, patternIndex: number, event: KeyboardEvent) {
   if (!props.editable || grip || event.ctrlKey || event.metaKey || event.altKey) return
-  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+  if (
+    event.key === 'ArrowUp' ||
+    event.key === 'ArrowDown' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown'
+  ) {
     event.preventDefault()
     event.stopPropagation()
-    stepHandle(patternIndex, (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 4 : 1))
-  } else if (event.key === 'Home') {
+    const isPage = event.key === 'PageUp' || event.key === 'PageDown'
+    const dir = event.key === 'ArrowUp' || event.key === 'PageUp' ? 1 : -1
+    stepHandle(patternIndex, dir * (isPage || event.shiftKey ? 4 : 1))
+  } else if (
+    event.key === 'Home' ||
+    (!event.shiftKey && (event.key === '0' || event.code === 'KeyR'))
+  ) {
     event.preventDefault()
     event.stopPropagation()
     stepHandle(patternIndex, 0, 8)
+  } else if (!event.shiftKey && event.key === 'End') {
+    event.preventDefault()
+    event.stopPropagation()
+    stepHandle(patternIndex, 0, 16)
   } else if (event.key === 'm' || event.key === 'M' || event.key === ' ') {
     event.preventDefault()
     event.stopPropagation()
     mute(patternIndex)
-  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    const targetIdx = moveIndex + (event.key === 'ArrowRight' ? 1 : -1)
+  } else if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    const forward = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+    const targetIdx = moveIndex + (forward ? 1 : -1)
     const nextNode = graph.value?.querySelector<SVGRectElement>(
       `rect[data-scratch-move="${targetIdx}"]`
     )

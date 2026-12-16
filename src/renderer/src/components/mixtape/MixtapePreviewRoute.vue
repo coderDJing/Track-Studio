@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseSelect from '../BaseSelect.vue'
 import WindowVolumeDial from '../WindowVolumeDial.vue'
 import type { useMixtapePreviewOutput } from '@renderer/composables/mixtape/useMixtapePreviewOutput'
 const props = defineProps<{ route: ReturnType<typeof useMixtapePreviewOutput> }>()
 const { t } = useI18n()
+const savedPreMuteVol = ref(0.8)
 function onRouteWheel(event: WheelEvent) {
   const list = props.route.options.value.filter((opt) => !opt.disabled)
   if (list.length < 2) return
@@ -16,9 +18,37 @@ function onRouteWheel(event: WheelEvent) {
     list[Math.max(0, Math.min(list.length - 1, (idx < 0 ? 0 : idx) + (delta > 0 ? 1 : -1)))]
   if (next && next.value !== cur) props.route.choose(String(next.value ?? ''))
 }
+function onRouteKeydown(event: KeyboardEvent) {
+  if (!props.route.device.value.id || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === '0' || event.key === 'Home' || event.code === 'KeyR') {
+    event.preventDefault()
+    event.stopPropagation()
+    props.route.setVolume(0.8)
+  } else if (!event.shiftKey && event.code === 'KeyM') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (props.route.volume.value > 0.005) {
+      savedPreMuteVol.value = props.route.volume.value
+      props.route.setVolume(0)
+    } else {
+      props.route.setVolume(savedPreMuteVol.value || 0.8)
+    }
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    const next = Math.max(
+      0,
+      Math.min(
+        1,
+        Number((props.route.volume.value + (event.key === 'PageUp' ? 0.1 : -0.1)).toFixed(2))
+      )
+    )
+    props.route.setVolume(next)
+  }
+}
 </script>
 <template>
-  <div class="preview-route">
+  <div class="preview-route" @keydown="onRouteKeydown">
     <span>{{ t('mixtape.orderAudition.output') }}</span>
     <div @wheel.prevent="onRouteWheel">
       <BaseSelect

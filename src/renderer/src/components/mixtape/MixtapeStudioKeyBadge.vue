@@ -14,9 +14,19 @@ const emit = defineEmits<{ edit: [event: MouseEvent] }>()
 const { t } = useI18n()
 const camelot = computed(() => normalizeCamelotKey(props.musicalKey))
 const hue = computed(() => (Number.parseInt(camelot.value, 10) * 30 + 210) % 360)
+const staticBadgeHint = computed(() =>
+  camelot.value && camelot.value !== props.musicalKey
+    ? `${camelot.value} · ${props.musicalKey}`
+    : props.musicalKey
+)
 function triggerEditFromKeyboard(event: KeyboardEvent) {
   if (props.disabled) return
-  if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+  if (
+    event.key === 'ArrowDown' ||
+    event.key === 'ArrowUp' ||
+    event.key === 'Enter' ||
+    event.key === ' '
+  ) {
     event.preventDefault()
     event.stopPropagation()
     const target = event.currentTarget as HTMLElement | null
@@ -54,9 +64,15 @@ function triggerEditFromKeyboard(event: KeyboardEvent) {
     <span>{{ camelot ? musicalKey : '—' }}</span>
     <svg viewBox="0 0 10 10" aria-hidden="true"><path d="m2 4 3 3 3-3" /></svg>
   </BubbleBoxTrigger>
-  <span v-else-if="camelot" class="studio-key-badge" :style="{ '--studio-key-hue': hue }">
+  <BubbleBoxTrigger
+    v-else-if="camelot"
+    tag="span"
+    class="studio-key-badge"
+    :style="{ '--studio-key-hue': hue }"
+    :title="staticBadgeHint"
+  >
     {{ musicalKey }}
-  </span>
+  </BubbleBoxTrigger>
 </template>
 
 <style scoped>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watchPostEffect } from 'vue'
+import { formatTransitionTime } from '@shared/playerTime'
 import type { useMixtape } from '../../composables/useMixtape'
 import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageUi'
 import type { useMixtapeStudioUi } from '../../composables/mixtape/useMixtapeStudioUi'
@@ -107,6 +108,11 @@ const locked = computed(() => !!row.value && props.studio.isStudioPairLocked(row
 const busy = computed(
   () => locked.value || props.studio.presetBusy.value || props.ui.savingPositionLock.value
 )
+const slideReadout = computed(() => {
+  const s = props.studio.slide.preview.value
+  if (s?.start === undefined || s?.end === undefined || !(s.end > s.start)) return ''
+  return `${formatTransitionTime(s.start)} – ${formatTransitionTime(s.end)} · ${(s.end - s.start).toFixed(1)}s`
+})
 </script>
 <template>
   <div
@@ -236,7 +242,9 @@ const busy = computed(
           end: studio.slide.preview.value.end
         })
       "
-    />
+    >
+      <span v-if="slideReadout" class="slide-preview__badge">{{ slideReadout }}</span>
+    </div>
     <div
       v-if="guide"
       class="phrase-guide"
@@ -328,6 +336,19 @@ const busy = computed(
   border: 2px dashed var(--studio-transition);
   background: color-mix(in srgb, var(--studio-transition) 10%, transparent);
   pointer-events: none;
+}
+.slide-preview__badge {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  padding: 2px 6px;
+  white-space: nowrap;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-elev);
+  color: var(--text);
+  border: 1px solid var(--studio-transition);
+  border-radius: 2px;
 }
 .phrase-guide {
   position: absolute;

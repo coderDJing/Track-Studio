@@ -164,6 +164,9 @@ function onFormKeydown(event: KeyboardEvent) {
   } else if (event.code === 'KeyU') {
     event.preventDefault()
     bars.value = !bars.value
+  } else if (event.key === '0' || event.code === 'KeyR') {
+    event.preventDefault()
+    count.value = bars.value ? 4 : 1
   } else if (
     event.code === 'BracketLeft' ||
     event.code === 'BracketRight' ||

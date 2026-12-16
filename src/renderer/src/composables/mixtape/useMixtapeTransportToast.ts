@@ -25,11 +25,17 @@ export function useMixtapeTransportToast() {
     }, 4000)
   }
 
+  const dismissTransportToast = () => {
+    clearTransportToastTimer()
+    transportToastVisible.value = false
+  }
+
   onScopeDispose(clearTransportToastTimer)
   return {
     transportToastVisible,
     transportToastMessage,
     transportToastPriority,
-    showTransportToast
+    showTransportToast,
+    dismissTransportToast
   }
 }

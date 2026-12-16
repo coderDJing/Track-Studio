@@ -442,6 +442,41 @@ const onWindowKeydown = (event: KeyboardEvent) => {
       event.preventDefault()
       controller.togglePlayback()
     }
+    return
+  }
+  if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']' ||
+    event.code === 'KeyQ' ||
+    event.code === 'KeyU'
+  ) {
+    event.preventDefault()
+    const nextProfile: StemProfile =
+      event.code === 'KeyQ' || event.code === 'BracketLeft' || event.key === '['
+        ? 'quality'
+        : 'ultra'
+    void selectProfile(nextProfile)
+  } else if (
+    hasReadyStems.value &&
+    event.code === 'KeyE' &&
+    !exportingStem.value &&
+    !isSeparating.value
+  ) {
+    event.preventDefault()
+    void exportStems('all')
+  } else if (
+    hasReadyStems.value &&
+    (event.code === 'Space' || event.key === ' ') &&
+    !(event.target instanceof Element && event.target.closest('button'))
+  ) {
+    const firstReady = stemRows.value.find((s) => s.state === 'ready')
+    const controller = firstReady ? stemPreviewById.get(firstReady.id) : undefined
+    if (controller?.togglePlayback) {
+      event.preventDefault()
+      controller.togglePlayback()
+    }
   }
 }
 

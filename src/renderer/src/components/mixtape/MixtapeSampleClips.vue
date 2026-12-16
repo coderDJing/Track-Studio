@@ -23,14 +23,11 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseSelect, { type SelectOption } from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import { formatTransitionTime } from '@shared/playerTime'
 import {
   SAMPLE_GAIN_MAX_DB,
   SAMPLE_GAIN_MIN_DB,
-  SAMPLE_MIN_LENGTH,
   type ArrangementChanges,
   type SampleCurve,
-  roundSampleSec,
   type MixtapeSampleClip
 } from '@shared/mixtapeSampleClips'
 import { TIMELINE_SIDE_PADDING_PX } from '@renderer/composables/mixtape/constants'
@@ -39,11 +36,21 @@ import {
   toggleArrangementSelection
 } from '../../composables/mixtape/arrangementGestures'
 import {
-  placeSampleAt,
   toggleSampleLink,
   sampleAnchorId,
   sampleLinkTarget
 } from '@renderer/composables/mixtape/mixtapeSampleLinks'
+import {
+  SAMPLE_CURVE_BANDS as sampleCurveBands,
+  computeSampleClipDragEdit,
+  computeSampleClipKeyboardEdit,
+  formatSampleClipDisplayTitle,
+  formatSampleClipDragReadout,
+  stepSampleClipGainDb,
+  stepSampleCurveChannel,
+  stepSampleLoopQuantizeBpm,
+  type SampleClipDragMode as DragMode
+} from '../../composables/mixtape/sampleClipDragMath'
 import {
   sampleClipLength,
   sampleSourceDuration
@@ -88,7 +95,6 @@ const plane = ref<HTMLElement>()
 const selectedId = ref('')
 const editors = ref<InstanceType<typeof MixtapeSampleVolume>[]>([])
 const editingVolume = ref<SampleCurve | ''>('')
-const sampleCurveBands: SampleCurve[] = ['volume', 'low', 'mid', 'high', 'filter', 'echo', 'reverb']
 const sampleCurveOptions = computed<SelectOption[]>(() => [
   {
     value: '',
@@ -112,16 +118,18 @@ function wheelSampleCurve(event: WheelEvent) {
   if (props.busy) return
   const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
   if (!delta) return
-  const sequence: Array<SampleCurve | ''> = ['', ...sampleCurveBands]
-  const idx = sequence.indexOf(editingVolume.value)
-  const next =
-    sequence[Math.max(0, Math.min(sequence.length - 1, (idx < 0 ? 0 : idx) + (delta > 0 ? 1 : -1)))]
-  editingVolume.value = next
+  editingVolume.value = stepSampleCurveChannel(editingVolume.value, delta > 0 ? 1 : -1)
 }
 watch(selectedId, () => {
   editingVolume.value = ''
 })
-const draft = ref<{ clip: MixtapeSampleClip; displayLane: number; mode: DragMode }>()
+const draft = ref<{
+  baseClip: MixtapeSampleClip
+  clip: MixtapeSampleClip
+  baseLane: number
+  displayLane: number
+  mode: DragMode
+}>()
 const items = computed(() => {
   const tracks = new Map(props.tracks.map((track) => [track.id, track]))
   return props.clips.flatMap((clip) => {
@@ -137,14 +145,9 @@ const items = computed(() => {
 })
 const selected = computed(() => items.value.find((item) => item.clip.id === selectedId.value)?.clip)
 function clipTitle(clip: MixtapeSampleClip, track?: MixtapeTrack) {
-  if (clip.externalSource || !track)
-    return clip.externalSource?.label ?? clip.externalSource?.filePath.split(/[\\/]/).pop() ?? ''
-  return clip.kind === 'full'
-    ? track.title
-    : `${track.title} · ${t('mixtape.sampleSources.' + clip.kind)}`
+  return formatSampleClipDisplayTitle(clip, track, (kind) => t('mixtape.sampleSources.' + kind))
 }
 
-type DragMode = 'move' | 'left' | 'right'
 let drag:
   | {
       id: number
@@ -211,49 +214,19 @@ function move(event: PointerEvent) {
     draft.value = undefined
     return
   }
-  const shift = distanceX / px
-  const sourceEndSec = Math.min(duration, clip.sourceEndSec)
-  const length = sourceEndSec - clip.sourceStartSec
-  const anchor = mode === 'right' ? clip.startSec + length : clip.startSec
-  const rawTarget = anchor + shift
-  const target =
-    Math.abs(distanceX) < 2
-      ? anchor
-      : event.altKey || event.ctrlKey || event.metaKey
-        ? rawTarget
-        : props.snapSec(rawTarget)
-  const delta = target - anchor
-  let edited: MixtapeSampleClip
-  if (mode === 'left') {
-    const offset = roundSampleSec(
-      Math.max(
-        -Math.min(clip.startSec, clip.sourceStartSec),
-        Math.min(length - SAMPLE_MIN_LENGTH, delta)
-      )
-    )
-    edited = {
-      ...clip,
-      startSec: roundSampleSec(clip.startSec + offset),
-      sourceStartSec: roundSampleSec(clip.sourceStartSec + offset),
-      sourceEndSec
-    }
-  } else if (mode === 'right') {
-    edited = {
-      ...clip,
-      sourceEndSec: roundSampleSec(
-        Math.max(clip.sourceStartSec + SAMPLE_MIN_LENGTH, Math.min(duration, sourceEndSec + delta))
-      )
-    }
-  } else
-    edited = {
-      ...clip,
-      startSec: roundSampleSec(Math.max(0, target)),
-      laneIndex: displayLane === lane ? (clip.laneIndex ?? lane) : displayLane
-    }
-  const sourceStart = props.sourceStarts.get(sampleAnchorId(clip))
-  if (sourceStart !== undefined && edited.startSec !== clip.startSec)
-    edited = placeSampleAt(edited, edited.startSec, sourceStart)
-  draft.value = { clip: edited, displayLane, mode }
+  const edited = computeSampleClipDragEdit({
+    clip,
+    duration,
+    mode,
+    lane,
+    displayLane,
+    distanceX,
+    pxPerSec: px,
+    freeSnap: event.altKey || event.ctrlKey || event.metaKey,
+    snapSec: props.snapSec,
+    sourceStarts: props.sourceStarts
+  })
+  draft.value = { baseClip: clip, clip: edited, baseLane: lane, displayLane, mode }
 }
 function end(event: PointerEvent) {
   if (event.pointerId !== drag?.id) return
@@ -314,12 +287,7 @@ function setGain(event: Event) {
 function wheelGain(event: WheelEvent) {
   if (!selected.value || props.busy || !event.deltaY) return
   const step = event.shiftKey ? 0.5 : 1
-  const next = Number(
-    Math.max(
-      SAMPLE_GAIN_MIN_DB,
-      Math.min(SAMPLE_GAIN_MAX_DB, selected.value.gainDb + (event.deltaY < 0 ? step : -step))
-    ).toFixed(1)
-  )
+  const next = stepSampleClipGainDb(selected.value.gainDb, event.deltaY < 0 ? step : -step)
   if (next !== selected.value.gainDb) emit('update', { ...selected.value, gainDb: next })
 }
 function resetGain() {
@@ -329,9 +297,14 @@ function resetGain() {
 function dragReadout(clip: MixtapeSampleClip, duration: number) {
   const current = draft.value
   if (!current || current.clip.id !== clip.id) return ''
-  return current.mode === 'move'
-    ? formatTransitionTime(current.clip.startSec)
-    : `${sampleClipLength(current.clip, duration).toFixed(2)} s`
+  return formatSampleClipDragReadout({
+    baseClip: current.baseClip,
+    draftClip: current.clip,
+    duration,
+    mode: current.mode,
+    baseLane: current.baseLane,
+    displayLane: current.displayLane
+  })
 }
 const renderingSwap = ref('')
 const swapError = ref('')
@@ -527,6 +500,52 @@ function clipKey(event: KeyboardEvent, clip: MixtapeSampleClip) {
       event.target.closest('input,textarea,select,[role=combobox],[contenteditable=true]'))
   )
     return
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !editingVolume.value &&
+    !props.busy &&
+    !drag &&
+    event.target instanceof HTMLElement &&
+    (event.target.classList.contains('sample-clip__body') ||
+      event.target.classList.contains('sample-clip__trim'))
+  ) {
+    const isTrimLeft = event.target.classList.contains('sample-clip__trim--left')
+    const isTrimRight = event.target.classList.contains('sample-clip__trim--right')
+    const editMode: DragMode = isTrimLeft ? 'left' : isTrimRight ? 'right' : 'move'
+    if (
+      event.key === 'ArrowLeft' ||
+      event.key === 'ArrowRight' ||
+      event.key === 'PageUp' ||
+      event.key === 'PageDown' ||
+      (editMode === 'move' && (event.key === 'ArrowUp' || event.key === 'ArrowDown'))
+    ) {
+      const row = items.value.find((entry) => entry.clip.id === clip.id)
+      if (row) {
+        const isPage = event.key === 'PageUp' || event.key === 'PageDown'
+        const isHoriz = event.key === 'ArrowLeft' || event.key === 'ArrowRight' || isPage
+        const baseStep = isPage ? (editMode === 'move' ? 1 : 0.5) : event.shiftKey ? 0.02 : 0.1
+        const dir = event.key === 'ArrowRight' || event.key === 'PageUp' ? 1 : -1
+        const deltaLane = !isHoriz && editMode === 'move' ? (event.key === 'ArrowDown' ? 1 : -1) : 0
+        const edited = computeSampleClipKeyboardEdit({
+          clip,
+          duration: row.duration,
+          mode: editMode,
+          deltaSec: isHoriz ? dir * baseStep : 0,
+          deltaLane,
+          currentLane: row.lane,
+          sourceStarts: props.sourceStarts
+        })
+        if (edited) {
+          event.preventDefault()
+          event.stopPropagation()
+          selectedId.value = clip.id
+          emit('update', edited)
+        }
+      }
+      return
+    }
+  }
   if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat) {
     if (
       (event.key === '[' || event.key === ']') &&
@@ -537,6 +556,17 @@ function clipKey(event: KeyboardEvent, clip: MixtapeSampleClip) {
       event.preventDefault()
       event.stopPropagation()
       stepClipFocus(clip.id, event.key === ']' ? 1 : -1)
+      return
+    }
+    if (
+      event.code === 'KeyC' &&
+      event.target instanceof HTMLElement &&
+      event.target.classList.contains('sample-clip__body')
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      selectedId.value = clip.id
+      editingVolume.value = stepSampleCurveChannel(editingVolume.value, 1, true)
       return
     }
     if (
@@ -664,9 +694,7 @@ function wheelLoopTempo(clip: MixtapeSampleClip, event: WheelEvent) {
   const before = clip.externalSource?.quantizeBpm
   if (!before || props.busy || !event.deltaY) return
   const step = event.shiftKey ? 0.1 : 1
-  const next = Number(
-    Math.max(20, Math.min(400, before + (event.deltaY < 0 ? step : -step))).toFixed(2)
-  )
+  const next = stepSampleLoopQuantizeBpm(before, event.deltaY < 0 ? step : -step)
   const result = quantizeSample(clip, next)
   if (result) emit('update', result)
 }

@@ -31,6 +31,7 @@ defineProps<{
       class="mixtape-transport-toast"
       :role="toast.transportToastPriority.value === 'assertive' ? 'alert' : 'status'"
       :aria-live="toast.transportToastPriority.value"
+      @click="toast.dismissTransportToast()"
     >
       <div class="mixtape-transport-toast__message">{{ toast.transportToastMessage.value }}</div>
     </div>
@@ -100,7 +101,8 @@ defineProps<{
   color: var(--text);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.24);
   backdrop-filter: blur(10px);
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 .mixtape-transport-toast[role='status'] {

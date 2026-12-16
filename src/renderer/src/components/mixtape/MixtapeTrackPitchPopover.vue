@@ -58,6 +58,20 @@ function handlePopoverKeydown(event: KeyboardEvent) {
     return
   }
   if (mode.value === 'vinyl') return
+  if (
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    (event.key === 'PageUp' || event.key === 'PageDown')
+  ) {
+    const dir = event.key === 'PageUp' ? 12 : -12
+    const next = Math.max(-MAX_PITCH_SEMITONES, Math.min(MAX_PITCH_SEMITONES, shift.value + dir))
+    if (next !== shift.value) {
+      event.preventDefault()
+      void tool.change(next)
+    }
+    return
+  }
   const step = event.shiftKey ? 2 : 1
   if (
     (event.key === 'ArrowUp' ||

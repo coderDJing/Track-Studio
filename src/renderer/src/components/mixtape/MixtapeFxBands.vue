@@ -20,10 +20,18 @@ function onWheel(event: WheelEvent) {
 }
 function onKeydown(event: KeyboardEvent) {
   if (props.disabled || event.ctrlKey || event.metaKey || event.altKey) return
-  if (event.key === '0' || event.key === 'a' || event.key === 'A') {
+  if (event.key === '0' || event.code === 'KeyA' || event.code === 'KeyR') {
     event.preventDefault()
     event.stopPropagation()
     emit('change', undefined)
+    return
+  }
+  const letterBit =
+    event.code === 'KeyL' ? 1 : event.code === 'KeyM' ? 2 : event.code === 'KeyH' ? 4 : 0
+  if (letterBit) {
+    event.preventDefault()
+    event.stopPropagation()
+    change(letterBit, event.shiftKey)
     return
   }
   const digit = Number.parseInt(event.code.replace('Digit', ''), 10)
@@ -31,7 +39,24 @@ function onKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     change(1 << (digit - 1), event.shiftKey)
+    return
   }
+  if (!['ArrowLeft', 'ArrowRight', '[', ']', 'Home', 'End'].includes(event.key)) return
+  const host = event.currentTarget as HTMLElement | null
+  if (!host) return
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button[data-fx-band]:enabled')]
+  if (buttons.length < 2) return
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  event.preventDefault()
+  event.stopPropagation()
+  const forward = event.key === 'ArrowRight' || event.key === ']'
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? buttons.length - 1
+        : ((idx < 0 ? 0 : idx) + (forward ? 1 : -1) + buttons.length) % buttons.length
+  buttons[nextIdx]?.focus({ preventScroll: true })
 }
 </script>
 <template>

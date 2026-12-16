@@ -39,10 +39,27 @@ function choose(range: StudioFxRange, beats: number) {
   close()
   emit('insert', range, beats)
 }
+function onTriggerKeydown(event: KeyboardEvent) {
+  if (props.disabled || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Escape' && location.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+    button.value?.focus({ preventScroll: true })
+  } else if (
+    !location.value &&
+    (event.key === 'ArrowRight' || event.key === 'ArrowDown') &&
+    event.target instanceof HTMLButtonElement
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    void enter()
+  }
+}
 onScopeDispose(close)
 </script>
 <template>
-  <div ref="trigger" @pointerenter="hover" @pointerleave="leave">
+  <div ref="trigger" @pointerenter="hover" @pointerleave="leave" @keydown="onTriggerKeydown">
     <slot :enter="enter" :expanded="!!location" />
     <MixtapeScratchMenu
       v-if="location && button && !disabled"

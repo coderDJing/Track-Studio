@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { formatPlayerTime } from '@shared/playerTime'
 import { t } from '@renderer/utils/translate'
 import { pauseOtherAppPlayback } from '@renderer/utils/exclusivePlayback'
 
@@ -19,9 +20,16 @@ const audio = ref<HTMLAudioElement | null>(null)
 const canvas = ref<HTMLCanvasElement | null>(null)
 const isPlaying = ref(false)
 const playedRatio = ref(0)
+const durationSec = ref(0)
 let resizeObserver: ResizeObserver | null = null
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
+
+const waveformSeekTitle = computed(() => {
+  if (!(durationSec.value > 0)) return t('stemSeparation.seekPreview')
+  const curSec = Math.round(playedRatio.value * durationSec.value)
+  return `${t('stemSeparation.seekPreview')} · ${formatPlayerTime(curSec)} / ${formatPlayerTime(Math.round(durationSec.value))}`
+})
 
 const drawWaveform = () => {
   const target = canvas.value
@@ -67,8 +75,10 @@ const syncPlayedRatio = () => {
   const element = audio.value
   if (!element || !Number.isFinite(element.duration) || element.duration <= 0) {
     playedRatio.value = 0
+    durationSec.value = 0
     return
   }
+  durationSec.value = element.duration
   playedRatio.value = clamp(element.currentTime / element.duration, 0, 1)
 }
 
@@ -144,10 +154,17 @@ const onWaveformKeydown = (event: KeyboardEvent) => {
   if (event.key === ' ') {
     event.preventDefault()
     togglePlayback()
-  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+  } else if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown'
+  ) {
     event.preventDefault()
-    const step = event.shiftKey ? 5 : 2
-    seekBySeconds(event.key === 'ArrowRight' ? step : -step)
+    const isPage = event.key === 'PageUp' || event.key === 'PageDown'
+    const step = isPage ? 10 : event.shiftKey ? 5 : 2
+    const forward = event.key === 'ArrowRight' || event.key === 'PageUp'
+    seekBySeconds(forward ? step : -step)
   } else if (event.key === 'Home' || event.key === '0') {
     event.preventDefault()
     if (audio.value) {
@@ -233,7 +250,7 @@ const bindCanvas = (element: HTMLCanvasElement | null) => {
       tag="button"
       class="stem-waveform-preview__waveform"
       type="button"
-      :title="t('stemSeparation.seekPreview')"
+      :title="waveformSeekTitle"
       :aria-label="t('stemSeparation.seekPreviewForStem', { stem: props.stemLabel })"
       @click="seekAndPlay"
       @dblclick.stop="play(true)"

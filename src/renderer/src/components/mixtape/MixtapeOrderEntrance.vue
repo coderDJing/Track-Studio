@@ -18,7 +18,31 @@ function onEntryKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     if (!props.disabled) emit('open')
+    return
   }
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (!['ArrowUp', 'ArrowDown', '[', ']', 'Home', 'End'].includes(event.key)) return
+  const container = (event.currentTarget as HTMLElement | null)?.closest(
+    'table, ul, ol, section, [role="grid"], [role="list"], div'
+  )
+  const root =
+    container?.parentElement?.closest('table, section, [data-order-preview]') ?? container
+  const entries = root ? [...root.querySelectorAll<HTMLButtonElement>('button.entry')] : []
+  if (entries.length < 2) return
+  const idx = entries.indexOf(event.currentTarget as HTMLButtonElement)
+  if (idx < 0) return
+  const forward = event.key === 'ArrowDown' || event.key === ']'
+  const targetIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? entries.length - 1
+        : Math.max(0, Math.min(entries.length - 1, idx + (forward ? 1 : -1)))
+  if (targetIdx === idx) return
+  event.preventDefault()
+  event.stopPropagation()
+  entries[targetIdx]?.focus({ preventScroll: true })
+  entries[targetIdx]?.scrollIntoView({ block: 'nearest' })
 }
 const length = computed(() => {
   const beats = props.entry.beats

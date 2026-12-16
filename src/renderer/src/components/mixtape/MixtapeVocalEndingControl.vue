@@ -3,9 +3,21 @@ import { useI18n } from 'vue-i18n'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import singleCheckbox from '../singleCheckbox.vue'
 
-defineProps<{ enabled: boolean; busy: boolean }>()
+const props = defineProps<{ enabled: boolean; busy: boolean }>()
 const emit = defineEmits<{ change: [enabled: boolean] }>()
 const { t } = useI18n()
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === ' ') {
+    event.stopPropagation()
+    return
+  }
+  if (props.busy || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.code === 'KeyV' || event.key === 'Enter') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('change', !props.enabled)
+  }
+}
 </script>
 <template>
   <bubbleBoxTrigger
@@ -13,7 +25,7 @@ const { t } = useI18n()
     class="vocal-ending"
     :title="t('mixtape.libraryFit.vocalEndingHint')"
     @pointerdown.stop
-    @keydown.space.stop
+    @keydown="onKeydown"
     @wheel.prevent="!busy && $event.deltaY && emit('change', !enabled)"
   >
     <singleCheckbox

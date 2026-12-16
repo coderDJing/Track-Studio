@@ -25,6 +25,16 @@ import {
 } from '../../composables/mixtape/studioVstLibrary'
 import MixtapeVstPresetCurve from './MixtapeVstPresetCurve.vue'
 import MixtapeFxPresetCurve from './MixtapeFxPresetCurve.vue'
+import MixtapeFxPresetsSidePanel from './MixtapeFxPresetsSidePanel.vue'
+import {
+  formatFxLibraryItemHint,
+  formatFxPresetSourceInfo,
+  formatVstLibraryPluginHint,
+  formatVstLibraryPluginInfo,
+  resolveFxPresetTargetActionKey,
+  resolvePresetGridNextIndex,
+  stepLibraryScope
+} from '../../composables/mixtape/studioFxPresetBrowser'
 const props = defineProps<{
   effect: StudioTransitionEffect
   bank?: FxLibraryBank
@@ -68,37 +78,9 @@ const pluginBusy = computed(
     props.rack?.locked.value ||
     props.rack?.inspecting.value
 )
-const pluginInfo = (item: VstLibraryItem) => {
-  if (!item.plugin) return tr('vstLibraryMissing')
-  const text = item.source === 'saved' ? item.plugin.name : item.plugin.vendor
-  return [
-    'VST3',
-    item.width
-      ? Number(item.width.toFixed(2)) + ' s'
-      : item.preset
-        ? Math.round(item.preset.mix * 100) + '%'
-        : '',
-    text
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
+const pluginInfo = (item: VstLibraryItem) => formatVstLibraryPluginInfo(item, tr)
 const pluginHint = (item: VstLibraryItem) =>
-  [
-    item.name,
-    pluginInfo(item),
-    full.value
-      ? tr('vstLibraryFull')
-      : item.plugin
-        ? props.target === 'sample'
-          ? tr('fxLibrarySample')
-          : item.width
-            ? tr('vstMotionHint')
-            : tr('vstAdd')
-        : ''
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  formatVstLibraryPluginHint({ item, full: full.value, target: props.target, tr })
 const vstKey = (id: string) => 'vst:' + id
 function removeVst(id: string) {
   if (pluginBusy.value || !props.rack) return
@@ -130,7 +112,7 @@ watch(
   { immediate: true }
 )
 const query = ref('')
-const field = ref<HTMLInputElement>()
+const sidePanel = ref<InstanceType<typeof MixtapeFxPresetsSidePanel>>()
 const search = ref<HTMLInputElement>()
 const library = ref<HTMLElement>()
 const name = ref('')
@@ -150,14 +132,10 @@ const scopes = computed(
     ] as const
 )
 function onScopeWheel(event: WheelEvent) {
-  const list = scopes.value
-  if (list.length < 2) return
   const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
   if (!delta) return
-  const current = list.findIndex(([id]) => id === scope.value)
-  if (current < 0) return
-  const next = Math.max(0, Math.min(list.length - 1, current + (delta > 0 ? 1 : -1)))
-  if (next !== current) scope.value = list[next][0] as LibraryScope
+  const next = stepLibraryScope(scopes.value, scope.value, delta > 0 ? 1 : -1)
+  if (next) scope.value = next
 }
 const { pins, togglePin, pinError } = useScratchFavorites()
 const all = computed(() =>
@@ -174,48 +152,29 @@ const existing = computed(() =>
   )
 )
 const failedRead = computed(() => catalog.value.errors.includes(props.effect))
-const action = computed(() =>
-  tr(
-    props.target === 'track'
-      ? 'fxLibraryInsert'
-      : props.target === 'sample'
-        ? 'fxLibrarySample'
-        : 'fxLibraryPair'
-  )
-)
+const action = computed(() => tr(resolveFxPresetTargetActionKey(props.target)))
 const summary = (item: FxLibraryItem) => label(item.effect) + ' · ' + beatsText(item.beats)
-const sourceLabel = {
-  saved: 'fxLibraryMine',
-  starter: 'fxLibraryStarter',
-  favorite: 'fxLibraryStar'
-} as const
 const hint = (item: FxLibraryItem) =>
-  tr(sourceLabel[item.source]) +
-  ' · ' +
-  label(item.effect) +
-  ' · ' +
-  t('mixtape.studio.fxPresetHint', {
-    name: item.name,
-    beats: Number(item.beats.toFixed(2)),
-    mix: Math.round(100 * (item.range.mix ?? 1))
-  }) +
-  ' · ' +
-  action.value
+  formatFxLibraryItemHint({
+    item,
+    actionText: action.value,
+    effectLabel: label,
+    tr,
+    formatPresetHint: (args) => t('mixtape.studio.fxPresetHint', args)
+  })
 const sourceName = computed(
   () => (props.trial ? tr('fxLibraryPreview') + ' · ' : '') + label(props.effect)
 )
-const sourceInfo = computed(
-  () =>
-    beatsText(props.beats) +
-    ' · ' +
-    tr('fxMix') +
-    ' ' +
-    Math.round(100 * (props.range.mix ?? 1)) +
-    '%'
+const sourceInfo = computed(() =>
+  formatFxPresetSourceInfo({
+    beats: props.beats,
+    range: props.range,
+    beatsText,
+    tr
+  })
 )
 function focusName() {
-  field.value?.focus()
-  field.value?.select()
+  sidePanel.value?.focusName()
 }
 onMounted(() => search.value?.focus({ preventScroll: true }))
 defineExpose({ focusName })
@@ -279,7 +238,7 @@ function clearSearch() {
   search.value?.focus()
 }
 function escape(e?: KeyboardEvent) {
-  if (e?.target === field.value) {
+  if (e?.target instanceof HTMLInputElement && e.target.hasAttribute('data-preset-name')) {
     if (name.value) {
       name.value = ''
       saved.value = ''
@@ -293,18 +252,13 @@ function escape(e?: KeyboardEvent) {
   else emit('close')
 }
 function stepScope(direction: -1 | 1) {
-  const list = scopes.value
-  if (list.length < 2) return
-  const current = list.findIndex(([id]) => id === scope.value)
-  if (current < 0) return
-  const next = Math.max(0, Math.min(list.length - 1, current + direction))
-  if (next !== current) scope.value = list[next][0] as LibraryScope
+  const next = stepLibraryScope(scopes.value, scope.value, direction)
+  if (next) scope.value = next
 }
 function navigate(e: KeyboardEvent) {
   const grid = library.value
   if (!grid || props.busy || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
   const fromSearch = e.target === search.value
-  if (fromSearch && e.key !== 'ArrowDown') return
   if (
     !fromSearch &&
     !(e.target instanceof HTMLButtonElement && e.target.hasAttribute('data-preset-apply'))
@@ -314,40 +268,26 @@ function navigate(e: KeyboardEvent) {
     grid.querySelectorAll<HTMLButtonElement>('[data-preset-apply]:enabled')
   )
   const index = buttons.findIndex((b) => b === e.target)
-  // Grid columns change with the width of the dock, not just the window.
   const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length
-  let to: number
-  switch (e.key) {
-    case 'ArrowDown':
-      to = fromSearch ? 0 : index + columns
-      break
-    case 'ArrowUp':
-      to = index - columns
-      break
-    case 'ArrowLeft':
-      to = Math.max(0, index - 1)
-      break
-    case 'ArrowRight':
-      to = index + 1
-      break
-    case 'Home':
-      to = 0
-      break
-    case 'End':
-      to = buttons.length - 1
-      break
-    default:
-      return
-  }
+  const target = resolvePresetGridNextIndex({
+    key: e.key,
+    fromSearch,
+    index,
+    total: buttons.length,
+    columns
+  })
+  if (!target) return
   e.preventDefault()
-  if (to < 0) return search.value?.focus()
-  const next = buttons[Math.min(to, buttons.length - 1)]
+  if (target.action === 'focusSearch') return search.value?.focus()
+  const next = buttons[target.index]
   next?.focus({ preventScroll: true })
   next?.scrollIntoView({ block: 'nearest' })
 }
 function key(e: KeyboardEvent) {
   if (e.isComposing) return
-  const inTextInput = e.target === search.value || e.target === field.value
+  const inTextInput =
+    e.target === search.value ||
+    (e.target instanceof HTMLInputElement && e.target.hasAttribute('data-preset-name'))
   if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
     const digitMatch = /^Digit([1-6])$/.exec(e.code)
     if (digitMatch) {
@@ -403,7 +343,14 @@ function key(e: KeyboardEvent) {
       }
     }
   }
-  if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') return navigate(e)
+  if (
+    e.key.startsWith('Arrow') ||
+    e.key === 'Home' ||
+    e.key === 'End' ||
+    e.key === 'PageUp' ||
+    e.key === 'PageDown'
+  )
+    return navigate(e)
   if (
     e.key === 'Enter' &&
     e.target instanceof HTMLButtonElement &&
@@ -417,10 +364,22 @@ function key(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault()
     escape(e)
-  } else if ((e.metaKey || e.ctrlKey) && e.code === 'KeyF') {
+  } else if (
+    ((e.metaKey || e.ctrlKey) && e.code === 'KeyF') ||
+    (!inTextInput && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === '/')
+  ) {
     e.preventDefault()
     search.value?.focus()
     search.value?.select()
+  } else if (
+    (e.metaKey || e.ctrlKey) &&
+    !e.altKey &&
+    !e.shiftKey &&
+    e.code === 'KeyS' &&
+    !vstTab.value
+  ) {
+    e.preventDefault()
+    focusName()
   } else if (e.key === 'Enter' && e.target === search.value && !props.busy) {
     e.preventDefault()
     library.value?.querySelector<HTMLButtonElement>('[data-preset-apply]')?.click()
@@ -661,69 +620,28 @@ const deleteLabel = (item: FxLibraryItem) =>
         </button>
       </div>
     </div>
-    <aside v-if="vstTab && rack">
-      <strong>{{ tr('vstRack') }}</strong>
-      <small>{{
-        t('mixtape.studio.vstLibrarySlot', { n: rack.usedSlots.value, max: VST_SLOTS })
-      }}</small>
-      <div class="slots" :aria-label="tr('vstChain')" role="group">
-        <BubbleBoxTrigger
-          v-for="(slot, i) of rack.chain.value"
-          :key="slot.id"
-          tag="button"
-          type="button"
-          wrapper-tag="span"
-          :data-plugin-slot="i"
-          :disabled="pluginBusy"
-          :aria-label="i + 1 + ' · ' + slot.name"
-          :title="i + 1 + ' · ' + slot.name + (slot.bypass ? ' · ' + tr('vstBypass') : '')"
-          :class="{ bypass: slot.bypass }"
-          @click="rack.openSlot(slot.id)"
-          >{{ i + 1 }}</BubbleBoxTrigger
-        >
-        <i
-          v-for="i of VST_SLOTS - rack.chain.value.length"
-          :key="i"
-          :class="{ trimmed: i <= rack.trimmedSlots.value.length }"
-        />
-      </div>
-      <span v-if="full || rack.error.value" role="alert">{{
-        full ? tr('vstLibraryFull') : rack.error.value
-      }}</span>
-      <button
-        type="button"
-        data-plugin-rack
-        :disabled="pluginBusy"
-        @click="rack.openSlot(rack.slot.value?.id)"
-      >
-        {{ tr('vstLibraryOpen') }}
-      </button>
-    </aside>
-    <form v-else @submit.prevent="save">
-      <BubbleBoxTrigger
-        tag="strong"
-        :title="tr('fxLibrarySave') + ' · ' + sourceName + ' · ' + sourceInfo"
-        data-preset-source-label
-        >{{ sourceName }}</BubbleBoxTrigger
-      >
-      <small>{{ sourceInfo }}</small>
-      <MixtapeFxPresetCurve class="source" :effect="effect" :range="range" :beats="beats" />
-      <input
-        ref="field"
-        v-model="name"
-        data-preset-name
-        maxlength="48"
-        :aria-label="tr('fxPresetName')"
-        :placeholder="tr('fxPresetName')"
-        @input="saved = ''"
-      />
-      <button type="submit" data-preset-save :disabled="!name.trim() || busy || failedRead">
-        {{ tr(saved ? 'fxLibraryDone' : existing ? 'fxPresetUpdate' : 'fxPresetSave') }}
-      </button>
-      <span v-if="failed || pinError || catalog.errors.length" role="alert"
-        >{{ tr('fxPresetError') }} {{ catalog.errors.map(label).join(' / ') }}</span
-      >
-    </form>
+    <MixtapeFxPresetsSidePanel
+      ref="sidePanel"
+      v-model:name="name"
+      :vst-tab="vstTab"
+      :rack="rack"
+      :plugin-busy="pluginBusy"
+      :full="full"
+      :effect="effect"
+      :range="range"
+      :beats="beats"
+      :source-name="sourceName"
+      :source-info="sourceInfo"
+      :saved="saved"
+      :existing="existing"
+      :busy="busy"
+      :failed-read="failedRead"
+      :failed="failed"
+      :pin-error="!!pinError"
+      :catalog-errors="catalog.errors"
+      @save="save"
+      @clear-saved="saved = ''"
+    />
   </section>
 </template>
 <style scoped>
@@ -736,9 +654,7 @@ const deleteLabel = (item: FxLibraryItem) =>
   min-height: 0;
   color: var(--text-secondary);
 }
-.browser,
-aside,
-form {
+.browser {
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -881,42 +797,6 @@ header output {
   background: var(--waveform-bg);
   border-radius: 2px;
 }
-.slots {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 2px;
-  margin: 3px 0;
-}
-.slots {
-  align-items: center;
-}
-.slots i {
-  height: 5px;
-  background: var(--border);
-}
-.slots i.trimmed {
-  background: var(--text-weak);
-}
-.slots button {
-  width: 100%;
-  height: 17px;
-  font-size: 10px;
-  padding: 0;
-  border: 0;
-  border-bottom: 2px solid var(--studio-sample);
-}
-.slots button.bypass {
-  border-color: var(--text-weak);
-  color: var(--text-weak);
-}
-.slots button:hover:enabled {
-  border-color: var(--studio-amber);
-}
-aside [role='alert'] {
-  overflow: auto;
-  scrollbar-width: thin;
-}
-
 .thumb {
   width: 38px;
   height: 23px;
@@ -949,46 +829,18 @@ small {
   margin: auto;
   flex-wrap: wrap;
 }
-aside,
-form {
-  gap: 4px;
-  align-self: stretch;
-  justify-content: center;
-}
-form .source {
-  height: 32px;
-  width: 100%;
-}
-form button {
-  color: var(--studio-amber);
-}
-[role='alert'] {
-  color: var(--studio-amber);
-}
 @container fx (max-height:185px) {
   .library {
     max-height: 94px;
   }
-  form .source {
-    height: 22px;
-  }
 }
 @container fx (max-height:155px) {
-  .browser,
-  aside,
-  form {
+  .browser {
     gap: 3px;
   }
   .library {
     max-height: 73px;
     gap: 3px;
-  }
-  form .source {
-    height: 16px;
-  }
-  form input,
-  form button {
-    height: 18px;
   }
 }
 @media (max-width: 525px) {
@@ -999,15 +851,6 @@ form button {
   }
   .library {
     max-height: 115px;
-  }
-  aside,
-  form {
-    display: grid;
-    align-items: center;
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  form .source {
-    display: none;
   }
 }
 @media (max-width: 475px) {

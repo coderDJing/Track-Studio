@@ -34,6 +34,20 @@ const rows = computed(() =>
     return [{ field, paths }]
   })
 )
+function onRowKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (!['ArrowUp', 'ArrowDown', '[', ']'].includes(event.key)) return
+  const host = (event.currentTarget as HTMLElement | null)?.parentElement
+  const buttons = host ? [...host.querySelectorAll<HTMLButtonElement>('button.rhythm-row')] : []
+  if (buttons.length < 2) return
+  const idx = buttons.indexOf(event.currentTarget as HTMLButtonElement)
+  const forward = event.key === 'ArrowDown' || event.key === ']'
+  const next = buttons[(idx + (forward ? 1 : -1) + buttons.length) % buttons.length]
+  if (!next || next === event.currentTarget) return
+  event.preventDefault()
+  event.stopPropagation()
+  next.focus({ preventScroll: true })
+}
 </script>
 <template>
   <BubbleBoxTrigger
@@ -42,10 +56,11 @@ const rows = computed(() =>
     tag="button"
     type="button"
     class="rhythm-row"
-    :title="t('mixtape.rhythmFx.' + row.field + 'Hint')"
+    :title="`${t('mixtape.rhythmFx.' + row.field + 'Hint')} (${row.paths.length}×)`"
     :aria-label="
       t('mixtape.rhythmFx.' + row.field) + ' · ' + t('mixtape.rhythmFx.' + row.field + 'Hint')
     "
+    @keydown="onRowKeydown"
     @click="$emit('edit')"
   >
     <span>{{ t('mixtape.rhythmFx.' + row.field) }}</span>

@@ -6,9 +6,8 @@ import type { MixtapeTrack } from '@renderer/composables/mixtape/types'
 const props = defineProps<{ track: MixtapeTrack; duration: number }>()
 const { t } = useI18n()
 const marked = computed(() =>
-  trackRangeLabels(props.track).map((span) => ({
-    ...span,
-    text: span.fields
+  trackRangeLabels(props.track).map((span) => {
+    const labelText = span.fields
       .map((field) =>
         field === 'vocalOnlyRanges'
           ? t('mixtape.soloRangeVocal')
@@ -19,7 +18,13 @@ const marked = computed(() =>
               })
       )
       .join(' · ')
-  }))
+    const spanSec = Math.max(0, span.endSec - span.startSec)
+    return {
+      ...span,
+      spanSec,
+      text: spanSec >= 1.5 ? `${labelText} · ${spanSec.toFixed(1)}s` : labelText
+    }
+  })
 )
 </script>
 <template>
@@ -27,6 +32,7 @@ const marked = computed(() =>
     v-for="span in marked"
     :key="span.startSec"
     class="sample-selection__muted"
+    :data-range-span="span.spanSec.toFixed(2)"
     :style="{
       left: (100 * span.startSec) / duration + '%',
       width: (100 * (span.endSec - span.startSec)) / duration + '%'

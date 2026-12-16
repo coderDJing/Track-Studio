@@ -55,6 +55,34 @@ function setEnergyArc(arc: MixtapeEnergyArc) {
     ...(arc !== 'auto' && options.value.energyWeight < 0.35 ? { energyWeight: 0.65 } : {})
   }
 }
+function onWeightKeydown(key: (typeof keys)[number], event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || (!event.shiftKey && (event.key === '0' || event.code === 'KeyR'))) {
+    event.preventDefault()
+    event.stopPropagation()
+    resetWeight(key)
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    const current = Math.round(options.value[key] * 100)
+    const next = Math.max(0, Math.min(100, current + (event.key === 'PageUp' ? 20 : -20)))
+    if (next !== current) options.value = { ...options.value, [key]: next / 100 }
+  }
+}
+function onPresetsGroupKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  const host = event.currentTarget as HTMLElement | null
+  if (!host) return
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  if (buttons.length < 2) return
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  if (idx < 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  const nextIdx = (idx + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
+  buttons[nextIdx]?.focus({ preventScroll: true })
+}
 function onPresetWheel(event: WheelEvent) {
   const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
   if (!delta) return
@@ -175,6 +203,7 @@ const isModified = computed(
       role="group"
       :aria-label="t('mixtape.harmonicOrder.presets')"
       @wheel.prevent="onPresetWheel"
+      @keydown="onPresetsGroupKeydown"
     >
       <button
         v-for="preset in presets"
@@ -192,6 +221,7 @@ const isModified = computed(
       role="group"
       :aria-label="t('mixtape.harmonicOrder.energyArc.label')"
       @wheel.prevent="onEnergyArcWheel"
+      @keydown="onPresetsGroupKeydown"
     >
       <BubbleBoxTrigger
         v-for="arc in energyArcs"
@@ -230,7 +260,7 @@ const isModified = computed(
           @input="changeWeight(key, $event)"
           @wheel.prevent="wheelWeight(key, $event)"
           @dblclick="resetWeight(key)"
-          @keydown.home.prevent="resetWeight(key)"
+          @keydown="onWeightKeydown(key, $event)"
         />
         <span class="ends">
           <span>{{ key === 'keyPriority' ? 'BPM' : t('mixtape.harmonicOrder.weak') }}</span>

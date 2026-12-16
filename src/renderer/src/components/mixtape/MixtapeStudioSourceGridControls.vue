@@ -109,15 +109,24 @@ function handlePanelKeydown(event: KeyboardEvent) {
   if (
     event.key === 'ArrowUp' ||
     event.key === 'ArrowDown' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown' ||
     event.code === 'BracketLeft' ||
     event.code === 'BracketRight' ||
     event.key === '[' ||
     event.key === ']'
   ) {
-    const forward = event.key === 'ArrowDown' || event.code === 'BracketRight' || event.key === ']'
+    const isPage = event.key === 'PageUp' || event.key === 'PageDown'
+    const forward =
+      event.key === 'ArrowDown' ||
+      event.key === 'PageDown' ||
+      event.code === 'BracketRight' ||
+      event.key === ']'
     const index = rows.value.findIndex((row) => row.track.id === chosen.value)
-    const next = rows.value[index + (forward ? 1 : -1)]
-    if (next) {
+    const step = (isPage ? 5 : 1) * (forward ? 1 : -1)
+    const nextIdx = Math.max(0, Math.min(rows.value.length - 1, (index < 0 ? 0 : index) + step))
+    const next = rows.value[nextIdx]
+    if (next && next.track.id !== chosen.value) {
       event.preventDefault()
       chosen.value = next.track.id
     }

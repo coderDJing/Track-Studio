@@ -3,6 +3,7 @@ import MixtapeTransitionKey from './MixtapeTransitionKey.vue'
 import MixtapeStudioFxEditor from './MixtapeStudioFxEditor.vue'
 import MixtapeFxSolo from './MixtapeFxSolo.vue'
 import MixtapeOverlapControls from './MixtapeOverlapControls.vue'
+import MixtapeStudioInspectorMetaBar from './MixtapeStudioInspectorMetaBar.vue'
 import type { OverlapFade, OverlapPreview } from '../../composables/mixtape/transitionLengthFade'
 import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
 import { computed, ref, watch } from 'vue'
@@ -13,11 +14,18 @@ import type { MixParamId } from '../../composables/mixtape/useMixtapeMixParamUi'
 import type { StudioStemPreparation } from '../../composables/mixtape/mixtapeStudioStem'
 import type { useTransitionAudition } from '../../composables/mixtape/useTransitionAudition'
 import {
-  clubCraftMixPresetFx,
   isStemMixPreset,
-  type ClubCraftMixPreset,
   type StudioTransitionPreset
 } from '../../composables/mixtape/clubCraftTransitionPresets'
+import {
+  STUDIO_INSPECTOR_CATEGORIES as categories,
+  STUDIO_STEM_PRESETS as stemPresets,
+  STUDIO_TONE_PRESETS as tonePresets,
+  hasFxStudioPreset as hasFxPreset,
+  resolveActiveStudioPresetList,
+  stepStudioInspectorCategory,
+  stepStudioInspectorPreset
+} from '../../composables/mixtape/studioInspectorPresets'
 import { studioTransitionEffects } from '@shared/mixtapeStudioTransitionFx'
 import type { StudioTransitionFxControls } from '../../composables/mixtape/useStudioTransitionFx'
 import type { AutomationChange } from '@shared/mixtapeTransitionMove'
@@ -142,25 +150,13 @@ function choosePreset(preset: StudioTransitionPreset) {
   emit('preset', preset)
 }
 const activePresetList = computed<readonly StudioTransitionPreset[]>(() =>
-  props.category === 'stems' ? stemPresets : tonePresets
+  resolveActiveStudioPresetList(props.category)
 )
 function stepPreset(delta: -1 | 1) {
-  const list = activePresetList.value
-  if (
-    !list.length ||
-    props.presetBusy ||
-    props.locked ||
-    (props.category === 'stems' && !!props.stemPreparation)
-  )
+  if (props.presetBusy || props.locked || (props.category === 'stems' && !!props.stemPreparation))
     return
-  const currentIdx = lastAppliedPreset.value ? list.indexOf(lastAppliedPreset.value) : -1
-  const nextIdx =
-    currentIdx < 0
-      ? delta > 0
-        ? 0
-        : list.length - 1
-      : (currentIdx + delta + list.length) % list.length
-  choosePreset(list[nextIdx])
+  const next = stepStudioInspectorPreset(activePresetList.value, lastAppliedPreset.value, delta)
+  if (next) choosePreset(next)
 }
 watch([() => props.category, () => props.row], () => {
   lastAppliedPreset.value = null
@@ -172,35 +168,6 @@ watch(
   },
   { flush: 'post' }
 )
-const categories = [
-  { id: 'curves', label: 'mixtape.studio.curveTone' },
-  { id: 'stems', label: 'mixtape.studio.curveStems' },
-  { id: 'effects', label: 'mixtape.studio.curveEffects' }
-] as const
-const tonePresets = [
-  'crossfade',
-  'low',
-  'mid',
-  'high',
-  'bassSwap',
-  'hardCut',
-  'hpfSweep',
-  'lpfSweep',
-  'echoOut',
-  'reverbWash',
-  'brakeStop',
-  'rollDrop',
-  'backspinEcho',
-  'gateSwap',
-  'spiralWash'
-] as const
-const hasFxPreset = (preset: StudioTransitionPreset) =>
-  preset !== 'crossfade' &&
-  preset !== 'low' &&
-  preset !== 'mid' &&
-  preset !== 'high' &&
-  !!clubCraftMixPresetFx(preset as ClubCraftMixPreset)
-const stemPresets = ['stemBlend', 'stemCrossfadeAll', 'stemSwap', 'stemFull'] as const
 const transitionAudition = computed(
   () =>
     !!props.audition.session.value &&
@@ -221,10 +188,18 @@ function wheelPreset(event: WheelEvent) {
 }
 function wheelCategory(event: WheelEvent) {
   if (!event.deltaY) return
-  const idx = categories.findIndex((item) => item.id === props.category)
-  if (idx < 0) return
-  const next = categories[idx + (event.deltaY > 0 ? 1 : -1)]
-  if (next) emit('category', next.id)
+  const next = stepStudioInspectorCategory(props.category, event.deltaY > 0 ? 1 : -1)
+  if (next) emit('category', next)
+}
+function wheelCurveOptions(event: WheelEvent) {
+  if (props.curveBusy || !curveOptions.value.length) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const list = curveOptions.value
+  const idx = list.findIndex((opt) => opt.id === props.param)
+  const next =
+    list[Math.max(0, Math.min(list.length - 1, (idx < 0 ? 0 : idx) + (delta > 0 ? 1 : -1)))]
+  if (next && next.id !== props.param) emit('select', next.id)
 }
 function wheelCompareVersion(event: WheelEvent) {
   if (!event.deltaY || !props.audition.ready.value || props.audition.busy.value) return
@@ -257,6 +232,18 @@ function onInspectorKeydown(event: KeyboardEvent) {
       event.preventDefault()
       event.stopPropagation()
       handlePasteTransition()
+    }
+    return
+  }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    if (event.code === 'BracketLeft' || event.key === '[') {
+      event.preventDefault()
+      event.stopPropagation()
+      stepPreset(-1)
+    } else if (event.code === 'BracketRight' || event.key === ']') {
+      event.preventDefault()
+      event.stopPropagation()
+      stepPreset(1)
     }
     return
   }
@@ -293,6 +280,33 @@ function onInspectorKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     emit('toggleLock')
+  } else if (event.code === 'KeyC' && props.category !== 'curves') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('category', 'curves')
+  } else if (event.code === 'KeyS' && props.category !== 'stems') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('category', 'stems')
+  } else if (event.code === 'KeyE' && props.category !== 'effects') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('category', 'effects')
+  } else if (event.code === 'KeyR' && !props.locked && !props.lockBusy) {
+    if (props.category !== 'effects' && !props.stemPreparation && props.canResetCurve) {
+      event.preventDefault()
+      event.stopPropagation()
+      emit('resetCurve')
+    } else if (
+      props.category === 'effects' &&
+      props.effects?.clearAll &&
+      props.effects.active.length &&
+      !props.effects.busy
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      props.effects.clearAll()
+    }
   } else if (
     event.code === 'KeyM' &&
     !props.stemPreparation &&
@@ -460,141 +474,14 @@ const categoryHasEdit = computed(() => detectInspectorCategoryEdits(props.row))
         only-when-overflow
         >{{ names }}</BubbleBoxTrigger
       >
-      <div v-if="row.items.length === 2" class="studio-inspector-meta">
-        <BubbleBoxTrigger
-          v-if="transitionMeta.overlapText"
-          tag="span"
-          class="studio-inspector-pill"
-          :title="
-            t('mixtape.studio.inspectorOverlapHint', { sec: transitionMeta.overlapSec.toFixed(1) })
-          "
-          >{{ transitionMeta.overlapText }}</BubbleBoxTrigger
-        >
-        <BubbleBoxTrigger
-          v-if="transitionMeta.bpmText"
-          tag="span"
-          class="studio-inspector-pill"
-          :class="{ 'is-warn': transitionMeta.bpmWarn }"
-          :title="t('mixtape.studio.inspectorBpmHint')"
-          >{{ transitionMeta.bpmText }}</BubbleBoxTrigger
-        >
-        <BubbleBoxTrigger
-          v-if="transitionMeta.keyText"
-          tag="span"
-          class="studio-inspector-pill"
-          :class="{
-            'is-compatible': transitionMeta.compatible === true,
-            'is-clash': transitionMeta.compatible === false
-          }"
-          :title="
-            t(
-              transitionMeta.compatible === false
-                ? 'mixtape.studio.inspectorKeyClashHint'
-                : 'mixtape.studio.inspectorKeyCompatibleHint'
-            )
-          "
-          >{{ transitionMeta.keyText }}</BubbleBoxTrigger
-        >
-        <BubbleBoxTrigger
-          v-if="transitionMeta.energyText"
-          tag="span"
-          class="studio-inspector-pill"
-          :class="{
-            'is-energy-lift': transitionMeta.energyTrend === 'lift',
-            'is-energy-cool': transitionMeta.energyTrend === 'cool'
-          }"
-          data-transition-energy
-          :title="t('mixtape.studio.inspectorEnergyHint')"
-          >{{ transitionMeta.energyText }}</BubbleBoxTrigger
-        >
-        <BubbleBoxTrigger
-          v-if="transitionClash"
-          tag="span"
-          class="studio-inspector-pill"
-          :class="transitionClash.resolved ? 'is-compatible' : 'is-warn'"
-          data-transition-clash
-          :title="
-            transitionClash.resolved
-              ? t('mixtape.studio.transitionClashResolvedHint', {
-                  method: t(
-                    transitionClash.resolvedBy === 'stem'
-                      ? 'mixtape.studio.transitionClashMethodStem'
-                      : 'mixtape.studio.transitionClashMethodEq'
-                  ),
-                  out: transitionClash.outgoingLabel,
-                  in: transitionClash.incomingLabel
-                })
-              : t('mixtape.studio.transitionClashHint', {
-                  out: transitionClash.outgoingLabel,
-                  in: transitionClash.incomingLabel,
-                  sec: transitionClash.totalSec.toFixed(1)
-                })
-          "
-          >{{
-            transitionClash.resolved
-              ? t('mixtape.studio.transitionClashResolved')
-              : t('mixtape.studio.transitionClashBadge', {
-                  sec: transitionClash.totalSec.toFixed(1)
-                })
-          }}</BubbleBoxTrigger
-        >
-        <BubbleBoxTrigger
-          v-if="transitionClash && !transitionClash.resolved"
-          tag="button"
-          wrapper-tag="span"
-          type="button"
-          class="studio-resolve-clash"
-          data-resolve-clash
-          :disabled="presetBusy || lockBusy || locked"
-          :title="
-            t(
-              transitionClash.hasStems
-                ? 'mixtape.studio.transitionClashResolveStemHint'
-                : 'mixtape.studio.transitionClashResolveEqHint'
-            )
-          "
-          @click="emit('resolveClash', transitionClash.hasStems ? 'vocalStem' : 'midCarve')"
-        >
-          {{
-            t(
-              transitionClash.hasStems
-                ? 'mixtape.studio.transitionClashResolveStem'
-                : 'mixtape.studio.transitionClashResolveEq'
-            )
-          }}
-        </BubbleBoxTrigger>
-        <BubbleBoxTrigger
-          v-if="bassClash && !bassClash.resolved"
-          tag="span"
-          class="studio-clash-badge"
-          data-bass-clash-badge
-          :title="
-            t('mixtape.studio.transitionBassClashHint', { sec: bassClash.spanSec.toFixed(1) })
-          "
-          >{{
-            t('mixtape.studio.transitionBassClashBadge', { sec: bassClash.spanSec.toFixed(1) })
-          }}</BubbleBoxTrigger
-        >
-        <BubbleBoxTrigger
-          v-if="bassClash && !bassClash.resolved"
-          tag="button"
-          wrapper-tag="span"
-          type="button"
-          class="studio-resolve-clash"
-          data-resolve-bass-clash
-          :disabled="presetBusy || lockBusy || locked"
-          :title="
-            t(
-              bassClash.hasStems
-                ? 'mixtape.studio.transitionBassClashResolveStemHint'
-                : 'mixtape.studio.transitionBassClashResolveEqHint'
-            )
-          "
-          @click="emit('resolveClash', 'bassSwap')"
-        >
-          {{ t('mixtape.studio.transitionBassClashResolve') }}
-        </BubbleBoxTrigger>
-      </div>
+      <MixtapeStudioInspectorMetaBar
+        v-if="row.items.length === 2"
+        :meta="transitionMeta"
+        :transition-clash="transitionClash"
+        :bass-clash="bassClash"
+        :resolve-disabled="presetBusy || lockBusy || locked"
+        @resolve-clash="emit('resolveClash', $event)"
+      />
       <BubbleBoxTrigger
         v-if="row.items.length === 2"
         tag="button"
@@ -891,7 +778,7 @@ const categoryHasEdit = computed(() => detectInspectorCategoryEdits(props.row))
         </div>
       </div>
       <div v-else class="band-options">
-        <div class="studio-inspector-options">
+        <div class="studio-inspector-options" @wheel.prevent="wheelCurveOptions">
           <div
             v-for="option in curveOptions"
             :key="option.id"

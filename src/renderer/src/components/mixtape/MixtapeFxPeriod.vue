@@ -16,15 +16,40 @@ function change(e: Event) {
   const n = Number((e.target as HTMLSelectElement).value)
   emit('change', n === base.value ? undefined : n)
 }
-function handleWheel(event: WheelEvent) {
+function stepPeriod(delta: number) {
   if (props.disabled) return
   const current = props.value ?? base.value
   const index = fxPeriods.findIndex((item) => item === current)
   if (index < 0) return
-  const nextIndex = Math.max(0, Math.min(fxPeriods.length - 1, index + (event.deltaY < 0 ? 1 : -1)))
+  const nextIndex = Math.max(0, Math.min(fxPeriods.length - 1, index + delta))
   if (nextIndex === index) return
   const next = fxPeriods[nextIndex]
   emit('change', next === base.value ? undefined : next)
+}
+function handleWheel(event: WheelEvent) {
+  if (!event.deltaY) return
+  stepPeriod(event.deltaY < 0 ? 1 : -1)
+}
+function handleKeydown(event: KeyboardEvent) {
+  if (props.disabled || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || (!event.shiftKey && (event.key === '0' || event.code === 'KeyR'))) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('change')
+  } else if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    stepPeriod(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    stepPeriod(event.key === 'PageUp' ? 2 : -2)
+  }
 }
 </script>
 <template>
@@ -42,8 +67,7 @@ function handleWheel(event: WheelEvent) {
       @change="change"
       @wheel.prevent="handleWheel"
       @dblclick="emit('change')"
-      @keydown.home.prevent.stop="!disabled && emit('change')"
-      @keydown.0.prevent.stop="!disabled && emit('change')"
+      @keydown="handleKeydown"
     >
       <option v-for="(n, i) of fxPeriods" :key="n" :value="n">
         {{ t('mixtape.studio.delayBeatUnit', { n: fractions[i] ?? n }) }}

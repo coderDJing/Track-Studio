@@ -173,6 +173,9 @@ async function onBankKeyDown(event: KeyboardEvent) {
   if (event.key === 'ArrowDown')
     nextIndex = Math.min(items.length - 1, (index < 0 ? -1 : index) + 1)
   else if (event.key === 'ArrowUp') nextIndex = Math.max(0, (index < 0 ? 1 : index) - 1)
+  else if (event.key === 'PageDown')
+    nextIndex = Math.min(items.length - 1, (index < 0 ? 0 : index) + 4)
+  else if (event.key === 'PageUp') nextIndex = Math.max(0, (index < 0 ? 0 : index) - 4)
   else if (event.key === 'Home') nextIndex = 0
   else if (event.key === 'End') nextIndex = items.length - 1
   else return
@@ -216,6 +219,8 @@ async function onPluginKeyDown(event: KeyboardEvent) {
   let nextIndex: number
   if (event.key === 'ArrowDown') nextIndex = Math.min(uids.length - 1, index + 1)
   else if (event.key === 'ArrowUp') nextIndex = Math.max(0, index - 1)
+  else if (event.key === 'PageDown') nextIndex = Math.min(uids.length - 1, index + 4)
+  else if (event.key === 'PageUp') nextIndex = Math.max(0, index - 4)
   else if (event.key === 'Home') nextIndex = 0
   else if (event.key === 'End') nextIndex = uids.length - 1
   else return

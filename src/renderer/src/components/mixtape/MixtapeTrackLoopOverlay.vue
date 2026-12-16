@@ -41,8 +41,17 @@ const handleGridLineKeydown = (
     props.handleTrackLoopGridLineClick(props.item, line.baseSec, line.displaySec, line.disabled)
     return
   }
-  const isPrev = event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
-  const isNext = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  const isPage = event.key === 'PageUp' || event.key === 'PageDown'
+  const isPrev =
+    event.key === 'ArrowLeft' ||
+    event.key === 'PageDown' ||
+    event.code === 'BracketLeft' ||
+    event.key === '['
+  const isNext =
+    event.key === 'ArrowRight' ||
+    event.key === 'PageUp' ||
+    event.code === 'BracketRight' ||
+    event.key === ']'
   if (!isPrev && !isNext && event.key !== 'Home' && event.key !== 'End') return
   const host = (event.currentTarget as HTMLElement | null)?.closest('.mixtape-track-loop')
   if (!host) return
@@ -51,12 +60,13 @@ const handleGridLineKeydown = (
   ]
   if (!nodes.length) return
   const idx = nodes.indexOf(event.currentTarget as HTMLElement)
+  const stride = isPage ? 4 : 1
   const targetIdx =
     event.key === 'Home'
       ? 0
       : event.key === 'End'
         ? nodes.length - 1
-        : Math.max(0, Math.min(nodes.length - 1, (idx < 0 ? 0 : idx) + (isNext ? 1 : -1)))
+        : Math.max(0, Math.min(nodes.length - 1, (idx < 0 ? 0 : idx) + (isNext ? stride : -stride)))
   if (targetIdx === idx) return
   event.preventDefault()
   event.stopPropagation()
@@ -69,6 +79,18 @@ const handleRepeatKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Delete' || event.key === 'Backspace') {
     event.preventDefault()
     if (!event.repeat) props.handleTrackLoopRemove(props.item.track.id, control.loopKey)
+    return
+  }
+  if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    const step: -1 | 1 = event.key === 'PageUp' ? 1 : -1
+    if (step === 1 && control.canIncrease) {
+      props.handleTrackLoopRepeatStep(props.item, 1)
+      props.handleTrackLoopRepeatStep(props.item, 1)
+    } else if (step === -1 && control.canDecrease) {
+      props.handleTrackLoopRepeatStep(props.item, -1)
+      props.handleTrackLoopRepeatStep(props.item, -1)
+    }
     return
   }
   if (

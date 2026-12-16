@@ -129,10 +129,65 @@ const onQuickLevelsWheel = (event: WheelEvent) => {
     props.editor.setSelectedEnvelopeDb(next)
   }
 }
+const onPillRowKeydown = (event: KeyboardEvent) => {
+  if (props.disabled || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (!['ArrowLeft', 'ArrowRight', '[', ']', 'Home', 'End'].includes(event.key)) return
+  const host = event.currentTarget as HTMLElement | null
+  if (!host) return
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  if (buttons.length < 2) return
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  if (idx < 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  const forward = event.key === 'ArrowRight' || event.key === ']'
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? buttons.length - 1
+        : (idx + (forward ? 1 : -1) + buttons.length) % buttons.length
+  buttons[nextIdx]?.focus({ preventScroll: true })
+}
+const onToolbarKeydown = (event: KeyboardEvent) => {
+  if (
+    props.disabled ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return
+  if (event.target instanceof HTMLInputElement) return
+  if (event.code === 'KeyS') {
+    event.preventDefault()
+    event.stopPropagation()
+    props.editor.toggleEnvelopeSnap()
+  } else if (event.code === 'KeyZ' && !props.editor.isEnvelopeGestureActive.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('toggle-expanded')
+  } else if (event.code === 'KeyI' && props.curveActions && !props.curveActions.blocked.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.curveActions.toggleIsolation()
+  } else if (event.code === 'KeyX' && props.curveActions && !props.curveActions.blocked.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.curveActions.next()
+  }
+}
 </script>
 
 <template>
-  <div class="envelope-toolbar" :aria-label="t('mixtape.envelopeTools')">
+  <div
+    class="envelope-toolbar"
+    :aria-label="t('mixtape.envelopeTools')"
+    @keydown="onToolbarKeydown"
+  >
     <div
       class="envelope-toolbar__tools"
       role="group"
@@ -236,7 +291,11 @@ const onQuickLevelsWheel = (event: WheelEvent) => {
       @click="curveActions?.clear(action.partial)"
       >{{ t('mixtape.studio.' + action.label) }}</bubbleBoxTrigger
     >
-    <div v-if="editor.envelopeRange.value" class="envelope-toolbar__range-shapes">
+    <div
+      v-if="editor.envelopeRange.value"
+      class="envelope-toolbar__range-shapes"
+      @keydown="onPillRowKeydown"
+    >
       <span class="envelope-toolbar__range-span">
         {{ (editor.envelopeRange.value.end - editor.envelopeRange.value.start).toFixed(1) }} s
       </span>
@@ -280,6 +339,7 @@ const onQuickLevelsWheel = (event: WheelEvent) => {
       v-if="editor.selectedEnvelopeValue.value"
       class="envelope-toolbar__levels"
       @wheel.prevent="onQuickLevelsWheel"
+      @keydown="onPillRowKeydown"
     >
       <bubbleBoxTrigger
         tag="button"

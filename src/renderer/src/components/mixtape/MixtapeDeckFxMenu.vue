@@ -150,7 +150,8 @@ function key(e: KeyboardEvent) {
       }
     }
   }
-  if (!['ArrowUp', 'ArrowDown', '[', ']', 'Home', 'End'].includes(e.key)) return
+  if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', '[', ']', 'Home', 'End'].includes(e.key))
+    return
   e.preventDefault()
   const buttons = Array.from(el.querySelectorAll('button:enabled')).filter(
     (b) => b instanceof HTMLButtonElement
@@ -158,9 +159,17 @@ function key(e: KeyboardEvent) {
   const count = buttons.length
   if (!count) return
   const i = buttons.findIndex((b) => b === document.activeElement)
-  const backward = e.key === 'ArrowUp' || e.key === '['
+  const isPage = e.key === 'PageUp' || e.key === 'PageDown'
+  const backward = e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === '['
+  const step = isPage ? 4 : 1
   const index =
-    e.key === 'Home' ? 0 : e.key === 'End' ? count - 1 : (i + (backward ? -1 : 1) + count) % count
+    e.key === 'Home'
+      ? 0
+      : e.key === 'End'
+        ? count - 1
+        : isPage
+          ? Math.max(0, Math.min(count - 1, (i < 0 ? 0 : i) + (backward ? -step : step)))
+          : (i + (backward ? -1 : 1) + count) % count
   buttons[index].focus()
 }
 function edit(block?: StudioTrackBlock) {

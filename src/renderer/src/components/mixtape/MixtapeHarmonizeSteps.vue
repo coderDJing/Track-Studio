@@ -95,6 +95,17 @@ function onHarmonizeKeydown(event: KeyboardEvent) {
     }
     return
   }
+  if (event.key === 'PageUp' || event.key === 'PageDown') {
+    const nextStep = Math.max(
+      0,
+      Math.min(steps.length - 1, step.value + (event.key === 'PageDown' ? 1 : -1))
+    )
+    if (nextStep !== step.value) {
+      event.preventDefault()
+      step.value = nextStep
+    }
+    return
+  }
   if (props.count < 2) return
   if (event.key === '[' || event.code === 'BracketLeft') {
     event.preventDefault()
@@ -105,6 +116,9 @@ function onHarmonizeKeydown(event: KeyboardEvent) {
   } else if ((event.key === '0' || event.key === 'Home') && choice.value !== 0) {
     event.preventDefault()
     choice.value = 0
+  } else if (event.key === 'End' && choice.value !== props.count - 1) {
+    event.preventDefault()
+    choice.value = props.count - 1
   }
 }
 </script>
