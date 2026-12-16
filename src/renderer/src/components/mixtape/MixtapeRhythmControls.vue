@@ -19,9 +19,26 @@ const sides = ['outgoing', 'incoming'] as const
 function selectSide(side: (typeof sides)[number]) {
   rhythm.side.value = side
 }
+function onSideWheel(event: WheelEvent) {
+  if (props.disabled) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  selectSide(delta > 0 ? 'incoming' : 'outgoing')
+}
 function setShape(field: RhythmField, shape: unknown) {
   const range = props.rhythm.active(field)
   if (range && supportsShape(field, shape)) void props.rhythm.set(field, range.amount, shape)
+}
+function onShapeWheel(field: RhythmField, event: WheelEvent) {
+  if (props.disabled || !props.rhythm.active(field)) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const list = rhythmShapes[field]
+  const cur = props.rhythm.active(field)?.shape ?? list[0]
+  const idx = list.indexOf(cur as never)
+  if (idx < 0) return
+  const next = list[Math.max(0, Math.min(list.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== cur) setShape(field, next)
 }
 const { t } = useI18n()
 const draft = ref<Partial<Record<RhythmField, number>>>({})
@@ -57,7 +74,7 @@ function resetField(field: RhythmField) {
 </script>
 <template>
   <div class="rhythm-controls" role="group" :aria-label="t('mixtape.rhythmFx.label')">
-    <div class="rhythm-sides">
+    <div class="rhythm-sides" @wheel.prevent="onSideWheel">
       <button
         v-for="(side, i) in sides"
         :key="side"
@@ -73,19 +90,21 @@ function resetField(field: RhythmField) {
       <BubbleBoxTrigger tag="span" :title="t('mixtape.rhythmFx.' + field + 'Hint')">{{
         t('mixtape.rhythmFx.' + field)
       }}</BubbleBoxTrigger>
-      <BaseSelect
-        :width="76"
-        :model-value="rhythm.active(field)?.shape ?? rhythmShapes[field][0]"
-        :aria-label="t('mixtape.rhythmFx.' + field) + ' · ' + t('mixtape.rhythmFx.shape')"
-        :disabled="disabled || !rhythm.active(field)"
-        :options="
-          rhythmShapes[field].map((value) => ({
-            value,
-            label: t('mixtape.rhythmFx.' + field + 'Shapes.' + value)
-          }))
-        "
-        @update:model-value="setShape(field, $event)"
-      />
+      <div @wheel.prevent="onShapeWheel(field, $event)">
+        <BaseSelect
+          :width="76"
+          :model-value="rhythm.active(field)?.shape ?? rhythmShapes[field][0]"
+          :aria-label="t('mixtape.rhythmFx.' + field) + ' · ' + t('mixtape.rhythmFx.shape')"
+          :disabled="disabled || !rhythm.active(field)"
+          :options="
+            rhythmShapes[field].map((value) => ({
+              value,
+              label: t('mixtape.rhythmFx.' + field + 'Shapes.' + value)
+            }))
+          "
+          @update:model-value="setShape(field, $event)"
+        />
+      </div>
       <input
         type="range"
         min="0"
@@ -99,13 +118,14 @@ function resetField(field: RhythmField) {
         @change="commit(field, $event)"
         @wheel.prevent="handleFieldWheel(field, $event)"
         @dblclick.stop="resetField(field)"
+        @keydown.home.stop.prevent="resetField(field)"
         @keydown.left.stop
         @keydown.right.stop
         @keydown.up.stop
         @keydown.down.stop
         @pointercancel="delete draft[field]"
       />
-      <output @dblclick.stop="resetField(field)">{{
+      <output @dblclick.stop="resetField(field)" @wheel.prevent="handleFieldWheel(field, $event)">{{
         value(field) ? value(field) + '%' : t('mixtape.rhythmFx.off')
       }}</output>
     </div>

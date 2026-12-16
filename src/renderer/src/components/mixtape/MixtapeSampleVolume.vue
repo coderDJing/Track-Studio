@@ -223,6 +223,27 @@ function key(event: KeyboardEvent) {
   }
   const handle = event.target instanceof HTMLElement ? event.target.dataset.volumePoint : undefined
   const i = handle === undefined ? active.value : Number(handle)
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    visible.value.length > 0 &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    const forward = event.code === 'BracketRight' || event.key === ']'
+    const baseIdx = i ?? (forward ? -1 : visible.value.length)
+    const nextIdx = Math.max(0, Math.min(visible.value.length - 1, baseIdx + (forward ? 1 : -1)))
+    active.value = nextIdx
+    stage.value
+      ?.querySelector<HTMLButtonElement>(`[data-volume-point="${nextIdx}"]`)
+      ?.focus({ preventScroll: true })
+    return
+  }
   if (i === undefined || props.busy || drag) return
   const next = points.value.map((p) => ({ ...p }))
   const p = next[i]
@@ -316,9 +337,10 @@ watch(
       @contextmenu.stop.prevent="removeOrResetPoint(i)"
       @dblclick.stop.prevent="removeOrResetPoint(i)"
     />
-    <span v-if="active !== undefined && visible[active]" class="sample-volume-value">{{
-      valueLabel(visible[active])
-    }}</span>
+    <span v-if="active !== undefined && visible[active]" class="sample-volume-value"
+      >{{ Number((visible[active].sec - start).toFixed(2)) }}s ·
+      {{ valueLabel(visible[active]) }}</span
+    >
   </div>
 </template>
 

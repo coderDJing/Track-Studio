@@ -310,6 +310,50 @@ function key(e: KeyboardEvent, i?: number) {
     void setCurve(next, selection.value)
     return
   }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (
+      points.value.length > 0 &&
+      (e.code === 'BracketLeft' || e.code === 'BracketRight' || e.key === '[' || e.key === ']')
+    ) {
+      e.preventDefault()
+      const forward = e.code === 'BracketRight' || e.key === ']'
+      const anchorIdx =
+        i ??
+        (forward ? (selection.value?.last ?? -1) : (selection.value?.first ?? points.value.length))
+      const nextIdx = Math.max(0, Math.min(points.value.length - 1, anchorIdx + (forward ? 1 : -1)))
+      selection.value = { first: nextIdx, last: nextIdx }
+      const ptSec = points.value[nextIdx][0]
+      if (
+        !props.overlay &&
+        (ptSec < view.value.left || ptSec > view.value.left + view.value.width)
+      ) {
+        frame(Math.max(0, ptSec - view.value.width / 2), view.value.width)
+      }
+      requestAnimationFrame(() => {
+        el.value
+          ?.querySelector<HTMLButtonElement>(`[data-vst-point="${nextIdx}"]`)
+          ?.focus({ preventScroll: true })
+      })
+      return
+    }
+    if (!props.overlay) {
+      if (e.key === '0') {
+        e.preventDefault()
+        frame(0, Math.max(0.25, duration()))
+        return
+      }
+      if (e.key === '+' || e.key === '=' || e.key === '-') {
+        e.preventDefault()
+        const { left, width } = view.value
+        const factor = e.key === '-' ? 1.5 : 1 / 1.5
+        const nextWidth = Math.max(0.25, width * factor)
+        const center = Math.max(left, Math.min(left + width, cursor.value))
+        const ratio = width > 0 ? (center - left) / width : 0.5
+        frame(left + ratio * (width - nextWidth), nextWidth)
+        return
+      }
+    }
+  }
   if (!selection.value || !e.key.startsWith('Arrow')) return
   e.preventDefault()
   const dx =

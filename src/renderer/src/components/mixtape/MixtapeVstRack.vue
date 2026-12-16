@@ -86,6 +86,7 @@ const hint = computed(() => t(v.master ? 'mixtape.studio.vstMasterHelp' : 'mixta
 const busy = computed(() => locked.value || pending.value || armed.value || editor.capturing.value)
 const browse = ref(!slot.value)
 const search = ref('')
+const matchesList = ref<HTMLElement>()
 const index = computed(() => chain.value.findIndex((s) => s.id === slot.value?.id))
 const matches = computed(() => {
   const q = search.value.trim().toLowerCase()
@@ -248,9 +249,83 @@ function resetMix() {
   input(1, VST_MIX_ID)
   saveMix()
 }
+function wheelWetMix(event: WheelEvent) {
+  if (!canMix.value) return
+  const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
+  if (!dir) return
+  const step = event.shiftKey ? 0.01 : 0.05
+  const next = Math.min(1, Math.max(0, Number((wet.value + dir * step).toFixed(2))))
+  if (next === wet.value) return
+  if (!xy.value) selectMix()
+  input(next, VST_MIX_ID)
+  saveMix()
+}
+function submitFirstPluginMatch() {
+  if (busy.value || inspecting.value || usedSlots.value >= VST_SLOTS) return
+  const firstPreset = presets.value[0]
+  if (firstPreset) {
+    add(firstPreset.e, firstPreset.p)
+    return
+  }
+  const firstPlugin = matches.value[0]
+  if (firstPlugin) add(firstPlugin)
+}
+function focusPluginMatchAt(targetIndex: number) {
+  const buttons = Array.from(
+    matchesList.value?.querySelectorAll<HTMLButtonElement>(
+      'button[data-vst-preset]:enabled, button[data-vst-add]:enabled'
+    ) ?? []
+  )
+  if (!buttons.length) return
+  const clamped = Math.max(0, Math.min(buttons.length - 1, targetIndex))
+  buttons[clamped]?.focus({ preventScroll: true })
+  buttons[clamped]?.scrollIntoView({ block: 'nearest' })
+}
+function onMatchesKeydown(event: KeyboardEvent) {
+  if (
+    event.key !== 'ArrowDown' &&
+    event.key !== 'ArrowUp' &&
+    event.key !== 'Home' &&
+    event.key !== 'End'
+  )
+    return
+  const buttons = Array.from(
+    matchesList.value?.querySelectorAll<HTMLButtonElement>(
+      'button[data-vst-preset]:enabled, button[data-vst-add]:enabled'
+    ) ?? []
+  )
+  if (!buttons.length) return
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  event.preventDefault()
+  if (event.key === 'Home') focusPluginMatchAt(0)
+  else if (event.key === 'End') focusPluginMatchAt(buttons.length - 1)
+  else focusPluginMatchAt((idx < 0 ? 0 : idx) + (event.key === 'ArrowDown' ? 1 : -1))
+}
+function onRackKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (
+    event.isComposing ||
+    event.repeat ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    browse.value ||
+    naming.value
+  )
+    return
+  if (
+    (event.code === 'Space' || event.key === ' ') &&
+    param.value &&
+    !busy.value &&
+    !(event.target instanceof Element && event.target.closest('input,select,textarea,button'))
+  ) {
+    event.preventDefault()
+    preview()
+  }
+}
 </script>
 <template>
-  <div class="rack" data-vst-rack @keydown.stop>
+  <div class="rack" data-vst-rack tabindex="-1" @keydown="onRackKeydown">
     <aside>
       <button
         type="button"
@@ -331,6 +406,8 @@ function resetMix() {
           type="search"
           :placeholder="t('mixtape.studio.vstSearch')"
           :aria-label="t('mixtape.studio.vstSearch')"
+          @keydown.enter.prevent="submitFirstPluginMatch"
+          @keydown.down.prevent="focusPluginMatchAt(0)"
           @keydown.esc.stop.prevent="search ? (search = '') : slot && (browse = false)"
         />
         <BubbleBoxTrigger
@@ -352,7 +429,7 @@ function resetMix() {
       <div v-else-if="!matches.length && !presets.length" class="empty">
         {{ t(search ? 'mixtape.studio.vstNone' : 'mixtape.studio.vstEmpty') }}
       </div>
-      <div v-else class="matches">
+      <div v-else ref="matchesList" class="matches" @keydown="onMatchesKeydown">
         <div v-for="{ e, p, label, width } in presets" :key="p.id + '-saved'" class="preset">
           <BubbleBoxTrigger
             tag="button"
@@ -541,6 +618,7 @@ function resetMix() {
           :disabled="busy"
           :aria-label="t(block ? 'mixtape.studio.vstBlockPreview' : 'mixtape.studio.vstPreview')"
           :title="t(block ? 'mixtape.studio.vstBlockPreview' : 'mixtape.studio.vstPreview')"
+          shortcut="Space"
           data-vst-preview
           :aria-pressed="previewEnd !== undefined"
           @click="preview"
@@ -727,7 +805,9 @@ function resetMix() {
             <circle cx="10" cy="8" r="1.6" /></svg
           >{{ t('mixtape.studio.fxMix') }}
         </BubbleBoxTrigger>
-        <output @dblclick="resetMix">{{ Math.round(wet * 100) }}%</output>
+        <output @dblclick="resetMix" @wheel.prevent.stop="wheelWetMix"
+          >{{ Math.round(wet * 100) }}%</output
+        >
         <input
           type="range"
           data-vst-mix
@@ -740,6 +820,7 @@ function resetMix() {
           @input="adjustMix"
           @change="saveMix"
           @dblclick="resetMix"
+          @wheel.prevent.stop="wheelWetMix"
           @keydown.home.prevent="resetMix"
           @lostpointercapture="saveMix"
           @blur="saveMix"

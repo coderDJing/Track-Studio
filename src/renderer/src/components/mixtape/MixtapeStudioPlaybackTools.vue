@@ -33,6 +33,22 @@ const { formatChord } = useMixtapeShortcutLabels()
 const icons = { previous: '‹', half: '½', double: '2×', next: '›' }
 
 const changing = ref(false)
+const loopPopover = ref<HTMLElement>()
+function handleLoopPopoverKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    loopPopover.value?.hidePopover()
+    return
+  }
+  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.code === 'Space' || event.key === ' ') {
+    event.preventDefault()
+    playLoop()
+  } else if (event.code === 'KeyZ') {
+    event.preventDefault()
+    zoomLoop()
+  }
+}
 let drag: { id: number; y: number; initial: number } | undefined
 let suppressClick = false
 function beginVolume(event: PointerEvent) {
@@ -75,6 +91,18 @@ function handleLoopPointClick(edge: 'start' | 'end', event: MouseEvent) {
   }
   region.setPoint(edge)
 }
+function handleLoopSizeWheel(event: WheelEvent) {
+  if (!region.range.value || !event.deltaY) return
+  const actionId = event.shiftKey
+    ? event.deltaY < 0
+      ? 'previous'
+      : 'next'
+    : event.deltaY < 0
+      ? 'double'
+      : 'half'
+  const action = region.actions.value.find((item) => item.id === actionId)
+  if (action && !action.disabled) region.resize(actionId)
+}
 function nudgeVolume(step: number) {
   metronome.setVolume(metronome.volume.value + step)
   metronome.rememberVolume()
@@ -86,6 +114,13 @@ function handleMetronomeWheel(event: WheelEvent) {
   nudgeVolume(direction * (event.shiftKey ? 1 : 5))
 }
 function handleMetronomeKeydown(event: KeyboardEvent) {
+  if (event.key === 'Home') {
+    event.preventDefault()
+    event.stopPropagation()
+    metronome.setVolume(60)
+    metronome.rememberVolume()
+    return
+  }
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
   event.preventDefault()
   event.stopPropagation()
@@ -136,15 +171,17 @@ function handleMetronomeKeydown(event: KeyboardEvent) {
         :aria-label="t('mixtape.studio.loopEdit.length')"
         :title="`${t('mixtape.studio.loopEdit.length')} · ${t('mixtape.studio.loopEdit.zoom')}`"
         @dblclick.stop="zoomLoop"
+        @wheel.prevent="handleLoopSizeWheel"
       >
         {{ formatTransitionTime(region.range.value.end - region.range.value.start) }} ▴
       </BubbleBoxTrigger>
       <div
         id="studio-loop-options"
+        ref="loopPopover"
         popover="auto"
         role="dialog"
         :aria-label="t('mixtape.studio.loopEdit.length')"
-        @keydown.stop
+        @keydown.stop="handleLoopPopoverKeydown"
       >
         <span
           >{{ formatTransitionTime(region.range.value.start) }} –
@@ -170,6 +207,7 @@ function handleMetronomeKeydown(event: KeyboardEvent) {
             type="button"
             data-loop-edit="play"
             :title="t('mixtape.studio.loopEdit.play')"
+            shortcut="Space"
             :aria-label="t('mixtape.studio.loopEdit.play')"
             @click="playLoop"
             >▶</BubbleBoxTrigger
@@ -180,6 +218,7 @@ function handleMetronomeKeydown(event: KeyboardEvent) {
             type="button"
             data-loop-edit="zoom"
             :title="t('mixtape.studio.loopEdit.zoom')"
+            shortcut="Z"
             :aria-label="t('mixtape.studio.loopEdit.zoom')"
             @click="zoomLoop"
             >⌖</BubbleBoxTrigger

@@ -187,6 +187,25 @@ const cards = computed(() => {
         ? Number((nextBpm - firstBpm).toFixed(1))
         : null
     const bpmWarn = bpmDiff !== null && Math.abs(bpmDiff) / firstBpm > 0.08
+    const outEnergy = song.item.track.energyScore
+    const inEnergy = next?.item.track.energyScore
+    const energyLabel =
+      typeof outEnergy === 'number' && Number.isFinite(outEnergy)
+        ? `${t('mixtape.studio.setJourneyEnergy')} ${Math.round(outEnergy * 100)}%`
+        : ''
+    const energyTransition =
+      typeof outEnergy === 'number' &&
+      Number.isFinite(outEnergy) &&
+      typeof inEnergy === 'number' &&
+      Number.isFinite(inEnergy)
+        ? (() => {
+            const outPct = Math.round(outEnergy * 100)
+            const inPct = Math.round(inEnergy * 100)
+            const diff = inPct - outPct
+            const arrow = diff >= 8 ? '↑' : diff <= -8 ? '↓' : '→'
+            return `${t('mixtape.studio.setJourneyEnergy')} ${outPct}% → ${inPct}% ${arrow}`
+          })()
+        : ''
     const clash = link
       ? detectTransitionClash(
           link,
@@ -208,6 +227,8 @@ const cards = computed(() => {
       bars,
       bpmDiff,
       bpmWarn,
+      energyLabel,
+      energyTransition,
       clash,
       bassClash,
       title,
@@ -551,7 +572,17 @@ async function navigate(event: KeyboardEvent) {
             :aria-pressed="!active && selectedId === card.song.id"
             :title="
               t('mixtape.studio.carousel.trackHint', {
-                name: [card.title, card.song.item.track.artist].filter(Boolean).join(' · ')
+                name: [
+                  card.title,
+                  card.song.item.track.artist,
+                  mix.formatTrackBpm(card.song.item.track.originalBpm ?? card.song.item.track.bpm)
+                    ? `${mix.formatTrackBpm(card.song.item.track.originalBpm ?? card.song.item.track.bpm)} BPM`
+                    : '',
+                  card.key,
+                  card.energyLabel
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
               })
             "
             :aria-label="t('mixtape.studio.carousel.locate', { name: card.title })"
@@ -650,8 +681,13 @@ async function navigate(event: KeyboardEvent) {
                 :aria-pressed="active === card.link"
                 :data-cover-link="card.next.id"
                 :title="
-                  (card.independent ? t('mixtape.studio.syncOff') + ' · ' : '') +
-                  t('mixtape.studio.carousel.editHint', { names: card.names })
+                  [
+                    card.independent ? t('mixtape.studio.syncOff') : '',
+                    card.energyTransition,
+                    t('mixtape.studio.carousel.editHint', { names: card.names })
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
                 "
                 :aria-label="t('mixtape.studio.carousel.edit', { names: card.names })"
                 @click="openTransition(card.link, card.next.id)"

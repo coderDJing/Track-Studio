@@ -45,15 +45,26 @@ const displayedClock = computed(() => {
 const displayedDuration = computed(() =>
   clockMode.value === 'bars' && props.totalBars ? props.totalBars : props.duration
 )
+function availableClockModes(): Array<'elapsed' | 'remaining' | 'bars'> {
+  const list: Array<'elapsed' | 'remaining' | 'bars'> = ['elapsed']
+  if (props.remaining) list.push('remaining')
+  if (props.barBeat) list.push('bars')
+  return list
+}
 function toggleClockMode() {
-  if (clockMode.value === 'elapsed') {
-    if (props.remaining) clockMode.value = 'remaining'
-    else if (props.barBeat) clockMode.value = 'bars'
-  } else if (clockMode.value === 'remaining') {
-    clockMode.value = props.barBeat ? 'bars' : 'elapsed'
-  } else {
-    clockMode.value = 'elapsed'
-  }
+  const list = availableClockModes()
+  if (list.length < 2) return
+  const idx = list.indexOf(clockMode.value)
+  clockMode.value = list[(idx + 1) % list.length]
+}
+function onClockWheel(event: WheelEvent) {
+  const list = availableClockModes()
+  if (list.length < 2) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = Math.max(0, list.indexOf(clockMode.value))
+  const next = list[(idx + (delta > 0 ? 1 : -1) + list.length) % list.length]
+  if (next) clockMode.value = next
 }
 const panelHint = computed(() =>
   t(props.panelExpanded ? 'mixtape.studio.workspace.collapse' : 'mixtape.studio.workspace.expand')
@@ -86,6 +97,7 @@ const nextTransitionHint = computed(() => {
         :aria-label="t('mixtape.studio.clockToggleHint')"
         :aria-pressed="clockMode !== 'elapsed'"
         @click="toggleClockMode"
+        @wheel.prevent="onClockWheel"
       >
         <strong>{{ displayedClock }}</strong
         ><span>/ {{ displayedDuration }}</span>

@@ -3,26 +3,40 @@ import { useI18n } from 'vue-i18n'
 import BaseSelect from '../BaseSelect.vue'
 import WindowVolumeDial from '../WindowVolumeDial.vue'
 import type { useMixtapePreviewOutput } from '@renderer/composables/mixtape/useMixtapePreviewOutput'
-defineProps<{ route: ReturnType<typeof useMixtapePreviewOutput> }>()
+const props = defineProps<{ route: ReturnType<typeof useMixtapePreviewOutput> }>()
 const { t } = useI18n()
+function onRouteWheel(event: WheelEvent) {
+  const list = props.route.options.value.filter((opt) => !opt.disabled)
+  if (list.length < 2) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const cur = props.route.device.value.id
+  const idx = list.findIndex((opt) => opt.value === cur)
+  const next =
+    list[Math.max(0, Math.min(list.length - 1, (idx < 0 ? 0 : idx) + (delta > 0 ? 1 : -1)))]
+  if (next && next.value !== cur) props.route.choose(String(next.value ?? ''))
+}
 </script>
 <template>
   <div class="preview-route">
     <span>{{ t('mixtape.orderAudition.output') }}</span>
-    <BaseSelect
-      id="mixtape-preview-output"
-      width="148px"
-      :aria-label="t('mixtape.orderAudition.output')"
-      :options="route.options.value"
-      :model-value="route.device.value.id"
-      @change="route.choose"
-    />
+    <div @wheel.prevent="onRouteWheel">
+      <BaseSelect
+        id="mixtape-preview-output"
+        width="148px"
+        :aria-label="t('mixtape.orderAudition.output')"
+        :options="route.options.value"
+        :model-value="route.device.value.id"
+        @change="route.choose"
+      />
+    </div>
     <WindowVolumeDial
       v-if="route.device.value.id"
       :size="22"
       :label="t('mixtape.orderAudition.cueVolume')"
       :model-value="route.volume.value"
       @update:model-value="route.setVolume"
+      @dblclick.stop="route.setVolume(0.8)"
     />
   </div>
 </template>

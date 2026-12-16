@@ -117,10 +117,28 @@ onUnmounted(() => {
       <b v-if="selected.bpm">{{ Number(selected.bpm).toFixed(1) }} BPM</b>
       <b v-if="selected.key">{{ selected.key }}</b>
     </span>
-    <button type="button" :disabled="busy" @click="finish(false)">{{ t('common.cancel') }}</button>
-    <button type="button" :disabled="busy || !selected" @click="finish(true)">
+    <BubbleBoxTrigger
+      tag="button"
+      type="button"
+      wrapper-tag="span"
+      :disabled="busy"
+      :title="t('common.cancel')"
+      shortcut="Esc"
+      @click="finish(false)"
+      >{{ t('common.cancel') }}</BubbleBoxTrigger
+    >
+    <BubbleBoxTrigger
+      tag="button"
+      type="button"
+      wrapper-tag="span"
+      class="is-primary"
+      :disabled="busy || !selected"
+      :title="t('mixtape.studio.replacement.preview')"
+      shortcut="Enter"
+      @click="finish(true)"
+    >
       {{ t('mixtape.studio.replacement.preview') }}
-    </button>
+    </BubbleBoxTrigger>
   </div>
 </template>
 <style scoped>
@@ -137,7 +155,7 @@ onUnmounted(() => {
   border-block-end: 1px solid var(--border);
   font-size: 12px;
 }
-.studio-picker-bar span {
+.studio-picker-bar span[role='status'] {
   flex: 1;
   color: var(--text-secondary);
 }
@@ -169,7 +187,7 @@ onUnmounted(() => {
   background: var(--bg);
   color: var(--text);
 }
-.studio-picker-bar button {
+.studio-picker-bar :deep(button) {
   padding: 4px 9px;
   border: 1px solid var(--vscode-input-border, var(--border));
   border-radius: 4px;
@@ -177,12 +195,12 @@ onUnmounted(() => {
   background: var(--vscode-btn-bg, var(--bg-elev));
   cursor: pointer;
 }
-.studio-picker-bar button:last-child {
+.studio-picker-bar :deep(button.is-primary) {
   border-color: var(--accent);
   background: var(--accent);
   color: #ffffff;
 }
-.studio-picker-bar button:disabled {
+.studio-picker-bar :deep(button:disabled) {
   opacity: 0.5;
   cursor: default;
 }

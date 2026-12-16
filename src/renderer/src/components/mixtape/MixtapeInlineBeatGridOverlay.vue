@@ -323,6 +323,7 @@ async function finishDrag(event: PointerEvent) {
       clientY: event.clientY
     }
     syncBpmInput()
+    requestAnimationFrame(() => popoverRef.value?.focus({ preventScroll: true }))
     return
   }
 
@@ -420,6 +421,57 @@ async function handleResetGrid() {
 function handleOpenFull() {
   closePopover()
   props.onOpenFullEditor(props.item.track.id)
+}
+
+function handlePopoverKeydown(event: KeyboardEvent) {
+  if (props.busy || !popover.value || !popoverBeatInfo.value) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input,textarea,select,[contenteditable=true]')) return
+  if (event.ctrlKey || event.metaKey) return
+  if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    event.preventDefault()
+    void handleNudgeFromHere(event.key === 'ArrowLeft' ? -15 : 15)
+    return
+  }
+  if (event.altKey) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    const step = event.shiftKey ? 2 : 10
+    void handleNudgeWhole(event.key === 'ArrowLeft' ? -step : step)
+    return
+  }
+  if (!event.repeat && event.code === 'KeyD' && popoverBeatInfo.value.beatInBar !== 1) {
+    event.preventDefault()
+    void handleSetDownbeat()
+    return
+  }
+  if (
+    !event.repeat &&
+    (event.code === 'BracketLeft' || event.key === '[') &&
+    popoverBeatInfo.value.bpm / 2 >= 20
+  ) {
+    event.preventDefault()
+    void handleApplyBpm(popoverBeatInfo.value.bpm / 2)
+    return
+  }
+  if (
+    !event.repeat &&
+    (event.code === 'BracketRight' || event.key === ']') &&
+    popoverBeatInfo.value.bpm * 2 <= 300
+  ) {
+    event.preventDefault()
+    void handleApplyBpm(popoverBeatInfo.value.bpm * 2)
+    return
+  }
+  if (!event.repeat && event.code === 'KeyR' && canReset.value) {
+    event.preventDefault()
+    void handleResetGrid()
+    return
+  }
+  if (!event.repeat && event.code === 'KeyE') {
+    event.preventDefault()
+    handleOpenFull()
+  }
 }
 
 function onGlobalPointerDown(event: PointerEvent) {
@@ -523,6 +575,7 @@ onBeforeUnmount(() => {
       <section
         v-if="popover && popoverBeatInfo"
         ref="popoverRef"
+        tabindex="-1"
         role="dialog"
         class="inline-beatgrid-popover"
         :style="popoverStyle"
@@ -530,7 +583,7 @@ onBeforeUnmount(() => {
         @pointerdown.stop
         @mousedown.stop
         @click.stop
-        @keydown.stop
+        @keydown.stop="handlePopoverKeydown"
       >
         <header class="inline-beatgrid-popover__head">
           <div class="inline-beatgrid-popover__title">
@@ -547,14 +600,18 @@ onBeforeUnmount(() => {
               <em v-if="canReset" class="inline-beatgrid-popover__edited">*</em>
             </span>
           </div>
-          <button
+          <BubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
             type="button"
             class="inline-beatgrid-popover__close"
+            :title="t('common.close')"
+            shortcut="Esc"
             :aria-label="t('common.close')"
             @click="closePopover"
           >
             ×
-          </button>
+          </BubbleBoxTrigger>
         </header>
 
         <div class="inline-beatgrid-popover__row">
@@ -568,7 +625,7 @@ onBeforeUnmount(() => {
             {{
               popoverBeatInfo.beatInBar === 1
                 ? t('mixtape.studio.inlineGridAlreadyDownbeat')
-                : t('mixtape.studio.inlineGridSetDownbeat')
+                : `${t('mixtape.studio.inlineGridSetDownbeat')} (D)`
             }}
           </button>
         </div>
@@ -842,6 +899,7 @@ onBeforeUnmount(() => {
 .inline-beatgrid-popover {
   position: fixed;
   z-index: 4200;
+  outline: none;
   box-sizing: border-box;
   padding: 10px;
   border-radius: 5px;

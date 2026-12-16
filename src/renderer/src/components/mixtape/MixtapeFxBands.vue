@@ -28,6 +28,7 @@ function change(bit: number, solo: boolean) {
       :disabled="disabled"
       :data-fx-band="i"
       @click="change(1 << i, $event.shiftKey)"
+      @dblclick.stop="emit('change', undefined)"
     >
       {{ t(label) }}
     </BubbleBoxTrigger>
@@ -39,7 +40,7 @@ function change(bit: number, solo: boolean) {
   gap: 1px;
   align-items: stretch;
 }
-button {
+:deep(button) {
   padding: 0;
   width: 21px;
   min-height: 16px;
@@ -51,17 +52,17 @@ button {
   border-radius: 2px;
   font: inherit;
 }
-button[aria-pressed='true'] {
+:deep(button[aria-pressed='true']) {
   color: var(--studio-sample);
   background: color-mix(in srgb, var(--studio-sample) 12%, var(--bg-elev));
   border-color: color-mix(in srgb, var(--studio-sample) 40%, var(--border));
 }
-button:focus-visible,
-button:enabled:hover {
+:deep(button:focus-visible),
+:deep(button:enabled:hover) {
   outline: 1px solid var(--studio-sample);
   outline-offset: -1px;
 }
-button:disabled {
+:deep(button:disabled) {
   opacity: 0.65;
   cursor: default;
 }

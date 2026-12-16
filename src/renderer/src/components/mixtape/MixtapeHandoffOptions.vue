@@ -15,6 +15,19 @@ function custom() {
   props.studio.openTempoLane()
   void apply('custom')
 }
+const allModes = ['full', 'half', 'custom'] as const
+function onTempoModeWheel(event: WheelEvent) {
+  const curModel = model.value
+  if (props.disabled || !curModel || !automatic.value || curModel.free || curModel.same) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = allModes.indexOf(curModel.mode as (typeof allModes)[number])
+  if (idx < 0) return
+  const next = allModes[Math.max(0, Math.min(allModes.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (!next || next === curModel.mode) return
+  if (next === 'custom') custom()
+  else void apply(next)
+}
 </script>
 <template>
   <div
@@ -22,6 +35,7 @@ function custom() {
     class="handoff-tempo"
     role="group"
     :aria-label="t('mixtape.studio.precision.tempo')"
+    @wheel.prevent="onTempoModeWheel"
   >
     <span :class="{ free: model.free }"
       >{{ Number(model.from.toFixed(1))

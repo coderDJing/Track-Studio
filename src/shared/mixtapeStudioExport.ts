@@ -59,3 +59,30 @@ export function formatExportFileSize(bytes: number): string {
   if (mb >= 10) return `${Math.round(mb)} MB`
   return `${Math.max(0.1, mb).toFixed(1)} MB`
 }
+
+export function summarizeExportPeakTrim(
+  peak: number,
+  ceilingDb = -0.1
+): {
+  peakDb: number
+  trimDb: number
+  formattedPeakDb: string
+  formattedTrimDb: string
+} {
+  const safePeak = Number.isFinite(peak) && peak > 0 ? peak : 1
+  const rawPeakDb = 20 * Math.log10(safePeak)
+  const peakDb = Number(rawPeakDb.toFixed(2))
+  const rawTrim = Math.min(0, ceilingDb - rawPeakDb)
+  const trimDb = Number((Math.floor(rawTrim * 10) / 10).toFixed(1))
+  return {
+    peakDb,
+    trimDb,
+    formattedPeakDb: peakDb.toFixed(2),
+    formattedTrimDb: trimDb === 0 ? '0.0' : trimDb.toFixed(1)
+  }
+}
+
+export function formatPeakTimestamp(sec: number): string {
+  const safe = Number.isFinite(sec) && sec > 0 ? sec : 0
+  return Math.floor(safe / 60) + ':' + (safe % 60).toFixed(3).padStart(6, '0')
+}

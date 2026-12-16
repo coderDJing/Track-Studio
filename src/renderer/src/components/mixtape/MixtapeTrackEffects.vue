@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { formatPlayerTime } from '@shared/playerTime'
 import { planDuplicateFxBlock } from '@shared/mixtapeStudioTransitionFx'
 import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
+import { useMixtapeShortcutLabels } from '../../composables/mixtape/useMixtapeShortcutLabels'
 import type { useMixtape } from '../../composables/useMixtape'
 import type { useStudioTrackFx } from '../../composables/mixtape/useStudioTrackFx'
 import MixtapeVstRack from './MixtapeVstRack.vue'
@@ -18,7 +19,18 @@ const { mix, state, fx } = defineProps<{
   fx: Fx
 }>()
 const { t } = useI18n()
+const { formatChord } = useMixtapeShortcutLabels()
 const bars = fx.bars
+const blockBarOptions = [1, 2, 4, 8, 16, 32] as const
+function onBlockBarsWheel(event: WheelEvent) {
+  if (capturing?.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = blockBarOptions.indexOf(bars.value as (typeof blockBarOptions)[number])
+  const nextIdx =
+    idx < 0 ? 2 : Math.max(0, Math.min(blockBarOptions.length - 1, idx + (delta > 0 ? 1 : -1)))
+  bars.value = blockBarOptions[nextIdx]
+}
 const vstActive = fx.vst.visible
 const editor = ref<InstanceType<typeof MixtapeStudioFxEditor>>()
 const capturing = inject(fxRecorderKey)?.active
@@ -100,6 +112,33 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
     ) {
       event.preventDefault()
       duplicateSelectedBlock()
+      return
+    }
+    if (
+      !event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      (event.code === 'Space' || event.key === ' ') &&
+      selectedStrip.value &&
+      !target?.closest('button')
+    ) {
+      event.preventDefault()
+      playSelectedBlock()
+      return
+    }
+    if (
+      !event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      (event.key === 'Delete' || event.key === 'Backspace') &&
+      state.selected &&
+      !state.controls.busy &&
+      !target?.closest('[data-fx-point], .shape-pad')
+    ) {
+      event.preventDefault()
+      state.remove(state.selected)
     }
   }
 }
@@ -143,6 +182,7 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
               data-track-block-prev
               :disabled="capturing || selectedIndex <= 0"
               :title="t('mixtape.studio.previousBlock')"
+              shortcut="←"
               :aria-label="t('mixtape.studio.previousBlock')"
               @click="stepBlock(-1)"
               >‹</BubbleBoxTrigger
@@ -155,6 +195,7 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
               data-track-block-next
               :disabled="capturing || selectedIndex >= state.strips.length - 1"
               :title="t('mixtape.studio.nextBlock')"
+              shortcut="→"
               :aria-label="t('mixtape.studio.nextBlock')"
               @click="stepBlock(1)"
               >›</BubbleBoxTrigger
@@ -183,6 +224,7 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
             data-track-block-play
             :disabled="capturing"
             :title="t('mixtape.studio.playTrackBlockHint')"
+            shortcut="Space"
             :aria-label="t('mixtape.studio.playTrackBlockHint')"
             @click="playSelectedBlock"
             >▶</BubbleBoxTrigger
@@ -209,6 +251,7 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
             data-track-block-duplicate
             :disabled="capturing || state.controls.busy || !duplicateRange"
             :title="t('mixtape.studio.duplicateTrackBlockHint')"
+            :shortcut="formatChord('Mod+D')"
             :aria-label="t('mixtape.studio.duplicateTrackBlockHint')"
             @click="duplicateSelectedBlock"
             >⧉</BubbleBoxTrigger
@@ -218,8 +261,9 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
           v-model.number="bars"
           :disabled="capturing"
           :aria-label="t('mixtape.studio.blockLength')"
+          @wheel.prevent="onBlockBarsWheel"
         >
-          <option v-for="count in [1, 2, 4, 8, 16, 32]" :key="count" :value="count">
+          <option v-for="count in blockBarOptions" :key="count" :value="count">
             {{ t('mixtape.studio.blockBars', { count }) }}
           </option>
         </select>
@@ -239,6 +283,7 @@ function handleTrackFxKeyDown(event: KeyboardEvent) {
           wrapper-tag="span"
           data-remove-track-block
           :title="t('mixtape.studio.removeBlock')"
+          shortcut="Del"
           :disabled="capturing || !state.selected || state.controls.busy"
           @click="state.selected && state.remove(state.selected)"
           >{{ t('mixtape.studio.removeBlock') }}</BubbleBoxTrigger

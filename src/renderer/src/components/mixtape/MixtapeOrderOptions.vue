@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import singleCheckbox from '../singleCheckbox.vue'
@@ -11,9 +11,10 @@ import {
   type MixtapeOrderOptions
 } from '@shared/mixtapeHarmonicOrder'
 
-defineProps<{ inline?: boolean }>()
+const props = defineProps<{ inline?: boolean }>()
 const options = defineModel<MixtapeOrderOptions>({ required: true })
 const { t } = useI18n()
+const panelRef = ref<HTMLElement>()
 const keys = ['keyPriority', 'energyWeight'] as const
 const presets = [
   { id: 'bpm', keyPriority: 0.2, energyWeight: 0.2 },
@@ -54,6 +55,33 @@ function setEnergyArc(arc: MixtapeEnergyArc) {
     ...(arc !== 'auto' && options.value.energyWeight < 0.35 ? { energyWeight: 0.65 } : {})
   }
 }
+function onPresetWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const currentIdx = presets.findIndex((p) => isPresetActive(p))
+  const nextIdx =
+    currentIdx < 0
+      ? 1
+      : Math.max(0, Math.min(presets.length - 1, currentIdx + (delta > 0 ? 1 : -1)))
+  const target = presets[nextIdx]
+  if (target) applyPreset(target)
+}
+function onEnergyArcWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const cur = options.value.energyArc ?? 'auto'
+  const idx = energyArcs.indexOf(cur)
+  if (idx < 0) return
+  const next = energyArcs[Math.max(0, Math.min(energyArcs.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== cur) setEnergyArc(next)
+}
+function onPanelKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (!props.inline && event.key === 'Escape') {
+    event.preventDefault()
+    panelRef.value?.hidePopover()
+  }
+}
 const isModified = computed(
   () =>
     Math.abs(options.value.keyPriority - defaultMixtapeOrderOptions.keyPriority) >= 0.005 ||
@@ -86,11 +114,12 @@ const isModified = computed(
   </BubbleBoxTrigger>
   <div
     :id="inline ? undefined : 'order-options-panel'"
+    ref="panelRef"
     :class="inline ? 'embedded' : 'floating'"
     :popover="inline ? undefined : 'auto'"
     :role="inline ? 'group' : 'dialog'"
     :aria-label="t('mixtape.harmonicOrder.options')"
-    @keydown.stop
+    @keydown="onPanelKeydown"
   >
     <div class="panel-heading">
       <strong>{{ t('mixtape.harmonicOrder.options') }}</strong>
@@ -102,7 +131,12 @@ const isModified = computed(
         {{ t('mixtape.harmonicOrder.reset') }}
       </button>
     </div>
-    <div class="presets" role="group" :aria-label="t('mixtape.harmonicOrder.presets')">
+    <div
+      class="presets"
+      role="group"
+      :aria-label="t('mixtape.harmonicOrder.presets')"
+      @wheel.prevent="onPresetWheel"
+    >
       <button
         v-for="preset in presets"
         :key="preset.id"
@@ -114,7 +148,12 @@ const isModified = computed(
         {{ t('mixtape.harmonicOrder.preset_' + preset.id) }}
       </button>
     </div>
-    <div class="presets" role="group" :aria-label="t('mixtape.harmonicOrder.energyArc.label')">
+    <div
+      class="presets"
+      role="group"
+      :aria-label="t('mixtape.harmonicOrder.energyArc.label')"
+      @wheel.prevent="onEnergyArcWheel"
+    >
       <BubbleBoxTrigger
         v-for="arc in energyArcs"
         :key="arc"
@@ -133,7 +172,12 @@ const isModified = computed(
       <label v-for="key in keys" :key="key">
         <span class="weight-head">
           <span>{{ t('mixtape.harmonicOrder.' + key) }}</span>
-          <span class="weight-value">{{ Math.round(options[key] * 100) }}%</span>
+          <span
+            class="weight-value"
+            @dblclick="resetWeight(key)"
+            @wheel.prevent="wheelWeight(key, $event)"
+            >{{ Math.round(options[key] * 100) }}%</span
+          >
         </span>
         <input
           type="range"
@@ -275,8 +319,13 @@ const isModified = computed(
   gap: 4px;
   margin-top: 8px;
 }
+.presets > :deep(span) {
+  flex: 1;
+  min-width: 0;
+}
 .presets button {
   flex: 1;
+  width: 100%;
   min-width: 0;
   padding: 2px 6px;
   border: 1px solid var(--border);
@@ -307,6 +356,7 @@ const isModified = computed(
   color: var(--text-weak);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  cursor: ns-resize;
 }
 .weights {
   display: grid;

@@ -28,6 +28,8 @@ const props = defineProps<{
   left: string
   right: string
   canEdit: boolean
+  entranceStart?: number
+  entranceEnd?: number
 }>()
 const { mix, pitch, order } = props
 const emit = defineEmits<{ close: []; edit: [] }>()
@@ -75,6 +77,110 @@ const label = (match?: string) =>
   t(match ? 'mixtape.studio.move_' + match : 'mixtape.studio.pairUnknown')
 const amount = (n: number) => (n === 0 ? '0' : formatPitchOffset(n))
 const disabled = computed(() => pitch.busy.value || mix.outputRunning.value)
+const pairMetrics = computed(() => {
+  const current = pair.value
+  if (!current) return null
+  const aBpm = Number(current.a.bpm)
+  const bBpm = Number(current.b.bpm)
+  let bpmText = ''
+  let bpmWarn = false
+  if (Number.isFinite(aBpm) && aBpm > 0 && Number.isFinite(bBpm) && bBpm > 0) {
+    const pct = ((bBpm - aBpm) / aBpm) * 100
+    bpmWarn = Math.abs(pct) > 8
+    const deltaText = Math.abs(pct) >= 0.5 ? ` (${pct > 0 ? '+' : ''}${pct.toFixed(1)}%)` : ''
+    bpmText = `${mix.formatTrackBpm(aBpm)} → ${mix.formatTrackBpm(bBpm)} BPM${deltaText}`
+  }
+  const aEnergy = current.a.track.energyScore
+  const bEnergy = current.b.track.energyScore
+  let energyText = ''
+  let energyTrend: 'lift' | 'cool' | 'steady' | '' = ''
+  if (
+    typeof aEnergy === 'number' &&
+    Number.isFinite(aEnergy) &&
+    typeof bEnergy === 'number' &&
+    Number.isFinite(bEnergy)
+  ) {
+    const outPct = Math.round(aEnergy * 100)
+    const inPct = Math.round(bEnergy * 100)
+    const diff = inPct - outPct
+    energyTrend = diff >= 8 ? 'lift' : diff <= -8 ? 'cool' : 'steady'
+    const arrow = energyTrend === 'lift' ? '↑' : energyTrend === 'cool' ? '↓' : '→'
+    energyText = `${outPct}% → ${inPct}% ${arrow}`
+  }
+  if (!bpmText && !energyText) return null
+  return { bpmText, bpmWarn, energyText, energyTrend }
+})
+const canAudition = computed(
+  () =>
+    typeof props.entranceStart === 'number' &&
+    Number.isFinite(props.entranceStart) &&
+    !!pair.value &&
+    !pair.value.a.missing &&
+    !pair.value.b.missing &&
+    !mix.outputRunning.value
+)
+const auditionStartSec = computed(() =>
+  typeof props.entranceStart === 'number' && Number.isFinite(props.entranceStart)
+    ? Math.max(0, props.entranceStart - 1.5)
+    : 0
+)
+const isAuditioning = computed(() => {
+  if (!canAudition.value || !mix.transportPlaying.value) return false
+  const at = mix.playheadSec.value
+  const end =
+    typeof props.entranceEnd === 'number' && Number.isFinite(props.entranceEnd)
+      ? props.entranceEnd
+      : auditionStartSec.value + 16
+  return at >= auditionStartSec.value - 0.5 && at <= end + 2
+})
+function toggleAudition() {
+  if (!canAudition.value) return
+  if (isAuditioning.value) {
+    mix.handleTransportStop()
+    return
+  }
+  mix.transitionAudio.seek(auditionStartSec.value)
+  if (!mix.transportPlaying.value && !mix.transportDecoding.value) {
+    mix.handleTransportPlayFromStart()
+  }
+}
+function onPanelKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    close()
+    return
+  }
+  if (
+    (event.code === 'Space' || event.key === ' ') &&
+    canAudition.value &&
+    !(event.target instanceof Element && event.target.closest('button,input,select,textarea'))
+  ) {
+    event.preventDefault()
+    if (!event.repeat) toggleAudition()
+  }
+}
+function onPitchWheel(side: NonNullable<typeof pair.value>['sides'][number], event: WheelEvent) {
+  if (
+    disabled.value ||
+    side.track.masterTempo === false ||
+    side.missing ||
+    !side.key ||
+    side.choices.length < 2
+  )
+    return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const currentIndex = side.choices.findIndex((option) => option.selected)
+  if (currentIndex < 0) return
+  const nextIndex = Math.max(
+    0,
+    Math.min(side.choices.length - 1, currentIndex + (delta > 0 ? 1 : -1))
+  )
+  if (nextIndex === currentIndex) return
+  const next = side.choices[nextIndex]
+  if (next) void pitch.shiftTrack(side.id, next.shift)
+}
 async function applyRoute(ids: string[]) {
   if (disabled.value || !order.available.value) return
   const next = bridgeOrder(songs.value, props.left, props.right, ids)
@@ -113,8 +219,7 @@ watch(pair, (v) => {
     tabindex="-1"
     :aria-label="t('mixtape.studio.trackPair')"
     @toggle="!panel?.matches(':popover-open') && (open = false)"
-    @keydown.stop
-    @keydown.esc.prevent="close"
+    @keydown.stop="onPanelKeydown"
   >
     <template v-if="pair">
       <header>
@@ -124,11 +229,64 @@ watch(pair, (v) => {
         />
         <MixtapeHarmonyIcon v-if="pair.move" :move="pair.move" />
         <b>{{ label(pair.move) }}</b>
-        <button v-if="canEdit" type="button" data-match-edit @click="emit('edit')">
-          {{ t('mixtape.studio.pairToStudio') }} ›
-        </button>
+        <div class="header-actions">
+          <BubbleBoxTrigger
+            v-if="canAudition"
+            tag="button"
+            type="button"
+            class="audition-btn"
+            :class="{ active: isAuditioning }"
+            data-match-audition
+            :aria-pressed="isAuditioning"
+            :aria-label="
+              t(isAuditioning ? 'mixtape.studio.autoMixStop' : 'mixtape.studio.autoMixListen')
+            "
+            :title="
+              t(isAuditioning ? 'mixtape.studio.autoMixStop' : 'mixtape.studio.autoMixListen')
+            "
+            shortcut="Space"
+            @click="toggleAudition"
+          >
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+              <path
+                :d="isAuditioning ? 'M4 4h8v8H4Z' : 'M4 2.5L13.5 8L4 13.5Z'"
+                fill="currentColor"
+              />
+            </svg>
+          </BubbleBoxTrigger>
+          <button v-if="canEdit" type="button" data-match-edit @click="emit('edit')">
+            {{ t('mixtape.studio.pairToStudio') }} ›
+          </button>
+        </div>
       </header>
-      <small v-if="pair.move" class="explain">{{ t('mixtape.studio.motion_' + pair.move) }}</small>
+      <div v-if="pair.move || pairMetrics" class="summary-row">
+        <small v-if="pair.move" class="explain">{{
+          t('mixtape.studio.motion_' + pair.move)
+        }}</small>
+        <div v-if="pairMetrics" class="pair-metrics">
+          <BubbleBoxTrigger
+            v-if="pairMetrics.bpmText"
+            tag="span"
+            class="pair-metric"
+            :class="{ 'is-warn': pairMetrics.bpmWarn }"
+            data-pair-bpm
+            :title="t('mixtape.studio.inspectorBpmHint')"
+            >{{ pairMetrics.bpmText }}</BubbleBoxTrigger
+          >
+          <BubbleBoxTrigger
+            v-if="pairMetrics.energyText"
+            tag="span"
+            class="pair-metric"
+            :class="{
+              'is-lift': pairMetrics.energyTrend === 'lift',
+              'is-cool': pairMetrics.energyTrend === 'cool'
+            }"
+            data-pair-energy
+            :title="t('mixtape.studio.inspectorEnergyHint')"
+            >{{ pairMetrics.energyText }}</BubbleBoxTrigger
+          >
+        </div>
+      </div>
       <div class="duet">
         <section v-for="side in pair.sides" :key="side.id" :data-match-side="side.id">
           <div class="song">
@@ -146,7 +304,7 @@ watch(pair, (v) => {
             /><span v-if="!side.compatible.length">—</span>
           </div>
           <small>{{ t('mixtape.studio.pairShift') }}</small>
-          <div class="pitch-list">
+          <div class="pitch-list" @wheel.prevent="onPitchWheel(side, $event)">
             <BubbleBoxTrigger
               v-for="option in side.choices"
               :key="option.shift"
@@ -257,15 +415,71 @@ header {
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
 }
+.header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
 header button {
   white-space: nowrap;
 }
-header button,
+.audition-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 23px;
+  padding: 0;
+}
+.audition-btn.active {
+  border-color: var(--studio-transition);
+  color: var(--studio-transition);
+  background: color-mix(in srgb, var(--studio-transition) 16%, var(--bg));
+}
 .song small {
   margin-left: auto;
 }
-.explain {
+.summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   padding-top: 6px;
+}
+.explain {
+  min-width: 0;
+}
+.pair-metrics {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.pair-metric {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.pair-metric.is-warn {
+  border-color: color-mix(in srgb, var(--studio-amber) 55%, var(--border));
+  color: var(--studio-amber);
+}
+.pair-metric.is-lift {
+  border-color: color-mix(in srgb, var(--studio-sample) 55%, var(--border));
+  color: var(--studio-sample);
+}
+.pair-metric.is-cool {
+  border-color: color-mix(in srgb, var(--studio-transition) 55%, var(--border));
+  color: var(--studio-transition);
 }
 .neighbors {
   flex-wrap: wrap;

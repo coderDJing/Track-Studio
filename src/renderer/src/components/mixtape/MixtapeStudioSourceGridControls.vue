@@ -87,6 +87,39 @@ function open() {
   const row = focused()
   chosen.value = (row ?? pending.value[0] ?? rows.value[0])?.track.id ?? ''
   panel.value?.showPopover()
+  requestAnimationFrame(() => panel.value?.focus({ preventScroll: true }))
+}
+function handlePanelKeydown(event: KeyboardEvent) {
+  if (disabled.value || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.target instanceof HTMLElement && event.target.closest('select,input,textarea')) return
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    const index = rows.value.findIndex((row) => row.track.id === chosen.value)
+    const next = rows.value[index + (event.key === 'ArrowDown' ? 1 : -1)]
+    if (next) {
+      event.preventDefault()
+      chosen.value = next.track.id
+    }
+    return
+  }
+  if (event.repeat) return
+  if (event.code === 'KeyE') {
+    event.preventDefault()
+    edit()
+    return
+  }
+  if (event.code === 'Space' || event.key === ' ') {
+    event.preventDefault()
+    if (auditioning.value) stopPreview()
+    else if (selected.value) auditionGrid(selected.value.library ?? selected.value.current)
+    return
+  }
+  if (event.key === '1' || event.key === '2' || event.key === '3') {
+    const opt = options.value[Number(event.key) - 1]
+    if (opt) {
+      event.preventDefault()
+      auditionGrid(opt.grid)
+    }
+  }
 }
 function wheelChosenTrack(event: WheelEvent) {
   if (disabled.value || !event.deltaY) return
@@ -226,20 +259,30 @@ onScopeDispose(() => window.removeEventListener('keydown', onKey, true))
   <section
     id="studio-grids"
     ref="panel"
+    tabindex="-1"
     popover="auto"
     role="dialog"
     class="grid-panel"
     :aria-label="t('mixtape.studio.gridProject')"
-    @keydown.stop
+    @keydown.stop="handlePanelKeydown"
     @keydown.esc.prevent="close"
     @toggle="!panel?.matches(':popover-open') && stopPreview()"
   >
     <template v-if="selected">
       <header>
         <strong>{{ t('mixtape.studio.gridProject') }}</strong>
-        <button type="button" data-grid-edit :disabled="disabled" @click="edit">
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          data-grid-edit
+          :title="t('mixtape.studio.gridAdjust')"
+          shortcut="E"
+          :disabled="disabled"
+          @click="edit"
+        >
           {{ t('mixtape.studio.gridAdjust') }}
-        </button>
+        </BubbleBoxTrigger>
       </header>
       <select
         v-model="chosen"
@@ -322,6 +365,7 @@ onScopeDispose(() => window.removeEventListener('keydown', onKey, true))
 }
 .grid-panel {
   position: fixed;
+  outline: none;
   position-anchor: --source-grid;
   inset: auto;
   margin: 0;

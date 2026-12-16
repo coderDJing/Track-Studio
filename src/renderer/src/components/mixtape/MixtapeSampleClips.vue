@@ -108,6 +108,16 @@ const handleSampleCurveChange = (value: string | number | boolean | null | undef
     editingVolume.value = value as SampleCurve
   }
 }
+function wheelSampleCurve(event: WheelEvent) {
+  if (props.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const sequence: Array<SampleCurve | ''> = ['', ...sampleCurveBands]
+  const idx = sequence.indexOf(editingVolume.value)
+  const next =
+    sequence[Math.max(0, Math.min(sequence.length - 1, (idx < 0 ? 0 : idx) + (delta > 0 ? 1 : -1)))]
+  editingVolume.value = next
+}
 watch(selectedId, () => {
   editingVolume.value = ''
 })
@@ -540,6 +550,16 @@ function changeLoopTempo(clip: MixtapeSampleClip, event: Event) {
   if (result && !props.busy) emit('update', result)
   else field.value = String(before)
 }
+function wheelLoopTempo(clip: MixtapeSampleClip, event: WheelEvent) {
+  const before = clip.externalSource?.quantizeBpm
+  if (!before || props.busy || !event.deltaY) return
+  const step = event.shiftKey ? 0.1 : 1
+  const next = Number(
+    Math.max(20, Math.min(400, before + (event.deltaY < 0 ? step : -step))).toFixed(2)
+  )
+  const result = quantizeSample(clip, next)
+  if (result) emit('update', result)
+}
 function playClip(clip: MixtapeSampleClip) {
   if (props.busy || drag) return
   selectedId.value = clip.id
@@ -779,6 +799,7 @@ watch(() => [props.pxPerSec, props.visibleRows], cancel)
             :disabled="busy"
             @keydown.stop
             @keydown.enter="($event.target as HTMLInputElement).blur()"
+            @wheel.prevent="wheelLoopTempo(clip, $event)"
             @change="changeLoopTempo(clip, $event)"
           />
         </label>
@@ -816,7 +837,11 @@ watch(() => [props.pxPerSec, props.visibleRows], cancel)
               d="m6.5 9.5 3-3m-4.4 1.7-1.2 1.2a2.5 2.5 0 0 0 3.5 3.5l2.2-2.2m1.3-2.9 1.2-1.2a2.5 2.5 0 0 0-3.5-3.5L6.4 5.3"
             /></svg
         ></bubbleBoxTrigger>
-        <bubbleBoxTrigger tag="span" :title="t('mixtape.sampleVolume.hint')">
+        <bubbleBoxTrigger
+          tag="span"
+          :title="t('mixtape.sampleVolume.hint')"
+          @wheel.stop.prevent="wheelSampleCurve"
+        >
           <BaseSelect
             class="sample-volume-toggle"
             size="compact"
@@ -851,6 +876,7 @@ watch(() => [props.pxPerSec, props.visibleRows], cancel)
           type="button"
           class="sample-clip__delete"
           :title="t('mixtape.sampleRemove')"
+          shortcut="Del"
           :aria-label="t('mixtape.sampleRemove')"
           :disabled="busy"
           @click.stop="removeSelected"

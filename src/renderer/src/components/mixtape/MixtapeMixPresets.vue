@@ -17,7 +17,7 @@ import {
 import BaseSelect from '../BaseSelect.vue'
 import MixtapeFxPresetCurve from './MixtapeFxPresetCurve.vue'
 
-defineProps<{ busy: boolean }>()
+const props = defineProps<{ busy: boolean }>()
 const mix = defineModel<StudioMixSettings>({ required: true })
 const tr = (key: string) => t('mixtape.studio.' + key)
 const curves = readPersonalPresets()
@@ -94,10 +94,30 @@ function changeFx(value: unknown) {
     useFxLength: value === -2 ? !!mix.value.personal?.bars : !!mixFxBars(fx[value])
   }
 }
+function onCurveWheel(event: WheelEvent) {
+  if (props.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const list = curveOptions.value
+  const idx = list.findIndex((opt) => opt.value === curveValue.value)
+  if (idx < 0) return
+  const next = list[Math.max(0, Math.min(list.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next.value !== curveValue.value) changeCurve(next.value)
+}
+function onFxWheel(event: WheelEvent) {
+  if (props.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const list = effectOptions.value
+  const idx = list.findIndex((opt) => opt.value === effectValue.value)
+  if (idx < 0) return
+  const next = list[Math.max(0, Math.min(list.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next.value !== effectValue.value) changeFx(next.value)
+}
 </script>
 <template>
   <div class="summary">
-    <div class="picker">
+    <div class="picker" @wheel.prevent="onCurveWheel">
       <span>{{ tr('handoff.method') }}</span>
       <BaseSelect
         :model-value="curveValue"
@@ -110,7 +130,7 @@ function changeFx(value: unknown) {
         @update:model-value="changeCurve"
       />
     </div>
-    <div class="picker">
+    <div class="picker" @wheel.prevent="onFxWheel">
       <span>{{ tr('autoMixFx') }}</span>
       <BaseSelect
         :model-value="effectValue"

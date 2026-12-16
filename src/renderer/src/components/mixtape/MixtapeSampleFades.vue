@@ -163,6 +163,12 @@ function key(edge: Edge, event: KeyboardEvent) {
     cancel()
     return
   }
+  if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !props.busy) {
+    event.preventDefault()
+    event.stopPropagation()
+    saveShape(edge, bend(edge) + (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.01 : 0.1))
+    return
+  }
   if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(event.key) || props.busy) return
   event.preventDefault()
   event.stopPropagation()

@@ -165,10 +165,28 @@ onUnmounted(() => {
     <span role="status">{{
       error || destination?.name || t('mixtape.studio.exportChoosePlaylist')
     }}</span>
-    <button type="button" :disabled="busy" @click="cancel">{{ t('common.cancel') }}</button>
-    <button type="button" :disabled="busy || !destination" @click="importExport">
+    <BubbleBoxTrigger
+      tag="button"
+      type="button"
+      wrapper-tag="span"
+      :disabled="busy"
+      :title="t('common.cancel')"
+      shortcut="Esc"
+      @click="cancel"
+      >{{ t('common.cancel') }}</BubbleBoxTrigger
+    >
+    <BubbleBoxTrigger
+      tag="button"
+      type="button"
+      wrapper-tag="span"
+      class="is-primary"
+      :disabled="busy || !destination"
+      :title="t('mixtape.studio.exportAddToPlaylist')"
+      shortcut="Enter"
+      @click="importExport"
+    >
       {{ t(busy ? 'common.loading' : 'mixtape.studio.exportAddToPlaylist') }}
-    </button>
+    </BubbleBoxTrigger>
   </div>
 </template>
 
@@ -186,7 +204,7 @@ onUnmounted(() => {
   border-block-end: 1px solid var(--border);
   font-size: 12px;
 }
-.studio-picker-bar span {
+.studio-picker-bar span[role='status'] {
   flex: 1;
   color: var(--text-secondary);
 }
@@ -210,7 +228,7 @@ onUnmounted(() => {
   background: var(--vscode-btn-bg, var(--bg-elev));
   cursor: pointer;
 }
-.studio-picker-bar button:last-child {
+.studio-picker-bar button.is-primary {
   border-color: var(--accent);
   background: var(--accent);
   color: #ffffff;

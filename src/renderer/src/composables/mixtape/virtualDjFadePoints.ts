@@ -1,4 +1,5 @@
 import type { InjectionKey } from 'vue'
+import { formatSongHotCueTime } from '@shared/hotCues'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
 import { virtualDjClipSources, type VirtualDjFadeEntry } from '@shared/mixtapeVirtualDj'
 import { resolveSongCueTimelineSec } from '@shared/songCueTimeBasis'
@@ -51,6 +52,27 @@ export function parseFadeTime(text: string) {
   const parts = raw.split(':').map(Number)
   if (parts.length === 3 && parts[1] >= 60) return NaN
   return parts.reduce((total, value) => total * 60 + value, 0)
+}
+
+export function stepFadeTimeText(
+  text: string,
+  fallbackSec: number | undefined,
+  durationSec: number,
+  deltaSec: number
+): string | null {
+  const parsed = parseFadeTime(text)
+  const base =
+    parsed !== undefined && Number.isFinite(parsed)
+      ? parsed
+      : fallbackSec !== undefined && Number.isFinite(fallbackSec)
+        ? fallbackSec
+        : 0
+  const maxSec = durationSec > 0 ? durationSec : Infinity
+  const next = Math.max(0, Math.min(maxSec, Number((base + deltaSec).toFixed(3))))
+  if (parsed !== undefined && Number.isFinite(parsed) && Math.abs(next - parsed) < 0.0005) {
+    return null
+  }
+  return formatSongHotCueTime(next)
 }
 
 export function collectVirtualDjFadeRows(

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
+import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import hotkeys from 'hotkeys-js'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
@@ -14,6 +16,7 @@ import {
 } from '@renderer/components/mixtapeChapterDialogCaret'
 import {
   formatChapterText,
+  resolveChapterDownloadMeta,
   type ChapterExportFormat
 } from '@renderer/components/mixtapeChapterDialogFormat'
 
@@ -60,11 +63,29 @@ const draftText = computed({
 })
 const sourceText = ref(props.text)
 const activeFormat = ref<ChapterExportFormat>('youtube')
-const chapterFormats: ChapterExportFormat[] = ['youtube', 'numbered', 'plain', 'markdown']
+const chapterFormats: ChapterExportFormat[] = [
+  'youtube',
+  'soundcloud',
+  'numbered',
+  'plain',
+  'markdown',
+  'cue'
+]
+const { formatChord } = useMixtapeShortcutLabels()
 const selectFormat = (format: ChapterExportFormat) => {
   activeFormat.value = format
   emit('update:text', formatChapterText(sourceText.value, format))
 }
+const onFormatWheel = (event: WheelEvent) => {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const index = chapterFormats.indexOf(activeFormat.value)
+  if (index < 0) return
+  const next =
+    chapterFormats[Math.max(0, Math.min(chapterFormats.length - 1, index + (delta > 0 ? 1 : -1)))]
+  if (next && next !== activeFormat.value) selectFormat(next)
+}
+const downloadMeta = computed(() => resolveChapterDownloadMeta(activeFormat.value))
 
 const copyLabel = computed(() => (copied.value ? t('mixtape.chaptersCopied') : t('common.copy')))
 const chapterLineCount = computed(
@@ -77,14 +98,12 @@ const chapterLineCount = computed(
 const downloadChaptersTxt = () => {
   const content = draftText.value
   if (!content.trim()) return
-  const isMd = activeFormat.value === 'markdown'
-  const blob = new Blob([content], {
-    type: isMd ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8'
-  })
+  const { filename, mime } = downloadMeta.value
+  const blob = new Blob([content], { type: mime })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = isMd ? 'chapters.md' : 'chapters.txt'
+  link.download = filename
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
@@ -186,6 +205,14 @@ onMounted(() => {
     close()
     return false
   })
+  hotkeys('ctrl+s,command+s', scope, () => {
+    downloadChaptersTxt()
+    return false
+  })
+  hotkeys('enter', scope, () => {
+    void copyText()
+    return false
+  })
   utils.setHotkeysScpoe(scope)
 })
 
@@ -208,18 +235,27 @@ onUnmounted(() => {
             <span v-if="chapterLineCount > 0" class="chapter-count">
               {{ t('mixtape.chaptersLineCount', { count: chapterLineCount }) }}
             </span>
-            <button
+            <BubbleBoxTrigger
+              tag="button"
               type="button"
+              wrapper-tag="span"
               class="chapter-download-btn"
               data-chapters-download
+              :title="t('mixtape.chaptersDownloadTxt') + ' · ' + downloadMeta.filename"
+              :shortcut="formatChord('Mod+S')"
               :disabled="!draftText.trim()"
               @click="downloadChaptersTxt"
             >
               {{ t('mixtape.chaptersDownloadTxt') }}
-            </button>
+            </BubbleBoxTrigger>
           </div>
         </div>
-        <div class="chapter-format-row" role="group" :aria-label="t('mixtape.chaptersFormatLabel')">
+        <div
+          class="chapter-format-row"
+          role="group"
+          :aria-label="t('mixtape.chaptersFormatLabel')"
+          @wheel.prevent="onFormatWheel"
+        >
           <button
             v-for="format in chapterFormats"
             :key="format"
@@ -297,7 +333,7 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
-.chapter-download-btn {
+:deep(.chapter-download-btn) {
   height: 24px;
   padding: 0 9px;
   border: 1px solid var(--border);

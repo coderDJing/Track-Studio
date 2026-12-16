@@ -60,6 +60,28 @@ function assign(index: number, event: Event) {
   focus(index)
   localStorage.setItem(key, ids.value.join(','))
 }
+function swapAxes() {
+  if (recording || disabled.value || pointer.value !== undefined) return
+  ids.value = [ids.value[1], ids.value[0]]
+  focus(0)
+  localStorage.setItem(key, ids.value.join(','))
+}
+function onAxisSelectWheel(index: number, event: WheelEvent) {
+  if (recording || disabled.value || pointer.value !== undefined) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const choices = params.filter((p) => p.id !== ids.value[1 - index])
+  if (choices.length < 2) return
+  const curIdx = choices.findIndex((p) => p.id === ids.value[index])
+  const next =
+    choices[
+      Math.max(0, Math.min(choices.length - 1, (curIdx < 0 ? 0 : curIdx) + (delta > 0 ? 1 : -1)))
+    ]
+  if (!next || next.id === ids.value[index]) return
+  ids.value[index] = next.id
+  focus(index)
+  localStorage.setItem(key, ids.value.join(','))
+}
 function move(e: PointerEvent) {
   if (e.pointerId !== pointer.value || disabled.value) return
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
@@ -99,12 +121,18 @@ function nudgeAxisWheel(index: number, event: WheelEvent) {
   if (disabled.value || pointer.value !== undefined) return
   const p = selected.value[index]
   if (!p) return
+  const rawDelta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!rawDelta) return
   const step = p.steps ? 1 / p.steps : event.shiftKey ? 0.005 : 0.02
-  const next = Math.max(0, Math.min(1, values.value[index] + (event.deltaY < 0 ? step : -step)))
+  const next = Math.max(0, Math.min(1, values.value[index] + (rawDelta < 0 ? step : -step)))
   if (next === values.value[index]) return
   focus(index)
   gestures.input(next, p.id)
   void gestures.lift([p.id])
+}
+function onSurfaceWheel(event: WheelEvent) {
+  const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.altKey
+  nudgeAxisWheel(horizontal ? 0 : 1, event)
 }
 function resetBoth() {
   if (disabled.value || pointer.value !== undefined) return
@@ -116,6 +144,11 @@ function nudge(e: KeyboardEvent) {
   if (e.key === 'Home') {
     e.preventDefault()
     resetBoth()
+    return
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && e.code === 'KeyS') {
+    e.preventDefault()
+    swapAxes()
     return
   }
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
@@ -148,6 +181,7 @@ function nudge(e: KeyboardEvent) {
       @pointercancel="finish"
       @lostpointercapture="finish"
       @dblclick.stop="resetBoth"
+      @wheel.prevent="onSurfaceWheel"
       @keydown="nudge"
     >
       <svg v-if="path" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -162,8 +196,10 @@ function nudge(e: KeyboardEvent) {
           type="button"
           wrapper-tag="span"
           :aria-pressed="v.param.value?.id === ids[i]"
-          :title="selected[i].name"
+          :title="t('mixtape.studio.vstAxisSwapHint', { name: selected[i].name })"
+          shortcut="S"
           @click="focus(i)"
+          @dblclick.stop="swapAxes"
           >{{ axis }}</BubbleBoxTrigger
         >
         <select
@@ -172,6 +208,7 @@ function nudge(e: KeyboardEvent) {
           :value="ids[i]"
           :disabled="recording || disabled || pointer !== undefined"
           @change="assign(i, $event)"
+          @wheel.prevent="onAxisSelectWheel(i, $event)"
         >
           <option v-for="p in params" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>

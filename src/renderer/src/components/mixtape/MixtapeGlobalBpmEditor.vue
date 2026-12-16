@@ -633,6 +633,14 @@ function stepPointBpm(event: KeyboardEvent, index: number, step: number) {
   if (event.repeat) return
   adjustPointBpm(index, step)
 }
+function stepPointSec(event: KeyboardEvent, index: number, stepSec: number) {
+  if (event.repeat || !manual.value || dragState.value || props.lane.disabled.value) return
+  const points = effectivePoints.value
+  if (index <= 0 || index >= points.length - 1 || !points[index]) return
+  const sec = roundTrackTempoSec(points[index].sec + stepSec)
+  const next = moveTempoPoint(points, index, points[index].bpm, sec)
+  if (next !== points) void props.lane.edit(next)
+}
 function handlePointBpmWheel(event: WheelEvent, index: number) {
   const step = (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 0.1 : 1)
   adjustPointBpm(index, step)
@@ -792,6 +800,10 @@ watch(
             @keydown.down.exact.stop.prevent="stepPointBpm($event, point.index, -1)"
             @keydown.shift.up.stop.prevent="stepPointBpm($event, point.index, 0.1)"
             @keydown.shift.down.stop.prevent="stepPointBpm($event, point.index, -0.1)"
+            @keydown.left.exact.stop.prevent="stepPointSec($event, point.index, -0.5)"
+            @keydown.right.exact.stop.prevent="stepPointSec($event, point.index, 0.5)"
+            @keydown.shift.left.stop.prevent="stepPointSec($event, point.index, -0.05)"
+            @keydown.shift.right.stop.prevent="stepPointSec($event, point.index, 0.05)"
             @keydown.home.stop.prevent="resetPointBpm($event, point.index)"
             @keydown.delete.stop.prevent="!$event.repeat && removePointAtIndex(point.index)"
             @keydown.backspace.stop.prevent="!$event.repeat && removePointAtIndex(point.index)"

@@ -113,12 +113,40 @@ const visible = computed(() =>
     const bassClash = row.items.length === 2 ? detectTransitionBassClash(row, durationOf) : null
     const hasClash =
       (vocalClash !== null && !vocalClash.resolved) || (bassClash !== null && !bassClash.resolved)
+    let bpmSummary = ''
+    let energySummary = ''
+    if (row.items.length === 2) {
+      const aBpm = Number(row.items[0].track.originalBpm ?? row.items[0].track.bpm)
+      const bBpm = Number(row.items[1].track.originalBpm ?? row.items[1].track.bpm)
+      if (Number.isFinite(aBpm) && aBpm > 0 && Number.isFinite(bBpm) && bBpm > 0) {
+        const fmt = (v: number) =>
+          Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1)
+        bpmSummary =
+          Math.abs(aBpm - bBpm) < 0.05 ? `${fmt(aBpm)} BPM` : `${fmt(aBpm)} → ${fmt(bBpm)} BPM`
+      }
+      const outEnergy = row.items[0].track.energyScore
+      const inEnergy = row.items[1].track.energyScore
+      if (
+        typeof outEnergy === 'number' &&
+        Number.isFinite(outEnergy) &&
+        typeof inEnergy === 'number' &&
+        Number.isFinite(inEnergy)
+      ) {
+        const outPct = Math.round(outEnergy * 100)
+        const inPct = Math.round(inEnergy * 100)
+        const diff = inPct - outPct
+        const arrow = diff >= 8 ? '↑' : diff <= -8 ? '↓' : '→'
+        energySummary = `${t('mixtape.studio.setJourneyEnergy')} ${outPct}% → ${inPct}% ${arrow}`
+      }
+    }
     return [
       {
         row,
         index,
         bars,
         hasClash,
+        bpmSummary,
+        energySummary,
         keyChange:
           row.items.length === 2
             ? row.items[0].track.studioKeyChanges?.[row.items[1].track.id]
@@ -182,6 +210,8 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
         index,
         bars,
         hasClash,
+        bpmSummary,
+        energySummary,
         left,
         width,
         labelWidth,
@@ -205,12 +235,18 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
           'is-compact': labelWidth < 34
         }"
         :title="
-          (hasClash ? t('mixtape.studio.transitionBarClashHint') + ' · ' : '') +
-          (bars > 0 ? t('mixtape.transitionSize.bars', { n: bars }) + ' · ' : '') +
-          (studio.tempo.independent(row) ? t('mixtape.studio.syncOff') + ' · ' : '') +
-          (row.items.length === 2 && !locked(row)
-            ? t('mixtape.studio.precision.slideHint', { names })
-            : t('mixtape.studio.editTransitionNamed', { number: index + 1, names }))
+          [
+            hasClash ? t('mixtape.studio.transitionBarClashHint') : '',
+            bars > 0 ? t('mixtape.transitionSize.bars', { n: bars }) : '',
+            bpmSummary,
+            energySummary,
+            studio.tempo.independent(row) ? t('mixtape.studio.syncOff') : '',
+            row.items.length === 2 && !locked(row)
+              ? t('mixtape.studio.precision.slideHint', { names })
+              : t('mixtape.studio.editTransitionNamed', { number: index + 1, names })
+          ]
+            .filter(Boolean)
+            .join(' · ')
         "
         :aria-label="t('mixtape.studio.editTransitionNamed', { number: index + 1, names })"
         :aria-pressed="active === row"

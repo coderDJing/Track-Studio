@@ -9,21 +9,68 @@ function stamp(s: number) {
   const tenths = Math.round(s * 10)
   return Math.floor(tenths / 600) + ':' + ((tenths % 600) / 10).toFixed(1).padStart(4, '0')
 }
+function stepCandidate(delta: 1 | -1) {
+  if (phase.value === 'saving' || !clips.value.length) return
+  const base = selected.value < 0 ? 0 : selected.value
+  const next = (base + delta + clips.value.length) % clips.value.length
+  listen(next)
+}
+function onCandidatesWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  stepCandidate(delta > 0 ? 1 : -1)
+}
 function handleKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
     close()
     return
   }
-  if (phase.value === 'saving' || !clips.value.length) return
+  if (phase.value === 'saving') return
+  if (!event.repeat && (event.key === 's' || event.key === 'S')) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.finder.swap()
+    return
+  }
+  if (!clips.value.length) return
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault()
     event.stopPropagation()
-    const delta = event.key === 'ArrowRight' ? 1 : -1
-    const base = selected.value < 0 ? 0 : selected.value
-    const next = (base + delta + clips.value.length) % clips.value.length
-    listen(next)
+    stepCandidate(event.key === 'ArrowRight' ? 1 : -1)
+    return
+  }
+  if (!event.repeat && /^[1-9]$/.test(event.key)) {
+    const idx = Number(event.key) - 1
+    if (idx < clips.value.length) {
+      event.preventDefault()
+      event.stopPropagation()
+      listen(idx)
+    }
+    return
+  }
+  if (
+    !event.repeat &&
+    (event.code === 'Space' || event.key === ' ') &&
+    !(event.target instanceof Element && event.target.closest('button'))
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    listen(selected.value < 0 ? 0 : selected.value)
+    return
+  }
+  if (
+    !event.repeat &&
+    event.key === 'Enter' &&
+    selected.value >= 0 &&
+    ['playing', 'ready'].includes(phase.value) &&
+    !(event.target instanceof Element && event.target.closest('button'))
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    insert()
   }
 }
 </script>
@@ -32,12 +79,21 @@ function handleKeydown(event: KeyboardEvent) {
     v-if="names"
     class="vocal-placements"
     :aria-label="t('mixtape.vocalFit.menu')"
+    tabindex="-1"
     @keydown="handleKeydown"
   >
     <strong>{{ t('mixtape.vocalFit.menu') }}</strong>
-    <button type="button" :disabled="phase === 'saving'" @click="finder.swap">
+    <BubbleBoxTrigger
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      :disabled="phase === 'saving'"
+      :title="t('mixtape.vocalFit.swap')"
+      shortcut="S"
+      @click="finder.swap"
+    >
       {{ t('mixtape.vocalFit.swap') }}
-    </button>
+    </BubbleBoxTrigger>
     <BubbleBoxTrigger tag="span" class="vocal-pair" :title="names" only-when-overflow>{{
       names
     }}</BubbleBoxTrigger>
@@ -50,25 +106,36 @@ function handleKeydown(event: KeyboardEvent) {
     <span v-if="['search', 'empty', 'error', 'render'].includes(phase)" role="status">{{
       t('mixtape.vocalFit.' + phase)
     }}</span>
-    <button
-      v-for="(clip, i) in clips"
-      :key="clip.id"
-      type="button"
-      :aria-label="t('mixtape.vocalFit.listen', { time: stamp(clip.startSec) })"
-      :aria-pressed="selected === i"
-      :disabled="phase === 'saving'"
-      @click="listen(i)"
-    >
-      {{ selected === i && phase === 'playing' ? '■' : '▶' }} {{ stamp(clip.startSec) }}
-    </button>
-    <button
+    <div v-if="clips.length" class="vocal-candidates" @wheel.prevent="onCandidatesWheel">
+      <BubbleBoxTrigger
+        v-for="(clip, i) in clips"
+        :key="clip.id"
+        tag="button"
+        wrapper-tag="span"
+        type="button"
+        :title="t('mixtape.vocalFit.listen', { time: stamp(clip.startSec) })"
+        :shortcut="i < 9 ? String(i + 1) : ''"
+        :aria-label="t('mixtape.vocalFit.listen', { time: stamp(clip.startSec) })"
+        :aria-pressed="selected === i"
+        :disabled="phase === 'saving'"
+        @click="listen(i)"
+      >
+        {{ selected === i && phase === 'playing' ? '■' : '▶' }} {{ stamp(clip.startSec) }}
+      </BubbleBoxTrigger>
+    </div>
+    <BubbleBoxTrigger
       v-if="clips.length"
+      tag="button"
+      wrapper-tag="span"
       type="button"
+      class="vocal-insert"
       :disabled="selected < 0 || !['playing', 'ready'].includes(phase)"
+      :title="t('mixtape.vocalFit.insert')"
+      shortcut="Enter"
       @click="insert"
     >
       {{ t('mixtape.vocalFit.insert') }}
-    </button>
+    </BubbleBoxTrigger>
     <BubbleBoxTrigger
       tag="button"
       wrapper-tag="span"
@@ -76,6 +143,7 @@ function handleKeydown(event: KeyboardEvent) {
       type="button"
       :disabled="phase === 'saving'"
       :title="t('common.close')"
+      shortcut="Esc"
       :aria-label="t('common.close')"
       @click="close"
     >
@@ -106,6 +174,12 @@ function handleKeydown(event: KeyboardEvent) {
   max-width: 30vw;
   color: var(--text-weak);
 }
+.vocal-candidates {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
 button {
   font: inherit;
   font-variant-numeric: tabular-nums;
@@ -115,6 +189,10 @@ button {
   border-radius: 4px;
   cursor: pointer;
   padding: 3px 7px;
+}
+.vocal-insert:enabled {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg-elev));
 }
 button[aria-pressed='true'] {
   color: var(--accent);

@@ -63,10 +63,29 @@ function handleTabsWheel(event: WheelEvent) {
   activateTabByIndex(activeTabIndex.value + dir)
 }
 function handleTabsKeydown(event: KeyboardEvent) {
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-  event.preventDefault()
-  event.stopPropagation()
-  activateTabByIndex(activeTabIndex.value + (event.key === 'ArrowRight' ? 1 : -1))
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    event.stopPropagation()
+    activateTabByIndex(activeTabIndex.value + (event.key === 'ArrowRight' ? 1 : -1))
+    return
+  }
+  if (event.key === 'Home' || event.code === 'KeyS') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('category', 'stems')
+  } else if (event.key === 'End' || event.code === 'KeyE') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('category', 'effects')
+  } else if (event.key >= '1' && event.key <= '4') {
+    const target = studioToneParams[Number(event.key) - 1]
+    if (target) {
+      event.preventDefault()
+      event.stopPropagation()
+      emit('select', target.id)
+    }
+  }
 }
 </script>
 
@@ -86,6 +105,7 @@ function handleTabsKeydown(event: KeyboardEvent) {
       :class="{ 'has-edit': hasStemEdit }"
       :aria-pressed="category === 'stems'"
       :title="t('mixtape.studio.curveStems')"
+      shortcut="S"
       @click="emit('category', 'stems')"
     >
       {{ t('mixtape.studio.curveStems') }}
@@ -109,6 +129,7 @@ function handleTabsKeydown(event: KeyboardEvent) {
       :class="{ 'has-edit': hasFxEdit }"
       :aria-pressed="category === 'effects'"
       :title="t('mixtape.studio.curveEffects')"
+      shortcut="E"
       @click="emit('category', 'effects')"
     >
       {{ t('mixtape.studio.curveEffects') }}

@@ -68,10 +68,23 @@ export function useStudioReplacement(
     const linkedSamples = mix.sampleClips.clips.value.filter(
       (clip) => !clip.externalSource && clip.trackId === p.itemId
     ).length
+    const oldBpmNum = Number(item.track.originalBpm ?? item.track.bpm)
+    const newBpmNum = Number(track.originalBpm ?? track.bpm)
+    const bpmSummary =
+      Number.isFinite(oldBpmNum) && oldBpmNum > 0 && Number.isFinite(newBpmNum) && newBpmNum > 0
+        ? `${mix.formatTrackBpm(oldBpmNum)} → ${mix.formatTrackBpm(newBpmNum)} BPM`
+        : Number.isFinite(newBpmNum) && newBpmNum > 0
+          ? `${mix.formatTrackBpm(newBpmNum)} BPM`
+          : ''
+    const oldKey = mix.formatArrangementKey(item.track)
+    const newKey = mix.formatArrangementKey(track)
+    const keySummary = oldKey && newKey ? `${oldKey} → ${newKey}` : newKey || oldKey || ''
     return {
       p,
       linkedSamples,
       track,
+      bpmSummary,
+      keySummary,
       limit,
       start,
       entry,

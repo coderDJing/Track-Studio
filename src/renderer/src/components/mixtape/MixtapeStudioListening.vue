@@ -24,6 +24,14 @@ const soloHint = computed(() =>
 const reviewHint = computed(() =>
   t(reviewing.value ? 'mixtape.studio.reviewStop' : 'mixtape.studio.reviewHint')
 )
+function onSoloWheel(event: WheelEvent) {
+  if (blocked.value || !event.deltaY) return
+  if (!solo.value) {
+    listening.toggle()
+    return
+  }
+  if (canCycle.value) listening.cycle()
+}
 </script>
 <template>
   <div class="studio-listening" :aria-busy="pending">
@@ -38,6 +46,7 @@ const reviewHint = computed(() =>
       :aria-pressed="!!solo"
       :disabled="blocked"
       @click="listening.toggle"
+      @wheel.prevent="onSoloWheel"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M2 10V8a6 6 0 0 1 12 0v2M2 9h3v5H3q-1 0-1-1ZM14 9h-3v5h2q1 0 1-1Z" />
@@ -55,6 +64,7 @@ const reviewHint = computed(() =>
       shortcut="Shift+S"
       :disabled="blocked || !canCycle"
       @click="listening.cycle"
+      @wheel.prevent="onSoloWheel"
     >
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
     </BubbleBoxTrigger>

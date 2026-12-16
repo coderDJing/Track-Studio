@@ -278,6 +278,20 @@ function nudgePointWheel(index: number, e: WheelEvent) {
 }
 function key(e: KeyboardEvent, i: number) {
   if (e.key === 'Escape') return cancel()
+  if (
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    (e.code === 'BracketLeft' || e.code === 'BracketRight' || e.key === '[' || e.key === ']')
+  ) {
+    const nextIdx = i + (e.code === 'BracketRight' || e.key === ']' ? 1 : -1)
+    const btn = root.value?.querySelector<HTMLButtonElement>(`[data-line-point="${nextIdx}"]`)
+    if (btn) {
+      e.preventDefault()
+      btn.focus({ preventScroll: true })
+    }
+    return
+  }
   if (disabled.value || group.key(e)) return
   if (e.key === 'Home') {
     e.preventDefault()

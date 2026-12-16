@@ -28,6 +28,11 @@ function applyQuickRamp(delta: number) {
   first.value = base
   last.value = Math.min(200, Math.max(60, Number((base + delta).toFixed(2))))
 }
+function swapTempoEndpoints() {
+  const prev = first.value
+  first.value = last.value
+  last.value = prev
+}
 function stepField(field: 'first' | 'last', delta: number) {
   const min = screen.value === 'tempoSetMix' ? 60 : 2
   const max = screen.value === 'tempoScale' ? 999 : 200
@@ -353,6 +358,13 @@ watch(screen, (page, _, onCleanup) => {
               @click="applyQuickRamp(delta)"
             >
               {{ delta > 0 ? '+' + delta : delta }}
+            </button>
+            <button
+              v-if="Number.isFinite(value) && Number.isFinite(endpoint) && value !== endpoint"
+              type="button"
+              @click="swapTempoEndpoints"
+            >
+              ⇄
             </button>
           </div>
           <footer>

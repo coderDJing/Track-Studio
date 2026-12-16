@@ -154,6 +154,10 @@ function choose(s: Span) {
   s.open()
 }
 async function open(e: MouseEvent, items: Span[]) {
+  if (e.altKey && items[0]) {
+    mix.transitionAudio.seek(items[0].start)
+    return
+  }
   if (items.length === 1) return choose(items[0])
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
   choices.value = items
@@ -167,6 +171,19 @@ async function open(e: MouseEvent, items: Span[]) {
   el.querySelector('button')?.focus({ preventScroll: true })
 }
 function key(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    chooser.value?.hidePopover()
+    return
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= '1' && e.key <= '9') {
+    const pick = choices.value[Number(e.key) - 1]
+    if (pick) {
+      e.preventDefault()
+      choose(pick)
+    }
+    return
+  }
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
   const buttons = Array.from(chooser.value?.querySelectorAll('button') ?? [])
   const i = buttons.findIndex((el) => el === document.activeElement)

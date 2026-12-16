@@ -22,6 +22,11 @@ const hint = (direction: -1 | 1) => {
   }
   return actionHint(direction)
 }
+function onGainWheel(event: WheelEvent) {
+  if (props.busy || !event.deltaY) return
+  if (event.deltaY < 0 && props.canIncrease) emit('adjust', 1)
+  else if (event.deltaY > 0 && props.canDecrease) emit('adjust', -1)
+}
 </script>
 
 <template>
@@ -30,6 +35,7 @@ const hint = (direction: -1 | 1) => {
     role="group"
     :aria-label="t('mixtape.projectGainAction')"
     :aria-busy="busy"
+    @wheel.prevent="onGainWheel"
   >
     <div class="project-gain-buttons__label">
       <span>{{ t('mixtape.projectGainAction') }}</span>

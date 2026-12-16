@@ -14,6 +14,7 @@ const props = defineProps<{
   mix: ReturnType<typeof useMixtape>
   selectedTrackId?: string
   disabled: boolean
+  onlyModified?: boolean
 }>()
 const emit = defineEmits<{
   locate: [id: string]
@@ -33,9 +34,16 @@ const songs = computed(() =>
       laneIndex,
       bpm: props.mix.formatTrackBpm(track.originalBpm ?? track.bpm),
       key: props.mix.formatArrangementKey(track),
+      energyPct:
+        typeof track.energyScore === 'number' && Number.isFinite(track.energyScore)
+          ? Math.round(track.energyScore * 100)
+          : null,
       startSec,
       endSec: startSec + props.mix.resolveTrackDurationSeconds(track)
     }))
+)
+const visibleSongs = computed(() =>
+  props.onlyModified ? songs.value.filter((song) => isModified(song.id)) : songs.value
 )
 const playing = computed(() =>
   songs.value
@@ -158,6 +166,13 @@ watch(
   () => props.mix.mixtapePlaylistId.value,
   () => resetPeakHold()
 )
+const hasClipped = computed(() => clippedIds.value.size > 0)
+const hasPeakHold = computed(() => peakHoldById.value.size > 0 || clippedIds.value.size > 0)
+defineExpose({
+  hasClipped,
+  hasPeakHold,
+  resetPeakHold
+})
 function meter(id: string) {
   const peak = observePeak(id)
   return Math.min(100, Math.max(0, 100 + 40 * Math.log10(peak))) + '%'
@@ -211,7 +226,7 @@ function playFromChannel(song: { id: string; startSec: number }) {
 <template>
   <div ref="list" class="track-mixer" @wheel="scroll">
     <section
-      v-for="song in songs"
+      v-for="song in visibleSongs"
       :key="song.id"
       :data-channel="song.id"
       :aria-label="song.title"
@@ -284,9 +299,15 @@ function playFromChannel(song: { id: string; startSec: number }) {
           >
         </div>
       </div>
-      <div v-if="song.bpm || song.key" class="strip-meta">
+      <div v-if="song.bpm || song.key || song.energyPct !== null" class="strip-meta">
         <span v-if="song.bpm">{{ song.bpm }} BPM</span>
         <span v-if="song.key">{{ song.key }}</span>
+        <BubbleBoxTrigger
+          v-if="song.energyPct !== null"
+          tag="span"
+          :title="`${t('mixtape.studio.setJourneyEnergy')} ${song.energyPct}%`"
+          >E{{ song.energyPct }}%</BubbleBoxTrigger
+        >
       </div>
       <div class="level-row">
         <div class="level">

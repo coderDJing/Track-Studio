@@ -1,13 +1,55 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import type { CheckState } from '@renderer/composables/mixtape/useTransitionLevelCheck'
-defineProps<{ state: CheckState }>()
-defineEmits<{ close: []; audition: [] }>()
+const props = defineProps<{ state: CheckState }>()
+const emit = defineEmits<{ close: []; audition: [] }>()
 const { t } = useI18n()
+function onWindowKeydown(event: KeyboardEvent) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    document.querySelector('[aria-modal="true"], .dialog-visible, :popover-open')
+  )
+    return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    emit('close')
+  }
+}
+function onCardKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('close')
+    return
+  }
+  if (
+    !event.repeat &&
+    (event.code === 'Space' || event.key === ' ') &&
+    props.state.kind !== 'busy' &&
+    props.state.kind !== 'error' &&
+    !(event.target instanceof Element && event.target.closest('button'))
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('audition')
+  }
+}
+onMounted(() => window.addEventListener('keydown', onWindowKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onWindowKeydown))
 </script>
 
 <template>
-  <aside class="transition-check" :aria-label="t('mixtape.levelCheck.menu')">
+  <aside
+    class="transition-check"
+    :data-level-kind="state.kind"
+    tabindex="-1"
+    :aria-label="t('mixtape.levelCheck.menu')"
+    @keydown="onCardKeydown"
+  >
     <div class="transition-check__copy" role="status">
       <small>{{ state.title }}</small>
       <span v-if="state.kind === 'error'"
@@ -19,24 +61,32 @@ const { t } = useI18n()
       <span v-else>{{ t('mixtape.levelCheck.' + state.kind) }}</span>
       <small v-if="state.detail">{{ state.detail }}</small>
     </div>
-    <button
+    <BubbleBoxTrigger
       v-if="state.kind !== 'busy' && state.kind !== 'error'"
+      tag="button"
       type="button"
-      @click="$emit('audition')"
+      :title="
+        t(state.kind === 'drop' ? 'mixtape.levelCheck.auditionDrop' : 'mixtape.levelCheck.audition')
+      "
+      shortcut="Space"
+      @click="emit('audition')"
     >
       <span aria-hidden="true">▸</span>
       {{
         t(state.kind === 'drop' ? 'mixtape.levelCheck.auditionDrop' : 'mixtape.levelCheck.audition')
       }}
-    </button>
-    <button
+    </BubbleBoxTrigger>
+    <BubbleBoxTrigger
+      tag="button"
       type="button"
       class="transition-check__close"
+      :title="t('common.close')"
+      shortcut="Esc"
       :aria-label="t('common.close')"
-      @click="$emit('close')"
+      @click="emit('close')"
     >
       ×
-    </button>
+    </BubbleBoxTrigger>
   </aside>
 </template>
 
@@ -53,11 +103,21 @@ const { t } = useI18n()
   box-sizing: border-box;
   padding: 9px 10px 9px 14px;
   border: 1px solid var(--border);
+  border-inline-start-width: 3px;
   border-radius: 6px;
   background: var(--bg-elev);
   box-shadow: 0 4px 16px var(--mixtape-menu-shadow);
   color: var(--text);
   font-size: 12px;
+}
+.transition-check[data-level-kind='drop'] {
+  border-inline-start-color: var(--studio-amber);
+}
+.transition-check[data-level-kind='error'] {
+  border-inline-start-color: var(--danger-text);
+}
+.transition-check[data-level-kind='ok'] {
+  border-inline-start-color: var(--studio-sample);
 }
 .transition-check__copy {
   min-width: 0;

@@ -63,6 +63,16 @@
   border-color: color-mix(in srgb, var(--studio-amber) 48%, var(--border));
   background: color-mix(in srgb, var(--studio-amber) 12%, var(--bg-elev));
 }
+.studio-inspector-pill.is-energy-lift {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+}
+.studio-inspector-pill.is-energy-cool {
+  color: var(--studio-transition);
+  border-color: color-mix(in srgb, var(--studio-transition) 42%, var(--border));
+  background: color-mix(in srgb, var(--studio-transition) 8%, var(--bg-elev));
+}
 .studio-inspector-heading .studio-prepare-stems,
 .studio-inspector-heading .studio-resolve-clash {
   color: var(--studio-amber);

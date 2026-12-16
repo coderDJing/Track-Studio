@@ -76,6 +76,21 @@ function handleSplitWheel(event: WheelEvent, point: VisibleSplit) {
 }
 function key(event: KeyboardEvent, point: VisibleSplit) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    const idx = visible.value.indexOf(point)
+    const handles = stage.value?.querySelectorAll<HTMLButtonElement>('.split-handle')
+    const target = handles?.[idx + (event.code === 'BracketRight' || event.key === ']' ? 1 : -1)]
+    if (target) {
+      event.preventDefault()
+      target.focus({ preventScroll: true })
+    }
+    return
+  }
   if (event.key === 'Delete' || event.key === 'Backspace') {
     event.preventDefault()
     if (!event.repeat) void props.splits.edit(props.item, point.point)

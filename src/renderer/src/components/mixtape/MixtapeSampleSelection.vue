@@ -439,6 +439,18 @@ function extractShortcut(event: KeyboardEvent) {
     return
   }
   if (!valid.value) return
+  if (
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    (event.code === 'Space' || event.key === ' ') &&
+    props.region
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) listen()
+    return
+  }
   if (command && !event.altKey && (event.code === 'KeyD' || event.code === 'KeyX')) {
     event.preventDefault()
     event.stopPropagation()
@@ -568,6 +580,51 @@ function exportSelection() {
   if (props.busy || !valid.value || !range.value) return
   emit('export', buildSelectionClip(props.item, range.value, 'full'))
 }
+function nudgeHandleWheel(edge: 'start' | 'end', event: WheelEvent) {
+  if (!props.enabled || props.busy || selecting.value || !range.value || !valid.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const points = selectionPoints()
+  if (points.length < 2) return
+  const current = range.value[edge]
+  let currentIndex = 0
+  let bestDist = Infinity
+  for (let i = 0; i < points.length; i++) {
+    const dist = Math.abs(points[i] - current)
+    if (dist < bestDist) {
+      bestDist = dist
+      currentIndex = i
+    }
+  }
+  const step = (delta > 0 ? 1 : -1) * (event.shiftKey ? 4 : 1)
+  const targetIndex = Math.max(0, Math.min(points.length - 1, currentIndex + step))
+  let nextVal = points[targetIndex]
+  if (edge === 'start') {
+    const maxStart = range.value.end - SAMPLE_MIN_LENGTH
+    if (nextVal > maxStart) {
+      const clamped = points.filter((p) => p <= maxStart).at(-1)
+      if (clamped === undefined) return
+      nextVal = clamped
+    }
+  } else {
+    const minEnd = range.value.start + SAMPLE_MIN_LENGTH
+    if (nextVal < minEnd) {
+      const clamped = points.find((p) => p >= minEnd)
+      if (clamped === undefined) return
+      nextVal = clamped
+    }
+  }
+  if (Math.abs(nextVal - current) < 0.00001) return
+  const follow = listening.value
+  anchor = edge === 'start' ? range.value.end : range.value.start
+  range.value =
+    edge === 'start'
+      ? { start: nextVal, end: range.value.end }
+      : { start: range.value.start, end: nextVal }
+  if (follow && props.region && bounds.value) {
+    props.region.change(bounds.value)
+  }
+}
 watch(
   [() => props.item.track.studioCuts, () => props.item.track.loopSegments, () => props.duration],
   () => {
@@ -608,8 +665,16 @@ watch(
     </Teleport>
     <div v-if="range" class="sample-selection__range" :style="selectionStyle">
       <template v-if="valid">
-        <i data-range-handle="start" aria-hidden="true"></i>
-        <i data-range-handle="end" aria-hidden="true"></i>
+        <i
+          data-range-handle="start"
+          aria-hidden="true"
+          @wheel.prevent.stop="nudgeHandleWheel('start', $event)"
+        ></i>
+        <i
+          data-range-handle="end"
+          aria-hidden="true"
+          @wheel.prevent.stop="nudgeHandleWheel('end', $event)"
+        ></i>
         <output v-if="toolbar?.visible" class="range-duration" :class="{ pinned: !selecting }">{{
           rangeDurationLabel
         }}</output>
@@ -634,6 +699,7 @@ watch(
           :title="t('mixtape.studio.listenPhrase')"
           :aria-label="t('mixtape.studio.listenPhrase')"
           :aria-pressed="listening"
+          shortcut="Space"
           data-selection-action="play"
           @click="listen"
         >

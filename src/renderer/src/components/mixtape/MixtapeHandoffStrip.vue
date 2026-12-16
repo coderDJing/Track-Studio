@@ -44,6 +44,21 @@ function chooseMethod(event: Event) {
   if (swap) emit('switchVolume')
   if (style) emit('apply', style, props.method?.strength ?? 100)
 }
+const methodChoices = [...quickStyles, 'volumeSwap'] as const
+function handleMethodWheel(event: WheelEvent) {
+  if (props.disabled || !event.deltaY) return
+  const index = methodChoices.indexOf(action.value as (typeof methodChoices)[number])
+  const nextIndex =
+    index < 0
+      ? event.deltaY > 0
+        ? 0
+        : methodChoices.length - 1
+      : Math.max(0, Math.min(methodChoices.length - 1, index + (event.deltaY > 0 ? 1 : -1)))
+  if (nextIndex === index) return
+  const choice = methodChoices[nextIndex]
+  if (choice === 'volumeSwap') emit('switchVolume')
+  else emit('apply', choice, props.method?.strength ?? 100)
+}
 const controls = computed(() => {
   const swap = props.swap
   if (swap)
@@ -79,6 +94,17 @@ function handleAmountWheel(event: WheelEvent) {
   if (nextIndex === index) return
   enabled[nextIndex].apply()
 }
+function handleNavWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  if (delta > 0 && props.canNext) emit('navigate', 1)
+  else if (delta < 0 && props.canPrevious) emit('navigate', -1)
+}
+function handleTabWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  custom.value = delta > 0
+}
 </script>
 <template>
   <section
@@ -86,7 +112,12 @@ function handleAmountWheel(event: WheelEvent) {
     :class="{ 'is-custom': custom }"
     :aria-label="t('mixtape.studio.handoff.method')"
   >
-    <div v-if="canPrevious || canNext" class="handoff-nav" role="group">
+    <div
+      v-if="canPrevious || canNext"
+      class="handoff-nav"
+      role="group"
+      @wheel.prevent="handleNavWheel"
+    >
       <BubbleBoxTrigger
         tag="button"
         wrapper-tag="span"
@@ -115,7 +146,12 @@ function handleAmountWheel(event: WheelEvent) {
     <BubbleBoxTrigger tag="strong" :title="names" :only-when-overflow="true">{{
       names
     }}</BubbleBoxTrigger>
-    <div class="method-tabs" role="group" :aria-label="t('mixtape.studio.handoff.method')">
+    <div
+      class="method-tabs"
+      role="group"
+      :aria-label="t('mixtape.studio.handoff.method')"
+      @wheel.prevent="handleTabWheel"
+    >
       <button type="button" data-cover-quick :aria-pressed="!custom" @click="custom = false">
         {{ t('mixtape.studio.fxPresets') }}
       </button>
@@ -132,6 +168,7 @@ function handleAmountWheel(event: WheelEvent) {
           :disabled="disabled"
           :aria-label="t('mixtape.studio.handoff.method')"
           @change="chooseMethod"
+          @wheel.prevent="handleMethodWheel"
         >
           <option value="" disabled>
             {{ t(direct ? 'mixtape.studio.handoff.direct' : 'mixtape.studio.handoff.custom') }}
@@ -141,7 +178,11 @@ function handleAmountWheel(event: WheelEvent) {
           </option>
           <option value="volumeSwap">{{ swapLabel }}</option>
         </select>
-        <div role="group" :aria-label="t('mixtape.studio.handoff.method')">
+        <div
+          role="group"
+          :aria-label="t('mixtape.studio.handoff.method')"
+          @wheel.prevent="handleMethodWheel"
+        >
           <button
             v-for="style in quickStyles"
             :key="style"
@@ -178,7 +219,7 @@ function handleAmountWheel(event: WheelEvent) {
             {{ item.label }}
           </option>
         </select>
-        <div role="group" :aria-label="label">
+        <div role="group" :aria-label="label" @wheel.prevent="handleAmountWheel">
           <button
             v-for="item in controls"
             :key="item.n"

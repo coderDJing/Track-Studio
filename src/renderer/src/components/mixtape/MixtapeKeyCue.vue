@@ -114,8 +114,11 @@ onBeforeUnmount(cancel)
     @pointercancel="cancel"
     @lostpointercapture="cancel"
     @keydown.esc.stop.prevent="cancel"
-    @keydown.left.stop.prevent="save(ratio - 1 / length)"
-    @keydown.right.stop.prevent="save(ratio + 1 / length)"
+    @keydown.home.stop.prevent="save(0.5)"
+    @keydown.left.exact.stop.prevent="save(ratio - 1 / length)"
+    @keydown.right.exact.stop.prevent="save(ratio + 1 / length)"
+    @keydown.shift.left.stop.prevent="save(ratio - 0.25 / length)"
+    @keydown.shift.right.stop.prevent="save(ratio + 0.25 / length)"
     @click.stop
     @dblclick.stop="save(0.5)"
   />

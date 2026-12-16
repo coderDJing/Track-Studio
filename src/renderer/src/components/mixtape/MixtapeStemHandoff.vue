@@ -206,6 +206,12 @@ function resetCenter() {
   }
 }
 function handleStepKeydown(event: KeyboardEvent, edge?: HandoffEdge) {
+  if (!event.repeat && (event.code === 'Space' || event.key === ' ')) {
+    event.preventDefault()
+    event.stopPropagation()
+    audition()
+    return
+  }
   if (!edge && event.key === 'Home') {
     event.preventDefault()
     event.stopPropagation()
@@ -294,6 +300,7 @@ onBeforeUnmount(cancel)
         type="button"
         class="stem-handoff__listen"
         :title="t('mixtape.stemHandoffListen')"
+        shortcut="Space"
         :aria-label="t('mixtape.stemHandoffListen')"
         @click.stop="audition"
         ><span class="stem-handoff__play" aria-hidden="true"></span

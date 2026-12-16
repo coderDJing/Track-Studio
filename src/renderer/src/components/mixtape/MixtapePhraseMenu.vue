@@ -8,6 +8,7 @@ import type { StudioPhrase } from '@shared/mixtapeStudioPhrases'
 import { resolveContextMenuPoint } from '../../utils/contextMenuPosition'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
 import { sourceAnnotations } from '../../composables/mixtape/studioSourceSections'
+import { estimateSelectionMusicalLength } from '../../composables/mixtape/studioRangeSelection'
 import {
   changeStudioPhrase,
   type PhraseChange
@@ -46,25 +47,47 @@ const hasChanges = computed(
     current.startSec !== draft.value.startSec ||
     current.endSec !== draft.value.endSec
 )
+const phraseDurationSummary = computed(() => {
+  const spanSec = Number(draft.value.endSec) - Number(draft.value.startSec)
+  if (!Number.isFinite(spanSec) || spanSec <= 0) return ''
+  const timeText = formatTransitionTime(spanSec)
+  const musical = estimateSelectionMusicalLength(
+    props.track.originalBpm ?? props.track.bpm,
+    spanSec
+  )
+  if (!musical) return timeText
+  const unitText =
+    musical.unit === 'bars'
+      ? t('mixtape.transitionSize.bars', { n: musical.count })
+      : t('mixtape.studio.precision.beats', { n: musical.count })
+  return `${unitText} (${timeText})`
+})
 function update(kind: StudioPhrase['kind']) {
   if (draft.value.endSec > Math.max(props.duration, current.endSec)) return null
   return plan({ action: 'update', value: { ...draft.value, kind } })
 }
-function nudgeTimeWheel(field: 'startSec' | 'endSec', event: WheelEvent) {
+function stepTimeField(field: 'startSec' | 'endSec', dir: 1 | -1, fine: boolean) {
   if (blocked.value) return
-  const step = event.shiftKey ? 0.01 : 0.1
+  const step = fine ? 0.01 : 0.1
   const maxSec = Math.max(props.duration, current.endSec)
   const currentVal = Number(draft.value[field]) || 0
-  const next = Math.max(
+  draft.value[field] = Math.max(
     0,
-    Math.min(maxSec, Math.round((currentVal + (event.deltaY < 0 ? step : -step)) * 1000) / 1000)
+    Math.min(maxSec, Math.round((currentVal + dir * step) * 1000) / 1000)
   )
-  draft.value[field] = next
 }
-function nudgeVariantWheel(event: WheelEvent) {
+function nudgeTimeWheel(field: 'startSec' | 'endSec', event: WheelEvent) {
+  if (!event.deltaY) return
+  stepTimeField(field, event.deltaY < 0 ? 1 : -1, event.shiftKey)
+}
+function stepVariant(dir: 1 | -1) {
   if (blocked.value) return
   const currentVal = Number(draft.value.variant) || 0
-  draft.value.variant = Math.max(0, currentVal + (event.deltaY < 0 ? 1 : -1))
+  draft.value.variant = Math.max(0, currentVal + dir)
+}
+function nudgeVariantWheel(event: WheelEvent) {
+  if (!event.deltaY) return
+  stepVariant(event.deltaY < 0 ? 1 : -1)
 }
 async function apply(list: StudioPhrase[] | null) {
   if (blocked.value || !list) return
@@ -77,7 +100,41 @@ function keys(event: KeyboardEvent) {
     return
   }
   if (event.target instanceof HTMLInputElement) {
-    if (event.key === 'Enter') void apply(update(current.kind))
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      void apply(update(current.kind))
+      return
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      const dir = event.key === 'ArrowUp' ? 1 : -1
+      if (event.target.hasAttribute('data-phrase-start')) {
+        event.preventDefault()
+        stepTimeField('startSec', dir, event.shiftKey)
+      } else if (event.target.hasAttribute('data-phrase-end')) {
+        event.preventDefault()
+        stepTimeField('endSec', dir, event.shiftKey)
+      } else if (event.target.hasAttribute('data-phrase-variant')) {
+        event.preventDefault()
+        stepVariant(dir)
+      }
+    }
+    return
+  }
+  if (
+    !event.repeat &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    /^[1-9]$/.test(event.key)
+  ) {
+    const option = PLAYBACK_RANGE_SECTION_OPTIONS[Number(event.key) - 1]
+    if (option && !blocked.value) {
+      const planned = update(option.kinds[0])
+      if (planned) {
+        event.preventDefault()
+        void apply(planned)
+      }
+    }
     return
   }
   if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
@@ -128,13 +185,14 @@ onMounted(() => {
     <header>
       <strong>{{ at.label }}</strong
       ><span
+        ><template v-if="phraseDurationSummary">{{ phraseDurationSummary }} · </template
         >{{ tr(at.free ? 'phraseFree' : 'phraseBeat') }} ·
         {{ formatTransitionTime(origin + at.local) }}</span
       >
     </header>
     <div class="kinds">
       <button
-        v-for="{ kinds, label } in PLAYBACK_RANGE_SECTION_OPTIONS"
+        v-for="({ kinds, label }, idx) in PLAYBACK_RANGE_SECTION_OPTIONS"
         :key="label"
         type="button"
         :data-phrase-kind="kinds[0]"
@@ -143,7 +201,9 @@ onMounted(() => {
         :disabled="blocked || !update(kinds[0])"
         @click="apply(update(kinds[0]))"
       >
-        {{ label }}
+        <span>{{ label }}</span>
+        <kbd v-if="kinds.includes(current.kind)" class="kind-mark" aria-hidden="true">✓</kbd>
+        <kbd v-else-if="idx < 9" class="kind-key" aria-hidden="true">{{ idx + 1 }}</kbd>
       </button>
     </div>
     <div class="range">
@@ -323,6 +383,10 @@ input:focus-visible {
   outline-offset: -1px;
 }
 .kinds button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   border-inline-start: 3px solid var(--ink);
   background: color-mix(in srgb, var(--ink) 15%, var(--bg));
   text-align: start;
@@ -333,9 +397,15 @@ input:focus-visible {
   background: color-mix(in srgb, var(--ink) 35%, var(--bg));
   border-color: var(--ink);
 }
-.kinds button[aria-pressed='true']::after {
-  content: '✓';
-  float: right;
+.kind-key,
+.kind-mark {
+  font: inherit;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.kind-key {
+  color: var(--text-secondary);
+  opacity: 0.72;
 }
 .actions button {
   height: auto;

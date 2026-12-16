@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSetJourneyGraph } from './setJourneyGraph'
+import { buildSetJourneyGraph, stepAlertNodeIndex } from './setJourneyGraph'
 
 describe('setJourneyGraph', () => {
   it('returns null when fewer than 2 tracks exist', () => {
@@ -18,11 +18,22 @@ describe('setJourneyGraph', () => {
     expect(model).not.toBeNull()
     expect(model?.minBpm).toBe(120)
     expect(model?.maxBpm).toBe(128)
+    expect(model?.avgBpm).toBe(124)
+    expect(model?.minEnergyPct).toBe(35)
+    expect(model?.maxEnergyPct).toBe(92)
     expect(model?.hasEnergy).toBe(true)
     expect(model?.nodes).toHaveLength(3)
     // Higher BPM maps to smaller SVG y coordinate (higher visually)
     expect(model!.nodes[2].bpmY).toBeLessThan(model!.nodes[0].bpmY)
     expect(model!.nodes[2].energyY!).toBeLessThan(model!.nodes[0].energyY!)
     expect(model?.energyArea.split(' ').length).toBe(5)
+  })
+
+  it('cycles alert indices forward and backward cleanly', () => {
+    expect(stepAlertNodeIndex(-1, 3, false)).toBe(0)
+    expect(stepAlertNodeIndex(-1, 3, true)).toBe(2)
+    expect(stepAlertNodeIndex(0, 3, true)).toBe(2)
+    expect(stepAlertNodeIndex(2, 3, false)).toBe(0)
+    expect(stepAlertNodeIndex(0, 0, false)).toBe(-1)
   })
 })

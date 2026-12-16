@@ -66,7 +66,16 @@ function onKey(e: KeyboardEvent) {
     props.anchor.focus({ preventScroll: true })
     return
   }
+  if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+    const item = builtIn.value[Number(e.key) - 1]
+    if (item) {
+      e.preventDefault()
+      apply(item.value)
+    }
+    return
+  }
   const choices = Array.from(panel.value.querySelectorAll<HTMLButtonElement>('button[data-choice]'))
+  if (!choices.length) return
   const index = choices.indexOf(document.activeElement as HTMLButtonElement)
   const next =
     e.key === 'Home'
@@ -80,7 +89,9 @@ function onKey(e: KeyboardEvent) {
             : undefined
   if (next === undefined) return
   e.preventDefault()
-  choices[(next + choices.length) % choices.length]?.focus()
+  const target = choices[(next + choices.length) % choices.length]
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView({ block: 'nearest' })
 }
 onMounted(() => {
   const el = panel.value!

@@ -6,6 +6,7 @@ import {
   readMixSettings
 } from '../../composables/mixtape/studioMixPoints'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
+import { useMixtapeShortcutLabels } from '@renderer/composables/mixtape/useMixtapeShortcutLabels'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import hotkeys from 'hotkeys-js'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
@@ -39,6 +40,7 @@ useConfirmDialogPresence()
 const scope = uuidV4()
 const dialogRef = ref<HTMLElement | null>(null)
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { formatChord } = useMixtapeShortcutLabels()
 const startCue = ref<CueBoundary>(0),
   endCue = ref<CueBoundary>(1)
 const bpm = ref(props.initialBpm)
@@ -107,6 +109,41 @@ const endOptions = computed(() => [
   })),
   { label: t('playlist.setDurationTrackEnd'), value: 'end' }
 ])
+const canSwapCueSlots = computed(
+  () => isCueBoundarySlot(startCue.value) && isCueBoundarySlot(endCue.value)
+)
+function swapCueSlots() {
+  if (busy.value || !canSwapCueSlots.value) return
+  const prevStart = startCue.value
+  startCue.value = endCue.value
+  endCue.value = prevStart
+}
+function wheelCueOption(side: 'start' | 'end', event: WheelEvent) {
+  if (busy.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const list = (side === 'start' ? startOptions.value : endOptions.value).filter(
+    (o) => !('disabled' in o && o.disabled)
+  )
+  const current = side === 'start' ? startCue.value : endCue.value
+  const idx = list.findIndex((o) => o.value === current)
+  const next =
+    list[Math.max(0, Math.min(list.length - 1, (idx < 0 ? 0 : idx) + (delta > 0 ? 1 : -1)))]
+  if (!next || next.value === current) return
+  if (side === 'start') startCue.value = next.value as CueBoundary
+  else endCue.value = next.value as CueBoundary
+}
+function handleDialogKeydown(event: KeyboardEvent) {
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key === 'Enter'
+  ) {
+    event.preventDefault()
+    void apply()
+  }
+}
 const cancel = () => {
   if (!busy.value) closeWithAnimation(() => emit('close'))
 }
@@ -161,7 +198,7 @@ onUnmounted(() => {
     aria-modal="true"
     :aria-label="dialogTitle"
     @keydown.esc.stop.prevent="cancel"
-    @keydown.stop
+    @keydown.stop="handleDialogKeydown"
   >
     <div v-dialog-drag="'.dialog-title'" class="inner cue-overlap-dialog">
       <div class="dialog-title dialog-header">
@@ -186,7 +223,7 @@ onUnmounted(() => {
               {{ t(plan.hasLocks ? 'mixtape.cueOverlapLockNotice' : 'mixtape.cueOverlapHint') }}
             </p>
             <div class="cue-overlap-dialog__settings" :class="{ 'keeps-tempo': plan.hasLocks }">
-              <label
+              <label @wheel.prevent="wheelCueOption('start', $event)"
                 ><span>{{ t('playlist.setDurationStartCue') }}</span>
                 <BaseSelect
                   v-model="startCue"
@@ -197,8 +234,19 @@ onUnmounted(() => {
                   :show-bubble="false"
                 />
               </label>
-              <label
-                ><span>{{ t('playlist.setDurationEndCue') }}</span>
+              <label @wheel.prevent="wheelCueOption('end', $event)"
+                ><span class="cue-overlap-dialog__end-label">
+                  <span>{{ t('playlist.setDurationEndCue') }}</span>
+                  <button
+                    v-if="canSwapCueSlots"
+                    type="button"
+                    class="cue-overlap-dialog__swap-cues"
+                    :disabled="busy"
+                    @click.prevent="swapCueSlots"
+                  >
+                    ⇄
+                  </button>
+                </span>
                 <BaseSelect
                   v-model="endCue"
                   :options="endOptions"
@@ -377,7 +425,7 @@ onUnmounted(() => {
                 : 'mixtape.cueOverlapApply'
           )
         "
-        action-shortcut=""
+        :action-shortcut="formatChord('Mod+Enter')"
         :action-disabled="busy || !plan?.valid"
         :cancel-disabled="busy"
         @confirm="apply"
@@ -536,6 +584,29 @@ th:nth-child(2) {
   }
   .cue-overlap-dialog__content {
     padding: 16px;
+  }
+}
+.cue-overlap-dialog__end-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cue-overlap-dialog__swap-cues {
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover:enabled {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--hover);
   }
 }
 .cue-overlap-dialog__quick-bpms {

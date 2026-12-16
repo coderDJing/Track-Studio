@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useMixtapeShortcutLabels } from '../../composables/mixtape/useMixtapeShortcutLabels'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import {
   formatCueOverlapTime,
   type MixtapeCueOverlapPlan
@@ -18,6 +20,7 @@ const choice = defineModel<number>('choice', { required: true })
 const step = defineModel<number>({ required: true })
 const emit = defineEmits<{ apply: []; close: [] }>()
 const { t } = useI18n()
+const { isMac, formatChord } = useMixtapeShortcutLabels()
 const steps = ['harmonizeIntro', 'harmonizeOrder', 'harmonizeMix']
 const total = computed(() => {
   const plan = props.summary
@@ -29,34 +32,81 @@ const total = computed(() => {
       })
     : ''
 })
+function onProposalWheel(event: WheelEvent) {
+  if (props.busy || props.count < 2) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  choice.value = (choice.value + (delta > 0 ? 1 : -1) + props.count) % props.count
+}
+function onStepWheel(event: WheelEvent) {
+  if (props.busy) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const next = Math.max(0, Math.min(steps.length - 1, step.value + (delta > 0 ? 1 : -1)))
+  if (next !== step.value) step.value = next
+}
+function onHarmonizeKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.repeat) return
+  const command = isMac.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+  if (command && !event.altKey && event.key === 'Enter' && props.ready && !props.busy) {
+    event.preventDefault()
+    emit('apply')
+    return
+  }
+  if (
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    props.busy ||
+    props.count < 2 ||
+    (event.target instanceof Element &&
+      event.target.closest('input,select,textarea,[contenteditable="true"]'))
+  )
+    return
+  if (event.key === '[' || event.code === 'BracketLeft') {
+    event.preventDefault()
+    choice.value = (choice.value - 1 + props.count) % props.count
+  } else if (event.key === ']' || event.code === 'BracketRight') {
+    event.preventDefault()
+    choice.value = (choice.value + 1) % props.count
+  }
+}
 </script>
 
 <template>
-  <div class="harmonize" data-harmonize-steps>
+  <div class="harmonize" data-harmonize-steps @keydown="onHarmonizeKeydown">
     <header>
       <strong>{{ t('mixtape.studio.harmonize') }}</strong>
       <span class="summary">{{ total }}</span>
       <span v-if="pitchCount">{{
         t('mixtape.harmonicOrder.applyOrderPitch', { n: pitchCount })
       }}</span>
-      <div v-if="count > 1" class="variations">
-        <button
+      <div v-if="count > 1" class="variations" @wheel.prevent="onProposalWheel">
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
           type="button"
           data-prev-order
           :disabled="busy"
+          :title="t('mixtape.studio.harmonizePrevProposal')"
+          shortcut="["
           :aria-label="t('mixtape.studio.harmonizePrevProposal')"
           @click="choice = (choice - 1 + count) % count"
         >
           ‹
-        </button>
-        <button
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
           type="button"
           data-change-order
           :disabled="busy"
+          :title="t('mixtape.studio.harmonizeAnother')"
+          shortcut="]"
           @click="choice = (choice + 1) % count"
         >
           {{ t('mixtape.studio.harmonizeAnother') }} · {{ choice + 1 }}/{{ count }}
-        </button>
+        </BubbleBoxTrigger>
         <button v-if="choice" type="button" data-first-order :disabled="busy" @click="choice = 0">
           {{ t('mixtape.studio.harmonizeFirst') }}
         </button>
@@ -68,22 +118,35 @@ const total = computed(() => {
         <button v-if="step < 2" type="button" :disabled="busy" data-next @click="step++">
           {{ t('mixtape.studio.harmonizeNext') }}
         </button>
-        <button
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
           class="confirm"
           type="button"
           data-apply-mix
           :disabled="!ready"
+          :title="t('mixtape.studio.harmonizeApply')"
+          :shortcut="formatChord('Mod+Enter')"
           @click="emit('apply')"
         >
           {{ t('mixtape.studio.harmonizeApply') }}
-        </button>
-        <button type="button" :disabled="busy" data-close-mix @click="emit('close')">
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          :disabled="busy"
+          data-close-mix
+          :title="t('common.close')"
+          shortcut="Esc"
+          @click="emit('close')"
+        >
           {{ t('common.close') }}
-        </button>
+        </BubbleBoxTrigger>
       </div>
     </header>
     <div class="flow">
-      <nav :aria-label="t('mixtape.studio.harmonize')">
+      <nav :aria-label="t('mixtape.studio.harmonize')" @wheel.prevent="onStepWheel">
         <button
           v-for="(key, i) in steps"
           :key="key"

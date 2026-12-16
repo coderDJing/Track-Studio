@@ -5,9 +5,19 @@ import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 const mode = defineModel<HarmonyMode>({ required: true })
 const choices = ['fuzzy', 'mood'] as const
 const { t } = useI18n()
+function onWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  mode.value = delta > 0 ? 'mood' : 'fuzzy'
+}
 </script>
 <template>
-  <div class="harmony-mode" role="group" :aria-label="t('mixtape.studio.harmonyMode')">
+  <div
+    class="harmony-mode"
+    role="group"
+    :aria-label="t('mixtape.studio.harmonyMode')"
+    @wheel.prevent="onWheel"
+  >
     <BubbleBoxTrigger
       v-for="key in choices"
       :key="key"

@@ -51,6 +51,19 @@ function switchView(mode: (typeof modes)[number]) {
   emit('tracklist', mode.id === 'tracks')
   coverView.value = mode.cover
 }
+function activeWorkspaceId() {
+  return props.tracklist ? 'tracks' : coverView.value && !props.empty ? 'carousel' : 'studio'
+}
+function onWorkspaceWheel(event: WheelEvent) {
+  if (props.empty) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const currentId = activeWorkspaceId()
+  const idx = modes.findIndex((m) => m.id === currentId)
+  if (idx < 0) return
+  const next = modes[Math.max(0, Math.min(modes.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next.id !== currentId) switchView(next)
+}
 function handleWorkspaceShortcut(event: KeyboardEvent) {
   if (
     !event.altKey ||
@@ -114,7 +127,12 @@ const runtime = useRuntimeStore()
         </BubbleBoxTrigger>
       </template>
       <template #rightExtra>
-        <div class="workspace-switch" role="group" :aria-label="t('mixtape.studio.workspace.view')">
+        <div
+          class="workspace-switch"
+          role="group"
+          :aria-label="t('mixtape.studio.workspace.view')"
+          @wheel.prevent="onWorkspaceWheel"
+        >
           <BubbleBoxTrigger
             v-for="(mode, index) in modes"
             :key="mode.id"
@@ -203,7 +221,7 @@ const runtime = useRuntimeStore()
   }
 }
 @media (max-width: 910px) {
-  .workspace-switch button > span {
+  .workspace-switch :deep(button > span) {
     display: none;
   }
   .mixtape-title-wrap :deep(.title-right-extra) {
@@ -222,7 +240,7 @@ const runtime = useRuntimeStore()
   overflow: hidden;
   -webkit-app-region: no-drag;
 }
-.workspace-switch button {
+.workspace-switch :deep(button) {
   -webkit-app-region: no-drag;
   display: inline-flex;
   align-items: center;

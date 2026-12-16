@@ -54,6 +54,23 @@ function wheelGain(event: WheelEvent) {
   const step = event.shiftKey ? 1 : 2
   gainDb.value = Math.max(-24, Math.min(24, gainDb.value + (event.deltaY < 0 ? step : -step)))
 }
+const duckChoices = [0, 3, 6, 9, 12, 15, 18, 24, 30, 36] as const
+function wheelDuckDb(event: WheelEvent) {
+  if (phase.value === 'saving' || !event.deltaY) return
+  const index = duckChoices.indexOf(duckDb.value as (typeof duckChoices)[number])
+  if (index < 0) return
+  const next = duckChoices[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next !== undefined) duckDb.value = next
+}
+function wheelDevice(event: WheelEvent) {
+  if (active.value || !event.deltaY) return
+  const ids = ['', ...devices.value.map((d) => d.deviceId)]
+  if (ids.length < 2) return
+  const idx = ids.indexOf(device.value)
+  const next =
+    ids[Math.max(0, Math.min(ids.length - 1, (idx < 0 ? 0 : idx) + (event.deltaY > 0 ? 1 : -1)))]
+  if (next !== undefined && next !== device.value) device.value = next
+}
 onMounted(() => {
   void refreshDevices()
   navigator.mediaDevices?.addEventListener('devicechange', refreshDevices)
@@ -92,20 +109,24 @@ onScopeDispose(() => navigator.mediaDevices?.removeEventListener('devicechange',
       @click="clipped = false"
       ><i :style="{ width: level + '%' }" :class="{ clip: peak >= 1 }"></i
     ></span>
-    <button
+    <BubbleBoxTrigger
       v-if="clipped"
+      tag="button"
+      wrapper-tag="span"
       type="button"
       class="clip-badge"
       data-input-clip
+      :title="t('mixtape.studio.peakHoldResetHint')"
       @click="clipped = false"
     >
       CLIP
-    </button>
+    </BubbleBoxTrigger>
     <select
       v-model="device"
       class="device"
       :disabled="active"
       :aria-label="t('mixtape.studio.inputDevice')"
+      @wheel.prevent="wheelDevice"
     >
       <option value="">{{ t('mixtape.studio.inputDefault') }}</option>
       <option v-for="(d, i) in devices" :key="d.deviceId" :value="d.deviceId">
@@ -124,6 +145,7 @@ onScopeDispose(() => navigator.mediaDevices?.removeEventListener('devicechange',
         :disabled="phase === 'saving' || phase === 'failed'"
         @wheel.prevent="wheelGain"
         @dblclick="gainDb = 0"
+        @keydown.home.prevent="gainDb = 0"
       />
       <span
         class="gain-readout"
@@ -136,10 +158,10 @@ onScopeDispose(() => navigator.mediaDevices?.removeEventListener('devicechange',
       <input v-model="noise" type="checkbox" :disabled="active" />
       {{ t('mixtape.studio.inputDenoise') }}
     </label>
-    <label>
+    <label @dblclick="phase !== 'saving' && (duckDb = 0)">
       {{ t('mixtape.studio.inputDuck') }}
-      <select v-model="duckDb" :disabled="phase === 'saving'">
-        <option v-for="db in [0, 3, 6, 9, 12, 15, 18, 24, 30, 36]" :key="db" :value="db">
+      <select v-model="duckDb" :disabled="phase === 'saving'" @wheel.prevent="wheelDuckDb">
+        <option v-for="db in duckChoices" :key="db" :value="db">
           {{ db === 0 ? t('mixtape.studio.inputDuckOff') : '−' + db + ' dB' }}
         </option>
       </select>

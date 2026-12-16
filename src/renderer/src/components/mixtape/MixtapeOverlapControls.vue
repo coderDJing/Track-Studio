@@ -107,10 +107,19 @@ function apply() {
 }
 function wheelCustomBars(event: WheelEvent) {
   if (props.locked || props.busy || !event.deltaY) return
+  stepCustomBars(event.deltaY < 0 ? (event.shiftKey ? 4 : 1) : event.shiftKey ? -4 : -1)
+}
+function stepCustomBars(delta: number) {
+  if (props.locked || props.busy) return
   const base = Number(custom.value)
   const safe = Number.isFinite(base) && base >= 1 ? Math.round(base) : 8
-  const step = event.shiftKey ? 4 : 1
-  custom.value = Math.max(1, Math.min(128, safe + (event.deltaY < 0 ? step : -step)))
+  custom.value = Math.max(1, Math.min(128, safe + delta))
+}
+function cycleOverlapFade() {
+  if (props.locked || props.busy) return
+  const validFades = overlapFades.filter((f) => f !== 'keep')
+  const idx = validFades.indexOf(fade.value as (typeof validFades)[number])
+  fade.value = validFades[(idx + 1) % validFades.length]
 }
 const overlapModes = ['current', '2', '4', '8', '16', '32', 'custom'] as const
 function wheelOverlapMode(event: WheelEvent) {
@@ -156,6 +165,10 @@ function wheelOverlapFade(event: WheelEvent) {
       :disabled="locked || busy"
       :aria-label="t('mixtape.studio.overlap.length')"
       @wheel.prevent="wheelCustomBars"
+      @keydown.up.exact.prevent="stepCustomBars(1)"
+      @keydown.down.exact.prevent="stepCustomBars(-1)"
+      @keydown.shift.up.prevent="stepCustomBars(4)"
+      @keydown.shift.down.prevent="stepCustomBars(-4)"
     />
     <div class="quick-bars" role="group" :aria-label="t('mixtape.studio.overlap.length')">
       <BubbleBoxTrigger
@@ -214,7 +227,14 @@ function wheelOverlapFade(event: WheelEvent) {
         </option>
       </select>
     </label>
-    <svg v-if="curves.length" class="fade-preview" viewBox="0 0 52 20" aria-hidden="true">
+    <svg
+      v-if="curves.length"
+      class="fade-preview"
+      viewBox="0 0 52 20"
+      aria-hidden="true"
+      @click="cycleOverlapFade"
+      @wheel.prevent="wheelOverlapFade"
+    >
       <polyline
         v-for="(line, i) in curves"
         :key="i"
@@ -369,6 +389,7 @@ button:enabled:hover {
 .fade-preview {
   width: 40px;
   height: 18px;
+  cursor: pointer;
 }
 @media (max-width: 1160px) {
   .fade-preview,

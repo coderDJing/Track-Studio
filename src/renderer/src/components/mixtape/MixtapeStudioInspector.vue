@@ -149,12 +149,30 @@ function choosePreset(preset: StudioTransitionPreset) {
   lastAppliedPreset.value = preset
   emit('preset', preset)
 }
-watch(
-  () => props.category,
-  () => {
-    lastAppliedPreset.value = null
-  }
+const activePresetList = computed<readonly StudioTransitionPreset[]>(() =>
+  props.category === 'stems' ? stemPresets : tonePresets
 )
+function stepPreset(delta: -1 | 1) {
+  const list = activePresetList.value
+  if (
+    !list.length ||
+    props.presetBusy ||
+    props.locked ||
+    (props.category === 'stems' && !!props.stemPreparation)
+  )
+    return
+  const currentIdx = lastAppliedPreset.value ? list.indexOf(lastAppliedPreset.value) : -1
+  const nextIdx =
+    currentIdx < 0
+      ? delta > 0
+        ? 0
+        : list.length - 1
+      : (currentIdx + delta + list.length) % list.length
+  choosePreset(list[nextIdx])
+}
+watch([() => props.category, () => props.row], () => {
+  lastAppliedPreset.value = null
+})
 watch(
   () => !!props.stemPreparation,
   (needed) => {
@@ -230,12 +248,33 @@ const transitionMeta = computed(() => {
         ? keys[0]
         : `${keys[0]} → ${keys[1]}`
       : ''
+  let energyText = ''
+  let energyTrend: 'lift' | 'cool' | 'steady' | '' = ''
+  if (props.row.items.length === 2) {
+    const outEnergy = props.row.items[0].track.energyScore
+    const inEnergy = props.row.items[1].track.energyScore
+    if (
+      typeof outEnergy === 'number' &&
+      Number.isFinite(outEnergy) &&
+      typeof inEnergy === 'number' &&
+      Number.isFinite(inEnergy)
+    ) {
+      const outPct = Math.round(outEnergy * 100)
+      const inPct = Math.round(inEnergy * 100)
+      const diff = inPct - outPct
+      energyTrend = diff >= 8 ? 'lift' : diff <= -8 ? 'cool' : 'steady'
+      const arrow = energyTrend === 'lift' ? '↑' : energyTrend === 'cool' ? '↓' : '→'
+      energyText = `${outPct}% → ${inPct}% ${arrow}`
+    }
+  }
   return {
     overlapSec,
     overlapText: overlapSec > 0 ? formatTransitionTime(overlapSec) : '',
     bpmText,
     bpmWarn,
     keyText,
+    energyText,
+    energyTrend,
     compatible: props.row.compatible
   }
 })
@@ -491,6 +530,18 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
           >{{ transitionMeta.keyText }}</BubbleBoxTrigger
         >
         <BubbleBoxTrigger
+          v-if="transitionMeta.energyText"
+          tag="span"
+          class="studio-inspector-pill"
+          :class="{
+            'is-energy-lift': transitionMeta.energyTrend === 'lift',
+            'is-energy-cool': transitionMeta.energyTrend === 'cool'
+          }"
+          data-transition-energy
+          :title="t('mixtape.studio.inspectorEnergyHint')"
+          >{{ transitionMeta.energyText }}</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
           v-if="transitionClash"
           tag="span"
           class="studio-inspector-pill"
@@ -736,6 +787,32 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
         <div class="studio-presets-heading">
           <span>{{ t('mixtape.audition.presets') }}</span>
           <div class="studio-presets-actions">
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="studio-undo-preset"
+              data-preset-prev
+              :disabled="presetBusy || locked || (category === 'stems' && !!stemPreparation)"
+              :title="t('mixtape.studio.previousPresetHint')"
+              :aria-label="t('mixtape.studio.previousPresetHint')"
+              @click="stepPreset(-1)"
+            >
+              ‹
+            </BubbleBoxTrigger>
+            <BubbleBoxTrigger
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="studio-undo-preset"
+              data-preset-next
+              :disabled="presetBusy || locked || (category === 'stems' && !!stemPreparation)"
+              :title="t('mixtape.studio.nextPresetHint')"
+              :aria-label="t('mixtape.studio.nextPresetHint')"
+              @click="stepPreset(1)"
+            >
+              ›
+            </BubbleBoxTrigger>
             <BubbleBoxTrigger
               v-if="lastAppliedPreset && (canPrevious || canNext)"
               tag="button"

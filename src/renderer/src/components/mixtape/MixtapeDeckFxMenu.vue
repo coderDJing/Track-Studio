@@ -118,6 +118,28 @@ function key(e: KeyboardEvent) {
     el.hidePopover()
     return
   }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !disabled.value) {
+    if (e.key === '1' || e.key === '2' || e.key === '3') {
+      e.preventDefault()
+      automate(trackAutomation[Number(e.key) - 1])
+      return
+    }
+    if (e.code === 'KeyV') {
+      e.preventDefault()
+      openVst()
+      return
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      const active = document.activeElement
+      const blockId = active instanceof HTMLElement ? active.dataset.deckBlockId : undefined
+      const match = blockId ? rows.value.find((r) => r.block.id === blockId) : undefined
+      if (match) {
+        e.preventDefault()
+        remove(match.block)
+        return
+      }
+    }
+  }
   if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
   e.preventDefault()
   const buttons = Array.from(el.querySelectorAll('button:enabled')).filter(
@@ -235,7 +257,7 @@ watch(
     <small>{{ t('mixtape.studio.fullSongAutomation') }}</small>
     <div class="full-lanes">
       <BubbleBoxTrigger
-        v-for="effect in trackAutomation"
+        v-for="(effect, idx) in trackAutomation"
         :key="effect"
         tag="button"
         type="button"
@@ -243,6 +265,7 @@ watch(
         wrapper-style="flex:1"
         :data-track-automation="effect"
         :title="t('mixtape.studio.fullSongHint', { name: automationLabel(effect) })"
+        :shortcut="String(idx + 1)"
         :disabled="disabled"
         :class="{ present: !!wholeTrack(effect) }"
         @click="automate(effect)"
@@ -264,6 +287,7 @@ watch(
           wrapper-tag="span"
           wrapper-style="flex:1"
           :data-deck-block="r.block.effect"
+          :data-deck-block-id="r.block.id"
           :title="t('mixtape.studio.fxDeckGo', { name: r.name, time: r.time })"
           :disabled="disabled"
           @click="edit(r.block)"

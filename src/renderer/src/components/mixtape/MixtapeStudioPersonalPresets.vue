@@ -57,6 +57,8 @@ const pending = ref(''),
   renamingKey = ref(''),
   renameDraft = ref(''),
   search = ref(''),
+  kindFilter = ref<'all' | 'stems' | 'fx'>('all'),
+  focusedKey = ref(''),
   message = ref('')
 const open = ref(false)
 const current = computed(() =>
@@ -94,21 +96,95 @@ const thumbnails = computed(() =>
     ? entries.value.map((entry) => ({ ...entry, thumb: personalThumbnail(entry.preset) }))
     : []
 )
+const hasStemPresets = computed(() => entries.value.some((e) => !!e.preset.stems))
+const hasFxPresets = computed(() =>
+  entries.value.some((e) => !!(e.preset.fx?.effects.length || e.preset.fx?.keyChange))
+)
+const showKindFilter = computed(
+  () => entries.value.length > 2 && (hasStemPresets.value || hasFxPresets.value)
+)
 const visible = computed(() => {
   const query = search.value.trim().toLowerCase()
-  return thumbnails.value.filter(({ preset }) =>
-    (preset.name + ' ' + details(preset)).toLowerCase().includes(query)
-  )
+  return thumbnails.value.filter(({ preset }) => {
+    if (kindFilter.value === 'stems' && !preset.stems) return false
+    if (kindFilter.value === 'fx' && !(preset.fx?.effects.length || preset.fx?.keyChange))
+      return false
+    return (preset.name + ' ' + details(preset)).toLowerCase().includes(query)
+  })
 })
+watch([search, kindFilter], () => {
+  if (playing.value && !visible.value.some((e) => e.key === playing.value)) stop()
+})
+watch(visible, (list) => {
+  if (!list.length) {
+    focusedKey.value = ''
+    return
+  }
+  if (!list.some((item) => item.key === focusedKey.value)) {
+    focusedKey.value = list[0].key
+  }
+})
+function focusPreset(key: string) {
+  focusedKey.value = key
+  void nextTick(() => {
+    const idx = visible.value.findIndex((item) => item.key === key)
+    if (idx < 0) return
+    panel.value
+      ?.querySelectorAll<HTMLElement>('.personal-preset-row')
+      [idx]?.scrollIntoView({ block: 'nearest' })
+  })
+}
+function handlePanelKeydown(event: KeyboardEvent) {
+  event.stopPropagation()
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    panel.value?.hidePopover()
+    return
+  }
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+  const list = visible.value
+  if (!list.length || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    const idx = list.findIndex((item) => item.key === focusedKey.value)
+    const nextIdx =
+      idx < 0
+        ? event.key === 'ArrowDown'
+          ? 0
+          : list.length - 1
+        : Math.max(0, Math.min(list.length - 1, idx + (event.key === 'ArrowDown' ? 1 : -1)))
+    focusPreset(list[nextIdx].key)
+    return
+  }
+  if (event.key === ' ' && !target?.closest('button')) {
+    const item = list.find((entry) => entry.key === focusedKey.value) ?? list[0]
+    if (item && !props.busy && canApply.value && !(item.preset.stems && missing.value)) {
+      event.preventDefault()
+      apply(item, true)
+    }
+    return
+  }
+  if (event.key === 'Enter' && !target?.closest('button')) {
+    const item = list.find((entry) => entry.key === focusedKey.value)
+    if (
+      item &&
+      !props.busy &&
+      canApply.value &&
+      !props.locked &&
+      !(item.preset.stems && missing.value)
+    ) {
+      event.preventDefault()
+      apply(item)
+    }
+  }
+}
 const preview = shallowRef<{ key: string; tracks: Map<string, MixtapeTrack> }>()
 const playing = computed(() =>
   props.audition.session.value?.trackOverrides === preview.value?.tracks
     ? preview.value?.key
     : undefined
 )
-watch(search, () => {
-  if (playing.value && !visible.value.some((e) => e.key === playing.value)) stop()
-})
 function stop() {
   if (playing.value) props.audition.close()
   preview.value = undefined
@@ -324,8 +400,7 @@ onBeforeUnmount(() => {
     role="dialog"
     :aria-label="t('mixtape.studio.personalPresets')"
     @toggle="toggle"
-    @keydown.stop
-    @keydown.esc.prevent="panel?.hidePopover()"
+    @keydown="handlePanelKeydown"
   >
     <strong>{{ tr('saveHandoff') }}</strong>
     <div v-if="current" class="parts">
@@ -390,6 +465,34 @@ onBeforeUnmount(() => {
           @change="onImportPresetsFile"
         />
       </div>
+      <div v-if="showKindFilter" class="preset-kind-filter" role="group">
+        <button
+          type="button"
+          class="preset-io-btn"
+          :aria-pressed="kindFilter === 'all'"
+          @click="kindFilter = 'all'"
+        >
+          {{ t('common.all') }}
+        </button>
+        <button
+          v-if="hasStemPresets"
+          type="button"
+          class="preset-io-btn"
+          :aria-pressed="kindFilter === 'stems'"
+          @click="kindFilter = kindFilter === 'stems' ? 'all' : 'stems'"
+        >
+          {{ tr('presetIncludeStems') }}
+        </button>
+        <button
+          v-if="hasFxPresets"
+          type="button"
+          class="preset-io-btn"
+          :aria-pressed="kindFilter === 'fx'"
+          @click="kindFilter = kindFilter === 'fx' ? 'all' : 'fx'"
+        >
+          {{ tr('autoMixFx') }}
+        </button>
+      </div>
       <input
         v-if="entries.length > 3"
         v-model="search"
@@ -413,7 +516,12 @@ onBeforeUnmount(() => {
       v-for="entry in visible"
       :key="entry.key"
       class="personal-preset-row"
-      :class="{ stem: entry.preset.stems, playing: playing === entry.key }"
+      :class="{
+        stem: entry.preset.stems,
+        playing: playing === entry.key,
+        'is-focused': focusedKey === entry.key
+      }"
+      @click="focusedKey = entry.key"
     >
       <BubbleBoxTrigger
         tag="button"
@@ -759,6 +867,20 @@ form button:enabled:hover {
   width: 16px;
   height: 16px;
   fill: currentColor;
+}
+.preset-kind-filter {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.preset-kind-filter button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+}
+.personal-preset-row.is-focused {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .pending {
   color: var(--danger-text);
