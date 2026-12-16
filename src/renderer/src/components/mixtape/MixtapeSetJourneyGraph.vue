@@ -32,6 +32,18 @@ function toggleCollapsed() {
   } catch {}
 }
 const graph = computed(() => buildSetJourneyGraph(props.items, 600, 52))
+const hoveredNodeId = ref('')
+const hoveredNode = computed(
+  () => graph.value?.nodes.find((node) => node.id === hoveredNodeId.value) ?? null
+)
+const alertNodes = computed(() => graph.value?.nodes.filter((node) => node.hasAlert) ?? [])
+let lastAlertIndex = -1
+function jumpToNextAlert() {
+  const list = alertNodes.value
+  if (!list.length) return
+  lastAlertIndex = (lastAlertIndex + 1) % list.length
+  emit('locate', list[lastAlertIndex].id)
+}
 </script>
 
 <template>
@@ -49,7 +61,26 @@ const graph = computed(() => buildSetJourneyGraph(props.items, 600, 52))
         <span class="chevron" aria-hidden="true">{{ collapsed ? '▸' : '▾' }}</span>
         <span>{{ t('mixtape.studio.setJourneyTitle') }}</span>
       </BubbleBoxTrigger>
+      <span v-if="hoveredNode" class="set-journey-readout">
+        #{{ hoveredNode.order }} {{ hoveredNode.title }} ·
+        {{ Number(hoveredNode.bpm.toFixed(1)) }} BPM
+        <template v-if="hoveredNode.key"> · {{ hoveredNode.key }}</template>
+        <template v-if="typeof hoveredNode.energy === 'number'">
+          · {{ t('mixtape.studio.setJourneyEnergy') }} {{ Math.round(hoveredNode.energy * 100) }}%
+        </template>
+      </span>
       <div class="set-journey-legend">
+        <BubbleBoxTrigger
+          v-if="alertNodes.length > 0"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="legend-alert-btn"
+          :title="t('mixtape.studio.setJourneyAlertJumpHint', { count: alertNodes.length })"
+          @click="jumpToNextAlert"
+        >
+          {{ t('mixtape.studio.setJourneyAlertCount', { count: alertNodes.length }) }}
+        </BubbleBoxTrigger>
         <span class="legend-item is-bpm">
           <i aria-hidden="true" />
           {{ t('mixtape.studio.setJourneyBpm', { min: graph.minBpm, max: graph.maxBpm }) }}
@@ -67,6 +98,14 @@ const graph = computed(() => buildSetJourneyGraph(props.items, 600, 52))
         preserveAspectRatio="none"
         aria-hidden="true"
       >
+        <line
+          v-if="hoveredNode"
+          class="hover-guide"
+          :x1="hoveredNode.x"
+          y1="0"
+          :x2="hoveredNode.x"
+          y2="52"
+        />
         <polygon v-if="graph.energyArea" class="energy-area" :points="graph.energyArea" />
         <polyline v-if="graph.energyPolyline" class="energy-line" :points="graph.energyPolyline" />
         <polyline class="bpm-line" :points="graph.bpmPolyline" />
@@ -104,6 +143,10 @@ const graph = computed(() => buildSetJourneyGraph(props.items, 600, 52))
               .join(' · ')
           "
           :aria-label="`#${node.order} ${node.title}`"
+          @mouseenter="hoveredNodeId = node.id"
+          @mouseleave="hoveredNodeId === node.id && (hoveredNodeId = '')"
+          @focus="hoveredNodeId = node.id"
+          @blur="hoveredNodeId === node.id && (hoveredNodeId = '')"
           @click="emit('locate', node.id)"
           @dblclick.stop="emit('play', node.id)"
         />
@@ -156,6 +199,38 @@ const graph = computed(() => buildSetJourneyGraph(props.items, 600, 52))
   align-items: center;
   gap: 10px;
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.set-journey-readout {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.legend-alert-btn {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--studio-amber) 55%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--studio-amber) 14%, var(--bg-elev));
+  color: var(--studio-amber);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.legend-alert-btn:hover {
+  background: color-mix(in srgb, var(--studio-amber) 24%, var(--bg-elev));
+}
+.hover-guide {
+  stroke: color-mix(in srgb, var(--accent) 55%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  vector-effect: non-scaling-stroke;
 }
 .legend-item {
   display: inline-flex;

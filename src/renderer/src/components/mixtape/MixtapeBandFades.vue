@@ -39,6 +39,23 @@ function choose(shape: BandFade) {
   last.value = shape
   if (!fades?.[shape]) emit('apply', param, shape, strength)
 }
+function wheelStrength(event: WheelEvent) {
+  if (disabled || !active.value || !event.deltaY) return
+  const current = fades?.[active.value] ?? 100
+  const index = strengths.indexOf(current)
+  if (index < 0) return
+  const next = strengths[index + (event.deltaY < 0 ? 1 : -1)]
+  if (next !== undefined && next !== current) emit('apply', param, active.value, next)
+}
+function wheelSwapGap(event: WheelEvent) {
+  if (disabled || !timing || !event.deltaY) return
+  const maxGap = lastSwapBeat(beats)
+  const validGaps = swapGaps.filter((g) => g === 0 || g < maxGap)
+  const index = validGaps.indexOf(timing.gap)
+  if (index < 0) return
+  const next = validGaps[index + (event.deltaY < 0 ? 1 : -1)]
+  if (next !== undefined && next !== timing.gap) emit('swap', param, withSwapGap(timing.beat, next))
+}
 </script>
 <template>
   <div class="band-fades" role="group" :aria-label="t('mixtape.studio.precision.bandFades')">
@@ -72,6 +89,7 @@ function choose(shape: BandFade) {
       class="swap-gaps"
       role="group"
       :aria-label="t('mixtape.studio.swapGap', { lane })"
+      @wheel.prevent="wheelSwapGap"
     >
       <span>{{ t('mixtape.studio.swapSpace') }}</span>
       <button
@@ -91,6 +109,7 @@ function choose(shape: BandFade) {
       class="fade-strength"
       role="group"
       :aria-label="t('mixtape.studio.handoff.strength')"
+      @wheel.prevent="wheelStrength"
     >
       <span>{{ t('mixtape.studio.handoff.strength') }}</span>
       <button

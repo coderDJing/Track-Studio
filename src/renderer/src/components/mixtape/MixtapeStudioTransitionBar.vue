@@ -6,6 +6,16 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { openStudioTransitionContextMenu } from '../../composables/mixtape/useStudioTransitionContextMenu'
 import { transitionMusicalClock } from '../../composables/mixtape/timelineBeatNavigation'
 import { TIMELINE_SIDE_PADDING_PX } from '../../composables/mixtape/constants'
+import {
+  detectTransitionBassClash,
+  detectTransitionClash
+} from '../../composables/mixtape/studioTransitionClash'
+import {
+  canCopyStudioTransition,
+  canPasteStudioTransition,
+  copyStudioTransition,
+  planPasteStudioTransition
+} from '../../composables/mixtape/studioTransitionClipboard'
 import type { TransitionDirectoryRow } from '../../composables/mixtape/transitionDirectory'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
 
@@ -22,6 +32,7 @@ const props = defineProps<{
     | 'selectStudioTransition'
     | 'selectStudioCategory'
     | 'applyStudioPreset'
+    | 'applySavedCurves'
   >
   busy: boolean
   rows: TransitionDirectoryRow[]
@@ -81,22 +92,42 @@ const visible = computed(() =>
       const value = (clock.beatAt(row.end) - clock.beatAt(row.start)) / 4
       if (Number.isFinite(value) && value > 0) bars = Number(value.toFixed(1))
     }
+    const width = Math.max(14, Math.min(props.viewportWidth, end) - clampedLeft)
+    const fxList =
+      row.items.length === 2
+        ? (row.items[0].track.studioTransitionFx?.[row.items[1].track.id] ?? [])
+        : []
+    const trailingWidth =
+      (width >= 96 ? 21 : 0) +
+      (fxList.length > 0 && width >= 64 ? (fxList.length > 1 ? 30 : 23) : 0) +
+      (row.items.length === 2 && width >= 108 ? 21 : 0) +
+      (row.items.length === 2 && width >= 80 ? 21 : 0)
+    const labelWidth = Math.max(0, width - trailingWidth)
+    const durationOf = (track: MixtapeTrack) => {
+      const matched = row.items.find((entry) => entry.track.id === track.id)
+      if (matched && props.scale > 0 && matched.width > 0) return matched.width / props.scale
+      return props.sourceDurationOf(track)
+    }
+    const vocalClash =
+      row.items.length === 2 ? detectTransitionClash(row, props.sourceDurationOf, durationOf) : null
+    const bassClash = row.items.length === 2 ? detectTransitionBassClash(row, durationOf) : null
+    const hasClash =
+      (vocalClash !== null && !vocalClash.resolved) || (bassClash !== null && !bassClash.resolved)
     return [
       {
         row,
         index,
         bars,
+        hasClash,
         keyChange:
           row.items.length === 2
             ? row.items[0].track.studioKeyChanges?.[row.items[1].track.id]
             : undefined,
-        fxList:
-          row.items.length === 2
-            ? (row.items[0].track.studioTransitionFx?.[row.items[1].track.id] ?? [])
-            : [],
+        fxList,
         offset: left - clampedLeft,
         left: clampedLeft,
-        width: Math.max(14, Math.min(props.viewportWidth, end) - clampedLeft),
+        width,
+        labelWidth,
         names: row.items.map(({ track }) => props.titleOf(track)).join(' → ')
       }
     ]
@@ -125,6 +156,19 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
       props.studio.selectStudioTransition(target)
       props.studio.applyStudioPreset(preset)
     },
+    onCopy: canCopyStudioTransition(row, props.sourceDurationOf)
+      ? (target) => {
+          const names = target.items.map(({ track }) => props.titleOf(track)).join(' → ')
+          copyStudioTransition(target, props.sourceDurationOf, names)
+        }
+      : undefined,
+    canPaste: canPasteStudioTransition(row, props.sourceDurationOf),
+    onPaste: (target) => {
+      const plan = planPasteStudioTransition(target, props.sourceDurationOf)
+      if (!plan || (!plan.changes.length && !plan.fx)) return
+      props.studio.selectStudioTransition(target)
+      props.studio.applySavedCurves(plan.changes, plan.fx)
+    },
     onToggleLock: (target) => emit('toggleLock', target)
   })
 }
@@ -133,7 +177,19 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
 <template>
   <div class="studio-transition-bar" :aria-label="t('mixtape.studio.transitions')">
     <span
-      v-for="{ row, index, bars, left, width, names, keyChange, fxList, offset } in visible"
+      v-for="{
+        row,
+        index,
+        bars,
+        hasClash,
+        left,
+        width,
+        labelWidth,
+        names,
+        keyChange,
+        fxList,
+        offset
+      } in visible"
       :key="row.start"
       class="studio-transition-anchor"
       :style="{ left: left + 'px', width: width + 'px' }"
@@ -146,9 +202,10 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
           'is-compatible': row.compatible,
           'is-independent': studio.tempo.independent(row),
           'is-locked': locked(row),
-          'is-compact': width < 40
+          'is-compact': labelWidth < 34
         }"
         :title="
+          (hasClash ? t('mixtape.studio.transitionBarClashHint') + ' · ' : '') +
           (bars > 0 ? t('mixtape.transitionSize.bars', { n: bars }) + ' · ' : '') +
           (studio.tempo.independent(row) ? t('mixtape.studio.syncOff') + ' · ' : '') +
           (row.items.length === 2 && !locked(row)
@@ -172,18 +229,21 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
           <path v-else-if="studio.tempo.independent(row)" d="M2 5h7L7 3M14 11H7l2 2M3 14 13 2" />
           <path v-else d="m3 11-.7 2.7L5 13l7.5-7.5-2-2L3 11zm6-6 2 2" />
         </svg>
-        <span v-if="width >= 40" class="studio-transition-number">
+        <span v-if="hasClash" class="studio-transition-clash-dot" aria-hidden="true" />
+        <span v-if="labelWidth >= 34" class="studio-transition-number">
           {{
-            width >= 74 ? t('mixtape.studio.transitionNumber', { number: index + 1 }) : index + 1
+            labelWidth >= 66
+              ? t('mixtape.studio.transitionNumber', { number: index + 1 })
+              : index + 1
           }}
         </span>
-        <span v-if="bars > 0 && width >= 118" class="studio-transition-bars">
+        <span v-if="bars > 0 && labelWidth >= 108" class="studio-transition-bars">
           {{ t('mixtape.transitionSize.bars', { n: bars }) }}
         </span>
-        <span v-if="width >= 165 && row.keys.every(Boolean)" class="studio-transition-keys">{{
+        <span v-if="labelWidth >= 155 && row.keys.every(Boolean)" class="studio-transition-keys">{{
           row.keys.join(' → ')
         }}</span>
-        <span v-if="width >= 240" class="studio-transition-names">{{ names }}</span>
+        <span v-if="labelWidth >= 220" class="studio-transition-names">{{ names }}</span>
       </bubbleBoxTrigger>
       <bubbleBoxTrigger
         v-if="width >= 96"
@@ -424,6 +484,14 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.studio-transition-clash-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--studio-amber);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg) 70%, transparent);
 }
 .studio-transition-number {
   flex: none;

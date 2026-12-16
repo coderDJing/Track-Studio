@@ -10,7 +10,12 @@ import {
   mapMixEnvelopeGainToYPercent,
   sampleMixEnvelopeAtSec
 } from './gainEnvelope'
-import { replaceEnvelopeRange, sliceEnvelope, splitEnvelopeAt } from './gainEnvelopeEditing'
+import {
+  applyEnvelopeSegmentShape,
+  replaceEnvelopeRange,
+  sliceEnvelope,
+  splitEnvelopeAt
+} from './gainEnvelopeEditing'
 
 const bent = [
   { sec: 0, gain: 0.1, bend: 0.8 },
@@ -72,5 +77,37 @@ describe('ClubCraft envelope bends', () => {
     expect(validAutomation('volumeEnvelope', [{ ...split[0], bend: 1.5 }, ...split.slice(1)])).toBe(
       false
     )
+  })
+
+  it('applies linear, easeIn, easeOut, sCurve, and sharp presets in both directions', () => {
+    const rising = [
+      { sec: 0, gain: 0.05 },
+      { sec: 10, gain: 1 }
+    ]
+    const falling = [
+      { sec: 0, gain: 1 },
+      { sec: 10, gain: 0.05 }
+    ]
+
+    const risingEaseIn = applyEnvelopeSegmentShape(rising, 0, 'easeIn')
+    const risingEaseOut = applyEnvelopeSegmentShape(rising, 0, 'easeOut')
+    const risingSharp = applyEnvelopeSegmentShape(rising, 0, 'sharp')
+    const risingSCurve = applyEnvelopeSegmentShape(rising, 0, 'sCurve')
+    const risingLinear = applyEnvelopeSegmentShape(risingEaseIn, 0, 'linear')
+
+    expect(sampleMixEnvelopeAtSec('volume', risingLinear, 5)).toBeCloseTo(0.525, 4)
+    expect(sampleMixEnvelopeAtSec('volume', risingEaseIn, 5)).toBeLessThan(0.35)
+    expect(sampleMixEnvelopeAtSec('volume', risingEaseOut, 5)).toBeGreaterThan(0.68)
+    expect(sampleMixEnvelopeAtSec('volume', risingSharp, 5)).toBeLessThan(0.18)
+    expect(risingSCurve).toHaveLength(3)
+    expect(sampleMixEnvelopeAtSec('volume', risingSCurve, 2.5)).toBeLessThan(0.24)
+    expect(sampleMixEnvelopeAtSec('volume', risingSCurve, 5)).toBeCloseTo(0.525, 4)
+    expect(sampleMixEnvelopeAtSec('volume', risingSCurve, 7.5)).toBeGreaterThan(0.8)
+
+    const fallingEaseIn = applyEnvelopeSegmentShape(falling, 0, 'easeIn')
+    const fallingEaseOut = applyEnvelopeSegmentShape(falling, 0, 'easeOut')
+    expect(sampleMixEnvelopeAtSec('volume', fallingEaseIn, 5)).toBeGreaterThan(0.68)
+    expect(sampleMixEnvelopeAtSec('volume', fallingEaseOut, 5)).toBeLessThan(0.35)
+    expect(validAutomation('volumeEnvelope', risingSCurve)).toBe(true)
   })
 })

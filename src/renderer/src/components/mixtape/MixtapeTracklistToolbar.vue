@@ -30,6 +30,7 @@ defineProps<{
   allSelected: boolean
   orderAvailable: boolean
   groupCount: number
+  hasEnergy: boolean
   canBulkLock: boolean
   canBulkUnlock: boolean
   harmony: HarmonyMode
@@ -142,6 +143,16 @@ defineExpose({
       <option value="bpmAsc">{{ t('mixtape.studio.quickSort.bpmAsc') }}</option>
       <option value="bpmDesc">{{ t('mixtape.studio.quickSort.bpmDesc') }}</option>
       <option value="keyAsc">{{ t('mixtape.studio.quickSort.keyAsc') }}</option>
+      <option value="keyDesc">{{ t('mixtape.studio.quickSort.keyDesc') }}</option>
+      <option value="energyAsc" :disabled="!hasEnergy">
+        {{ t('mixtape.studio.quickSort.energyAsc') }}
+      </option>
+      <option value="energyDesc" :disabled="!hasEnergy">
+        {{ t('mixtape.studio.quickSort.energyDesc') }}
+      </option>
+      <option value="energyArc" :disabled="!hasEnergy">
+        {{ t('mixtape.studio.quickSort.energyArc') }}
+      </option>
       <option value="reverse">{{ t('mixtape.studio.quickSort.reverse') }}</option>
     </select>
     <MixtapeHarmonyMode :model-value="harmony" @update:model-value="emit('setHarmony', $event)" />

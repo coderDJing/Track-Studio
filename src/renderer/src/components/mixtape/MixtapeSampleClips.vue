@@ -23,6 +23,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseSelect, { type SelectOption } from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import { formatTransitionTime } from '@shared/playerTime'
 import {
   SAMPLE_GAIN_MAX_DB,
   SAMPLE_GAIN_MIN_DB,
@@ -110,7 +111,7 @@ const handleSampleCurveChange = (value: string | number | boolean | null | undef
 watch(selectedId, () => {
   editingVolume.value = ''
 })
-const draft = ref<{ clip: MixtapeSampleClip; displayLane: number }>()
+const draft = ref<{ clip: MixtapeSampleClip; displayLane: number; mode: DragMode }>()
 const items = computed(() => {
   const tracks = new Map(props.tracks.map((track) => [track.id, track]))
   return props.clips.flatMap((clip) => {
@@ -242,7 +243,7 @@ function move(event: PointerEvent) {
   const sourceStart = props.sourceStarts.get(sampleAnchorId(clip))
   if (sourceStart !== undefined && edited.startSec !== clip.startSec)
     edited = placeSampleAt(edited, edited.startSec, sourceStart)
-  draft.value = { clip: edited, displayLane }
+  draft.value = { clip: edited, displayLane, mode }
 }
 function end(event: PointerEvent) {
   if (event.pointerId !== drag?.id) return
@@ -299,6 +300,28 @@ function setGain(event: Event) {
     : selected.value.gainDb
   input.value = String(gainDb)
   emit('update', { ...selected.value, gainDb })
+}
+function wheelGain(event: WheelEvent) {
+  if (!selected.value || props.busy || !event.deltaY) return
+  const step = event.shiftKey ? 0.5 : 1
+  const next = Number(
+    Math.max(
+      SAMPLE_GAIN_MIN_DB,
+      Math.min(SAMPLE_GAIN_MAX_DB, selected.value.gainDb + (event.deltaY < 0 ? step : -step))
+    ).toFixed(1)
+  )
+  if (next !== selected.value.gainDb) emit('update', { ...selected.value, gainDb: next })
+}
+function resetGain() {
+  if (!selected.value || props.busy || selected.value.gainDb === 0) return
+  emit('update', { ...selected.value, gainDb: 0 })
+}
+function dragReadout(clip: MixtapeSampleClip, duration: number) {
+  const current = draft.value
+  if (!current || current.clip.id !== clip.id) return ''
+  return current.mode === 'move'
+    ? formatTransitionTime(current.clip.startSec)
+    : `${sampleClipLength(current.clip, duration).toFixed(2)} s`
 }
 const renderingSwap = ref('')
 const swapError = ref('')
@@ -611,6 +634,9 @@ watch(() => [props.pxPerSec, props.visibleRows], cancel)
       @keydown.backspace.exact.stop.prevent="removeSelected"
     >
       <div class="sample-clip__surface">
+        <span v-if="dragReadout(clip, duration)" class="sample-clip__drag-readout">{{
+          dragReadout(clip, duration)
+        }}</span>
         <MixtapeSampleWaveform
           :clip="clip"
           :source-version="`${duration}|${clip.externalSource?.filePath ?? track?.filePath}|${track?.stemReadyAt ?? ''}|${track?.stemVocalPath}|${track?.stemDrumsPath}|${track?.stemBassPath}|${track?.stemInstPath}`"
@@ -814,6 +840,8 @@ watch(() => [props.pxPerSec, props.visibleRows], cancel)
             :value="selected.gainDb"
             :disabled="busy"
             @change="setGain"
+            @wheel.prevent="wheelGain"
+            @dblclick.prevent="resetGain"
             @keydown.stop
           />
           dB

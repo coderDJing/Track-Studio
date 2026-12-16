@@ -50,6 +50,22 @@ function update(kind: StudioPhrase['kind']) {
   if (draft.value.endSec > Math.max(props.duration, current.endSec)) return null
   return plan({ action: 'update', value: { ...draft.value, kind } })
 }
+function nudgeTimeWheel(field: 'startSec' | 'endSec', event: WheelEvent) {
+  if (blocked.value) return
+  const step = event.shiftKey ? 0.01 : 0.1
+  const maxSec = Math.max(props.duration, current.endSec)
+  const currentVal = Number(draft.value[field]) || 0
+  const next = Math.max(
+    0,
+    Math.min(maxSec, Math.round((currentVal + (event.deltaY < 0 ? step : -step)) * 1000) / 1000)
+  )
+  draft.value[field] = next
+}
+function nudgeVariantWheel(event: WheelEvent) {
+  if (blocked.value) return
+  const currentVal = Number(draft.value.variant) || 0
+  draft.value.variant = Math.max(0, currentVal + (event.deltaY < 0 ? 1 : -1))
+}
 async function apply(list: StudioPhrase[] | null) {
   if (blocked.value || !list) return
   if (await save(props.track, list)) panel.value?.hidePopover()
@@ -139,14 +155,27 @@ onMounted(() => {
           type="number"
           min="0"
           step="0.001"
+          @wheel.prevent="nudgeTimeWheel('startSec', $event)"
       /></label>
       <label
         >{{ tr('phraseSourceEnd')
-        }}<input v-model.number="draft.endSec" data-phrase-end type="number" min="0" step="0.001"
+        }}<input
+          v-model.number="draft.endSec"
+          data-phrase-end
+          type="number"
+          min="0"
+          step="0.001"
+          @wheel.prevent="nudgeTimeWheel('endSec', $event)"
       /></label>
       <label
         >{{ tr('phraseVariant')
-        }}<input v-model.number="draft.variant" data-phrase-variant type="number" min="0" step="1"
+        }}<input
+          v-model.number="draft.variant"
+          data-phrase-variant
+          type="number"
+          min="0"
+          step="1"
+          @wheel.prevent="nudgeVariantWheel"
       /></label>
       <button
         type="button"

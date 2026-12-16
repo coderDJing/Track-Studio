@@ -486,59 +486,62 @@ onBeforeUnmount(() => {
           }}</small>
         </span>
       </BubbleBoxTrigger>
-      <BubbleBoxTrigger
-        v-if="renamingKey !== entry.key"
-        tag="button"
-        wrapper-tag="span"
-        type="button"
-        class="preset-rename-btn"
-        :data-preset-duplicate="entry.key"
-        :disabled="busy"
-        :title="tr('presetDuplicate')"
-        :aria-label="tr('presetDuplicate') + ' · ' + entry.preset.name"
-        @click="duplicatePreset(entry)"
-      >
-        ⧉
-      </BubbleBoxTrigger>
-      <BubbleBoxTrigger
-        v-if="canApplyAll && renamingKey !== entry.key"
-        tag="button"
-        wrapper-tag="span"
-        type="button"
-        class="preset-apply-all"
-        data-preset-apply-all
-        :disabled="busy"
-        :title="`${tr('presetApplyAllHint')} (${unlockedCount})`"
-        :aria-label="tr('presetApplyAll') + ' · ' + entry.preset.name"
-        @click="applyAll(entry)"
-        >{{ tr('presetApplyAll') }} · {{ unlockedCount }}</BubbleBoxTrigger
-      >
-      <BubbleBoxTrigger
-        v-if="renamingKey !== entry.key"
-        tag="button"
-        wrapper-tag="span"
-        type="button"
-        class="preset-rename-btn"
-        :disabled="busy"
-        :title="tr('presetRename')"
-        :aria-label="tr('presetRename') + ' · ' + entry.preset.name"
-        @click="startRename(entry)"
-        >✎</BubbleBoxTrigger
-      >
-      <BubbleBoxTrigger
-        tag="button"
-        type="button"
-        :aria-label="
-          (pending === entry.key ? tr('presetRemove') : t('common.delete')) +
-          ' · ' +
-          entry.preset.name
-        "
-        class="remove"
-        :class="{ pending: pending === entry.key }"
-        :title="pending === entry.key ? tr('presetRemove') : t('common.delete')"
-        @click="remove(entry.key)"
-        >{{ pending === entry.key ? '✓' : '×' }}</BubbleBoxTrigger
-      >
+      <div class="preset-row-actions">
+        <BubbleBoxTrigger
+          v-if="canApplyAll && renamingKey !== entry.key"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="preset-apply-all"
+          data-preset-apply-all
+          :disabled="busy"
+          :title="`${tr('presetApplyAllHint')} (${unlockedCount})`"
+          :aria-label="tr('presetApplyAll') + ' · ' + entry.preset.name"
+          @click="applyAll(entry)"
+          >{{ tr('presetApplyAll') }} · {{ unlockedCount }}</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          v-if="renamingKey !== entry.key"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="preset-rename-btn"
+          :data-preset-duplicate="entry.key"
+          :disabled="busy"
+          :title="tr('presetDuplicate')"
+          :aria-label="tr('presetDuplicate') + ' · ' + entry.preset.name"
+          @click="duplicatePreset(entry)"
+        >
+          ⧉
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          v-if="renamingKey !== entry.key"
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="preset-rename-btn"
+          :disabled="busy"
+          :title="tr('presetRename')"
+          :aria-label="tr('presetRename') + ' · ' + entry.preset.name"
+          @click="startRename(entry)"
+          >✎</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          :aria-label="
+            (pending === entry.key ? tr('presetRemove') : t('common.delete')) +
+            ' · ' +
+            entry.preset.name
+          "
+          class="remove"
+          :class="{ pending: pending === entry.key }"
+          :title="pending === entry.key ? tr('presetRemove') : t('common.delete')"
+          @click="remove(entry.key)"
+          >{{ pending === entry.key ? '✓' : '×' }}</BubbleBoxTrigger
+        >
+      </div>
       <div
         v-if="playing === entry.key"
         class="preset-compare"
@@ -660,11 +663,22 @@ small {
 }
 .personal-preset-row {
   display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) 24px;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
   padding: 3px 4px;
   border-inline-start: 2px solid var(--text-weak);
   background: var(--bg);
   border-radius: 3px;
+}
+.preset-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.preset-row-actions button {
+  width: auto;
+  min-width: 22px;
+  padding: 0 5px;
 }
 .personal-preset-row.stem {
   border-color: var(--studio-amber);
@@ -723,7 +737,7 @@ form button:enabled:hover {
   stroke: var(--studio-deck-b);
 }
 .preset-compare {
-  grid-column: 2;
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: center;

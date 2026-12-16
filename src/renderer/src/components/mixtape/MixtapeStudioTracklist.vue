@@ -21,7 +21,10 @@ import {
   indexTrackEntrances,
   type TransitionDirectoryRow
 } from '../../composables/mixtape/transitionDirectory'
-import { detectTransitionClash } from '../../composables/mixtape/studioTransitionClash'
+import {
+  detectTransitionBassClash,
+  detectTransitionClash
+} from '../../composables/mixtape/studioTransitionClash'
 import {
   collectUnmutedTransitionTrimTargets,
   type TransitionTailState
@@ -119,10 +122,16 @@ const entries = computed(() => {
           mix.resolveTrackDurationSeconds
         )
       : null
+    const bassClash = entrance
+      ? detectTransitionBassClash(entrance, mix.resolveTrackDurationSeconds)
+      : null
+    const hasUnresolvedClash = Boolean(
+      (clash && !clash.resolved) || (bassClash && !bassClash.resolved)
+    )
     const prevRow = all[i - 1]
     const gapSec = prevRow ? Number(Math.max(0, start - prevRow.end).toFixed(1)) : 0
     const hasGap = i > 0 && !entrance && gapSec >= 0.2
-    const hasAlert = move === 'distant' || bpmJump || hasGap || !!(clash && !clash.resolved)
+    const hasAlert = move === 'distant' || bpmJump || hasGap || hasUnresolvedClash
     const gainBadge = summarizeTrackGainBadge(item.track)
     return {
       ...item,
@@ -133,6 +142,8 @@ const entries = computed(() => {
       previous,
       entrance,
       clash,
+      bassClash,
+      hasUnresolvedClash,
       gapSec,
       hasGap,
       gainBadge,
@@ -147,7 +158,7 @@ const entries = computed(() => {
 type Row = (typeof entries.value)[number]
 const alertCount = computed(() => entries.value.filter((item) => item.hasAlert).length)
 const unresolvedClashCount = computed(
-  () => entries.value.filter((item) => item.clash && !item.clash.resolved).length
+  () => entries.value.filter((item) => item.hasUnresolvedClash).length
 )
 const gapCount = computed(() => entries.value.filter((item) => item.hasGap).length)
 const unmutedTrimTargets = computed(() =>
@@ -444,7 +455,8 @@ function applyQuickSort(event: Event) {
       id: row.track.id,
       group: row.group,
       bpm: row.track.originalBpm ?? row.track.bpm,
-      key: arrangementKey(row.track)
+      key: arrangementKey(row.track),
+      energy: row.track.energyScore
     })),
     mode
   )
@@ -607,6 +619,11 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     :all-selected="allSelected"
     :order-available="order.available.value"
     :group-count="groups.length"
+    :has-energy="
+      entries.some(
+        (row) => typeof row.track.energyScore === 'number' && Number.isFinite(row.track.energyScore)
+      )
+    "
     :can-bulk-lock="pairs.some((p) => !p.locked)"
     :can-bulk-unlock="pairs.some((p) => p.locked)"
     :harmony="order.harmony.value"
@@ -779,16 +796,18 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
             tag="button"
             type="button"
             class="track-transition"
-            :class="{ 'is-clash': item.clash && !item.clash.resolved }"
+            :class="{ 'is-clash': item.hasUnresolvedClash }"
             :title="
               item.clash && !item.clash.resolved
                 ? `${t('mixtape.studio.editTransition')} · ${t('mixtape.studio.transitionClashHint', { out: item.clash.outgoingLabel, in: item.clash.incomingLabel, sec: item.clash.totalSec.toFixed(1) })}`
-                : t('mixtape.studio.editTransition')
+                : item.bassClash && !item.bassClash.resolved
+                  ? `${t('mixtape.studio.editTransition')} · ${t('mixtape.studio.bassClashHint', { sec: item.bassClash.spanSec.toFixed(1) })}`
+                  : t('mixtape.studio.editTransition')
             "
             @click.stop="item.entrance && emit('transition', item.entrance)"
           >
             {{ item.entrance.items.map(({ track }) => track.mixOrder).join(' → ')
-            }}<em v-if="item.clash && !item.clash.resolved" class="clash-dot">!</em>
+            }}<em v-if="item.hasUnresolvedClash" class="clash-dot">!</em>
           </BubbleBoxTrigger>
           <BubbleBoxTrigger
             v-else-if="item.hasGap"

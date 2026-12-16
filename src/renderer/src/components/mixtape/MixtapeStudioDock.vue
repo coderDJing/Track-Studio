@@ -133,6 +133,34 @@ const filteredSamples = computed(() => {
     `${s.name} ${t('mixtape.sampleSources.' + s.kind)}`.toLowerCase().includes(q)
   )
 })
+function wheelSampleFxClip(event: WheelEvent) {
+  if (props.studio.fxRecorder.active.value || clipFx.value?.controls.busy || !event.deltaY) return
+  const list = samples.value
+  const index = list.findIndex((item) => item.id === clipFx.value?.id)
+  if (index < 0) return
+  const next = list[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next) switchSampleFx(next.id)
+}
+function wheelSampleFxBlock(event: WheelEvent) {
+  const fx = clipFx.value
+  if (!fx || props.studio.fxRecorder.active.value || fx.controls.busy || !event.deltaY) return
+  const index = fx.strips.findIndex((strip) => strip.key === fx.selectedKey)
+  if (index < 0) return
+  const next = fx.strips[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next) fx.choose(next.key)
+}
+function wheelImportLane(event: WheelEvent) {
+  if (!event.deltaY) return
+  const choices = Array.from({ length: sampleCount.value }, (_, i) => i)
+  if (showInput.value) choices.push(STUDIO_INPUT_LANE)
+  const index = choices.indexOf(importLane.value)
+  if (index < 0) return
+  const next = choices[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next !== undefined) {
+    importLane.value = next
+    revealRow(next)
+  }
+}
 function zoomToSample(sample: { start: number; end: number; lane?: number }) {
   if (sample.lane !== undefined) revealRow(sample.lane)
   props.mix.suspendFollowPlayhead()
@@ -519,6 +547,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
             :disabled="studio.fxRecorder.active.value || clipFx.controls.busy"
             :value="clipFx.id"
             @change="switchSampleFx(($event.target as HTMLSelectElement).value)"
+            @wheel.prevent="wheelSampleFxClip"
           >
             <option v-for="sample in samples" :key="sample.id" :value="sample.id">
               {{ formatPlayerTime(sample.start) }} · {{ sample.name }}
@@ -532,6 +561,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
             :disabled="studio.fxRecorder.active.value || clipFx.controls.busy"
             :value="clipFx.selectedKey"
             @change="clipFx.choose(($event.target as HTMLSelectElement).value)"
+            @wheel.prevent="wheelSampleFxBlock"
           >
             <option v-for="(strip, index) in clipFx.strips" :key="strip.key" :value="strip.key">
               {{ index + 1 }} · {{ formatTransitionTime(strip.at) }} ·
@@ -587,6 +617,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
             v-model.number="importLane"
             :aria-label="t('mixtape.studio.sampleTarget')"
             @change="revealRow(importLane)"
+            @wheel.prevent="wheelImportLane"
           >
             <option v-for="n in sampleCount" :key="n" :value="n - 1">
               {{ t('mixtape.studio.sampleLane', { lane: n }) }}
@@ -813,6 +844,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
         @solo="curveActions.solo"
         @reset-curve="resetStudioCurve"
         @mirror-curve="studio.mirrorStudioTransitionCurve"
+        @paste-transition="studio.applySavedCurves"
         @audition="auditionStudioTransition()"
         @close="closeStudioTransition"
         @edit-track="

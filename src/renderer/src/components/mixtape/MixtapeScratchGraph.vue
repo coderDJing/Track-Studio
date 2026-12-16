@@ -54,6 +54,20 @@ function mute(index: number) {
   a[index] = c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()
   emit('pattern', a.join(''))
 }
+function nudgeHandleWheel(index: number, event: WheelEvent) {
+  if (!props.editable || grip) return
+  const a = props.value.pattern.split('')
+  const c = a[index]
+  if (!c || c === '<' || c === '.') return
+  const isUpper = c === c.toUpperCase()
+  const baseCode = isUpper ? 65 : 97
+  const current = c.charCodeAt(0) - baseCode
+  if (current < 0 || current > 16) return
+  const next = Math.max(0, Math.min(16, current + (event.deltaY < 0 ? 1 : -1)))
+  if (next === current) return
+  a[index] = String.fromCharCode(baseCode + next)
+  emit('pattern', a.join(''))
+}
 </script>
 <template>
   <svg
@@ -85,6 +99,7 @@ function mute(index: number) {
         height="12"
         :class="{ silent: line.silent }"
         @pointerdown.prevent="begin($event, line.index)"
+        @wheel.prevent="nudgeHandleWheel(line.index, $event)"
         @contextmenu.stop.prevent="mute(line.index)"
       />
     </g>

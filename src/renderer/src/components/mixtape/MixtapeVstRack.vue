@@ -65,6 +65,19 @@ function selectCurve(event: Event) {
   paramId.value = Number((event.target as HTMLSelectElement).value)
   xy.value = false
 }
+function wheelParameterSelect(event: WheelEvent) {
+  if (locked.value || pending.value || editor.capturing.value || !event.deltaY || !param.value) {
+    return
+  }
+  const available = armed.value ? parameters.value.filter((p) => p.automate) : parameters.value
+  if (available.length < 2) return
+  const index = available.findIndex((p) => p.id === param.value!.id)
+  if (index < 0) return
+  const next = available[index + (event.deltaY > 0 ? 1 : -1)]
+  if (!next) return
+  paramId.value = next.id
+  xy.value = false
+}
 function togglePad() {
   xy.value = !xy.value
   if (xy.value && !param.value?.automate) paramId.value = axes.value[0]?.id
@@ -216,6 +229,17 @@ function saveMix() {
 function resetParam() {
   if (locked.value || pending.value || !param.value) return
   input(param.value.default)
+  release()
+}
+function wheelParam(event: WheelEvent) {
+  if (locked.value || pending.value || !param.value) return
+  const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
+  if (!dir) return
+  const step = param.value.steps ? 1 / param.value.steps : event.shiftKey ? 0.01 : 0.05
+  const cur = held.value ?? value.value
+  const next = Math.min(1, Math.max(0, Number((cur + dir * step).toFixed(4))))
+  if (next === cur) return
+  input(next)
   release()
 }
 function resetMix() {
@@ -433,6 +457,7 @@ function resetMix() {
           :disabled="locked || pending || editor.capturing.value"
           :aria-label="t('mixtape.studio.vstParam')"
           @change="selectCurve"
+          @wheel.prevent="wheelParameterSelect"
         >
           <option
             v-for="p in parameters"
@@ -632,6 +657,7 @@ function resetMix() {
             @input="input(($event.target as HTMLInputElement).valueAsNumber)"
             @change="release"
             @dblclick="resetParam"
+            @wheel.prevent.stop="wheelParam"
             @keydown.home.prevent="resetParam"
             @lostpointercapture="release"
             @blur="release"

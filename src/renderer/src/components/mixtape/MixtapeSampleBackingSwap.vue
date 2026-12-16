@@ -84,6 +84,13 @@ function handleKeydown(event: KeyboardEvent) {
   event.stopPropagation()
   step((event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 4 : 1))
 }
+function wheelStep(event: WheelEvent) {
+  if (props.busy || drag || !event.deltaY) return
+  step((event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 4 : 1))
+}
+function resetToStart() {
+  if (!props.busy && !drag && beat.value !== 0) emit('change', 0)
+}
 </script>
 <template>
   <div ref="root" class="swap-band">
@@ -107,14 +114,38 @@ function handleKeydown(event: KeyboardEvent) {
       @pointerup.stop="finish"
       @pointercancel="cancel"
       @lostpointercapture="cancel"
+      @wheel.stop.prevent="wheelStep"
+      @dblclick.stop.prevent="resetToStart"
       @keydown="handleKeydown"
     />
+    <output
+      v-if="draft !== undefined && band"
+      class="swap-band__readout"
+      :style="{ left: band.left }"
+    >
+      {{ position }}
+    </output>
   </div>
 </template>
 <style scoped>
 .swap-band {
   position: absolute;
   inset: 0;
+  pointer-events: none;
+}
+.swap-band__readout {
+  position: absolute;
+  top: 2px;
+  z-index: 6;
+  padding: 1px 4px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 9px;
+  line-height: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   pointer-events: none;
 }
 .swap-band__handle {

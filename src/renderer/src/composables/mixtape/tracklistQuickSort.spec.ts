@@ -14,8 +14,46 @@ describe('planTracklistQuickSort', () => {
     expect(planTracklistQuickSort(rows, 'bpmDesc')).toEqual(['a', 'd', 'b', 'c'])
   })
 
-  it('sorts by Camelot wheel order while keeping locked groups intact', () => {
+  it('sorts by Camelot wheel order ascending and descending while keeping missing keys at the end', () => {
     expect(planTracklistQuickSort(rows, 'keyAsc')).toEqual(['d', 'b', 'c', 'a'])
+    expect(
+      planTracklistQuickSort([{ id: 'e', group: 'e', bpm: 126, key: '' }, ...rows], 'keyDesc')
+    ).toEqual(['a', 'b', 'c', 'd', 'e'])
+  })
+
+  it('sorts by energy ascending, descending, and peak-time arc while preserving locked groups', () => {
+    const energyRows = [
+      { id: 't1', group: 'g1', energy: 0.7 },
+      { id: 't2', group: 'g2', energy: 0.2 },
+      { id: 't3', group: 'g3', energy: 0.9 },
+      { id: 't4', group: 'g4', energy: 0.5 },
+      { id: 't5', group: 'g5', energy: 0.35 },
+      { id: 't6', group: 'g6', energy: null }
+    ]
+    expect(planTracklistQuickSort(energyRows, 'energyAsc')).toEqual([
+      't2',
+      't5',
+      't4',
+      't1',
+      't3',
+      't6'
+    ])
+    expect(planTracklistQuickSort(energyRows, 'energyDesc')).toEqual([
+      't3',
+      't1',
+      't4',
+      't5',
+      't2',
+      't6'
+    ])
+    expect(planTracklistQuickSort(energyRows, 'energyArc')).toEqual([
+      't2',
+      't5',
+      't1',
+      't3',
+      't4',
+      't6'
+    ])
   })
 
   it('reverses group order without inverting tracks inside a locked group', () => {

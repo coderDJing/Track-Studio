@@ -73,6 +73,21 @@ function save(pivot: number) {
   if (!props.busy && props.control)
     void props.control.save({ ...props.change, pivot: Math.min(1, Math.max(0, pivot)) })
 }
+function handleWheel(e: WheelEvent) {
+  if (props.busy || !props.control || drag) return
+  const stepBeats = e.shiftKey ? 0.25 : 1
+  const dir = e.deltaY < 0 ? 1 : -1
+  const next = Math.min(1, Math.max(0, ratio.value + (dir * stepBeats) / length.value))
+  if (Math.abs(next - ratio.value) < 0.0001) return
+  save(next)
+}
+const dragReadout = computed(() => {
+  if (draft.value === undefined) return null
+  return {
+    leftPx: Math.max(24, Math.min(props.width - 24, x.value)),
+    text: t('mixtape.studio.keyPosition', { n: Number((length.value * draft.value).toFixed(2)) })
+  }
+})
 watch(() => [props.row.start, props.row.end, props.change, props.control], cancel)
 onBeforeUnmount(cancel)
 </script>
@@ -89,10 +104,11 @@ onBeforeUnmount(cancel)
     class="key-handle"
     data-key-handle
     :style="{ left: x + 'px' }"
-    :title="label"
+    :title="draft !== undefined ? '' : label"
     :aria-label="label"
     :aria-disabled="busy"
     @pointerdown.stop="down"
+    @wheel.prevent.stop="handleWheel"
     @pointermove="move"
     @pointerup="up"
     @pointercancel="cancel"
@@ -109,6 +125,9 @@ onBeforeUnmount(cancel)
     :style="{ left: x + 'px' }"
     aria-hidden="true"
   />
+  <output v-if="dragReadout" class="key-readout" :style="{ left: dragReadout.leftPx + 'px' }">{{
+    dragReadout.text
+  }}</output>
 </template>
 <style scoped>
 .key-span,
@@ -147,5 +166,24 @@ button.key-handle:hover::before,
 button.key-handle:focus-visible::before {
   inset: 0;
   color: var(--text);
+}
+.key-readout {
+  position: absolute;
+  bottom: 100%;
+  margin-bottom: 2px;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--studio-amber);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px var(--mixtape-menu-shadow);
 }
 </style>

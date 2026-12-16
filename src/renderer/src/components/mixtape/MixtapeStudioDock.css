@@ -7,7 +7,7 @@
   container: master / size;
 }
 .studio-panel {
-  height: clamp(108px, 25vh, 380px);
+  height: clamp(148px, 29vh, 380px);
   overflow: auto;
   min-height: 0;
   background: var(--bg);

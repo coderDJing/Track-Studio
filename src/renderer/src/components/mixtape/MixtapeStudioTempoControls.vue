@@ -37,6 +37,11 @@ function stepField(field: 'first' | 'last', delta: number) {
   if (field === 'first') first.value = next
   else last.value = next
 }
+function wheelField(field: 'first' | 'last', event: WheelEvent) {
+  if (!event.deltaY) return
+  const step = event.shiftKey ? 0.1 : 1
+  stepField(field, event.deltaY < 0 ? step : -step)
+}
 type Screen =
   | 'modes'
   | 'context'
@@ -310,6 +315,7 @@ watch(screen, (page, _, onCleanup) => {
                 @keydown.down.exact.prevent="stepField('first', -1)"
                 @keydown.shift.up.prevent="stepField('first', 0.1)"
                 @keydown.shift.down.prevent="stepField('first', -0.1)"
+                @wheel.prevent="wheelField('first', $event)"
               />
             </label>
             <label v-if="hasPair"
@@ -325,6 +331,7 @@ watch(screen, (page, _, onCleanup) => {
                 @keydown.down.exact.prevent="stepField('last', -1)"
                 @keydown.shift.up.prevent="stepField('last', 0.1)"
                 @keydown.shift.down.prevent="stepField('last', -0.1)"
+                @wheel.prevent="wheelField('last', $event)"
               />
             </label>
           </div>

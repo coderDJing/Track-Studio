@@ -179,6 +179,9 @@ function focus() {
         <template v-if="edge === 'move'">{{ label }} · {{ slot?.name }}</template>
       </BubbleBoxTrigger>
     </div>
+    <output v-if="blockDraft && position" class="vst-drag-readout" :style="{ left: position.left }">
+      {{ label }}
+    </output>
   </div>
 </template>
 <style scoped>
@@ -213,6 +216,21 @@ function focus() {
 }
 .dragging {
   color: var(--studio-transition);
+}
+.vst-drag-readout {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  z-index: 6;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 9px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
 }
 button {
   touch-action: none;

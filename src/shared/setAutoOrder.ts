@@ -1,4 +1,5 @@
-import { isHarmonicMixCompatible, normalizeCamelotKey } from './keyDisplay'
+import { normalizeCamelotKey } from './keyDisplay'
+import { harmonyDistance, harmonyMove, type HarmonyMode } from './mixtapeHarmony'
 import { EXACT_SET_ORDER_LIMIT, searchSetOrder } from './setAutoOrderSearch'
 import { normalizeSetOrderBlocks, searchUnitOrder, type SetOrderBlock } from './setOrderBlocks'
 import { normalizeSongEnergyScore } from './songEnergy'
@@ -140,18 +141,23 @@ export function readOrderTrack(song: SetAutoOrderSong) {
 }
 type Track = ReturnType<typeof readOrderTrack>
 
-export function orderKeyDistance(a: string, b: string) {
-  if (!a || !b) return 1.5
-  if (a === b) return 0
-  return isHarmonicMixCompatible(a, b) ? 0.6 : 3
+export function orderKeyDistance(a: string, b: string, harmonyMode: HarmonyMode = 'fuzzy') {
+  return harmonyDistance(a, b, harmonyMode)
 }
 
-export function compareOrderPair(a: Track, b: Track, keyPriority = 0.5, energyWeight = 0.5) {
+export function compareOrderPair(
+  a: Track,
+  b: Track,
+  keyPriority = 0.5,
+  energyWeight = 0.5,
+  harmonyMode: HarmonyMode = 'fuzzy'
+) {
   const sameScale = a.version !== undefined && a.version === b.version
   const energyGap = sameScale ? Math.abs(a.energy! - b.energy!) : undefined
   const knownKey = !!(a.key && b.key)
-  const harmonic = knownKey && isHarmonicMixCompatible(a.key, b.key)
-  const key = orderKeyDistance(a.key, b.key)
+  const move = knownKey ? harmonyMove(a.key, b.key, harmonyMode) : undefined
+  const harmonic = !!move && move !== 'distant'
+  const key = orderKeyDistance(a.key, b.key, harmonyMode)
   let tempo = 1.5
   let hintGap = 0
   let closeTempo = false
@@ -208,10 +214,13 @@ export function compareOrderPair(a: Track, b: Track, keyPriority = 0.5, energyWe
   }
 }
 
-function finishOrder(ordered: readonly Track[]): SetAutoOrderPlan {
+function finishOrder(
+  ordered: readonly Track[],
+  harmonyMode: HarmonyMode = 'fuzzy'
+): SetAutoOrderPlan {
   const hints: { id: string; gap: number }[] = []
   for (let index = 1; index < ordered.length; index += 1) {
-    const gap = compareOrderPair(ordered[index - 1], ordered[index]).hintGap
+    const gap = compareOrderPair(ordered[index - 1], ordered[index], 0.5, 0.5, harmonyMode).hintGap
     if (gap) hints.push({ id: ordered[index].id, gap })
   }
   return {
@@ -326,7 +335,8 @@ function orderLockedTracks(
 
 function prepareOrder(
   songs: readonly SetAutoOrderSong[],
-  blocks: readonly { id?: string; itemIds: readonly string[] }[] = []
+  blocks: readonly { id?: string; itemIds: readonly string[] }[] = [],
+  harmonyMode: HarmonyMode = 'fuzzy'
 ) {
   const all = songs.map(readOrderTrack)
   const scales = new Map<number, number[]>()
@@ -350,13 +360,14 @@ function prepareOrder(
     blocks
   )
   const pairs = new Map<number, ReturnType<typeof compareOrderPair>>()
+  const directed = harmonyMode === 'mood'
   const pair = (a: number, b: number) => {
-    const low = Math.min(a, b)
-    const high = Math.max(a, b)
-    const key = low * n + high
+    const first = directed ? a : Math.min(a, b)
+    const second = directed ? b : Math.max(a, b)
+    const key = first * n + second
     let p = pairs.get(key)
     if (!p) {
-      p = compareOrderPair(tracks[low], tracks[high])
+      p = compareOrderPair(tracks[first], tracks[second], 0.5, 0.5, harmonyMode)
       if (pairs.size >= 180000) pairs.clear()
       pairs.set(key, p)
     }
@@ -398,7 +409,7 @@ function prepareOrder(
       const p = pair(a, b)
       if (mode === 'steady') return p.base + p.variation
       if (a === 0) return p.base
-      const slope = a < b ? p.slope : -p.slope
+      const slope = directed || a < b ? p.slope : -p.slope
       return p.base + Math.max(0, mode === 'raise' ? -slope : slope)
     }
     const byTempo = (a: Track, b: Track) => (a.logBpm ?? 0) - (b.logBpm ?? 0)
@@ -424,21 +435,25 @@ function prepareOrder(
       (a: Track, b: Track) => -byTempo(a, b) || byEnergy(a, b)
     ]
     if (locked.length) {
-      return finishOrder(orderLockedTracks(all, tracks, movable, locked, edge, position, byPair))
+      return finishOrder(
+        orderLockedTracks(all, tracks, movable, locked, edge, position, byPair),
+        harmonyMode
+      )
     }
     const order = searchSetOrder(n, { edge, position }, seeds)
     let slot = 0
     const ordered = all.map((t, i) => (i === 0 || movable(t) ? tracks[order[slot++]] : t))
-    return finishOrder(ordered)
+    return finishOrder(ordered, harmonyMode)
   }
   return { plan, comparableEnergyCount: all.filter(hasScale).length }
 }
 
 export function buildSetAutoOrderPlans(
   songs: readonly SetAutoOrderSong[],
-  blocks: readonly { id?: string; itemIds: readonly string[] }[] = []
+  blocks: readonly { id?: string; itemIds: readonly string[] }[] = [],
+  harmonyMode: HarmonyMode = 'fuzzy'
 ): SetAutoOrderPlans {
-  const { plan, comparableEnergyCount } = prepareOrder(songs, blocks)
+  const { plan, comparableEnergyCount } = prepareOrder(songs, blocks, harmonyMode)
   return {
     modes: { steady: plan('steady'), raise: plan('raise'), lower: plan('lower') },
     comparableEnergyCount
@@ -448,7 +463,8 @@ export function buildSetAutoOrderPlans(
 export function buildSetAutoOrder(
   songs: readonly SetAutoOrderSong[],
   mode: SetAutoOrderMode = 'raise',
-  blocks: readonly { id?: string; itemIds: readonly string[] }[] = []
+  blocks: readonly { id?: string; itemIds: readonly string[] }[] = [],
+  harmonyMode: HarmonyMode = 'fuzzy'
 ) {
-  return prepareOrder(songs, blocks).plan(mode).orderedIds
+  return prepareOrder(songs, blocks, harmonyMode).plan(mode).orderedIds
 }

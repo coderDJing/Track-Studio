@@ -105,6 +105,16 @@ function resetAxis(
   props.surface.slide(axis, neutral)
   props.surface.stopSlide()
 }
+function wheelAxis(item: (typeof sliders.value)[number], event: WheelEvent) {
+  if (props.disabled) return
+  const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
+  if (!dir) return
+  const delta = dir * item.step * (event.shiftKey ? 1 : 5)
+  const next = Math.min(item.high, Math.max(item.low, Number((item.value + delta).toFixed(4))))
+  if (next === item.value) return
+  props.surface.slide(item.axis, next)
+  props.surface.stopSlide()
+}
 </script>
 <template>
   <BubbleBoxTrigger
@@ -132,6 +142,7 @@ function resetAxis(
         @input="surface.slide(item.axis, ($event.target as HTMLInputElement).valueAsNumber)"
         @change="surface.stopSlide()"
         @dblclick="resetAxis(item.axis, item.neutral)"
+        @wheel.prevent.stop="wheelAxis(item, $event)"
         @keydown.home.prevent="resetAxis(item.axis, item.neutral)"
         @pointercancel="surface.stopSlide()"
         @lostpointercapture="surface.stopSlide()"
@@ -153,6 +164,9 @@ label {
   grid-template-columns: 1fr auto;
   font-variant-numeric: tabular-nums;
   gap: 1px;
+}
+output {
+  cursor: pointer;
 }
 b {
   font-weight: 500;

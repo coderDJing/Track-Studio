@@ -45,6 +45,15 @@ function setPitch(value: unknown) {
     ?.focus({ preventScroll: true })
   emit('change', updated)
 }
+function wheelPitch(event: WheelEvent) {
+  if (props.busy || !event.deltaY) return
+  const current = props.clip.pitchSemitones ?? inherited.value
+  const next = Math.max(
+    -MAX_PITCH_SEMITONES,
+    Math.min(MAX_PITCH_SEMITONES, current + (event.deltaY < 0 ? 1 : -1))
+  )
+  setPitch(next)
+}
 </script>
 <template>
   <span
@@ -55,6 +64,8 @@ function setPitch(value: unknown) {
     @pointerdown.stop
     @mousedown.stop
     @keydown.stop
+    @wheel.stop.prevent="wheelPitch"
+    @dblclick.stop.prevent="setPitch('inherit')"
   >
     <BubbleBoxTrigger
       tag="span"

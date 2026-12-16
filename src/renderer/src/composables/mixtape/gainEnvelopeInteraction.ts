@@ -9,6 +9,7 @@ import {
   sampleMixEnvelopeAtSec
 } from './gainEnvelope'
 import {
+  applyEnvelopeSegmentShape,
   bendEnvelopeSegment,
   buildEnvelopeRamp,
   buildEnvelopeRangeShape,
@@ -16,6 +17,7 @@ import {
   cloneEnvelope,
   ENVELOPE_POINT_HIT_PX,
   ENVELOPE_TIME_EPSILON,
+  type EnvelopeSegmentShape,
   moveEnvelopeDb,
   replaceEnvelopeRange,
   resolveEnvelopeDbLimits,
@@ -37,6 +39,9 @@ import type {
 } from './types'
 
 export type EnvelopeTool = 'edit' | 'line' | 'range' | 'curve'
+type EnvelopeContextMenuState =
+  | { kind: 'point'; trackId: string; x: number; y: number }
+  | { kind: 'segment'; trackId: string; index: number; x: number; y: number }
 type PointSelection = { trackId: string; param: MixtapeEnvelopeParamId; index: number }
 type TimeRange = { trackId: string; param: MixtapeEnvelopeParamId; start: number; end: number }
 type EnvelopeState = { track: MixtapeTrack | null; durationSec: number; points: MixtapeGainPoint[] }
@@ -89,7 +94,7 @@ export const createGainEnvelopeInteraction = (options: {
   const envelopeSnapEnabled = ref(true)
   const selectedEnvelopePoint = ref<PointSelection | null>(null)
   const envelopeRange = ref<TimeRange | null>(null)
-  const envelopeContextMenu = ref<{ trackId: string; x: number; y: number } | null>(null)
+  const envelopeContextMenu = ref<EnvelopeContextMenuState | null>(null)
   const hover = ref<{ trackId: string; hit: Hit | null; sec: number; gain: number } | null>(null)
   const drag = shallowRef<Drag | null>(null)
   const snapGuide = ref<{ trackId: string; x: number } | null>(null)
@@ -678,6 +683,20 @@ export const createGainEnvelopeInteraction = (options: {
     update(param, item.track.id, next, false)
     commit(param, item.track.id, points)
   }
+  const setEnvelopeSegmentShape = (
+    item: TimelineTrackLayout,
+    index: number,
+    shape: EnvelopeSegmentShape
+  ) => {
+    const param = editableParam()
+    if (!param) return
+    cancelEnvelopeGesture()
+    const { points } = resolve(item.track.id, param)
+    const next = applyEnvelopeSegmentShape(points, index, shape)
+    update(param, item.track.id, next, false)
+    commit(param, item.track.id, points)
+    envelopeContextMenu.value = null
+  }
   function resolveDisplayEnvelope(trackId: string, param: MixtapeEnvelopeParamId) {
     const state = resolve(trackId, param)
     return {
@@ -745,8 +764,54 @@ export const createGainEnvelopeInteraction = (options: {
     resolveActiveEnvelopePointDots,
     resolveEnvelopeBendHandles,
     resetEnvelopeBend,
+    setEnvelopeSegmentShape,
     handleEnvelopeBendMouseDown: (item: TimelineTrackLayout, index: number, event: PointerEvent) =>
       begin(item, event, { type: 'segment', index }),
+    handleEnvelopeBendContextMenu: (
+      item: TimelineTrackLayout,
+      index: number,
+      event: MouseEvent
+    ) => {
+      const param = editableParam(),
+        stage = stageFor(event)
+      if (!param || !stage) return
+      const state = resolve(item.track.id, param)
+      const from = state.points[index]
+      const to = state.points[index + 1]
+      if (!from || !to || from.gain === to.gain) return
+      cancelEnvelopeGesture()
+      const rect = stage.getBoundingClientRect()
+      envelopeContextMenu.value = {
+        kind: 'segment',
+        trackId: item.track.id,
+        index,
+        x: clampEnvelopeValue(event.clientX - rect.left, 0, Math.max(0, rect.width - 144)),
+        y: clampEnvelopeValue(event.clientY - rect.top, 0, Math.max(0, rect.height - 132))
+      }
+    },
+    handleEnvelopeStageContextMenu: (item: TimelineTrackLayout, event: MouseEvent) => {
+      const param = editableParam(),
+        stage = stageFor(event)
+      if (!param || !stage) return
+      const state = resolve(item.track.id, param)
+      if (!state.track || state.durationSec <= 0) return
+      const rect = stage.getBoundingClientRect()
+      const hit = hitTest(event, rect, state, param)
+      if (!hit || hit.type !== 'segment') return
+      const from = state.points[hit.index]
+      const to = state.points[hit.index + 1]
+      if (!from || !to || from.gain === to.gain) return
+      event.preventDefault()
+      event.stopPropagation()
+      cancelEnvelopeGesture()
+      envelopeContextMenu.value = {
+        kind: 'segment',
+        trackId: item.track.id,
+        index: hit.index,
+        x: clampEnvelopeValue(event.clientX - rect.left, 0, Math.max(0, rect.width - 144)),
+        y: clampEnvelopeValue(event.clientY - rect.top, 0, Math.max(0, rect.height - 132))
+      }
+    },
     resolveDisplayEnvelope,
     resolveActiveEnvelopePolyline,
     resolveEnvelopeHoverLine,
@@ -790,6 +855,7 @@ export const createGainEnvelopeInteraction = (options: {
       selectedEnvelopePoint.value = { trackId: item.track.id, param, index }
       const rect = stage.getBoundingClientRect()
       envelopeContextMenu.value = {
+        kind: 'point',
         trackId: item.track.id,
         x: clampEnvelopeValue(event.clientX - rect.left, 0, Math.max(0, rect.width - 130)),
         y: clampEnvelopeValue(event.clientY - rect.top, 0, Math.max(0, rect.height - 34))

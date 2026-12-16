@@ -1,10 +1,7 @@
 import { getLibraryDb, type SqliteDatabase } from '../libraryDb'
 import { log } from '../log'
-import {
-  resolveListRootInput,
-  resolveFilePathInput,
-  resolveAbsoluteListRoot
-} from './pathResolvers'
+import { resolveFilePathInput } from './pathResolvers'
+import { deleteWaveformCacheRowsByKeys, resolveWaveformCachePathKeys } from './waveformCacheShared'
 
 type WaveformCacheRow = {
   file_path?: string
@@ -51,29 +48,21 @@ export async function updateWaveformCacheStat(
   stat: { size: number; mtimeMs: number }
 ): Promise<boolean> {
   const db = getLibraryDb()
-  if (!db || !listRoot || !filePath) return false
-  const resolvedRoot = resolveListRootInput(listRoot)
-  if (!resolvedRoot) return false
-  const listRootKey = resolvedRoot.key
-  const listRootAbs = resolvedRoot.abs || resolveAbsoluteListRoot(listRootKey)
-  const resolvedFile = resolveFilePathInput(listRootAbs, filePath)
-  if (!resolvedFile) return false
-  const legacyListRoot =
-    resolvedRoot.legacyAbs && resolvedRoot.legacyAbs !== listRootKey
-      ? resolvedRoot.legacyAbs
-      : undefined
+  if (!db) return false
+  const keys = resolveWaveformCachePathKeys(listRoot, filePath)
+  if (!keys) return false
   if (!Number.isFinite(stat?.size) || !Number.isFinite(stat?.mtimeMs)) return false
   try {
     const update = db.prepare(
       'UPDATE waveform_cache SET size = ?, mtime_ms = ? WHERE list_root = ? AND file_path = ?'
     )
     const run = db.transaction(() => {
-      update.run(stat.size, stat.mtimeMs, listRootKey, resolvedFile.key)
-      if (resolvedFile.keyRaw) {
-        update.run(stat.size, stat.mtimeMs, listRootKey, resolvedFile.keyRaw)
+      update.run(stat.size, stat.mtimeMs, keys.listRootKey, keys.fileKey)
+      if (keys.fileKeyRaw) {
+        update.run(stat.size, stat.mtimeMs, keys.listRootKey, keys.fileKeyRaw)
       }
-      if (legacyListRoot && resolvedFile.legacyAbs) {
-        update.run(stat.size, stat.mtimeMs, legacyListRoot, resolvedFile.legacyAbs)
+      if (keys.legacyListRoot && keys.legacyFilePath) {
+        update.run(stat.size, stat.mtimeMs, keys.legacyListRoot, keys.legacyFilePath)
       }
     })
     run()
@@ -89,22 +78,11 @@ export async function removeWaveformCacheEntry(
   filePath: string
 ): Promise<boolean> {
   const db = getLibraryDb()
-  if (!db || !listRoot || !filePath) return false
-  const resolvedRoot = resolveListRootInput(listRoot)
-  if (!resolvedRoot) return false
-  const listRootKey = resolvedRoot.key
-  const listRootAbs = resolvedRoot.abs || resolveAbsoluteListRoot(listRootKey)
-  const resolvedFile = resolveFilePathInput(listRootAbs, filePath)
-  if (!resolvedFile) return false
-  const legacyListRoot =
-    resolvedRoot.legacyAbs && resolvedRoot.legacyAbs !== listRootKey
-      ? resolvedRoot.legacyAbs
-      : undefined
+  if (!db) return false
+  const keys = resolveWaveformCachePathKeys(listRoot, filePath)
+  if (!keys) return false
   try {
-    const del = db.prepare('DELETE FROM waveform_cache WHERE list_root = ? AND file_path = ?')
-    del.run(listRootKey, resolvedFile.key)
-    if (resolvedFile.keyRaw) del.run(listRootKey, resolvedFile.keyRaw)
-    if (legacyListRoot && resolvedFile.legacyAbs) del.run(legacyListRoot, resolvedFile.legacyAbs)
+    deleteWaveformCacheRowsByKeys(db, 'waveform_cache', keys)
     return true
   } catch (error) {
     log.error('[sqlite] waveform cache delete failed', error)

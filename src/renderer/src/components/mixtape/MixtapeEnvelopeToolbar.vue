@@ -60,6 +60,15 @@ const setGain = (event: Event) => {
   props.editor.setSelectedEnvelopeDb(input.valueAsNumber)
   input.value = props.editor.selectedEnvelopeValue.value?.db.toFixed(1) ?? ''
 }
+const wheelGain = (event: WheelEvent) => {
+  if (!event.deltaY) return
+  const step = event.shiftKey ? 0.1 : 1
+  stepGain(event.deltaY < 0 ? step : -step)
+}
+const resetGain = () => {
+  if (props.disabled || props.editor.isEnvelopeGestureActive.value) return
+  props.editor.setSelectedEnvelopeDb(0)
+}
 </script>
 
 <template>
@@ -190,6 +199,8 @@ const setGain = (event: Event) => {
         :max="editor.selectedEnvelopeValue.value.max"
         :value="editor.selectedEnvelopeValue.value.db.toFixed(1)"
         @change="setGain"
+        @wheel.prevent="wheelGain"
+        @dblclick.prevent="resetGain"
         @keydown.stop="handleGainKeydown"
       /><span>dB</span>
     </label>

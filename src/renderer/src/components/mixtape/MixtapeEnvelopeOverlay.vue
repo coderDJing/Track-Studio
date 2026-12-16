@@ -5,6 +5,7 @@ import ContextMenuIcon from '../ContextMenuIcon.vue'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import MixtapeTrackEnvelopeCurve from './MixtapeTrackEnvelopeCurve.vue'
 import type { MixtapeGainEnvelopeEditor } from '@renderer/composables/mixtape/useGainEnvelopeEditor'
+import type { EnvelopeSegmentShape } from '@renderer/composables/mixtape/gainEnvelopeEditing'
 import type { TimelineTrackLayout } from '@renderer/composables/mixtape/types'
 
 const props = defineProps<{
@@ -32,6 +33,17 @@ const dbLabel = (db: number) => `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`
 const setMenuPointDb = (db: number) => {
   props.editor.setSelectedEnvelopeDb(db)
 }
+const segmentShapeOptions: ReadonlyArray<{
+  shape: EnvelopeSegmentShape
+  labelKey: string
+  path: string
+}> = [
+  { shape: 'linear', labelKey: 'mixtape.envelopeShapeLinear', path: 'M2 10 L14 2' },
+  { shape: 'easeIn', labelKey: 'mixtape.envelopeShapeEaseIn', path: 'M2 10 Q11 10 14 2' },
+  { shape: 'easeOut', labelKey: 'mixtape.envelopeShapeEaseOut', path: 'M2 10 Q5 2 14 2' },
+  { shape: 'sCurve', labelKey: 'mixtape.envelopeShapeSCurve', path: 'M2 10 C8 10 8 2 14 2' },
+  { shape: 'sharp', labelKey: 'mixtape.envelopeShapeSharp', path: 'M2 10 L12 10 L14 2' }
+]
 const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
   if (!point.isBoundary) {
     props.editor.deleteSelectedEnvelopePoint()
@@ -59,6 +71,7 @@ const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
     @pointermove="editor.handleEnvelopeStageMouseMove(item, $event)"
     @pointerleave="editor.handleEnvelopeStageMouseLeave()"
     @dblclick.stop.prevent="editor.handleEnvelopeStageDoubleClick(item, $event)"
+    @contextmenu="editor.handleEnvelopeStageContextMenu(item, $event)"
     @mousedown.stop
   >
     <template v-if="curve && !segmentMode">
@@ -83,6 +96,7 @@ const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
         @dblclick.stop.prevent="editor.resetEnvelopeBend(item, bend.index)"
         @keydown.enter.stop.prevent="editor.resetEnvelopeBend(item, bend.index)"
         @keydown.space.stop.prevent="editor.resetEnvelopeBend(item, bend.index)"
+        @contextmenu.stop.prevent="editor.handleEnvelopeBendContextMenu(item, bend.index, $event)"
       />
       <div
         v-for="point in dots"
@@ -130,45 +144,69 @@ const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
         @mousedown.stop
         @dblclick.stop
       >
-        <button
-          role="menuitem"
-          type="button"
-          :disabled="
-            !editor.selectedEnvelopeValue.value ||
-            Math.abs(editor.selectedEnvelopeValue.value.db) <= 0.05
-          "
-          @click.stop="setMenuPointDb(0)"
-        >
-          {{ t('mixtape.envelopeResetPoint') }} <span>0 dB</span>
-        </button>
-        <button
-          role="menuitem"
-          type="button"
-          :disabled="
-            !editor.selectedEnvelopeValue.value ||
-            editor.selectedEnvelopeValue.value.db <= editor.selectedEnvelopeValue.value.min + 0.05
-          "
-          @click.stop="
-            editor.selectedEnvelopeValue.value &&
-            setMenuPointDb(editor.selectedEnvelopeValue.value.min)
-          "
-        >
-          {{ t('mixtape.envelopeMutePoint') }}
-          <span>{{
-            editor.selectedEnvelopeValue.value
-              ? `${editor.selectedEnvelopeValue.value.min} dB`
-              : '-∞'
-          }}</span>
-        </button>
-        <button
-          role="menuitem"
-          type="button"
-          :disabled="!editor.selectedEnvelopeValue.value?.removable"
-          @click.stop="editor.deleteSelectedEnvelopePoint()"
-        >
-          <ContextMenuIcon action="mixtape.envelopeDelete" />
-          {{ t('mixtape.envelopeDelete') }} <span>Delete</span>
-        </button>
+        <template v-if="menu.kind === 'segment'">
+          <button
+            v-for="option in segmentShapeOptions"
+            :key="option.shape"
+            role="menuitem"
+            type="button"
+            class="envelope-shape-menuitem"
+            @click.stop="editor.setEnvelopeSegmentShape(item, menu.index, option.shape)"
+          >
+            <svg class="envelope-shape-icon" viewBox="0 0 16 12" aria-hidden="true">
+              <path
+                :d="option.path"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            {{ t(option.labelKey) }}
+          </button>
+        </template>
+        <template v-else>
+          <button
+            role="menuitem"
+            type="button"
+            :disabled="
+              !editor.selectedEnvelopeValue.value ||
+              Math.abs(editor.selectedEnvelopeValue.value.db) <= 0.05
+            "
+            @click.stop="setMenuPointDb(0)"
+          >
+            {{ t('mixtape.envelopeResetPoint') }} <span>0 dB</span>
+          </button>
+          <button
+            role="menuitem"
+            type="button"
+            :disabled="
+              !editor.selectedEnvelopeValue.value ||
+              editor.selectedEnvelopeValue.value.db <= editor.selectedEnvelopeValue.value.min + 0.05
+            "
+            @click.stop="
+              editor.selectedEnvelopeValue.value &&
+              setMenuPointDb(editor.selectedEnvelopeValue.value.min)
+            "
+          >
+            {{ t('mixtape.envelopeMutePoint') }}
+            <span>{{
+              editor.selectedEnvelopeValue.value
+                ? `${editor.selectedEnvelopeValue.value.min} dB`
+                : '-∞'
+            }}</span>
+          </button>
+          <button
+            role="menuitem"
+            type="button"
+            :disabled="!editor.selectedEnvelopeValue.value?.removable"
+            @click.stop="editor.deleteSelectedEnvelopePoint()"
+          >
+            <ContextMenuIcon action="mixtape.envelopeDelete" />
+            {{ t('mixtape.envelopeDelete') }} <span>Delete</span>
+          </button>
+        </template>
       </div>
     </template>
   </div>
@@ -317,28 +355,42 @@ const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
 .envelope-point-menu {
   position: absolute;
   z-index: 10;
-  background: var(--bg);
+  background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 3px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+  min-width: 124px;
 }
 .envelope-point-menu button {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  white-space: nowrap;
   color: var(--text);
   background: transparent;
   border: 0;
-  padding: 5px 8px;
+  border-radius: 3px;
+  padding: 4px 8px;
   font-size: 12px;
+  cursor: pointer;
 }
 .envelope-point-menu button:hover {
   background: var(--hover);
 }
 .envelope-point-menu button:disabled {
   opacity: 0.4;
+  cursor: default;
 }
 .envelope-point-menu span {
+  margin-left: auto;
   color: var(--text-secondary);
+}
+.envelope-shape-icon {
+  width: 16px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--accent);
 }
 </style>

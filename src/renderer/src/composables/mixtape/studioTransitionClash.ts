@@ -32,7 +32,16 @@ export type TransitionClashSummary = {
   resolvedBy?: 'stem' | 'eq'
 }
 
-export type ClashResolveMode = 'vocalStem' | 'midCarve'
+export type ClashResolveMode = 'vocalStem' | 'midCarve' | 'bassSwap'
+
+export type TransitionBassClashSummary = {
+  spanSec: number
+  hasStems: boolean
+  resolved: boolean
+  resolvedBy?: 'stem' | 'eq'
+}
+
+const MIN_BASS_CLASH_SPAN_SEC = 2.0
 
 function mergeIntervals(intervals: TransitionClashInterval[]): TransitionClashInterval[] {
   if (!intervals.length) return []
@@ -191,6 +200,127 @@ export function detectTransitionClash(
   }
 }
 
+export function detectTransitionBassClash(
+  row: TransitionDirectoryRow,
+  durationOf: (track: MixtapeTrack) => number
+): TransitionBassClashSummary | null {
+  if (row.items.length !== 2) return null
+  const spanSec = row.end - row.start
+  if (!(spanSec >= MIN_BASS_CLASH_SPAN_SEC)) return null
+  const [outgoingItem, incomingItem] = row.items
+  const outDur = durationOf(outgoingItem.track)
+  const inDur = durationOf(incomingItem.track)
+  if (!(outDur > 0) || !(inDur > 0)) return null
+
+  const hasStems =
+    hasStudioStemAssets(outgoingItem.track) && hasStudioStemAssets(incomingItem.track)
+  const samples = Math.max(5, Math.ceil(spanSec / 0.5))
+  const outLow = normalizeMixEnvelopePoints('low', outgoingItem.track.lowEnvelope, outDur)
+  const inLow = normalizeMixEnvelopePoints('low', incomingItem.track.lowEnvelope, inDur)
+  const outVol = normalizeMixEnvelopePoints('volume', outgoingItem.track.gainEnvelope, outDur)
+  const inVol = normalizeMixEnvelopePoints('volume', incomingItem.track.gainEnvelope, inDur)
+  const outBass = hasStems
+    ? normalizeMixEnvelopePoints('bass', outgoingItem.track.bassEnvelope, outDur)
+    : null
+  const inBass = hasStems
+    ? normalizeMixEnvelopePoints('bass', incomingItem.track.bassEnvelope, inDur)
+    : null
+
+  let eqSeparated = 0
+  let stemSeparated = 0
+  for (let i = 0; i < samples; i += 1) {
+    const t = row.start + ((i + 0.5) / samples) * spanSec
+    const outLocal = Math.max(0, Math.min(outDur, t - outgoingItem.startSec))
+    const inLocal = Math.max(0, Math.min(inDur, t - incomingItem.startSec))
+    if (
+      outBass &&
+      inBass &&
+      (sampleMixEnvelopeAtSec('bass', outBass, outLocal) <= 0.3 ||
+        sampleMixEnvelopeAtSec('bass', inBass, inLocal) <= 0.3)
+    ) {
+      stemSeparated += 1
+    }
+    if (
+      sampleMixEnvelopeAtSec('low', outLow, outLocal) <= 0.4 ||
+      sampleMixEnvelopeAtSec('low', inLow, inLocal) <= 0.4 ||
+      sampleMixEnvelopeAtSec('volume', outVol, outLocal) <= 0.25 ||
+      sampleMixEnvelopeAtSec('volume', inVol, inLocal) <= 0.25
+    ) {
+      eqSeparated += 1
+    }
+  }
+  const stemResolved = hasStems && stemSeparated / samples >= 0.45
+  const eqResolved = !stemResolved && eqSeparated / samples >= 0.45
+  return {
+    spanSec: Number(spanSec.toFixed(2)),
+    hasStems,
+    resolved: stemResolved || eqResolved,
+    resolvedBy: stemResolved ? 'stem' : eqResolved ? 'eq' : undefined
+  }
+}
+
+export function buildTransitionBassSwapChanges(input: {
+  row: TransitionDirectoryRow
+  durationOf: (track: MixtapeTrack) => number
+}): AutomationChange[] {
+  const { row, durationOf } = input
+  if (row.items.length !== 2 || !(row.end > row.start)) return []
+  const [outgoingItem, incomingItem] = row.items
+  const hasStems =
+    hasStudioStemAssets(outgoingItem.track) && hasStudioStemAssets(incomingItem.track)
+  const param: 'bass' | 'low' = hasStems ? 'bass' : 'low'
+  const field = MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[param]
+  const changes: AutomationChange[] = []
+  const cutGain = 0.0001
+  const midGlobal = (row.start + row.end) / 2
+
+  for (const [sideIndex, item] of [outgoingItem, incomingItem].entries()) {
+    const track = item.track
+    const duration = durationOf(track)
+    if (!(duration > 0)) continue
+    const before = cloneEnvelope(track[field] ?? [])
+    let current = normalizeMixEnvelopePoints(param, before, duration)
+    const windows = curveWindows(
+      track,
+      item.startSec,
+      duration,
+      { start: row.start, end: row.end },
+      track.studioCuts
+    )
+    for (const w of windows) {
+      const length = w.end - w.start
+      if (!(length > 0.1)) continue
+      const midLocal = Math.max(
+        w.start + length * 0.15,
+        Math.min(w.end - length * 0.15, w.start + (midGlobal - w.begin))
+      )
+      const ramp = Math.min(RAMP_SEC, length * 0.15)
+      const isOutgoing = sideIndex === 0
+      const inside: MixtapeGainPoint[] = isOutgoing
+        ? [
+            {
+              sec: Number(w.start.toFixed(4)),
+              gain: sampleMixEnvelopeAtSec(param, current, w.start)
+            },
+            { sec: Number(Math.max(w.start, midLocal - ramp).toFixed(4)), gain: 1 },
+            { sec: Number(Math.min(w.end, midLocal + ramp).toFixed(4)), gain: cutGain },
+            { sec: Number(w.end.toFixed(4)), gain: cutGain }
+          ]
+        : [
+            { sec: Number(w.start.toFixed(4)), gain: cutGain },
+            { sec: Number(Math.max(w.start, midLocal - ramp).toFixed(4)), gain: cutGain },
+            { sec: Number(Math.min(w.end, midLocal + ramp).toFixed(4)), gain: 1 },
+            { sec: Number(w.end.toFixed(4)), gain: sampleMixEnvelopeAtSec(param, current, w.end) }
+          ]
+      current = commitWindowPoints(param, current, w, inside, duration)
+    }
+    if (JSON.stringify(before) !== JSON.stringify(current)) {
+      changes.push({ id: track.id, field, before, after: current })
+    }
+  }
+  return changes
+}
+
 export function buildTransitionClashResolutionChanges(input: {
   row: TransitionDirectoryRow
   clash: TransitionClashSummary
@@ -245,26 +375,62 @@ export function buildBatchTransitionClashResolutionChanges(input: {
   durationOf: (track: MixtapeTrack) => number
 }): AutomationChange[] {
   const { rows, sourceDurationOf, durationOf } = input
-  const changes: AutomationChange[] = []
-  const seen = new Set<string>()
-  for (const row of rows) {
-    if (row.items.length !== 2) continue
-    const clash = detectTransitionClash(row, sourceDurationOf, durationOf)
-    if (!clash || clash.resolved) continue
-    const mode: ClashResolveMode = clash.hasStems ? 'vocalStem' : 'midCarve'
-    const rowChanges = buildTransitionClashResolutionChanges({
-      row,
-      clash,
-      mode,
-      side: 'outgoing',
-      durationOf
+  const workingTracks = new Map<string, MixtapeTrack>()
+  const merged = new Map<string, AutomationChange>()
+
+  const resolveRowWithWorkingTracks = (row: TransitionDirectoryRow): TransitionDirectoryRow => ({
+    ...row,
+    items: row.items.map((item) => {
+      const updated = workingTracks.get(item.track.id)
+      return updated ? { ...item, track: updated } : item
     })
+  })
+
+  const recordChanges = (row: TransitionDirectoryRow, rowChanges: AutomationChange[]) => {
     for (const change of rowChanges) {
       const key = `${change.id}:${change.field}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      changes.push(change)
+      const existing = merged.get(key)
+      if (existing) {
+        merged.set(key, { ...existing, after: change.after })
+      } else {
+        merged.set(key, change)
+      }
+      const sourceTrack =
+        workingTracks.get(change.id) ?? row.items.find((item) => item.track.id === change.id)?.track
+      if (sourceTrack) {
+        workingTracks.set(change.id, { ...sourceTrack, [change.field]: change.after })
+      }
     }
   }
-  return changes
+
+  for (const rawRow of rows) {
+    if (rawRow.items.length !== 2) continue
+    const rowAfterVocal = resolveRowWithWorkingTracks(rawRow)
+    const clash = detectTransitionClash(rowAfterVocal, sourceDurationOf, durationOf)
+    if (clash && !clash.resolved) {
+      const mode: ClashResolveMode = clash.hasStems ? 'vocalStem' : 'midCarve'
+      const vocalChanges = buildTransitionClashResolutionChanges({
+        row: rowAfterVocal,
+        clash,
+        mode,
+        side: 'outgoing',
+        durationOf
+      })
+      recordChanges(rowAfterVocal, vocalChanges)
+    }
+
+    const rowForBass = resolveRowWithWorkingTracks(rawRow)
+    const bassClash = detectTransitionBassClash(rowForBass, durationOf)
+    if (bassClash && !bassClash.resolved) {
+      const bassChanges = buildTransitionBassSwapChanges({
+        row: rowForBass,
+        durationOf
+      })
+      recordChanges(rowForBass, bassChanges)
+    }
+  }
+
+  return [...merged.values()].filter(
+    (change) => JSON.stringify(change.before) !== JSON.stringify(change.after)
+  )
 }

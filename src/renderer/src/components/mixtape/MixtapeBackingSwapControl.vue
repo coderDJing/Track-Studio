@@ -35,6 +35,17 @@ function commit(event: Event) {
   draft.value = undefined
   if (!props.busy && value !== props.beat) emit('change', value)
 }
+function wheelBeat(event: WheelEvent) {
+  if (props.busy || max.value === 0 || props.beat === null || !event.deltaY) return
+  const step = (event.shiftKey ? 4 : 1) * (event.deltaY < 0 ? 1 : -1)
+  const next = Math.max(0, Math.min(max.value, props.beat + step))
+  if (next !== props.beat) emit('change', next)
+}
+function resetBeat() {
+  if (props.busy || props.beat === null) return
+  const target = props.startLate ? max.value : 0
+  if (target !== props.beat) emit('change', target)
+}
 </script>
 <template>
   <div class="backing-swap" @keydown.stop @pointerdown.stop>
@@ -67,6 +78,8 @@ function commit(event: Event) {
         :aria-valuetext="position"
         @input="draft = ($event.currentTarget as HTMLInputElement).valueAsNumber"
         @change="commit"
+        @wheel.prevent="wheelBeat"
+        @dblclick="resetBeat"
       />
       <output>{{ position }}</output>
     </template>

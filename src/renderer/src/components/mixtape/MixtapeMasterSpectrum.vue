@@ -145,9 +145,10 @@ header,
   gap: 8px;
 }
 header {
-  height: 24px;
+  min-height: 24px;
   justify-content: space-between;
   flex-wrap: wrap;
+  row-gap: 2px;
 }
 header strong {
   color: var(--text);

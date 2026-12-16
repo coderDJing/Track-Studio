@@ -45,6 +45,15 @@ const spans = computed(() =>
   curveWindows(props.item.track, props.item.startSec, props.duration, props.range, props.cuts)
 )
 const draft = ref<MixtapeGainPoint[]>()
+const dragReadout = ref<{ leftPct: number; text: string; spanBegin: number; index: number } | null>(
+  null
+)
+function formatGainReadout(gain: number): string {
+  if (!(gain > 0.001)) return '-∞ dB'
+  const db = 20 * Math.log10(gain)
+  const rounded = Math.abs(db) < 0.05 ? 0 : db
+  return `${rounded > 0 ? '+' : ''}${rounded.toFixed(1)} dB`
+}
 let drag:
   | {
       id: number
@@ -86,6 +95,7 @@ function cancel() {
   const g = drag
   drag = undefined
   draft.value = undefined
+  dragReadout.value = null
   if (g?.target.hasPointerCapture(g.id)) g.target.releasePointerCapture(g.id)
 }
 function motion(e: PointerEvent) {
@@ -105,11 +115,23 @@ function motion(e: PointerEvent) {
     max: g.max
   })
   g.latched = snapped.latched
+  const nextGain = mapMixEnvelopeYPercentToGain(props.lane, (100 * (e.clientY - r.top)) / r.height)
   const inner = g.inner.slice()
   inner[g.index] = {
     ...inner[g.index],
     sec: Number(snapped.sec.toFixed(4)),
-    gain: mapMixEnvelopeYPercentToGain(props.lane, (100 * (e.clientY - r.top)) / r.height)
+    gain: nextGain
+  }
+  const rangeSpan = props.range.end - props.range.start
+  const globalSec = s.begin + (snapped.sec - s.start)
+  dragReadout.value = {
+    leftPct:
+      rangeSpan > 0
+        ? Math.max(4, Math.min(96, ((globalSec - props.range.start) / rangeSpan) * 100))
+        : 50,
+    text: formatGainReadout(nextGain),
+    spanBegin: s.begin,
+    index: g.index
   }
   draft.value = commitWindowPoints(props.lane, g.before, s, inner, props.duration)
 }
@@ -241,8 +263,21 @@ watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <polyline :points="path" />
         </svg>
-        <b v-for="(p, i) in dots" :key="i" :style="{ left: p.x + '%', top: p.y + '%' }" />
+        <b
+          v-for="(p, i) in dots"
+          :key="i"
+          :class="{
+            'is-dragging': dragReadout?.spanBegin === span.begin && dragReadout?.index === i
+          }"
+          :style="{ left: p.x + '%', top: p.y + '%' }"
+        />
       </div>
+      <output
+        v-if="dragReadout"
+        class="curve-drag-readout"
+        :style="{ left: dragReadout.leftPct + '%' }"
+        >{{ dragReadout.text }}</output
+      >
       <slot />
     </div>
   </div>
@@ -263,6 +298,9 @@ watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
   box-sizing: border-box;
   font-size: 11px;
   color: var(--text-weak);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .curve-plot {
   flex: 1;
@@ -307,7 +345,31 @@ watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
   pointer-events: none;
 }
 .curve-piece:hover b,
-.curve-piece:focus b {
+.curve-piece:focus b,
+.curve-piece b.is-dragging {
   opacity: 1;
+}
+.curve-piece b.is-dragging {
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 28%, transparent);
+}
+.curve-drag-readout {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  pointer-events: none;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px var(--mixtape-menu-shadow);
 }
 </style>

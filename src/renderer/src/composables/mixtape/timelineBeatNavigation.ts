@@ -160,3 +160,10 @@ export function snapToMixtapeMasterBeat(sec: number) {
   const clock = masterClock(mixtapeGlobalTempoPhaseOffsetSec.value)
   return clock ? clock.timeAt(Math.round(clock.beatAt(sec))) : sec
 }
+
+export function stepMixtapeMasterBeats(sec: number, deltaBeats: number, fallbackBpm = 120) {
+  const clock = masterClock(mixtapeGlobalTempoPhaseOffsetSec.value)
+  if (clock) return Math.max(0, clock.timeAt(Math.round(clock.beatAt(sec)) + deltaBeats))
+  const beatSec = 60 / (fallbackBpm > 0 ? fallbackBpm : 120)
+  return Math.max(0, sec + deltaBeats * beatSec)
+}

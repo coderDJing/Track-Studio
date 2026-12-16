@@ -1,3 +1,11 @@
+import {
+  escapeRekordboxXmlAttribute as escapeXml,
+  formatRekordboxLocationUri,
+  formatRekordboxSeconds as formatSec
+} from './rekordboxXmlShared'
+
+export { formatRekordboxLocationUri }
+
 export type RekordboxSetTrackInput = {
   id: string
   title: string
@@ -15,34 +23,6 @@ export type RekordboxSetTrackInput = {
 export type RekordboxSetExportInput = {
   playlistName: string
   tracks: RekordboxSetTrackInput[]
-}
-
-function escapeXml(raw: string): string {
-  return String(raw)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;')
-}
-
-export function formatRekordboxLocationUri(filePath: string): string {
-  const posix = String(filePath || '').replace(/\\/g, '/')
-  const encoded = posix
-    .split('/')
-    .map((segment, index) => {
-      // Preserve Windows drive letter colon (e.g. "D:")
-      if (index === 0 && /^[A-Za-z]:$/.test(segment)) return segment
-      return encodeURIComponent(segment)
-    })
-    .join('/')
-  const prefix = encoded.startsWith('/') ? 'file://localhost' : 'file://localhost/'
-  return prefix + encoded
-}
-
-function formatSec(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return '0.000'
-  return sec.toFixed(3)
 }
 
 export function buildRekordboxSetXml(input: RekordboxSetExportInput): string {

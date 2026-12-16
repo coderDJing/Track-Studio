@@ -14,7 +14,16 @@ export type ClubCraftPresetLane = {
 
 export type StemMixPreset = 'stemBlend' | 'stemCrossfadeAll' | 'stemSwap' | 'stemFull'
 export type DjFxMixPreset =
-  'hardCut' | 'hpfSweep' | 'lpfSweep' | 'echoOut' | 'reverbWash' | 'brakeStop'
+  | 'hardCut'
+  | 'hpfSweep'
+  | 'lpfSweep'
+  | 'echoOut'
+  | 'reverbWash'
+  | 'brakeStop'
+  | 'rollDrop'
+  | 'backspinEcho'
+  | 'gateSwap'
+  | 'spiralWash'
 export type ClubCraftMixPreset = 'bassSwap' | DjFxMixPreset | StemMixPreset
 export type StudioTransitionPreset = 'crossfade' | 'low' | 'mid' | 'high' | ClubCraftMixPreset
 export function isStemMixPreset(preset: StudioTransitionPreset): preset is StemMixPreset {
@@ -32,7 +41,11 @@ export function isDjFxMixPreset(preset: StudioTransitionPreset): preset is DjFxM
     preset === 'lpfSweep' ||
     preset === 'echoOut' ||
     preset === 'reverbWash' ||
-    preset === 'brakeStop'
+    preset === 'brakeStop' ||
+    preset === 'rollDrop' ||
+    preset === 'backspinEcho' ||
+    preset === 'gateSwap' ||
+    preset === 'spiralWash'
   )
 }
 export type PresetBeatClock = { beatAt: (sec: number) => number; timeAt: (beat: number) => number }
@@ -394,6 +407,149 @@ const lanes: Record<ClubCraftMixPreset, readonly ClubCraftPresetLane[]> = {
         [0.72, 1]
       ]
     }
+  ],
+  rollDrop: [
+    {
+      param: 'low',
+      side: 'outgoing',
+      points: [
+        [0, 0.5],
+        [0.64, 0.5, 0.01],
+        [0.65, 0]
+      ]
+    },
+    {
+      param: 'low',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.64, 0, 0.01],
+        [0.65, 0.5]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.65, 0.95],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.5, 0.8],
+        [0.66, 1]
+      ]
+    }
+  ],
+  backspinEcho: [
+    {
+      param: 'volume',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.82, 0.95],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.7, 0, 0.01],
+        [0.74, 1]
+      ]
+    }
+  ],
+  gateSwap: [
+    {
+      param: 'low',
+      side: 'outgoing',
+      points: [
+        [0, 0.5],
+        [0.5, 0.5, 0.01],
+        [0.5, 0]
+      ]
+    },
+    {
+      param: 'low',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.5, 0, 0.01],
+        [0.5, 0.5]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.55, 0.9],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.45, 0.85],
+        [0.75, 1]
+      ]
+    }
+  ],
+  spiralWash: [
+    {
+      param: 'low',
+      side: 'outgoing',
+      points: [
+        [0, 0.5],
+        [0.5, 0.5, 0.01],
+        [0.5, 0]
+      ]
+    },
+    {
+      param: 'low',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.5, 0, 0.01],
+        [0.5, 0.5]
+      ]
+    },
+    {
+      param: 'mid',
+      side: 'outgoing',
+      points: [
+        [0, 0.5],
+        [0.45, 0.32],
+        [1, 0.15]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'outgoing',
+      points: [
+        [0, 1],
+        [0.5, 0.9],
+        [1, 0]
+      ]
+    },
+    {
+      param: 'volume',
+      side: 'incoming',
+      points: [
+        [0, 0],
+        [0.35, 0.78],
+        [0.75, 1]
+      ]
+    }
   ]
 }
 
@@ -474,6 +630,93 @@ const fxPresets: Partial<Record<ClubCraftMixPreset, StudioFxSet>> = {
           { at: 0, amount: 0 },
           { at: 0.25, amount: 0.85 },
           { at: 1, amount: 1 }
+        ]
+      }
+    }
+  },
+  rollDrop: {
+    effects: ['slipRoll', 'filter'],
+    ranges: {
+      slipRoll: {
+        start: 0.45,
+        end: 0.66,
+        period: 0.5,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.4, amount: 0.85 },
+          { at: 1, amount: 1 }
+        ]
+      },
+      filter: {
+        start: 0.2,
+        end: 0.66,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 1, amount: 0.58 }
+        ]
+      }
+    }
+  },
+  backspinEcho: {
+    effects: ['spinback', 'echo'],
+    ranges: {
+      spinback: {
+        start: 0.72,
+        end: 0.96,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.35, amount: 0.9 },
+          { at: 1, amount: 1 }
+        ]
+      },
+      echo: {
+        start: 0.55,
+        end: 1,
+        mix: 0.8,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.4, amount: 0.78 },
+          { at: 1, amount: 0.9 }
+        ]
+      }
+    }
+  },
+  gateSwap: {
+    effects: ['trans'],
+    ranges: {
+      trans: {
+        start: 0.2,
+        end: 0.88,
+        period: 0.5,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.5, amount: 0.75 },
+          { at: 1, amount: 0.92 }
+        ]
+      }
+    }
+  },
+  spiralWash: {
+    effects: ['spiral', 'reverb'],
+    ranges: {
+      spiral: {
+        start: 0.3,
+        end: 1,
+        mix: 0.78,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.55, amount: 0.72 },
+          { at: 1, amount: 0.9 }
+        ]
+      },
+      reverb: {
+        start: 0.25,
+        end: 1,
+        mix: 0.75,
+        curve: [
+          { at: 0, amount: 0 },
+          { at: 0.6, amount: 0.75 },
+          { at: 1, amount: 0.92 }
         ]
       }
     }

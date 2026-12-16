@@ -82,6 +82,23 @@ function changeCurve(event: Event) {
   if (choice) props.studio.selectStudioCurve(choice.id)
   else if (id === 'effects') props.studio.selectStudioCategory('effects')
 }
+function wheelCompactCurve(event: WheelEvent) {
+  if (props.studio.presetBusy.value || !event.deltaY) return
+  const ids = [...curveOptions.value.map((item) => item.id), 'effects']
+  const current =
+    props.studio.studioCategory.value === 'effects'
+      ? 'effects'
+      : props.studio.selectedMixParam.value
+  const index = ids.indexOf(current)
+  if (index < 0) return
+  const next = ids[index + (event.deltaY > 0 ? 1 : -1)]
+  if (!next) return
+  if (next === 'effects') props.studio.selectStudioCategory('effects')
+  else {
+    const choice = curveOptions.value.find((option) => option.id === next)
+    if (choice) props.studio.selectStudioCurve(choice.id)
+  }
+}
 function editInput() {
   const { importLane } = props.mix.display
   importLane.value = STUDIO_INPUT_LANE
@@ -155,6 +172,7 @@ function locateDeckTrack(trackId: string, openEditor = false) {
         "
         :disabled="studio.presetBusy.value"
         @change="changeCurve"
+        @wheel.prevent="wheelCompactCurve"
       >
         <option v-for="item in curveOptions" :key="item.id" :value="item.id">
           {{ item.label }}
@@ -696,6 +714,8 @@ function locateDeckTrack(trackId: string, openEditor = false) {
 .studio-deck-eq {
   display: flex;
   justify-content: space-between;
+  gap: 2px;
+  margin-inline: -3px;
   margin-top: 8px;
 }
 .studio-song-knobs .studio-eq-band {
@@ -710,11 +730,15 @@ function locateDeckTrack(trackId: string, openEditor = false) {
 }
 .studio-eq-band {
   flex: 1;
+  min-width: 0;
   display: grid;
   justify-items: center;
   gap: 2px;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: 9px;
+  line-height: 11px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 @container (max-height: 60px) {
   .studio-deck-eq {

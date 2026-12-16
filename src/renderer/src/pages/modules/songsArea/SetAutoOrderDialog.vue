@@ -18,6 +18,8 @@ import { t } from '@renderer/utils/translate'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import type { IMenu } from '../../../../../types/globals'
 import { getKeyDisplayText } from '@shared/keyDisplay'
+import type { HarmonyMode } from '@shared/mixtapeHarmony'
+import MixtapeHarmonyMode from '@renderer/components/mixtape/MixtapeHarmonyMode.vue'
 import {
   type SetAutoOrderPlans,
   type SetAutoOrderView,
@@ -48,6 +50,7 @@ const scope = 'setAutoOrderDialog'
 const undoKey = JSON.stringify([runtime.libraryTree.uuid, props.playlistUuid])
 const undo = shallowRef(undoByPlaylist.get(undoKey))
 const mode = ref<SetAutoOrderMode>('steady')
+const harmonyMode = ref<HarmonyMode>('fuzzy')
 const tracks = shallowRef<SetAutoOrderSong[]>([])
 const blocks = shallowRef<SetOrderBlock[]>([])
 const selectedIds = ref<string[]>([])
@@ -598,7 +601,18 @@ async function chooseMode(next: SetAutoOrderMode) {
   const keepBlocks = blocks.value
   mode.value = next
   if (blocksDirty.value || previewOrderIds.value) {
-    plans.value = buildSetAutoOrderPlans(tracks.value, keepBlocks)
+    plans.value = buildSetAutoOrderPlans(tracks.value, keepBlocks, harmonyMode.value)
+    previewOrderIds.value = null
+  }
+  selectedIds.value = []
+  selectionAnchor.value = -1
+}
+
+function chooseHarmonyMode(next: HarmonyMode) {
+  if (next === harmonyMode.value || busy.value || loading.value) return
+  harmonyMode.value = next
+  if (tracks.value.length) {
+    plans.value = buildSetAutoOrderPlans(tracks.value, blocks.value, next)
     previewOrderIds.value = null
   }
   selectedIds.value = []
@@ -798,6 +812,10 @@ onUnmounted(() => {
                 {{ t(`playlist.setAutoOrderModes.${option}`) }}
               </button>
             </div>
+            <MixtapeHarmonyMode
+              :model-value="harmonyMode"
+              @update:model-value="chooseHarmonyMode"
+            />
           </div>
         </div>
         <p class="set-auto-order-guide" role="note">

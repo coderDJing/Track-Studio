@@ -4,7 +4,7 @@
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr) 22px;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   margin: 4px 8px 0;
   padding: 0 6px;
   min-width: 0;
@@ -15,6 +15,7 @@
   min-width: 0;
   flex: 1;
   overflow-x: auto;
+  overflow-y: hidden;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
@@ -32,8 +33,8 @@
 }
 .cover-pitch {
   position: absolute;
-  top: calc(var(--art) - 17px);
-  right: max(0px, calc((var(--card) - var(--art)) / 2 - 4px));
+  top: calc(var(--art) - 18px);
+  right: calc((var(--card) - var(--art)) / 2 + 3px);
   display: flex;
   border-radius: 3px;
   box-shadow: 0 0 0 1px var(--bg-elev);

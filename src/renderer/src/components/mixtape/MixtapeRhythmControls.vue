@@ -14,7 +14,11 @@ const props = defineProps<{
   rhythm: ReturnType<typeof useTransitionRhythm>
   disabled: boolean
 }>()
+const { rhythm } = props
 const sides = ['outgoing', 'incoming'] as const
+function selectSide(side: (typeof sides)[number]) {
+  rhythm.side.value = side
+}
 function setShape(field: RhythmField, shape: unknown) {
   const range = props.rhythm.active(field)
   if (range && supportsShape(field, shape)) void props.rhythm.set(field, range.amount, shape)
@@ -31,6 +35,25 @@ async function commit(field: RhythmField, event: Event) {
     delete draft.value[field]
   }
 }
+function isFieldDisabled(field: RhythmField) {
+  return (
+    props.disabled ||
+    (field === 'pumpRanges' && !props.rhythm.onBeat.value && !props.rhythm.active(field))
+  )
+}
+function handleFieldWheel(field: RhythmField, event: WheelEvent) {
+  if (isFieldDisabled(field)) return
+  const step = event.shiftKey ? 1 : 5
+  const next = Math.max(0, Math.min(100, value(field) + (event.deltaY < 0 ? step : -step)))
+  if (next === value(field)) return
+  delete draft.value[field]
+  void props.rhythm.set(field, next / 100)
+}
+function resetField(field: RhythmField) {
+  if (isFieldDisabled(field) || value(field) === 0) return
+  delete draft.value[field]
+  void props.rhythm.set(field, 0)
+}
 </script>
 <template>
   <div class="rhythm-controls" role="group" :aria-label="t('mixtape.rhythmFx.label')">
@@ -41,12 +64,12 @@ async function commit(field: RhythmField, event: Event) {
         type="button"
         :aria-pressed="rhythm.side.value === side"
         :disabled="disabled"
-        @click="rhythm.side.value = side"
+        @click="selectSide(side)"
       >
         {{ i === 0 ? 'A' : 'B' }} · {{ t('mixtape.rhythmFx.' + side) }}
       </button>
     </div>
-    <div class="rhythm-control" v-for="field in rhythmFields" :key="field">
+    <div v-for="field in rhythmFields" :key="field" class="rhythm-control">
       <BubbleBoxTrigger tag="span" :title="t('mixtape.rhythmFx.' + field + 'Hint')">{{
         t('mixtape.rhythmFx.' + field)
       }}</BubbleBoxTrigger>
@@ -70,19 +93,21 @@ async function commit(field: RhythmField, event: Event) {
         step="1"
         :value="value(field)"
         :aria-label="t('mixtape.rhythmFx.' + field)"
-        :disabled="
-          disabled || (field === 'pumpRanges' && !rhythm.onBeat.value && !rhythm.active(field))
-        "
+        :disabled="isFieldDisabled(field)"
+        :aria-valuetext="value(field) + '%'"
         @input="draft[field] = Number(($event.target as HTMLInputElement).value)"
         @change="commit(field, $event)"
-        :aria-valuetext="value(field) + '%'"
+        @wheel.prevent="handleFieldWheel(field, $event)"
+        @dblclick.stop="resetField(field)"
         @keydown.left.stop
         @keydown.right.stop
         @keydown.up.stop
         @keydown.down.stop
         @pointercancel="delete draft[field]"
       />
-      <output>{{ value(field) ? value(field) + '%' : t('mixtape.rhythmFx.off') }}</output>
+      <output @dblclick.stop="resetField(field)">{{
+        value(field) ? value(field) + '%' : t('mixtape.rhythmFx.off')
+      }}</output>
     </div>
   </div>
 </template>

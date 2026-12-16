@@ -229,6 +229,17 @@ function change(param: Param, reset = false) {
       : { compressor: normalizeCompressor(draft.value) }
   )
 }
+function wheelParam(param: Param, event: WheelEvent) {
+  if (disabled.value) return
+  const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
+  if (!dir) return
+  const { min, max, step } = ranges[param]
+  const delta = dir * step * (event.shiftKey ? 1 : 2)
+  const next = Math.min(max, Math.max(min, Number((draft.value[param] + delta).toFixed(4))))
+  if (next === draft.value[param]) return
+  draft.value[param] = next
+  change(param)
+}
 function text(param: Param) {
   const unit = ranges[param].unit
   return (
@@ -365,6 +376,7 @@ function text(param: Param) {
             :aria-valuetext="text(key)"
             @change="change(key)"
             @dblclick="change(key, true)"
+            @wheel.prevent.stop="wheelParam(key, $event)"
             @keydown.home.prevent="change(key, true)"
           />
           <output @dblclick="change(key, true)">{{ text(key) }}</output>

@@ -27,6 +27,15 @@ const disabled = computed(
     studio.recorder.armed.value
 )
 const track = computed(() => item.track)
+const activeFxCount = computed(
+  () =>
+    (track.value.studioTrackBlocks?.length ?? 0) +
+    (track.value.studioVst?.filter((slot) => !slot.bypass).length ?? 0)
+)
+function locateTrack() {
+  panel.value?.hidePopover()
+  mix.locateTrackOnTimeline(track.value.id)
+}
 const name = (effect: StudioTransitionEffect) => t('mixtape.studio.transitionEffects.' + effect)
 const rows = computed(() => {
   if (!opened.value) return []
@@ -198,6 +207,7 @@ watch(
     <span class="short">{{
       t('mixtape.studio.shortDeck', { letter: String.fromCharCode(65 + item.laneIndex) })
     }}</span>
+    <em v-if="activeFxCount" class="deck-fx-count">{{ activeFxCount }}</em>
     <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
       <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" />
     </svg>
@@ -211,7 +221,12 @@ watch(
     @toggle="opened = !!panel?.matches(':popover-open')"
     @keydown.stop="key"
   >
-    <BubbleBoxTrigger tag="strong" :title="mix.resolveTrackTitle(track)" only-when-overflow
+    <BubbleBoxTrigger
+      tag="strong"
+      class="deck-track-title"
+      :title="mix.resolveTrackTitle(track)"
+      only-when-overflow
+      @click="locateTrack"
       >{{ track.mixOrder }} · {{ mix.resolveTrackTitle(track) }}</BubbleBoxTrigger
     >
     <button type="button" data-deck-edit :disabled="disabled" @click="edit()">
@@ -352,6 +367,26 @@ watch(
 }
 .deck-menu svg {
   flex: none;
+}
+.deck-fx-count {
+  flex: none;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--studio-sample) 22%, var(--bg-elev));
+  color: var(--studio-sample);
+  font-style: normal;
+  font-size: 9px;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.deck-track-title {
+  cursor: pointer;
+}
+.deck-track-title:hover {
+  color: var(--studio-sample);
 }
 .deck-menu:hover,
 .deck-menu[aria-expanded='true'] {

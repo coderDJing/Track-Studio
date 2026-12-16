@@ -170,7 +170,17 @@ describe('transition presets', () => {
     ])
     expect(clubCraftMixPresetFx('hardCut')).toBeUndefined()
 
-    for (const preset of ['hpfSweep', 'lpfSweep', 'echoOut', 'reverbWash', 'brakeStop'] as const) {
+    for (const preset of [
+      'hpfSweep',
+      'lpfSweep',
+      'echoOut',
+      'reverbWash',
+      'brakeStop',
+      'rollDrop',
+      'backspinEcho',
+      'gateSwap',
+      'spiralWash'
+    ] as const) {
       const presetLanes = clubCraftMixPresetLanes(preset)
       expect(presetLanes.length).toBeGreaterThanOrEqual(2)
       const fx = clubCraftMixPresetFx(preset)
@@ -181,5 +191,9 @@ describe('transition presets', () => {
       }
     }
     expect(clubCraftMixPresetFx('reverbWash')?.effects).toEqual(['reverb', 'filter'])
+    expect(clubCraftMixPresetFx('rollDrop')?.effects).toEqual(['slipRoll', 'filter'])
+    expect(clubCraftMixPresetFx('backspinEcho')?.effects).toEqual(['spinback', 'echo'])
+    expect(clubCraftMixPresetFx('gateSwap')?.effects).toEqual(['trans'])
+    expect(clubCraftMixPresetFx('spiralWash')?.effects).toEqual(['spiral', 'reverb'])
   })
 })

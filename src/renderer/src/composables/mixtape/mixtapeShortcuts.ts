@@ -121,6 +121,11 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
         chords: ['Drag'],
         hint: 'mixtape.shortcuts.positionOnly'
       },
+      {
+        label: 'mixtape.shortcuts.nudgeSelection',
+        chords: ['←', '→', 'Shift+←', 'Shift+→'],
+        hint: 'mixtape.shortcuts.multiSelectHint'
+      },
       { label: 'mixtape.studio.markHere', chords: [markerShortcut] },
       {
         label: 'mixtape.studio.jumpMarkerShortcut',
@@ -207,6 +212,7 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
       { label: 'mixtape.studio.gridReset', chords: ['Mod+Shift+Backspace'] },
       { label: 'mixtape.studio.clearSong', chords: ['Mod+Backspace'] },
       { label: 'mixtape.shortcuts.resetPoint', chords: ['Home'] },
+      { label: 'mixtape.shortcuts.curveShapeMenu', chords: ['Right-Click'] },
       { label: 'mixtape.studio.fxDuplicate', chords: ['Mod+D'] },
       { label: 'mixtape.studio.vstBypass', chords: ['B'] },
       { label: 'mixtape.shortcuts.deletePoint', chords: ['Delete', 'Backspace'] },

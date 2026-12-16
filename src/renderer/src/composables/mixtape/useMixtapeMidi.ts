@@ -13,21 +13,30 @@ import {
 const deviceKey = 'frkb_mixtape_midi_device'
 const prefix = 'frkb_mixtape_midi_bindings_'
 const actions = midiActions(4)
+function parseBindings(raw: unknown): MidiBindings {
+  const result: MidiBindings = {}
+  if (!raw || typeof raw !== 'object') return result
+  const source =
+    'bindings' in raw && raw.bindings && typeof raw.bindings === 'object'
+      ? (raw.bindings as Record<string, unknown>)
+      : (raw as Record<string, unknown>)
+  for (const action of actions) {
+    const entry = source[action] as
+      { control?: unknown; mode?: unknown; invert?: unknown } | undefined
+    if (!entry || typeof entry !== 'object') continue
+    const c = entry.control
+    if (typeof c === 'string' && /^(?:Pitch:\d{1,2}|(?:Note|CC):\d{1,2}:\d{1,3})$/.test(c))
+      result[action] = {
+        control: c,
+        mode: knobModes.includes(entry.mode as KnobMode) ? (entry.mode as KnobMode) : undefined,
+        invert: entry.invert === true
+      }
+  }
+  return result
+}
 function readBindings(id: string): MidiBindings {
   try {
-    const raw = JSON.parse(localStorage.getItem(prefix + id) || '{}')
-    const result: MidiBindings = {}
-    for (const action of actions) {
-      const entry = raw?.[action]
-      const c = entry?.control
-      if (typeof c === 'string' && /^(?:Pitch:\d{1,2}|(?:Note|CC):\d{1,2}:\d{1,3})$/.test(c))
-        result[action] = {
-          control: c,
-          mode: knobModes.includes(entry.mode) ? entry.mode : undefined,
-          invert: entry.invert === true
-        }
-    }
-    return result
+    return parseBindings(JSON.parse(localStorage.getItem(prefix + id) || '{}'))
   } catch {
     return {}
   }
@@ -71,6 +80,16 @@ export function useMixtapeMidi(
     localStorage.setItem(prefix + device.value.id, JSON.stringify({}))
     bindings.value = {}
     learning.value = undefined
+  }
+  function importBindings(raw: unknown): number {
+    if (!device.value.id) return 0
+    const parsed = parseBindings(raw)
+    const count = Object.keys(parsed).length
+    if (!count) return 0
+    localStorage.setItem(prefix + device.value.id, JSON.stringify(parsed))
+    bindings.value = parsed
+    learning.value = undefined
+    return count
   }
   function knobOptions(action: MidiAction, options: { mode?: KnobMode; invert?: boolean }) {
     const next = readBindings(device.value.id)
@@ -190,6 +209,7 @@ export function useMixtapeMidi(
     connect,
     saveBinding,
     clearAllBindings,
+    importBindings,
     knobOptions,
     close,
     open() {

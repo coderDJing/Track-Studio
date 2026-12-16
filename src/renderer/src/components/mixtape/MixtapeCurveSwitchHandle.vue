@@ -64,14 +64,26 @@ function end(e: PointerEvent) {
   cancel()
   if (time !== undefined) emit('commit', time)
 }
-function nudge(direction: number) {
+function nudge(direction: number, steps = 1) {
   if (props.disabled) return
   const available = props.beats.filter((t) => t >= props.cut.min && t <= props.cut.max)
-  const time =
+  const candidates =
     direction === 1
-      ? available.find((t) => t > props.time + 0.0002)
-      : available.reverse().find((t) => t < props.time - 0.0002)
+      ? available.filter((t) => t > props.time + 0.0002)
+      : available.filter((t) => t < props.time - 0.0002).reverse()
+  const time = candidates[Math.min(steps - 1, candidates.length - 1)]
   if (time !== undefined) emit('commit', time)
+}
+function resetCenter() {
+  if (props.disabled) return
+  const mid = (props.range.start + props.range.end) / 2
+  const available = props.beats.filter((t) => t >= props.cut.min && t <= props.cut.max)
+  const nearest = available.reduce<number | undefined>(
+    (best, sec) => (best === undefined || Math.abs(sec - mid) < Math.abs(best - mid) ? sec : best),
+    undefined
+  )
+  const target = nearest ?? Math.min(props.cut.max, Math.max(props.cut.min, mid))
+  if (Math.abs(target - props.time) > 0.0002) emit('commit', target)
 }
 watch([() => props.cut, () => props.disabled], cancel)
 onBeforeUnmount(cancel)
@@ -90,9 +102,11 @@ onBeforeUnmount(cancel)
     @pointerup="end"
     @lostpointercapture="cancel"
     @pointercancel="cancel"
+    @dblclick.stop="resetCenter"
     @keydown.esc.stop.prevent="cancel"
-    @keydown.left.stop.prevent="nudge(-1)"
-    @keydown.right.stop.prevent="nudge(1)"
+    @keydown.home.stop.prevent="resetCenter"
+    @keydown.left.stop.prevent="nudge(-1, $event.shiftKey ? 4 : 1)"
+    @keydown.right.stop.prevent="nudge(1, $event.shiftKey ? 4 : 1)"
   >
     <span aria-hidden="true">↔</span>
   </BubbleBoxTrigger>

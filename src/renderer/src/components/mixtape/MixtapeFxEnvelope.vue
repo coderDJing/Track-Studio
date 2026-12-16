@@ -133,9 +133,23 @@ const groupStyle = computed(() => {
 })
 let bend: ReturnType<typeof startFxBend>
 let drag: { id: number; index: number; x: number; y: number; start: StudioFxPoint[] } | undefined
+const draggingIndex = ref<number | null>(null)
+const dragReadout = computed(() => {
+  const index = draggingIndex.value
+  if (index === null || bend) return null
+  const pt = points.value[index]
+  const pos = positions.value[index]
+  if (!pt || !pos) return null
+  return {
+    leftPct: Math.max(6, Math.min(94, pos.x)),
+    topPct: pos.y < 28 ? Math.min(88, pos.y + 18) : Math.max(12, pos.y - 18),
+    text: label(pt.amount)
+  }
+})
 function cancel() {
   bend = undefined
   drag = undefined
+  draggingIndex.value = null
   draft.value = undefined
 }
 watch(
@@ -195,6 +209,7 @@ function begin(e: PointerEvent, index?: number) {
   const target = e.currentTarget as HTMLElement
   if (target instanceof HTMLButtonElement) target.focus({ preventScroll: true })
   drag = { id: e.pointerId, index, x: e.clientX, y: e.clientY, start: list }
+  draggingIndex.value = index
   draft.value = list
   root.value.setPointerCapture(e.pointerId)
 }
@@ -245,6 +260,21 @@ function resetPoint(index: number) {
 function remove(index: number) {
   if (index > 0 && index < base.value.length - 1) apply(base.value.filter((_, i) => i !== index))
   else resetPoint(index)
+}
+function nudgePointWheel(index: number, e: WheelEvent) {
+  if (disabled.value || drag) return
+  const list = base.value.map((p) => ({ ...p }))
+  const point = list[index]
+  if (!point) return
+  const step = e.shiftKey ? 0.01 : 0.05
+  const minVal = bipolar.value ? -1 : 0
+  const next = Math.max(
+    minVal,
+    Math.min(1, Number((point.amount + (e.deltaY < 0 ? step : -step)).toFixed(4)))
+  )
+  if (next === point.amount) return
+  point.amount = next
+  apply(list)
 }
 function key(e: KeyboardEvent, i: number) {
   if (e.key === 'Escape') return cancel()
@@ -315,15 +345,24 @@ function key(e: KeyboardEvent, i: number) {
       :aria-disabled="disabled"
       :tabindex="disabled ? -1 : 0"
       :data-line-point="i"
-      :class="{ marked: group.includes(i) }"
-      :title="label(points[i].amount) + ' · ' + t('mixtape.studio.fxShapeHint')"
+      :class="{ marked: group.includes(i), 'is-dragging': draggingIndex === i }"
+      :title="
+        draggingIndex === i ? '' : label(points[i].amount) + ' · ' + t('mixtape.studio.fxShapeHint')
+      "
       :aria-label="t('mixtape.studio.transitionEffects.' + effect) + ' ' + label(points[i].amount)"
       :style="{ left: pos.x + '%', top: pos.y + '%' }"
       @pointerdown.prevent.stop="begin($event, i)"
+      @wheel.prevent.stop="nudgePointWheel(i, $event)"
       @keydown.stop="key($event, i)"
       @dblclick.stop.prevent="remove(i)"
       @contextmenu.stop.prevent="remove(i)"
     />
+    <output
+      v-if="dragReadout"
+      class="fx-drag-readout"
+      :style="{ left: dragReadout.leftPct + '%', top: dragReadout.topPct + '%' }"
+      >{{ dragReadout.text }}</output
+    >
   </div>
 </template>
 <style scoped>
@@ -391,9 +430,32 @@ button.marked {
   outline: 1px solid var(--text);
 }
 button:hover,
-button:focus-visible {
+button:focus-visible,
+button.is-dragging {
   outline: 1px solid var(--text);
   z-index: 2;
+}
+button.is-dragging {
+  width: 10px;
+  height: 10px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 28%, transparent);
+}
+.fx-drag-readout {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  pointer-events: none;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px var(--mixtape-menu-shadow);
 }
 .locked .hit,
 .locked button {

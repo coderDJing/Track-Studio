@@ -56,6 +56,11 @@ import {
   studioTimelineStyle
 } from './composables/mixtape/studioTimelineGeometry'
 import { zoomToTimelineRange } from '@renderer/composables/mixtape/timelineRangeZoom'
+import {
+  isTimelineSpanInViewport,
+  shouldMountTrackOverlays
+} from '@renderer/composables/mixtape/timelineViewportVirtualization'
+import type { TimelineTrackLayout } from '@renderer/composables/mixtape/types'
 import { useMixtape } from '@renderer/composables/useMixtape'
 import { useMixtapePageUi } from '@renderer/composables/mixtape/useMixtapePageUi'
 import { useMixtapeDialogsLayerBindings } from '@renderer/composables/mixtape/useMixtapeDialogsLayerBindings'
@@ -324,6 +329,34 @@ const selectedStudioTrackId = computed(
     tracks.value[0]?.id ??
     ''
 )
+const keepMountedTrackIds = computed(() => {
+  const ids = new Set<string>()
+  if (selectedStudioTrackId.value) ids.add(selectedStudioTrackId.value)
+  if (locatedTrackId.value) ids.add(locatedTrackId.value)
+  if (trackPitchTarget.value?.id) ids.add(trackPitchTarget.value.id)
+  if (envelopeEditor.selectedEnvelopePoint.value?.trackId) {
+    ids.add(envelopeEditor.selectedEnvelopePoint.value.trackId)
+  }
+  if (envelopeEditor.envelopeRange.value?.trackId) {
+    ids.add(envelopeEditor.envelopeRange.value.trackId)
+  }
+  if (envelopeEditor.envelopeContextMenu.value?.trackId) {
+    ids.add(envelopeEditor.envelopeContextMenu.value.trackId)
+  }
+  for (const id of mixtape.arrangementSelection.value) {
+    if (!id.startsWith('sample:')) ids.add(id)
+  }
+  return ids
+})
+const isTrackOverlaysActive = (item: TimelineTrackLayout) =>
+  shouldMountTrackOverlays({
+    trackId: item.track.id,
+    startX: item.startX,
+    width: item.width,
+    scrollLeft: timelineScrollLeft.value,
+    viewportWidth: timelineViewportWidth.value,
+    keepMountedTrackIds: keepMountedTrackIds.value
+  })
 const listening = useStudioListening(mixtape, studio, audition, selectedStudioTrackId)
 const phraseEdit = useStudioPhraseEditing(
   mixtape,
@@ -490,6 +523,7 @@ function toggleMenuReview() {
                     v-if="loopPosition"
                     :region="loopRegion"
                     :position="loopPosition"
+                    @seek="mixtape.transitionAudio.seek"
                   />
                   <bubbleBoxTrigger
                     v-for="{ marker, left } in showMarkers ? projectMarkers.visible.value : []"
@@ -587,6 +621,8 @@ function toggleMenuReview() {
                       :sample-lanes="sampleClipProps.displayLanes"
                       :record="pushExternalUndoStep"
                       :audition-active="!!audition.session.value"
+                      :track-pitch="trackPitch"
+                      :batch-master-tempo="studio.batchSetMasterTempo"
                       @message="toast.showTransportToast"
                       @close-audition="audition.close"
                     >
@@ -640,92 +676,97 @@ function toggleMenuReview() {
                             @mousedown.stop="handleLaneTrackMouseDown(item, $event)"
                             @contextmenu.stop.prevent="openTrackMenu(item, $event)"
                           >
-                            <div class="lane-track__mute-segments">
-                              <div
-                                v-for="segment in resolveVolumeSegmentMasks(item)"
-                                :key="`volume-mute-${item.track.id}-${segment.key}`"
-                                class="lane-track__mute-segment"
-                                :style="{
-                                  left: `${segment.left}%`,
-                                  width: `${segment.width}%`
-                                }"
-                              ></div>
-                            </div>
-                            <MixtapeStemRangeMarks
-                              v-if="hasStemRangeEdits(item.track)"
-                              :track="item.track"
-                              :duration="resolveTrackDurationSeconds(item.track)"
-                            />
-                            <MixtapeTrackSplitOverlay
-                              v-if="item.track.studioSplitPoints?.length"
-                              :item="item"
-                              :splits="pageUi.trackSplits"
-                              :interactive="isTrackPositionMode || canSelectSample(item)"
-                            />
-                            <MixtapeInlineBeatGridOverlay
-                              v-bind="pageUi.inlineBeatGridProps(item)"
-                            />
-                            <MixtapeSampleSelection
-                              v-if="canSelectSample(item)"
-                              v-bind="sampleSelectionProps(item, loopRegion)"
-                              :scroll-left="timelineScrollLeft"
-                              :viewport-width="timelineViewportWidth"
-                            />
-                            <MixtapeTrackLoopOverlay
-                              :item="item"
-                              :overlay="resolveTrackLoopOverlay(item)"
-                              :loop-edit-mode="isLoopParamMode"
-                              :handle-track-loop-grid-line-click="handleTrackLoopGridLineClick"
-                              :handle-track-loop-select-loop="handleTrackLoopSelectLoop"
-                              :handle-track-loop-repeat-step="handleTrackLoopRepeatStep"
-                              :handle-track-loop-remove="handleRemoveTrackLoop"
-                            />
-                            <MixtapeTrackCueOverlay
-                              v-if="showCueMarkers"
-                              :item="item"
-                              :source-duration-sec="resolveTrackSourceDurationSeconds(item.track)"
-                              :render-zoom="renderZoomLevel"
-                              :top-offset-px="!item.track.fileMissing && item.width >= 44 ? 34 : 20"
-                              @seek="mixtape.transitionAudio.seek"
-                              @play="
-                                (sec) => {
-                                  mixtape.transitionAudio.seek(sec)
-                                  if (!mixtape.transportPlaying.value)
-                                    void mixtape.handleTransportToggle()
-                                }
-                              "
-                            />
-                            <MixtapeStudioTrackAutomation
-                              v-if="!item.track.fileMissing"
-                              :editor="envelopeEditor"
-                              :recorder="studio.recorder"
-                              :isolate="display.isolateCurve.value"
-                              :item="item"
-                              :duration="resolveTrackDurationSeconds(item.track)"
-                              :view="
-                                studio.recorder.armed.value
-                                  ? selectedMixParam === 'volume'
-                                    ? 'volume'
-                                    : 'eq'
-                                  : selectedMixParam === 'sample'
-                                    ? 'waveform'
-                                    : studioCurveView
-                              "
-                              :param="selectedMixParam"
-                              :editable="
-                                !studio.recorder.armed.value &&
-                                showTrackEnvelopeEditor &&
-                                hasStudioCurve(item.track.id) &&
-                                (studioPanel !== 'track' || selectedStudioTrackId === item.track.id)
-                              "
-                              :segment-mode="isSegmentSelectionActive"
-                              :transition-mode="studio.transitionMode(item.track.id)"
-                              :visible="
-                                item.startX < timelineScrollLeft + timelineViewportWidth &&
-                                item.startX + item.width > timelineScrollLeft
-                              "
-                              @select-curve="selectStudioCurve"
-                            />
+                            <template v-if="isTrackOverlaysActive(item)">
+                              <div class="lane-track__mute-segments">
+                                <div
+                                  v-for="segment in resolveVolumeSegmentMasks(item)"
+                                  :key="`volume-mute-${item.track.id}-${segment.key}`"
+                                  class="lane-track__mute-segment"
+                                  :style="{
+                                    left: `${segment.left}%`,
+                                    width: `${segment.width}%`
+                                  }"
+                                ></div>
+                              </div>
+                              <MixtapeStemRangeMarks
+                                v-if="hasStemRangeEdits(item.track)"
+                                :track="item.track"
+                                :duration="resolveTrackDurationSeconds(item.track)"
+                              />
+                              <MixtapeTrackSplitOverlay
+                                v-if="item.track.studioSplitPoints?.length"
+                                :item="item"
+                                :splits="pageUi.trackSplits"
+                                :interactive="isTrackPositionMode || canSelectSample(item)"
+                              />
+                              <MixtapeInlineBeatGridOverlay
+                                v-bind="pageUi.inlineBeatGridProps(item)"
+                              />
+                              <MixtapeSampleSelection
+                                v-if="canSelectSample(item)"
+                                v-bind="sampleSelectionProps(item, loopRegion)"
+                                :scroll-left="timelineScrollLeft"
+                                :viewport-width="timelineViewportWidth"
+                              />
+                              <MixtapeTrackLoopOverlay
+                                :item="item"
+                                :overlay="resolveTrackLoopOverlay(item)"
+                                :loop-edit-mode="isLoopParamMode"
+                                :handle-track-loop-grid-line-click="handleTrackLoopGridLineClick"
+                                :handle-track-loop-select-loop="handleTrackLoopSelectLoop"
+                                :handle-track-loop-repeat-step="handleTrackLoopRepeatStep"
+                                :handle-track-loop-remove="handleRemoveTrackLoop"
+                              />
+                              <MixtapeTrackCueOverlay
+                                v-if="showCueMarkers"
+                                :item="item"
+                                :source-duration-sec="resolveTrackSourceDurationSeconds(item.track)"
+                                :render-zoom="renderZoomLevel"
+                                :top-offset-px="
+                                  !item.track.fileMissing && item.width >= 44 ? 34 : 20
+                                "
+                                @seek="mixtape.transitionAudio.seek"
+                                @play="
+                                  (sec) => {
+                                    mixtape.transitionAudio.seek(sec)
+                                    if (!mixtape.transportPlaying.value)
+                                      void mixtape.handleTransportToggle()
+                                  }
+                                "
+                              />
+                              <MixtapeStudioTrackAutomation
+                                v-if="!item.track.fileMissing"
+                                :editor="envelopeEditor"
+                                :recorder="studio.recorder"
+                                :isolate="display.isolateCurve.value"
+                                :item="item"
+                                :duration="resolveTrackDurationSeconds(item.track)"
+                                :view="
+                                  studio.recorder.armed.value
+                                    ? selectedMixParam === 'volume'
+                                      ? 'volume'
+                                      : 'eq'
+                                    : selectedMixParam === 'sample'
+                                      ? 'waveform'
+                                      : studioCurveView
+                                "
+                                :param="selectedMixParam"
+                                :editable="
+                                  !studio.recorder.armed.value &&
+                                  showTrackEnvelopeEditor &&
+                                  hasStudioCurve(item.track.id) &&
+                                  (studioPanel !== 'track' ||
+                                    selectedStudioTrackId === item.track.id)
+                                "
+                                :segment-mode="isSegmentSelectionActive"
+                                :transition-mode="studio.transitionMode(item.track.id)"
+                                :visible="
+                                  item.startX < timelineScrollLeft + timelineViewportWidth &&
+                                  item.startX + item.width > timelineScrollLeft
+                                "
+                                @select-curve="selectStudioCurve"
+                              />
+                            </template>
                             <div
                               v-if="stemPlaceholderStateByTrackId[item.track.id]"
                               class="lane-track__stem-placeholder"
@@ -870,7 +911,16 @@ function toggleMenuReview() {
                             :style="overlapPreview.style"
                           ></span>
                           <MixtapeReviewFlag
-                            v-for="mark in reviewMarkers.filter((m) => m.lane === laneIndex)"
+                            v-for="mark in reviewMarkers.filter(
+                              (m) =>
+                                m.lane === laneIndex &&
+                                isTimelineSpanInViewport(
+                                  m.left,
+                                  28,
+                                  timelineScrollLeft,
+                                  timelineViewportWidth
+                                )
+                            )"
                             :key="mark.row.start"
                             class="timeline-review-flag"
                             :style="{ left: mark.left + 'px', top: 2 + mark.stack * 21 + 'px' }"
@@ -895,7 +945,9 @@ function toggleMenuReview() {
                             v-for="pair in timelineHandoffs.filter(
                               (p) =>
                                 Math.min(p.outgoing.item.laneIndex, p.incoming.item.laneIndex) ===
-                                laneIndex
+                                  laneIndex &&
+                                (isTrackOverlaysActive(p.outgoing.item) ||
+                                  isTrackOverlaysActive(p.incoming.item))
                             )"
                             :key="pair.key"
                             :pair="pair"

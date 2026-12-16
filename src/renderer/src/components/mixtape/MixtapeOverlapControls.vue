@@ -105,12 +105,39 @@ function applyQuickBars(n: number) {
 function apply() {
   if (valid.value && !model.value.reason && !props.busy) emit('apply', bars.value, fade.value)
 }
+function wheelCustomBars(event: WheelEvent) {
+  if (props.locked || props.busy || !event.deltaY) return
+  const base = Number(custom.value)
+  const safe = Number.isFinite(base) && base >= 1 ? Math.round(base) : 8
+  const step = event.shiftKey ? 4 : 1
+  custom.value = Math.max(1, Math.min(128, safe + (event.deltaY < 0 ? step : -step)))
+}
+const overlapModes = ['current', '2', '4', '8', '16', '32', 'custom'] as const
+function wheelOverlapMode(event: WheelEvent) {
+  if (props.locked || props.busy || !event.deltaY) return
+  const index = overlapModes.indexOf(mode.value as (typeof overlapModes)[number])
+  if (index < 0) return
+  const next = overlapModes[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next) mode.value = next
+}
+function wheelOverlapFade(event: WheelEvent) {
+  if (props.locked || props.busy || !event.deltaY) return
+  const index = overlapFades.indexOf(fade.value)
+  if (index < 0) return
+  const next = overlapFades[index + (event.deltaY > 0 ? 1 : -1)]
+  if (next) fade.value = next
+}
 </script>
 <template>
   <form class="overlap-controls" @submit.prevent="apply">
     <label
       >{{ t('mixtape.studio.overlap.length') }}
-      <select v-model="mode" data-overlap-length :disabled="locked || busy">
+      <select
+        v-model="mode"
+        data-overlap-length
+        :disabled="locked || busy"
+        @wheel.prevent="wheelOverlapMode"
+      >
         <option value="current">{{ t('mixtape.studio.overlap.current', { n: current }) }}</option>
         <option v-for="n in [2, 4, 8, 16, 32]" :key="n" :value="String(n)">
           {{ t('mixtape.transitionSize.bars', { n }) }}
@@ -128,6 +155,7 @@ function apply() {
       required
       :disabled="locked || busy"
       :aria-label="t('mixtape.studio.overlap.length')"
+      @wheel.prevent="wheelCustomBars"
     />
     <div class="quick-bars" role="group" :aria-label="t('mixtape.studio.overlap.length')">
       <BubbleBoxTrigger
@@ -175,7 +203,12 @@ function apply() {
     </div>
     <label
       >{{ t('mixtape.studio.overlap.fade') }}
-      <select v-model="fade" data-overlap-fade :disabled="locked || busy">
+      <select
+        v-model="fade"
+        data-overlap-fade
+        :disabled="locked || busy"
+        @wheel.prevent="wheelOverlapFade"
+      >
         <option v-for="f in overlapFades" :key="f" :value="f">
           {{ t('mixtape.studio.overlap.' + f) }}
         </option>
@@ -269,10 +302,10 @@ function apply() {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px 9px;
+  gap: 3px 6px;
   font-size: 11px;
   color: var(--text-secondary);
-  padding: 2px 0 6px;
+  padding: 1px 0 4px;
   border-bottom: 1px solid var(--border);
 }
 .quick-bars {
@@ -281,8 +314,8 @@ function apply() {
   gap: 2px;
 }
 .quick-bar-pill {
-  min-width: 24px;
-  padding: 0 5px;
+  min-width: 20px;
+  padding: 0 4px;
   font-variant-numeric: tabular-nums;
   border-color: var(--border) !important;
 }
@@ -301,7 +334,7 @@ select,
 input,
 button {
   box-sizing: border-box;
-  height: 24px;
+  height: 22px;
   border: 1px solid var(--border);
   border-radius: 3px;
   background: var(--bg-elev);
@@ -313,7 +346,7 @@ button {
   cursor: pointer;
 }
 button {
-  padding: 0 9px;
+  padding: 0 6px;
 }
 input {
   width: 58px;
@@ -334,8 +367,14 @@ button:enabled:hover {
   outline-offset: 1px;
 }
 .fade-preview {
-  width: 46px;
-  height: 20px;
+  width: 40px;
+  height: 18px;
+}
+@media (max-width: 1160px) {
+  .fade-preview,
+  .overlap-controls > output {
+    display: none;
+  }
 }
 polyline {
   fill: none;

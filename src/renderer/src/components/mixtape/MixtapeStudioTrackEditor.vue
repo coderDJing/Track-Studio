@@ -24,6 +24,10 @@ import {
   detectTrackStemIsolateMode,
   type TrackStemIsolateMode
 } from '../../composables/mixtape/studioTrackStemIsolate'
+import {
+  detectTransitionBassClash,
+  detectTransitionClash
+} from '../../composables/mixtape/studioTransitionClash'
 
 const { mix, id, param, phraseEdit, sourceGrids, gridBusy, transitionRows } = defineProps<{
   mix: ReturnType<typeof useMixtape>
@@ -85,6 +89,14 @@ const currentMuted = computed(() =>
 const currentSoloed = computed(() =>
   current.value ? mix.laneMonitor.trackSolo.value?.id === current.value.track.id : false
 )
+const activeTrackFxCount = computed(() => {
+  const track = current.value?.track
+  if (!track) return 0
+  return (
+    (track.studioTrackBlocks?.length ?? 0) +
+    (track.studioVst?.filter((slot) => !slot.bypass).length ?? 0)
+  )
+})
 function toggleCurrentMute() {
   if (!current.value) return
   mix.laneMonitor.toggleTrackMute(current.value.track.id)
@@ -104,6 +116,18 @@ const outgoingTransition = computed(() => {
   if (!trackId || !transitionRows?.length) return undefined
   return transitionRows.find((row) => row.items.length === 2 && row.items[0].track.id === trackId)
 })
+function hasUnresolvedTransitionClash(row?: TransitionDirectoryRow) {
+  if (!row || row.items.length !== 2) return false
+  const vocal = detectTransitionClash(
+    row,
+    mix.resolveTrackSourceDurationSeconds,
+    mix.resolveTrackDurationSeconds
+  )
+  const bass = detectTransitionBassClash(row, mix.resolveTrackDurationSeconds)
+  return Boolean((vocal && !vocal.resolved) || (bass && !bass.resolved))
+}
+const incomingHasClash = computed(() => hasUnresolvedTransitionClash(incomingTransition.value))
+const outgoingHasClash = computed(() => hasUnresolvedTransitionClash(outgoingTransition.value))
 function zoomSelectedPhrase() {
   const row = current.value
   const phrase = phraseEdit.selected.value
@@ -204,6 +228,19 @@ const cues = computed(() => {
       }).filter((m) => m.localSec < mix.resolveTrackDurationSeconds(track))
     : []
 })
+const activeCueKey = computed(() => {
+  const row = current.value
+  if (!row || !cues.value.length) return ''
+  const at = mix.playheadSec.value
+  const end = row.startSec + mix.resolveTrackDurationSeconds(row.track)
+  if (at < row.startSec - 0.15 || at > end) return ''
+  let active = ''
+  for (const cue of cues.value) {
+    if (row.startSec + cue.localSec <= at + 0.15) active = cue.key
+    else break
+  }
+  return active
+})
 const curveKeys = computed<MixParamId[]>(() =>
   studioCurveKeys(false, mix.mixtapeMixMode.value === 'stem')
 )
@@ -286,6 +323,7 @@ const currentStemIsolateMode = computed(() =>
         :value="current.track.id"
         :aria-label="t('mixtape.studio.panels.track')"
         @change="emit('locate', ($event.target as HTMLSelectElement).value)"
+        @wheel.prevent="stepTrack($event.deltaY > 0 ? 1 : -1)"
       >
         <option v-for="item in layout" :key="item.track.id" :value="item.track.id">
           {{ item.track.mixOrder }}. {{ mix.resolveTrackTitle(item.track) }}
@@ -347,11 +385,17 @@ const currentStemIsolateMode = computed(() =>
         wrapper-tag="span"
         type="button"
         class="track-step-btn track-jump-tr"
+        :class="{ 'is-clash': incomingHasClash }"
         data-track-in-transition
-        :title="t('mixtape.studio.jumpIncomingTransitionHint')"
+        :title="
+          incomingHasClash
+            ? `${t('mixtape.studio.jumpIncomingTransitionHint')} · ${t('mixtape.studio.transitionBarClashHint')}`
+            : t('mixtape.studio.jumpIncomingTransitionHint')
+        "
         @click="emit('transition', incomingTransition)"
       >
-        ← {{ t('mixtape.studio.panels.transition') }}
+        ← {{ t('mixtape.studio.panels.transition')
+        }}<em v-if="incomingHasClash" class="track-jump-clash" aria-hidden="true">!</em>
       </BubbleBoxTrigger>
       <BubbleBoxTrigger
         v-if="outgoingTransition"
@@ -359,11 +403,21 @@ const currentStemIsolateMode = computed(() =>
         wrapper-tag="span"
         type="button"
         class="track-step-btn track-jump-tr"
+        :class="{ 'is-clash': outgoingHasClash }"
         data-track-out-transition
-        :title="t('mixtape.studio.jumpOutgoingTransitionHint')"
+        :title="
+          outgoingHasClash
+            ? `${t('mixtape.studio.jumpOutgoingTransitionHint')} · ${t('mixtape.studio.transitionBarClashHint')}`
+            : t('mixtape.studio.jumpOutgoingTransitionHint')
+        "
         @click="emit('transition', outgoingTransition)"
       >
-        {{ t('mixtape.studio.panels.transition') }} →
+        {{ t('mixtape.studio.panels.transition') }} →<em
+          v-if="outgoingHasClash"
+          class="track-jump-clash"
+          aria-hidden="true"
+          >!</em
+        >
       </BubbleBoxTrigger>
       <BubbleBoxTrigger
         v-if="current.track.artist"
@@ -494,9 +548,7 @@ const currentStemIsolateMode = computed(() =>
       </button>
       <button type="button" data-track-effects @click="emit('effects', current.track.id)">
         {{ t('mixtape.studio.trackEffects')
-        }}<span v-if="current.track.studioTrackBlocks?.length">
-          · {{ current.track.studioTrackBlocks.length }}</span
-        >
+        }}<span v-if="activeTrackFxCount"> · {{ activeTrackFxCount }}</span>
       </button>
       <div
         v-if="currentHasStems"
@@ -757,7 +809,8 @@ const currentStemIsolateMode = computed(() =>
         :key="cue.key"
         tag="button"
         type="button"
-        :title="cue.title"
+        :class="{ 'is-active': cue.key === activeCueKey }"
+        :title="`${cue.title} · ${t('mixtape.studio.channelPlayHint')}`"
         :style="{ borderInlineStartColor: cue.color }"
         @click="
           $event.shiftKey
@@ -811,6 +864,12 @@ header,
   flex-wrap: wrap;
   gap: 5px;
   margin-bottom: 7px;
+}
+.cue-list button.is-active {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  color: var(--text);
+  font-weight: 600;
 }
 header span,
 p {
@@ -880,5 +939,15 @@ p {
   padding: 2px 6px;
   font-size: 11px;
   white-space: nowrap;
+}
+.track-jump-tr.is-clash {
+  border-color: color-mix(in srgb, var(--studio-amber) 60%, var(--border));
+  background: color-mix(in srgb, var(--studio-amber) 14%, var(--bg));
+}
+.track-jump-clash {
+  margin-left: 3px;
+  font-style: normal;
+  font-weight: 700;
+  color: var(--studio-amber);
 }
 </style>

@@ -95,6 +95,17 @@ function resetAxis(index: number) {
   gestures.input(p.default, p.id)
   void gestures.lift([p.id])
 }
+function nudgeAxisWheel(index: number, event: WheelEvent) {
+  if (disabled.value || pointer.value !== undefined) return
+  const p = selected.value[index]
+  if (!p) return
+  const step = p.steps ? 1 / p.steps : event.shiftKey ? 0.005 : 0.02
+  const next = Math.max(0, Math.min(1, values.value[index] + (event.deltaY < 0 ? step : -step)))
+  if (next === values.value[index]) return
+  focus(index)
+  gestures.input(next, p.id)
+  void gestures.lift([p.id])
+}
 function resetBoth() {
   if (disabled.value || pointer.value !== undefined) return
   for (const p of selected.value) gestures.input(p.default, p.id)
@@ -164,7 +175,10 @@ function nudge(e: KeyboardEvent) {
         >
           <option v-for="p in params" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
-        <output class="axis-value" @dblclick.stop="resetAxis(i)"
+        <output
+          class="axis-value"
+          @dblclick.stop="resetAxis(i)"
+          @wheel.prevent="nudgeAxisWheel(i, $event)"
           >{{ (values[i] * 100).toFixed(1) }}%</output
         >
       </div>

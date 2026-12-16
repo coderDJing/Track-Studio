@@ -196,6 +196,26 @@ function removeOrResetPoint(index: number) {
   }
   write(next)
 }
+function wheelPoint(index: number, event: WheelEvent) {
+  if (props.busy || drag || !event.deltaY) return
+  const next = points.value.map((p) => ({ ...p }))
+  const p = next[index]
+  if (!p) return
+  const step = isSend(props.channel) ? (event.shiftKey ? 1 : 5) : event.shiftKey ? 0.5 : 1
+  const db = Math.max(
+    low.value,
+    Math.min(high.value, Number((p.db + (event.deltaY < 0 ? step : -step)).toFixed(1)))
+  )
+  if (db === p.db) return
+  p.db = db
+  active.value = index
+  write(next)
+}
+function leavePoint(index: number, event: PointerEvent) {
+  if (drag || active.value !== index) return
+  if (document.activeElement === event.currentTarget) return
+  active.value = undefined
+}
 function key(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     if (drag) cancel()
@@ -289,7 +309,11 @@ watch(
       :aria-valuenow="Number(p.db.toFixed(1))"
       :aria-valuetext="valueLabel(p)"
       @focus="active = i"
+      @blur="active === i && !drag && (active = undefined)"
       @pointerenter="active = i"
+      @pointerleave="leavePoint(i, $event)"
+      @wheel.stop.prevent="wheelPoint(i, $event)"
+      @contextmenu.stop.prevent="removeOrResetPoint(i)"
       @dblclick.stop.prevent="removeOrResetPoint(i)"
     />
     <span v-if="active !== undefined && visible[active]" class="sample-volume-value">{{

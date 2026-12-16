@@ -3,6 +3,13 @@ import type { useMixtape } from '../useMixtape'
 import type { useMixtapePageUi } from './useMixtapePageUi'
 import type { useMixtapeStudioUi } from './useMixtapeStudioUi'
 import type { useStudioLoopRegion } from './useStudioLoopRegion'
+import { detectTransitionBassClash, detectTransitionClash } from './studioTransitionClash'
+
+export type MixtapeExportPreflight = {
+  clashCount: number
+  gapCount: number
+  missingCount: number
+}
 
 export function useMixtapeDialogsLayerBindings(
   mixtape: ReturnType<typeof useMixtape>,
@@ -10,6 +17,34 @@ export function useMixtapeDialogsLayerBindings(
   studio: ReturnType<typeof useMixtapeStudioUi>,
   loopRegion: ReturnType<typeof useStudioLoopRegion>
 ) {
+  const exportPreflight = computed<MixtapeExportPreflight | null>(() => {
+    if (!mixtape.outputDialogVisible.value || mixtape.sampleOutput.value) return null
+    let clashCount = 0
+    for (const row of studio.studioRows.value) {
+      if (row.items.length !== 2) continue
+      const vocal = detectTransitionClash(
+        row,
+        mixtape.resolveTrackSourceDurationSeconds,
+        mixtape.resolveTrackDurationSeconds
+      )
+      const bass = detectTransitionBassClash(row, mixtape.resolveTrackDurationSeconds)
+      if ((vocal && !vocal.resolved) || (bass && !bass.resolved)) clashCount++
+    }
+    const items = mixtape.laneTracks.value
+      .flat()
+      .map((item) => ({
+        start: item.startSec,
+        end: item.startSec + mixtape.resolveTrackDurationSeconds(item.track)
+      }))
+      .sort((a, b) => a.start - b.start)
+    let gapCount = 0
+    for (let i = 1; i < items.length; i++) {
+      if (items[i].start - items[i - 1].end >= 0.2) gapCount++
+    }
+    const missingCount = mixtape.tracks.value.filter((track) => track.fileMissing).length
+    return { clashCount, gapCount, missingCount }
+  })
+
   return computed(() => ({
     t: mixtape.t,
     transportPreloading: mixtape.transportPreloading.value,
@@ -61,6 +96,10 @@ export function useMixtapeDialogsLayerBindings(
     outputDialogVisible: mixtape.outputDialogVisible.value,
     exportLoop: loopRegion.range.value,
     exportTransition: studio.studioTransition.value,
+    exportPreflight: exportPreflight.value,
+    exportPreflightBusy: studio.presetBusy.value || mixtape.outputRunning.value,
+    handleExportResolveClashes: studio.resolveAllStudioTransitionClashes,
+    handleExportCloseGaps: studio.closeArrangementGaps,
     chapterDialogVisible: mixtape.chapterDialogVisible.value,
     chapterText: mixtape.chapterText.value,
     handleChapterDialogClose: mixtape.closeChapterDialog,

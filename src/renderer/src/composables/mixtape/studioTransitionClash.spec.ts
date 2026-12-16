@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildBatchTransitionClashResolutionChanges,
+  buildTransitionBassSwapChanges,
   buildTransitionClashResolutionChanges,
+  detectTransitionBassClash,
   detectTransitionClash
 } from './studioTransitionClash'
 import type { TransitionDirectoryRow } from './transitionDirectory'
@@ -153,9 +155,9 @@ describe('studioTransitionClash', () => {
     expect(after?.resolvedBy).toBe('stem')
   })
 
-  it('batches clash resolution across multiple unresolved transitions', () => {
-    const t1 = makeTrack('t1', [{ startSec: 0, endSec: 60, kind: 'drop' }], true)
-    const t2 = makeTrack('t2', [{ startSec: 0, endSec: 60, kind: 'groove' }], true)
+  it('batches vocal and bass clash resolution across multiple unresolved transitions without clobbering shared tracks', () => {
+    const t1 = makeTrack('t1', [{ startSec: 0, endSec: 60, kind: 'drop' }], false)
+    const t2 = makeTrack('t2', [{ startSec: 0, endSec: 60, kind: 'groove' }], false)
     const t3 = makeTrack('t3', [{ startSec: 0, endSec: 60, kind: 'drop' }], false)
     const r1 = makeRow(t1, 0, t2, 48, 48, 60)
     const r2 = makeRow(t2, 48, t3, 96, 96, 108)
@@ -165,7 +167,74 @@ describe('studioTransitionClash', () => {
       sourceDurationOf: () => 60,
       durationOf: () => 60
     })
-    expect(batch).toHaveLength(2)
-    expect(batch.map((c) => `${c.id}:${c.field}`)).toEqual(['t1:vocalEnvelope', 't2:midEnvelope'])
+    const keys = batch.map((c) => `${c.id}:${c.field}`)
+    expect(keys).toContain('t1:midEnvelope')
+    expect(keys).toContain('t2:midEnvelope')
+    expect(keys).toContain('t1:lowEnvelope')
+    expect(keys).toContain('t2:lowEnvelope')
+    expect(keys).toContain('t3:lowEnvelope')
+    expect(new Set(keys).size).toBe(keys.length)
+
+    const tracks = new Map([
+      ['t1', t1],
+      ['t2', t2],
+      ['t3', t3]
+    ])
+    for (const change of batch) {
+      const target = tracks.get(change.id)!
+      ;(target as Record<string, unknown>)[change.field] = change.after
+    }
+    expect(
+      detectTransitionClash(
+        r1,
+        () => 60,
+        () => 60
+      )?.resolved
+    ).toBe(true)
+    expect(
+      detectTransitionClash(
+        r2,
+        () => 60,
+        () => 60
+      )?.resolved
+    ).toBe(true)
+    expect(detectTransitionBassClash(r1, () => 60)?.resolved).toBe(true)
+    expect(detectTransitionBassClash(r2, () => 60)?.resolved).toBe(true)
+  })
+
+  it('detects double bass clash and resolves via midpoint low EQ swap', () => {
+    const outTrack = makeTrack('a', [], false)
+    const inTrack = makeTrack('b', [], false)
+    const row = makeRow(outTrack, 0, inTrack, 48, 48, 60)
+
+    const before = detectTransitionBassClash(row, () => 60)
+    expect(before?.resolved).toBe(false)
+    expect(before?.hasStems).toBe(false)
+
+    const changes = buildTransitionBassSwapChanges({ row, durationOf: () => 60 })
+    expect(changes).toHaveLength(2)
+    expect(changes.map((c) => c.field)).toEqual(['lowEnvelope', 'lowEnvelope'])
+
+    outTrack.lowEnvelope = changes[0].after as MixtapeGainPoint[]
+    inTrack.lowEnvelope = changes[1].after as MixtapeGainPoint[]
+    const after = detectTransitionBassClash(row, () => 60)
+    expect(after?.resolved).toBe(true)
+    expect(after?.resolvedBy).toBe('eq')
+  })
+
+  it('resolves double bass clash via bass stem envelope when both tracks have stems', () => {
+    const outTrack = makeTrack('a', [], true)
+    const inTrack = makeTrack('b', [], true)
+    const row = makeRow(outTrack, 0, inTrack, 48, 48, 60)
+
+    const changes = buildTransitionBassSwapChanges({ row, durationOf: () => 60 })
+    expect(changes).toHaveLength(2)
+    expect(changes.map((c) => c.field)).toEqual(['bassEnvelope', 'bassEnvelope'])
+
+    outTrack.bassEnvelope = changes[0].after as MixtapeGainPoint[]
+    inTrack.bassEnvelope = changes[1].after as MixtapeGainPoint[]
+    const after = detectTransitionBassClash(row, () => 60)
+    expect(after?.resolved).toBe(true)
+    expect(after?.resolvedBy).toBe('stem')
   })
 })

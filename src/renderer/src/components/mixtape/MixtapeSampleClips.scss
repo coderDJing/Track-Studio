@@ -112,6 +112,23 @@
   .sample-clip__trim--right {
     right: 1px;
   }
+  .sample-clip__drag-readout {
+    position: absolute;
+    top: 2px;
+    right: 6px;
+    z-index: 6;
+    padding: 0 5px;
+    border-radius: 3px;
+    border: 1px solid var(--mixtape-panel-border-soft);
+    background: var(--bg-elev);
+    color: var(--text);
+    font-size: 10px;
+    line-height: 15px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    white-space: nowrap;
+    box-shadow: 0 1px 4px var(--mixtape-surface-overlay-shadow);
+  }
 }
 :deep(.sample-volume-toggle.base-select) {
   height: 21px;

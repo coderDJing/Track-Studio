@@ -16,6 +16,16 @@ function change(e: Event) {
   const n = Number((e.target as HTMLSelectElement).value)
   emit('change', n === base.value ? undefined : n)
 }
+function handleWheel(event: WheelEvent) {
+  if (props.disabled) return
+  const current = props.value ?? base.value
+  const index = fxPeriods.findIndex((item) => item === current)
+  if (index < 0) return
+  const nextIndex = Math.max(0, Math.min(fxPeriods.length - 1, index + (event.deltaY < 0 ? 1 : -1)))
+  if (nextIndex === index) return
+  const next = fxPeriods[nextIndex]
+  emit('change', next === base.value ? undefined : next)
+}
 </script>
 <template>
   <BubbleBoxTrigger
@@ -30,6 +40,7 @@ function change(e: Event) {
       :disabled="disabled"
       :value="value ?? base"
       @change="change"
+      @wheel.prevent="handleWheel"
       @dblclick="emit('change')"
     >
       <option v-for="(n, i) of fxPeriods" :key="n" :value="n">
