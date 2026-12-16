@@ -498,7 +498,26 @@ function key(e: KeyboardEvent, i: number) {
     cancel()
     return
   }
-  if (e.key === 'Home') {
+  if (
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    (e.code === 'BracketLeft' || e.code === 'BracketRight' || e.key === '[' || e.key === ']')
+  ) {
+    const dir = e.code === 'BracketRight' || e.key === ']' ? 1 : -1
+    const nextIdx = Math.max(0, Math.min(points.value.length - 1, i + dir))
+    const btn = pad.value?.querySelector<HTMLButtonElement>(`[data-fx-point="${nextIdx}"]`)
+    if (btn) {
+      e.preventDefault()
+      active.value = nextIdx
+      btn.focus({ preventScroll: true })
+    }
+    return
+  }
+  if (
+    e.key === 'Home' ||
+    (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '0' || e.code === 'KeyR'))
+  ) {
     e.preventDefault()
     resetPoint(i)
     return
@@ -517,6 +536,27 @@ function key(e: KeyboardEvent, i: number) {
   if (dx) adjust(list, i, { at: p.at + dx, amount: p.amount })
   else list[i] = { ...p, amount: clamp(p.amount + dy) }
   applyCurve(list)
+}
+function onPadKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    cancel()
+    return
+  }
+  if (props.fx.busy || group.key(e) || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+  const quickShapes = ['rampUp', 'arch', 'valley', 'hold', 'rampDown'] as const
+  if (!secondary.value && e.key >= '1' && e.key <= '5') {
+    e.preventDefault()
+    applyQuickFxShape(quickShapes[Number(e.key) - 1])
+  } else if (e.code === 'KeyF' && points.value.length >= 2) {
+    e.preventDefault()
+    apply({ ...range.value, curve: flipFxCurvePoints(sourcePoints.value) })
+  } else if (e.code === 'KeyI' && points.value.length >= 2 && !secondary.value) {
+    e.preventDefault()
+    apply({ ...range.value, curve: invertFxCurvePoints(sourcePoints.value, bipolar.value) })
+  } else if ((e.key === '0' || e.code === 'KeyR') && hasCustomFxParameters(range.value)) {
+    e.preventDefault()
+    apply(resetFxRangeParameters(range.value))
+  }
 }
 const padHover = ref<{ at: number; amount: number } | null>(null)
 function updatePadHover(event: PointerEvent) {
@@ -799,7 +839,7 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'valley' | 'hold' | 'rampD
         class="shape-pad"
         tabindex="0"
         :aria-label="name(selected)"
-        @keydown.self.stop="!fx.busy && group.key($event)"
+        @keydown.self.stop="onPadKeydown"
         @blur="group.reset"
         @pointerdown.stop.prevent="begin"
         @pointermove.stop="
@@ -813,7 +853,6 @@ function applyQuickFxShape(shape: 'rampUp' | 'arch' | 'valley' | 'hold' | 'rampD
         @lostpointercapture="abortGesture"
         @pointercancel="abortGesture"
         @contextmenu.prevent
-        @keydown.esc.stop="cancel"
       >
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <path

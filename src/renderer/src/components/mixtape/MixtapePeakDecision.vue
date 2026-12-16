@@ -35,13 +35,31 @@ function key(e: KeyboardEvent) {
     emit('choose', 'seek')
     return
   }
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+  if (
+    e.key === 'ArrowLeft' ||
+    e.key === 'ArrowRight' ||
+    e.key === 'ArrowUp' ||
+    e.key === 'ArrowDown' ||
+    e.code === 'BracketLeft' ||
+    e.code === 'BracketRight' ||
+    e.key === '[' ||
+    e.key === ']' ||
+    e.key === 'Home' ||
+    e.key === 'End'
+  ) {
     const buttons = Array.from(panelRef.value?.querySelectorAll<HTMLButtonElement>('button') ?? [])
     if (!buttons.length) return
     const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
     e.preventDefault()
     e.stopImmediatePropagation()
-    const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
+    const forward =
+      e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.code === 'BracketRight' || e.key === ']'
+    const next =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+          ? buttons.length - 1
+          : (idx + (forward ? 1 : -1) + buttons.length) % buttons.length
     buttons[next]?.focus()
   }
 }
@@ -57,6 +75,7 @@ onUnmounted(() => window.removeEventListener('keydown', key, true))
     role="dialog"
     aria-modal="true"
     :aria-label="t('mixtape.peak.title')"
+    @click.self="emit('choose', 'cancel')"
   >
     <div ref="panelRef" class="inner peak-panel">
       <div class="dialog-title">{{ t('mixtape.peak.title') }}</div>
@@ -148,6 +167,10 @@ button {
 button:hover,
 .jump {
   color: var(--accent);
+}
+button:focus-visible {
+  outline: 1px solid var(--focus-border, var(--accent));
+  outline-offset: 1px;
 }
 button.is-primary {
   border-color: var(--accent);

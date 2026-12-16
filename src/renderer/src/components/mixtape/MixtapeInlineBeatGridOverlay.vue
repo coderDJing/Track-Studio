@@ -353,6 +353,59 @@ function cancelDrag() {
   drag.value = undefined
 }
 
+function openTickPopover(tick: BeatTick, anchor: HTMLElement | null) {
+  if (props.busy || !currentGrid.value) return
+  const rect = anchor?.getBoundingClientRect()
+  popover.value = {
+    sourceSec: tick.sourceSec,
+    localSec: tick.sec,
+    clientX: rect ? rect.left + rect.width / 2 : 0,
+    clientY: rect ? rect.top : 0
+  }
+  syncBpmInput()
+  requestAnimationFrame(() => popoverRef.value?.focus({ preventScroll: true }))
+}
+
+function handleTickKeydown(event: KeyboardEvent, tick: BeatTick) {
+  if (props.busy || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    openTickPopover(tick, event.currentTarget as HTMLElement | null)
+    return
+  }
+  const ticks = stageRef.value?.querySelectorAll<HTMLButtonElement>('.inline-beatgrid-tick')
+  if (!ticks?.length) return
+  if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']' ||
+    event.key === 'Home' ||
+    event.key === 'End'
+  ) {
+    const idx = visibleTicks.value.findIndex((item) => item.key === tick.key)
+    const nextIdx =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? ticks.length - 1
+          : idx + (event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+    const target = ticks[nextIdx]
+    if (target) {
+      event.preventDefault()
+      target.focus({ preventScroll: true })
+    }
+  }
+}
+
+async function handleTickWheel(event: WheelEvent) {
+  const grid = currentGrid.value
+  if (props.busy || drag.value || !grid || !event.deltaY) return
+  const ms = (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 2 : 10)
+  const next = shiftWholeStudioGrid(grid, ms / 1000, props.sourceDurationSec)
+  if (next) await props.onChangeGrid(props.item.track, next, 'edit')
+}
+
 async function handleSetDownbeat() {
   const grid = currentGrid.value
   const state = popover.value
@@ -563,6 +616,8 @@ onBeforeUnmount(() => {
         @pointerup.stop="finishDrag"
         @pointercancel.stop="cancelDrag"
         @lostpointercapture="cancelDrag"
+        @wheel.prevent.stop="handleTickWheel"
+        @keydown.stop="handleTickKeydown($event, tick)"
         @mousedown.stop
         @click.stop
         @dblclick.stop

@@ -114,11 +114,33 @@ function onFxWheel(event: WheelEvent) {
   const next = list[Math.max(0, Math.min(list.length - 1, idx + (delta > 0 ? 1 : -1)))]
   if (next && next.value !== effectValue.value) changeFx(next.value)
 }
+function resetCurve() {
+  if (props.busy) return
+  const def = studioMixStyles[0]
+  if (def && curveValue.value !== def) changeCurve(def)
+}
+function resetFx() {
+  if (props.busy || effectValue.value === -1) return
+  changeFx(-1)
+}
+function onPickerResetKeydown(event: KeyboardEvent, kind: 'curve' | 'fx') {
+  if (props.busy || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.target instanceof Element && event.target.closest('input, textarea')) return
+  if (event.key === 'Home' || event.key === '0') {
+    event.preventDefault()
+    if (kind === 'curve') resetCurve()
+    else resetFx()
+  }
+}
 </script>
 <template>
   <div class="summary">
-    <div class="picker" @wheel.prevent="onCurveWheel">
-      <span>{{ tr('handoff.method') }}</span>
+    <div
+      class="picker"
+      @wheel.prevent="onCurveWheel"
+      @keydown="onPickerResetKeydown($event, 'curve')"
+    >
+      <span @dblclick="resetCurve">{{ tr('handoff.method') }}</span>
       <BaseSelect
         :model-value="curveValue"
         data-mix-style
@@ -130,8 +152,8 @@ function onFxWheel(event: WheelEvent) {
         @update:model-value="changeCurve"
       />
     </div>
-    <div class="picker" @wheel.prevent="onFxWheel">
-      <span>{{ tr('autoMixFx') }}</span>
+    <div class="picker" @wheel.prevent="onFxWheel" @keydown="onPickerResetKeydown($event, 'fx')">
+      <span @dblclick="resetFx">{{ tr('autoMixFx') }}</span>
       <BaseSelect
         :model-value="effectValue"
         data-mix-fx
@@ -187,6 +209,11 @@ function onFxWheel(event: WheelEvent) {
 .picker > span {
   color: var(--text-secondary);
   white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.picker > span:hover {
+  color: var(--text);
 }
 .picker :deep(.base-select) {
   height: 28px;

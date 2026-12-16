@@ -46,6 +46,26 @@ function resetBeat() {
   const target = props.startLate ? max.value : 0
   if (target !== props.beat) emit('change', target)
 }
+function onRangeKeydown(event: KeyboardEvent) {
+  if (props.busy || props.beat === null || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Home' || event.key === '0' || (!event.repeat && event.code === 'KeyR')) {
+    event.preventDefault()
+    resetBeat()
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    if (max.value !== props.beat) emit('change', max.value)
+  } else if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const next = Math.max(0, Math.min(max.value, props.beat + dir * 4))
+    if (next !== props.beat) emit('change', next)
+  }
+}
 </script>
 <template>
   <div class="backing-swap" @keydown.stop @pointerdown.stop>
@@ -80,7 +100,7 @@ function resetBeat() {
         @change="commit"
         @wheel.prevent="wheelBeat"
         @dblclick="resetBeat"
-        @keydown.home.prevent="resetBeat"
+        @keydown="onRangeKeydown"
       />
       <output @wheel.prevent="wheelBeat" @dblclick="resetBeat">{{ position }}</output>
     </template>

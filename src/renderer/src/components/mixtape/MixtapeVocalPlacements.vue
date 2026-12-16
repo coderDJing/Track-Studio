@@ -36,10 +36,25 @@ function handleKeydown(event: KeyboardEvent) {
     return
   }
   if (!clips.value.length) return
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+  if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
     event.preventDefault()
     event.stopPropagation()
-    stepCandidate(event.key === 'ArrowRight' ? 1 : -1)
+    stepCandidate(
+      event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    )
+    return
+  }
+  if (event.key === 'Home' || event.key === 'End') {
+    event.preventDefault()
+    event.stopPropagation()
+    listen(event.key === 'Home' ? 0 : clips.value.length - 1)
     return
   }
   if (!event.repeat && /^[1-9]$/.test(event.key)) {
@@ -119,6 +134,7 @@ function handleKeydown(event: KeyboardEvent) {
         :aria-pressed="selected === i"
         :disabled="phase === 'saving'"
         @click="listen(i)"
+        @dblclick="selected === i && ['playing', 'ready'].includes(phase) && insert()"
       >
         {{ selected === i && phase === 'playing' ? '■' : '▶' }} {{ stamp(clip.startSec) }}
       </BubbleBoxTrigger>

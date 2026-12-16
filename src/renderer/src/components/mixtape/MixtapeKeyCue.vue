@@ -21,6 +21,15 @@ const clock = computed(() => transitionMusicalClock(props.row.items[0], props.so
 const start = computed(() => clock.value.beatAt(props.row.start))
 const length = computed(() => Math.max(0.001, clock.value.beatAt(props.row.end) - start.value))
 const draft = ref<number>()
+const flashPivot = ref<number>()
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+function triggerFlash(pivot: number) {
+  clearTimeout(flashTimer)
+  flashPivot.value = Math.min(1, Math.max(0, pivot))
+  flashTimer = setTimeout(() => {
+    flashPivot.value = undefined
+  }, 900)
+}
 const ratio = computed(() => draft.value ?? props.change.pivot)
 const ramp = computed(() => keyRamp({ ...props.change, pivot: ratio.value }, length.value))
 const sec = (p: number) => clock.value.timeAt(start.value + length.value * p)
@@ -59,6 +68,8 @@ function cancel() {
   const last = drag
   drag = undefined
   draft.value = undefined
+  clearTimeout(flashTimer)
+  flashPivot.value = undefined
   if (last?.el.hasPointerCapture(last.id)) last.el.releasePointerCapture(last.id)
   window.removeEventListener('blur', cancel)
 }
@@ -69,23 +80,48 @@ function up(e: PointerEvent) {
   cancel()
   if (next !== undefined) save(next)
 }
-function save(pivot: number) {
-  if (!props.busy && props.control)
-    void props.control.save({ ...props.change, pivot: Math.min(1, Math.max(0, pivot)) })
+function save(pivot: number, flash = false) {
+  const clamped = Math.min(1, Math.max(0, pivot))
+  if (!props.busy && props.control) {
+    if (flash) triggerFlash(clamped)
+    void props.control.save({ ...props.change, pivot: clamped })
+  }
 }
-function handleWheel(e: WheelEvent) {
+function nudgePivot(dir: -1 | 1, fine: boolean) {
   if (props.busy || !props.control || drag) return
-  const stepBeats = e.shiftKey ? 0.25 : 1
-  const dir = e.deltaY < 0 ? 1 : -1
+  const stepBeats = fine ? 0.25 : 1
   const next = Math.min(1, Math.max(0, ratio.value + (dir * stepBeats) / length.value))
   if (Math.abs(next - ratio.value) < 0.0001) return
-  save(next)
+  save(next, true)
+}
+function handleWheel(e: WheelEvent) {
+  nudgePivot(e.deltaY < 0 ? 1 : -1, e.shiftKey)
+}
+function onHandleKeydown(e: KeyboardEvent) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    cancel()
+  } else if (e.key === 'Home' || e.key === '0' || (!e.repeat && e.code === 'KeyR')) {
+    e.preventDefault()
+    save(0.5, true)
+  } else if (e.key === 'End') {
+    e.preventDefault()
+    save(1, true)
+  } else if (e.key === 'ArrowLeft' || e.code === 'BracketLeft' || e.key === '[') {
+    e.preventDefault()
+    nudgePivot(-1, e.shiftKey)
+  } else if (e.key === 'ArrowRight' || e.code === 'BracketRight' || e.key === ']') {
+    e.preventDefault()
+    nudgePivot(1, e.shiftKey)
+  }
 }
 const dragReadout = computed(() => {
-  if (draft.value === undefined) return null
+  const activePivot = draft.value ?? flashPivot.value
+  if (activePivot === undefined) return null
   return {
-    leftPx: Math.max(24, Math.min(props.width - 24, x.value)),
-    text: t('mixtape.studio.keyPosition', { n: Number((length.value * draft.value).toFixed(2)) })
+    leftPx: Math.max(24, Math.min(props.width - 24, px(activePivot))),
+    text: t('mixtape.studio.keyPosition', { n: Number((length.value * activePivot).toFixed(2)) })
   }
 })
 watch(() => [props.row.start, props.row.end, props.change, props.control], cancel)
@@ -113,14 +149,9 @@ onBeforeUnmount(cancel)
     @pointerup="up"
     @pointercancel="cancel"
     @lostpointercapture="cancel"
-    @keydown.esc.stop.prevent="cancel"
-    @keydown.home.stop.prevent="save(0.5)"
-    @keydown.left.exact.stop.prevent="save(ratio - 1 / length)"
-    @keydown.right.exact.stop.prevent="save(ratio + 1 / length)"
-    @keydown.shift.left.stop.prevent="save(ratio - 0.25 / length)"
-    @keydown.shift.right.stop.prevent="save(ratio + 0.25 / length)"
+    @keydown.stop="onHandleKeydown"
     @click.stop
-    @dblclick.stop="save(0.5)"
+    @dblclick.stop="save(0.5, true)"
   />
   <span
     v-else-if="x >= 0 && x <= width"

@@ -26,6 +26,12 @@ function toggleSpaceListen() {
   if (canListen('entry')) void listen('entry')
   else if (canListen('exit')) void listen('exit')
 }
+function stepListenSide(dir: -1 | 1) {
+  const preferred = dir < 0 ? 'entry' : 'exit'
+  const fallback = dir < 0 ? 'exit' : 'entry'
+  const next = canListen(preferred) ? preferred : canListen(fallback) ? fallback : null
+  if (next && !hearing(next)) void listen(next)
+}
 function onKeyDown(e: KeyboardEvent) {
   const current = plan.value
   if (!current || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
@@ -53,6 +59,18 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (e.key === '2' && canListen('exit')) {
     e.preventDefault()
     void listen('exit')
+  } else if (
+    !e.repeat &&
+    (e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight' ||
+      e.code === 'BracketLeft' ||
+      e.code === 'BracketRight' ||
+      e.key === '[' ||
+      e.key === ']')
+  ) {
+    if (!canListen('entry') && !canListen('exit')) return
+    e.preventDefault()
+    stepListenSide(e.key === 'ArrowRight' || e.code === 'BracketRight' || e.key === ']' ? 1 : -1)
   }
 }
 onMounted(() => window.addEventListener('keydown', onKeyDown))

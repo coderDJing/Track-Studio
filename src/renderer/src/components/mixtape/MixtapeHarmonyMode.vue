@@ -1,22 +1,53 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { HarmonyMode } from '@shared/mixtapeHarmony'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 const mode = defineModel<HarmonyMode>({ required: true })
 const choices = ['fuzzy', 'mood'] as const
 const { t } = useI18n()
+const rootRef = ref<HTMLElement>()
+function selectChoice(next: HarmonyMode, focus = false) {
+  mode.value = next
+  if (focus) {
+    rootRef.value
+      ?.querySelector<HTMLButtonElement>(`[data-harmony-mode="${next}"]`)
+      ?.focus({ preventScroll: true })
+  }
+}
 function onWheel(event: WheelEvent) {
   const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
   if (!delta) return
   mode.value = delta > 0 ? 'mood' : 'fuzzy'
 }
+function onKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key === '1' || event.key === '2') {
+    event.preventDefault()
+    event.stopPropagation()
+    selectChoice(choices[Number(event.key) - 1], true)
+  } else if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    selectChoice(mode.value === 'fuzzy' ? 'mood' : 'fuzzy', true)
+  }
+}
 </script>
 <template>
   <div
+    ref="rootRef"
     class="harmony-mode"
     role="group"
     :aria-label="t('mixtape.studio.harmonyMode')"
     @wheel.prevent="onWheel"
+    @keydown="onKeydown"
   >
     <BubbleBoxTrigger
       v-for="key in choices"

@@ -105,6 +105,27 @@ function resetAxis(
   props.surface.slide(axis, neutral)
   props.surface.stopSlide()
 }
+function resetAllAxes() {
+  if (props.disabled) return
+  for (const item of sliders.value) {
+    props.surface.slide(item.axis, item.neutral)
+  }
+  props.surface.stopSlide()
+}
+function onAxisKeydown(item: (typeof sliders.value)[number], event: KeyboardEvent) {
+  if (props.disabled || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.shiftKey && !event.repeat && event.code === 'KeyR') {
+    event.preventDefault()
+    resetAllAxes()
+  } else if (
+    !event.shiftKey &&
+    !event.repeat &&
+    (event.key === 'Home' || event.key === '0' || event.code === 'KeyR')
+  ) {
+    event.preventDefault()
+    resetAxis(item.axis, item.neutral)
+  }
+}
 function wheelAxis(item: (typeof sliders.value)[number], event: WheelEvent) {
   if (props.disabled) return
   const dir = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0
@@ -124,7 +145,7 @@ function wheelAxis(item: (typeof sliders.value)[number], event: WheelEvent) {
     :class="{ writing: surface.recording }"
   >
     <label v-for="(item, i) of sliders" :key="item.axis">
-      <span
+      <span @dblclick="resetAxis(item.axis, item.neutral)"
         >{{ item.label }}
         <b v-if="!i">{{
           t(surface.recording ? 'mixtape.studio.fxWriteMode' : 'mixtape.studio.fxListenMode')
@@ -147,7 +168,7 @@ function wheelAxis(item: (typeof sliders.value)[number], event: WheelEvent) {
         @change="surface.stopSlide()"
         @dblclick="resetAxis(item.axis, item.neutral)"
         @wheel.prevent.stop="wheelAxis(item, $event)"
-        @keydown.home.prevent="resetAxis(item.axis, item.neutral)"
+        @keydown="onAxisKeydown(item, $event)"
         @pointercancel="surface.stopSlide()"
         @lostpointercapture="surface.stopSlide()"
         @blur="surface.stopSlide()"

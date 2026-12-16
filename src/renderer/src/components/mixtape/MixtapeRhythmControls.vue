@@ -71,9 +71,40 @@ function resetField(field: RhythmField) {
   delete draft.value[field]
   void props.rhythm.set(field, 0)
 }
+function onFieldInputKeydown(field: RhythmField, event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (!event.repeat && (event.key === 'Home' || event.key === '0' || event.code === 'KeyR')) {
+    event.preventDefault()
+    resetField(field)
+  }
+}
+function onControlsKeydown(event: KeyboardEvent) {
+  if (props.disabled || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.target instanceof Element && event.target.closest('input, select, textarea')) return
+  if (!event.repeat && event.code === 'KeyA') {
+    event.preventDefault()
+    selectSide('outgoing')
+  } else if (!event.repeat && event.code === 'KeyB') {
+    event.preventDefault()
+    selectSide('incoming')
+  } else if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    selectSide(event.code === 'BracketRight' || event.key === ']' ? 'incoming' : 'outgoing')
+  }
+}
 </script>
 <template>
-  <div class="rhythm-controls" role="group" :aria-label="t('mixtape.rhythmFx.label')">
+  <div
+    class="rhythm-controls"
+    role="group"
+    :aria-label="t('mixtape.rhythmFx.label')"
+    @keydown="onControlsKeydown"
+  >
     <div class="rhythm-sides" @wheel.prevent="onSideWheel">
       <button
         v-for="(side, i) in sides"
@@ -87,9 +118,12 @@ function resetField(field: RhythmField) {
       </button>
     </div>
     <div v-for="field in rhythmFields" :key="field" class="rhythm-control">
-      <BubbleBoxTrigger tag="span" :title="t('mixtape.rhythmFx.' + field + 'Hint')">{{
-        t('mixtape.rhythmFx.' + field)
-      }}</BubbleBoxTrigger>
+      <BubbleBoxTrigger
+        tag="span"
+        :title="t('mixtape.rhythmFx.' + field + 'Hint')"
+        @dblclick.stop="resetField(field)"
+        >{{ t('mixtape.rhythmFx.' + field) }}</BubbleBoxTrigger
+      >
       <div @wheel.prevent="onShapeWheel(field, $event)">
         <BaseSelect
           :width="76"
@@ -118,11 +152,7 @@ function resetField(field: RhythmField) {
         @change="commit(field, $event)"
         @wheel.prevent="handleFieldWheel(field, $event)"
         @dblclick.stop="resetField(field)"
-        @keydown.home.stop.prevent="resetField(field)"
-        @keydown.left.stop
-        @keydown.right.stop
-        @keydown.up.stop
-        @keydown.down.stop
+        @keydown.stop="onFieldInputKeydown(field, $event)"
         @pointercancel="delete draft[field]"
       />
       <output @dblclick.stop="resetField(field)" @wheel.prevent="handleFieldWheel(field, $event)">{{

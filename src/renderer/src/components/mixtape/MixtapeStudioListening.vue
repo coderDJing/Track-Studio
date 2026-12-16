@@ -32,6 +32,18 @@ function onSoloWheel(event: WheelEvent) {
   }
   if (canCycle.value) listening.cycle()
 }
+function onReviewWheel(event: WheelEvent) {
+  if (!studioRows.value.length || (reviewDisabled && !reviewing.value)) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const next =
+    delta > 0
+      ? (studio.nextStudioTransition.value ??
+        (!studio.studioTransition.value ? studioRows.value[0] : undefined))
+      : (studio.previousStudioTransition.value ??
+        (!studio.studioTransition.value ? studioRows.value.at(-1) : undefined))
+  if (next) studio.selectStudioTransition(next)
+}
 </script>
 <template>
   <div class="studio-listening" :aria-busy="pending">
@@ -92,6 +104,7 @@ function onSoloWheel(event: WheelEvent) {
       :aria-pressed="reviewing"
       :disabled="!reviewing && (!studioRows.length || reviewDisabled)"
       @click="studio.toggleReview"
+      @wheel.prevent="onReviewWheel"
     >
       <svg v-if="!reviewing" viewBox="0 0 16 16" aria-hidden="true">
         <path d="M2 3h12M2 7h5M2 11h4M10 7l5 3.5-5 3.5Z" />
@@ -136,6 +149,10 @@ function onSoloWheel(event: WheelEvent) {
 }
 .studio-listening button:enabled:hover {
   background: var(--hover);
+}
+.studio-listening button:focus-visible {
+  outline: 1px solid var(--studio-amber);
+  outline-offset: 1px;
 }
 .studio-listening button[aria-pressed='true'] {
   border-color: var(--studio-amber);

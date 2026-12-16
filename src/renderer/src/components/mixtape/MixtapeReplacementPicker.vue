@@ -94,6 +94,11 @@ function onKeydown(event: KeyboardEvent) {
     void finish(true)
   }
 }
+const statusText = computed(() =>
+  error.value
+    ? t('mixtape.studio.replacement.unavailable')
+    : selected.value?.title || t('mixtape.studio.replacement.choose')
+)
 onMounted(() => {
   ipc.on('mixtape:studio-replacement', onEvent)
   window.addEventListener('keydown', onKeydown)
@@ -105,14 +110,16 @@ onUnmounted(() => {
 </script>
 <template>
   <div v-if="pick" class="studio-picker-bar replacement-picker">
-    <BubbleBoxTrigger tag="strong" class="studio-picker-title" :title="pick.title">{{
-      t('mixtape.studio.replacement.for', { name: pick.title })
+    <BubbleBoxTrigger
+      tag="strong"
+      class="studio-picker-title"
+      only-when-overflow
+      :title="t('mixtape.studio.replacement.for', { name: pick.title })"
+      >{{ t('mixtape.studio.replacement.for', { name: pick.title }) }}</BubbleBoxTrigger
+    >
+    <BubbleBoxTrigger tag="span" role="status" only-when-overflow :title="statusText">{{
+      statusText
     }}</BubbleBoxTrigger>
-    <span role="status">{{
-      error
-        ? t('mixtape.studio.replacement.unavailable')
-        : selected?.title || t('mixtape.studio.replacement.choose')
-    }}</span>
     <span v-if="!error && selected && (selected.bpm || selected.key)" class="replacement-meta">
       <b v-if="selected.bpm">{{ Number(selected.bpm).toFixed(1) }} BPM</b>
       <b v-if="selected.key">{{ selected.key }}</b>
@@ -199,6 +206,9 @@ onUnmounted(() => {
   border-color: var(--accent);
   background: var(--accent);
   color: #ffffff;
+}
+.studio-picker-bar :deep(button:focus-visible) {
+  outline: 1px solid var(--focus-border, var(--accent));
 }
 .studio-picker-bar :deep(button:disabled) {
   opacity: 0.5;

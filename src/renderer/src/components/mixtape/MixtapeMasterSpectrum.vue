@@ -19,6 +19,19 @@ function toggleFreeze() {
   if (!props.running && !frozen.value) return
   frozen.value = !frozen.value
 }
+function onStageKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key === ' ' || event.key === 'Enter' || (!event.repeat && event.code === 'KeyF')) {
+    event.preventDefault()
+    toggleFreeze()
+  } else if (
+    !event.repeat &&
+    (event.key === 'Home' || event.key === '0' || event.code === 'KeyR')
+  ) {
+    event.preventDefault()
+    resetPeakHold()
+  }
+}
 const format = (db: number) => (Number.isFinite(db) && db > -100 ? db.toFixed(1) : '−∞')
 const peak = computed(() => Math.max(...channels.value.map((c) => c.peak)))
 const rms = computed(
@@ -132,11 +145,16 @@ watch(
     </header>
     <BubbleBoxTrigger
       tag="div"
+      role="button"
+      :tabindex="running || frozen ? 0 : -1"
+      :aria-pressed="frozen"
+      :aria-label="t('mixtape.studio.spectrumFreezeHint')"
       class="spectrum-stage"
       :class="{ 'is-frozen': frozen, 'is-interactive': running || frozen }"
       :title="t('mixtape.studio.spectrumFreezeHint')"
       @click="toggleFreeze"
       @dblclick="resetPeakHold"
+      @keydown="onStageKeydown"
     >
       <svg viewBox="0 0 288 90" preserveAspectRatio="none" aria-hidden="true">
         <path
@@ -198,6 +216,10 @@ header strong {
 }
 .spectrum-stage.is-interactive {
   cursor: pointer;
+}
+.spectrum-stage:focus-visible {
+  outline: 1px solid var(--studio-amber);
+  outline-offset: -1px;
 }
 .spectrum-stage.is-frozen svg {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--studio-amber) 55%, transparent);

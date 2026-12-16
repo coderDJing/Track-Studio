@@ -31,6 +31,26 @@ const hint = computed(() =>
 )
 const root = ref<HTMLElement>()
 const draft = ref<{ time: number; edge?: HandoffEdge } | null>(null)
+const nudgeLabel = ref('')
+let nudgeTimer: ReturnType<typeof setTimeout> | undefined
+function showNudgeDelta(anchor: number, next: number, grid: number[]) {
+  const delta = next - anchor
+  if (!delta) return
+  const origin = grid.findIndex((sec) => Math.abs(sec - anchor) < 0.0002)
+  const target = grid.findIndex((sec) => Math.abs(sec - next) < 0.0002)
+  const inBeats = origin >= 0 && target >= 0
+  const amount = inBeats ? target - origin : Number(delta.toFixed(2))
+  clearTimeout(nudgeTimer)
+  nudgeLabel.value = t(
+    inBeats ? 'mixtape.stemHandoffBeatDelta' : 'mixtape.stemHandoffSecondDelta',
+    {
+      amount: amount > 0 ? `+${amount}` : String(amount)
+    }
+  )
+  nudgeTimer = setTimeout(() => {
+    nudgeLabel.value = ''
+  }, 900)
+}
 const pxPerSec = computed(() => props.pair.outgoing.item.width / props.pair.outgoing.duration)
 const fadeEdges = ['start', 'end'] as const
 const fadeSpan = computed(() => {
@@ -187,41 +207,58 @@ function escape(event: KeyboardEvent) {
 }
 function step(forward: boolean, edge?: HandoffEdge, count = 1) {
   if (drag) return
-  const { anchor, targets } = edge ? edgeTargets.value[edge] : movement.value
+  const { anchor, grid, targets } = edge ? edgeTargets.value[edge] : movement.value
   const candidates = forward
     ? targets.filter((sec) => sec > anchor + 0.0002)
     : targets.filter((sec) => sec < anchor - 0.0002).reverse()
   const next = candidates[Math.min(candidates.length, Math.max(1, count)) - 1]
-  if (next !== undefined) props.editor.commitStemHandoff(props.pair, next, edge)
+  if (next !== undefined) {
+    showNudgeDelta(anchor, next, grid)
+    props.editor.commitStemHandoff(props.pair, next, edge)
+  }
 }
 function resetCenter() {
   if (drag) return
-  const { anchor, min, max, targets } = movement.value
+  const { anchor, grid, min, max, targets } = movement.value
   const mid = (min + max) / 2
   const nearest = targets.reduce((best, sec) =>
     Math.abs(sec - mid) < Math.abs(best - mid) ? sec : best
   )
   if (Math.abs(nearest - anchor) > 0.0002) {
+    showNudgeDelta(anchor, nearest, grid)
     props.editor.commitStemHandoff(props.pair, nearest)
   }
 }
 function handleStepKeydown(event: KeyboardEvent, edge?: HandoffEdge) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
   if (!event.repeat && (event.code === 'Space' || event.key === ' ')) {
     event.preventDefault()
     event.stopPropagation()
     audition()
     return
   }
-  if (!edge && event.key === 'Home') {
+  if (
+    !edge &&
+    (event.key === 'Home' || event.key === '0' || (!event.repeat && event.code === 'KeyR'))
+  ) {
     event.preventDefault()
     event.stopPropagation()
     resetCenter()
     return
   }
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  if (
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight' &&
+    event.code !== 'BracketLeft' &&
+    event.code !== 'BracketRight' &&
+    event.key !== '[' &&
+    event.key !== ']'
+  )
+    return
   event.preventDefault()
   event.stopPropagation()
-  step(event.key === 'ArrowRight', edge, event.shiftKey ? 4 : 1)
+  const forward = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  step(forward, edge, event.shiftKey ? 4 : 1)
 }
 function handleStepWheel(event: WheelEvent, edge?: HandoffEdge) {
   if (drag) return
@@ -235,7 +272,10 @@ function audition() {
   emit('audition', previous.at(-4) ?? props.pair.outgoing.item.startSec)
 }
 watch(() => props.pair, cancel, { flush: 'sync' })
-onBeforeUnmount(cancel)
+onBeforeUnmount(() => {
+  clearTimeout(nudgeTimer)
+  cancel()
+})
 </script>
 
 <template>
@@ -292,7 +332,7 @@ onBeforeUnmount(cancel)
       >
         <span class="stem-handoff__arrows" aria-hidden="true">↔</span>
         <span class="stem-handoff__name">{{
-          dragLabel || t('mixtape.stemHandoffLabel', { stem: stemLabel })
+          dragLabel || nudgeLabel || t('mixtape.stemHandoffLabel', { stem: stemLabel })
         }}</span>
       </bubbleBoxTrigger>
       <bubbleBoxTrigger

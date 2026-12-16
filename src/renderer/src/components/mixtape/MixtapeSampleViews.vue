@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import type { SampleView } from '../../composables/mixtape/studioSampleViews'
 const props = defineProps<{ id: string; views: Map<string, SampleView> }>()
 const { t } = useI18n()
+const rootRef = ref<HTMLElement>()
 const options = [
   { id: 'full', label: 'sampleWaveFull', path: 'M2 8h2m1-3v6m3-9v12m3-9v6m1-3h2' },
   { id: 'pair', label: 'sampleWavePair', path: 'M2 5h3l1-2 2 4 2-2h4M2 11h2l2-2 2 4 2-2h4' },
@@ -22,9 +24,53 @@ function onViewWheel(event: WheelEvent) {
   const next = options[Math.max(0, Math.min(options.length - 1, idx + (delta > 0 ? 1 : -1)))]
   if (next && next.id !== current) change(next.id)
 }
+function activateByIndex(idx: number) {
+  const safe = (idx + options.length) % options.length
+  const target = options[safe]
+  if (!target) return
+  change(target.id)
+  rootRef.value
+    ?.querySelector<HTMLButtonElement>(`[data-view="${target.id}"]`)
+    ?.focus({ preventScroll: true })
+}
+function onViewsKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key >= '1' && event.key <= '3') {
+    event.preventDefault()
+    event.stopPropagation()
+    activateByIndex(Number(event.key) - 1)
+    return
+  }
+  if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    const current = props.views.get(props.id) ?? 'full'
+    const idx = Math.max(
+      0,
+      options.findIndex((opt) => opt.id === current)
+    )
+    const dir =
+      event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    activateByIndex(idx + dir)
+  }
+}
 </script>
 <template>
-  <div class="sample-views" @pointerdown.stop @mousedown.stop @wheel.prevent.stop="onViewWheel">
+  <div
+    ref="rootRef"
+    class="sample-views"
+    @pointerdown.stop
+    @mousedown.stop
+    @wheel.prevent.stop="onViewWheel"
+    @keydown="onViewsKeydown"
+  >
     <BubbleBoxTrigger
       v-for="option of options"
       :key="option.id"

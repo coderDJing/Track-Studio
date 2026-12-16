@@ -346,6 +346,7 @@ function selectRow(event: MouseEvent, id: string) {
     focusId.value = id
     emit('locate', id)
   }
+  table.value?.focus({ preventScroll: true })
 }
 function playFromRow(item: Row) {
   if (item.track.fileMissing || mix.outputRunning.value) return
@@ -505,6 +506,20 @@ function onTableKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     playFromRow(row)
+  } else if (!event.repeat && (event.code === 'KeyT' || event.code === 'KeyG')) {
+    if (visibleSelection.value.size !== 1) return
+    const [selectedId] = visibleSelection.value
+    const row = filtered.value.find((item) => item.track.id === selectedId)
+    if (!row) return
+    if (event.code === 'KeyT' && row.entrance) {
+      event.preventDefault()
+      event.stopPropagation()
+      emit('transition', row.entrance)
+    } else if (event.code === 'KeyG' && !row.track.fileMissing && !mix.outputRunning.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      mix.openBeatAlignDialog(row.track.id)
+    }
   }
 }
 function playFromJourneyNode(id: string) {
@@ -737,6 +752,7 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
   <table
     v-if="entries.length && !previewOrder"
     ref="list"
+    tabindex="0"
     class="studio-tracklist"
     :class="{ 'is-full': full }"
     :aria-label="t('mixtape.studio.panels.tracks')"

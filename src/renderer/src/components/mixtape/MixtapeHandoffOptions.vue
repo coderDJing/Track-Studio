@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { useI18n } from 'vue-i18n'
 import type { useMixtapeStudioUi } from '../../composables/mixtape/useMixtapeStudioUi'
 const props = defineProps<{ studio: ReturnType<typeof useMixtapeStudioUi>; disabled: boolean }>()
 const { t } = useI18n()
+const rootRef = ref<HTMLElement>()
 const { model, apply } = props.studio.tempo
 const modes = ['full', 'half'] as const
 const automatic = computed(() => props.studio.tempoLane.mode.value === 'glide')
@@ -28,14 +29,67 @@ function onTempoModeWheel(event: WheelEvent) {
   if (next === 'custom') custom()
   else void apply(next)
 }
+function activateMode(next: (typeof allModes)[number], focus = false) {
+  const curModel = model.value
+  if (props.disabled || !curModel || !automatic.value || curModel.free || curModel.same) return
+  if (next !== curModel.mode) {
+    if (next === 'custom') custom()
+    else void apply(next)
+  }
+  if (focus) {
+    rootRef.value
+      ?.querySelector<HTMLButtonElement>(`[data-handoff-tempo="${next}"]`)
+      ?.focus({ preventScroll: true })
+  }
+}
+function onTempoKeydown(event: KeyboardEvent) {
+  const curModel = model.value
+  if (
+    props.disabled ||
+    !curModel ||
+    !automatic.value ||
+    curModel.free ||
+    curModel.same ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.isComposing
+  )
+    return
+  if (event.key >= '1' && event.key <= '3') {
+    event.preventDefault()
+    event.stopPropagation()
+    activateMode(allModes[Number(event.key) - 1], true)
+    return
+  }
+  if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    const idx = allModes.indexOf(curModel.mode as (typeof allModes)[number])
+    if (idx < 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    const dir =
+      event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const next = allModes[(idx + dir + allModes.length) % allModes.length]
+    activateMode(next, true)
+  }
+}
 </script>
 <template>
   <div
     v-if="model"
+    ref="rootRef"
     class="handoff-tempo"
     role="group"
     :aria-label="t('mixtape.studio.precision.tempo')"
     @wheel.prevent="onTempoModeWheel"
+    @keydown="onTempoKeydown"
   >
     <span :class="{ free: model.free }"
       >{{ Number(model.from.toFixed(1))

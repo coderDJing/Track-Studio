@@ -28,7 +28,10 @@ function onCardKeydown(event: KeyboardEvent) {
   }
   if (
     !event.repeat &&
-    (event.code === 'Space' || event.key === ' ') &&
+    (event.code === 'Space' ||
+      event.key === ' ' ||
+      event.key === 'Enter' ||
+      event.code === 'KeyA') &&
     props.state.kind !== 'busy' &&
     props.state.kind !== 'error' &&
     !(event.target instanceof Element && event.target.closest('button'))
@@ -50,7 +53,11 @@ onUnmounted(() => window.removeEventListener('keydown', onWindowKeydown))
     :aria-label="t('mixtape.levelCheck.menu')"
     @keydown="onCardKeydown"
   >
-    <div class="transition-check__copy" role="status">
+    <div
+      class="transition-check__copy"
+      role="status"
+      @dblclick="state.kind !== 'busy' && state.kind !== 'error' && emit('audition')"
+    >
       <small>{{ state.title }}</small>
       <span v-if="state.kind === 'error'"
         >{{ t('mixtape.levelCheck.error') }} · {{ state.message }}</span
@@ -142,6 +149,10 @@ onUnmounted(() => window.removeEventListener('keydown', onWindowKeydown))
 }
 .transition-check button:hover {
   background: var(--hover);
+}
+.transition-check button:focus-visible,
+.transition-check:focus-visible {
+  outline: 1px solid var(--focus-border, var(--accent));
 }
 .transition-check button.transition-check__close {
   font-size: 16px;

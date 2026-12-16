@@ -32,12 +32,26 @@ const waveBars = [
 const spectrumBars = [
   42, 68, 88, 96, 84, 72, 64, 78, 90, 62, 54, 48, 58, 44, 36, 40, 30, 24, 28, 20
 ]
+
+function onFrameKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    emit('cycleVisualizer')
+  } else if (!event.repeat && (event.code === 'KeyA' || event.code === 'KeyR')) {
+    event.preventDefault()
+    emit('cycleAspect')
+  }
+}
 </script>
 
 <template>
   <div class="video-preview-wrap" data-video-preview>
     <div
       class="video-frame"
+      role="button"
+      tabindex="0"
+      :aria-label="`${mixTitle || 'Mixtape'} · ${aspect} · ${visualizer}`"
       :class="portrait ? 'is-portrait' : 'is-landscape'"
       :style="{
         '--vp-bg': spec.bg,
@@ -48,6 +62,7 @@ const spectrumBars = [
       @click="emit('cycleVisualizer')"
       @dblclick.stop="emit('cycleAspect')"
       @wheel.prevent="emit('wheelTheme', $event)"
+      @keydown="onFrameKeydown"
     >
       <div class="vp-top-bar" />
       <div class="vp-head">
@@ -127,6 +142,10 @@ const spectrumBars = [
   transition:
     width 0.16s ease,
     height 0.16s ease;
+}
+.video-frame:focus-visible {
+  outline: 1px solid var(--vp-accent);
+  outline-offset: 2px;
 }
 .video-frame.is-landscape {
   width: 240px;

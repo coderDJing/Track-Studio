@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatTransitionTime } from '@shared/playerTime'
 import type { TimelineTrackLayout } from '../../composables/mixtape/types'
@@ -22,6 +22,16 @@ const drag = shallowRef<{
   start: VisibleSplit
   position?: VisibleSplit
 }>()
+const nudgeFlash = shallowRef<{ key: string; sec: number }>()
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+function showNudgeFlash(split: VisibleSplit) {
+  clearTimeout(flashTimer)
+  nudgeFlash.value = { key: `${split.point.pass}:${split.point.sourceSec}`, sec: split.sec }
+  flashTimer = setTimeout(() => {
+    nudgeFlash.value = undefined
+  }, 900)
+}
+onBeforeUnmount(() => clearTimeout(flashTimer))
 const label = (time: number) =>
   t('mixtape.studio.splitTime', { time: formatTransitionTime(props.item.startSec + time) })
 function begin(event: PointerEvent, point: VisibleSplit) {
@@ -67,6 +77,7 @@ function nudgeSplitPoint(point: VisibleSplit, dir: -1 | 1, fine: boolean) {
     Math.abs(position.sec - point.sec) > 0.0005 &&
     !visible.value.some((p) => p !== point && Math.abs(p.sec - position.sec) < 0.001)
   ) {
+    showNudgeFlash(position)
     void props.splits.edit(props.item, point.point, position.point)
   }
 }
@@ -85,6 +96,15 @@ function key(event: KeyboardEvent, point: VisibleSplit) {
     const idx = visible.value.indexOf(point)
     const handles = stage.value?.querySelectorAll<HTMLButtonElement>('.split-handle')
     const target = handles?.[idx + (event.code === 'BracketRight' || event.key === ']' ? 1 : -1)]
+    if (target) {
+      event.preventDefault()
+      target.focus({ preventScroll: true })
+    }
+    return
+  }
+  if (event.key === 'Home' || event.key === 'End') {
+    const handles = stage.value?.querySelectorAll<HTMLButtonElement>('.split-handle')
+    const target = handles?.[event.key === 'Home' ? 0 : handles.length - 1]
     if (target) {
       event.preventDefault()
       target.focus({ preventScroll: true })
@@ -147,9 +167,22 @@ watch([visible, () => props.interactive], () => {
         </svg>
       </BubbleBoxTrigger>
       <output
-        v-if="drag?.start === mark && drag.position"
-        :class="{ 'is-flip-left': clock.duration > 0 && drag.position.sec / clock.duration > 0.82 }"
-        >{{ formatTransitionTime(item.startSec + drag.position.sec) }}</output
+        v-if="
+          (drag?.start === mark && drag.position) ||
+          nudgeFlash?.key === mark.point.pass + ':' + mark.point.sourceSec
+        "
+        :class="{
+          'is-flip-left':
+            clock.duration > 0 &&
+            (drag?.start === mark && drag.position ? drag.position.sec : mark.sec) /
+              clock.duration >
+              0.82
+        }"
+        >{{
+          formatTransitionTime(
+            item.startSec + (drag?.start === mark && drag.position ? drag.position.sec : mark.sec)
+          )
+        }}</output
       >
     </div>
   </div>

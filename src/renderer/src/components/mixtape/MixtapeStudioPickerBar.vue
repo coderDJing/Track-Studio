@@ -139,6 +139,9 @@ function onKeydown(event: KeyboardEvent) {
     void importExport()
   }
 }
+const statusText = computed(
+  () => error.value || destination.value?.name || t('mixtape.studio.exportChoosePlaylist')
+)
 onMounted(() => {
   window.electron.ipcRenderer.on('mixtape:studio-show-project', showProject)
   window.electron.ipcRenderer.on('mixtape:studio-focus-source', handleFocusSource)
@@ -159,12 +162,17 @@ onUnmounted(() => {
 <template>
   <MixtapeReplacementPicker />
   <div v-if="request" class="studio-picker-bar studio-export-picker">
-    <BubbleBoxTrigger tag="strong" class="studio-picker-title" :title="request.fileName">
+    <BubbleBoxTrigger
+      tag="strong"
+      class="studio-picker-title"
+      only-when-overflow
+      :title="t('mixtape.studio.importExportName', { name: request.fileName })"
+    >
       {{ t('mixtape.studio.importExportName', { name: request.fileName }) }}
     </BubbleBoxTrigger>
-    <span role="status">{{
-      error || destination?.name || t('mixtape.studio.exportChoosePlaylist')
-    }}</span>
+    <BubbleBoxTrigger tag="span" role="status" only-when-overflow :title="statusText">{{
+      statusText
+    }}</BubbleBoxTrigger>
     <BubbleBoxTrigger
       tag="button"
       type="button"
@@ -220,7 +228,7 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.studio-picker-bar button {
+.studio-picker-bar :deep(button) {
   padding: 4px 9px;
   border: 1px solid var(--vscode-input-border, var(--border));
   border-radius: 4px;
@@ -228,12 +236,15 @@ onUnmounted(() => {
   background: var(--vscode-btn-bg, var(--bg-elev));
   cursor: pointer;
 }
-.studio-picker-bar button.is-primary {
+.studio-picker-bar :deep(button.is-primary) {
   border-color: var(--accent);
   background: var(--accent);
   color: #ffffff;
 }
-.studio-picker-bar button:disabled {
+.studio-picker-bar :deep(button:focus-visible) {
+  outline: 1px solid var(--focus-border, var(--accent));
+}
+.studio-picker-bar :deep(button:disabled) {
   opacity: 0.5;
   cursor: default;
 }

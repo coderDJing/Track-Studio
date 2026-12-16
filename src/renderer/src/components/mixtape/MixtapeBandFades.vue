@@ -70,9 +70,63 @@ function wheelSwapGap(event: WheelEvent) {
   const next = validGaps[index + (event.deltaY < 0 ? 1 : -1)]
   if (next !== undefined && next !== timing.gap) emit('swap', param, withSwapGap(timing.beat, next))
 }
+function stepSubOption(dir: -1 | 1) {
+  if (disabled) return
+  if (timing) {
+    const maxGap = lastSwapBeat(beats)
+    const validGaps = swapGaps.filter((g) => g === 0 || g < maxGap)
+    const idx = validGaps.indexOf(timing.gap)
+    const next = validGaps[idx + dir]
+    if (idx >= 0 && next !== undefined && next !== timing.gap) {
+      emit('swap', param, withSwapGap(timing.beat, next))
+    }
+    return
+  }
+  if (!active.value) return
+  const current = fades?.[active.value] ?? 100
+  const idx = strengths.indexOf(current)
+  const next = strengths[idx + dir]
+  if (idx >= 0 && next !== undefined && next !== current) {
+    emit('apply', param, active.value, next)
+  }
+}
+function onBandKeydown(event: KeyboardEvent) {
+  if (disabled || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key >= '1' && event.key <= '3') {
+    event.preventDefault()
+    event.stopPropagation()
+    choose(shapes[Number(event.key) - 1])
+  } else if (event.key === '4' || (!event.repeat && event.code === 'KeyS')) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('swap', param)
+  } else if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    stepSubOption(event.code === 'BracketRight' || event.key === ']' ? 1 : -1)
+  } else if (
+    !event.repeat &&
+    (event.key === 'Home' || event.key === '0' || event.code === 'KeyR')
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (timing && timing.gap !== 0) emit('swap', param, withSwapGap(timing.beat, 0))
+    else if (active.value && fades?.[active.value] !== 100) emit('apply', param, active.value, 100)
+  }
+}
 </script>
 <template>
-  <div class="band-fades" role="group" :aria-label="t('mixtape.studio.precision.bandFades')">
+  <div
+    class="band-fades"
+    role="group"
+    :aria-label="t('mixtape.studio.precision.bandFades')"
+    @keydown="onBandKeydown"
+  >
     <span>{{ lane }}</span>
     <div class="band-shapes" @wheel.prevent="onShapeWheel">
       <button

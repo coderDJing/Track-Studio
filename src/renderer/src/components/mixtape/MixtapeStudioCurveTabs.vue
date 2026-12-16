@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM } from '../../composables/mixtape/gainEnvelope'
@@ -23,6 +23,7 @@ const emit = defineEmits<{
   category: [category: StudioTransitionCategory]
 }>()
 const { t } = useI18n()
+const rootRef = ref<HTMLElement>()
 
 function hasParamEdit(paramId: MixtapeEnvelopeParamId) {
   const items = props.row?.items
@@ -51,11 +52,16 @@ const activeTabIndex = computed(() => {
   const toneIndex = studioToneParams.findIndex((option) => option.id === props.param)
   return toneIndex >= 0 ? toneIndex + 1 : 1
 })
-function activateTabByIndex(index: number) {
+function activateTabByIndex(index: number, focus = false) {
   const safe = (index + tabItems.length) % tabItems.length
   const target = tabItems[safe]
   if (target.kind === 'category') emit('category', target.id)
   else emit('select', target.id)
+  if (focus) {
+    rootRef.value?.querySelectorAll<HTMLButtonElement>('button')[safe]?.focus({
+      preventScroll: true
+    })
+  }
 }
 function handleTabsWheel(event: WheelEvent) {
   const dir = event.deltaY > 0 ? 1 : event.deltaY < 0 ? -1 : 0
@@ -64,26 +70,35 @@ function handleTabsWheel(event: WheelEvent) {
 }
 function handleTabsKeydown(event: KeyboardEvent) {
   if (event.ctrlKey || event.metaKey || event.altKey) return
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+  if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
     event.preventDefault()
     event.stopPropagation()
-    activateTabByIndex(activeTabIndex.value + (event.key === 'ArrowRight' ? 1 : -1))
+    const dir =
+      event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    activateTabByIndex(activeTabIndex.value + dir, true)
     return
   }
-  if (event.key === 'Home' || event.code === 'KeyS') {
+  if (event.key === 'Home' || event.key === '0' || event.code === 'KeyS') {
     event.preventDefault()
     event.stopPropagation()
-    emit('category', 'stems')
-  } else if (event.key === 'End' || event.code === 'KeyE') {
+    activateTabByIndex(0, true)
+  } else if (event.key === 'End' || event.key === '5' || event.code === 'KeyE') {
     event.preventDefault()
     event.stopPropagation()
-    emit('category', 'effects')
+    activateTabByIndex(tabItems.length - 1, true)
   } else if (event.key >= '1' && event.key <= '4') {
-    const target = studioToneParams[Number(event.key) - 1]
-    if (target) {
+    const idx = Number(event.key)
+    if (tabItems[idx]) {
       event.preventDefault()
       event.stopPropagation()
-      emit('select', target.id)
+      activateTabByIndex(idx, true)
     }
   }
 }
@@ -91,6 +106,7 @@ function handleTabsKeydown(event: KeyboardEvent) {
 
 <template>
   <div
+    ref="rootRef"
     class="studio-curve-tabs"
     role="group"
     :aria-label="t('mixtape.audition.curves')"

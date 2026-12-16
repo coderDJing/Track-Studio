@@ -11,6 +11,12 @@ import type { useOrderTrackPreview } from '@renderer/composables/mixtape/useOrde
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { drawCompactVisualWaveform } from '../compactVisualWaveformRenderer'
 import { loadWaveformGlobalOverviewData } from '@renderer/composables/horizontalBrowse/horizontalBrowseCompactVisualWaveform'
+import {
+  collectAuditionLandmarks,
+  resolveActiveAuditionSectionIndex,
+  resolveMusicalAuditionStepSec,
+  stepAuditionLandmark
+} from '@renderer/composables/mixtape/pickerAuditionNavigation'
 import { resolveWaveformTimelineTickThemeVariant } from '../waveformTimelineTicks'
 import MixtapePickerPlay from './MixtapePickerPlay.vue'
 import HotCueMarkersLayer from '../HotCueMarkersLayer.vue'
@@ -32,6 +38,17 @@ const showRemaining = ref(false)
 const overview = shallowRef<WaveformGlobalOverviewData | null>(null)
 const hotCues = shallowRef<ISongHotCue[]>([])
 const memoryCues = shallowRef<ISongMemoryCue[]>([])
+const activeSectionIndex = computed(() =>
+  resolveActiveAuditionSectionIndex(audio.value?.sections, elapsed.value)
+)
+const landmarks = computed(() =>
+  collectAuditionLandmarks({
+    durationSec: duration.value,
+    sections: audio.value?.sections,
+    hotCues: hotCues.value,
+    memoryCues: memoryCues.value
+  })
+)
 let observer: ResizeObserver
 let frame = 0
 let mounted = false
@@ -95,11 +112,7 @@ function seek(seconds: number) {
   elapsed.value = props.preview.position()
 }
 function musicalSeekStep(fine: boolean) {
-  const bpm = Number(props.row.bpm)
-  if (Number.isFinite(bpm) && bpm > 0) {
-    return (60 / bpm) * (fine ? 1 : 4)
-  }
-  return fine ? 0.5 : 2
+  return resolveMusicalAuditionStepSec(props.row.bpm, fine)
 }
 function onSeekWheel(e: WheelEvent) {
   if (!duration.value) return
@@ -108,18 +121,49 @@ function onSeekWheel(e: WheelEvent) {
   const step = musicalSeekStep(e.shiftKey)
   seek(elapsed.value + (delta > 0 ? step : -step))
 }
+function onSectionWheel(e: WheelEvent) {
+  const sections = audio.value?.sections
+  if (!sections?.length || !duration.value) return
+  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+  if (!delta) return
+  const cur = activeSectionIndex.value
+  const nextIdx =
+    cur < 0
+      ? delta > 0
+        ? 0
+        : sections.length - 1
+      : Math.max(0, Math.min(sections.length - 1, cur + (delta > 0 ? 1 : -1)))
+  const target = sections[nextIdx]
+  if (target) seek(target.startSec)
+}
 function onSeekKeyDown(e: KeyboardEvent) {
   if (!duration.value) return
-  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= '1' && e.key <= '8') {
-    const slot = Number(e.key) - 1
-    const cue = hotCues.value.find((item) => item.slot === slot)
-    const section = audio.value?.sections[slot]
-    const targetSec = cue?.sec ?? section?.startSec
-    if (targetSec !== undefined) {
-      e.preventDefault()
-      seek(targetSec)
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key >= '1' && e.key <= '8') {
+      const slot = Number(e.key) - 1
+      const cue = hotCues.value.find((item) => item.slot === slot)
+      const section = audio.value?.sections[slot]
+      const targetSec = cue?.sec ?? section?.startSec
+      if (targetSec !== undefined) {
+        e.preventDefault()
+        seek(targetSec)
+      }
+      return
     }
-    return
+    if (e.code === 'BracketLeft' || e.code === 'BracketRight' || e.key === '[' || e.key === ']') {
+      const dir = e.code === 'BracketRight' || e.key === ']' ? 1 : -1
+      const targetSec = stepAuditionLandmark(landmarks.value, elapsed.value, dir)
+      if (targetSec !== null) {
+        e.preventDefault()
+        seek(targetSec)
+      }
+      return
+    }
+    if (!e.repeat && e.code === 'KeyR') {
+      e.preventDefault()
+      showRemaining.value = !showRemaining.value
+      return
+    }
   }
   const step = e.shiftKey ? 5 : 1
   if (e.key === 'ArrowLeft') {
@@ -128,7 +172,7 @@ function onSeekKeyDown(e: KeyboardEvent) {
   } else if (e.key === 'ArrowRight') {
     e.preventDefault()
     seek(Math.min(duration.value, elapsed.value + step))
-  } else if (e.key === 'Home') {
+  } else if (e.key === 'Home' || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '0')) {
     e.preventDefault()
     seek(0)
   } else if (e.key === 'End') {
@@ -201,16 +245,24 @@ onBeforeUnmount(() => {
           :visible-duration-sec="duration"
           size="tiny"
           anchor="bottom"
+          clickable
           show-loop-range
+          @marker-click="seek($event.sec)"
         />
         <i v-if="duration" class="needle" :style="{ left: (100 * elapsed) / duration + '%' }"></i>
       </div>
-      <div v-if="audio?.sections.length && duration" class="sections">
+      <div
+        v-if="audio?.sections.length && duration"
+        class="sections"
+        @wheel.prevent="onSectionWheel"
+      >
         <BubbleBoxTrigger
           v-for="(section, index) in audio.sections"
           :key="section.startSec"
           tag="button"
           type="button"
+          :class="{ 'is-current': index === activeSectionIndex }"
+          :aria-current="index === activeSectionIndex ? 'true' : undefined"
           :title="`${sectionLabels[index]} · ${time(Math.floor(section.startSec))}`"
           :style="{
             left: (100 * section.startSec) / duration + '%',
@@ -222,7 +274,12 @@ onBeforeUnmount(() => {
         </BubbleBoxTrigger>
       </div>
     </div>
-    <button type="button" class="clock" @click="showRemaining = !showRemaining">
+    <button
+      type="button"
+      class="clock"
+      @click="showRemaining = !showRemaining"
+      @dblclick.stop="showRemaining = false"
+    >
       {{
         showRemaining && duration > 0
           ? `−${time(Math.max(0, Math.ceil(duration - elapsed)))}`
@@ -314,6 +371,11 @@ small {
 }
 .sections button:hover {
   color: var(--accent);
+}
+.sections button.is-current {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  font-weight: 600;
 }
 .clock {
   white-space: nowrap;
