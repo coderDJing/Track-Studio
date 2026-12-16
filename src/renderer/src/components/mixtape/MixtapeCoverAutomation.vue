@@ -54,9 +54,7 @@ function chooseLane(value: string) {
   if (value === 'effects') studio.selectStudioCategory('effects')
   else studio.selectStudioCurve(lanes.value.find((l) => l.id === value)?.id ?? 'volume')
 }
-function shapeChange(field: HTMLSelectElement) {
-  const value = field.value
-  field.value = active.value ?? ''
+function applyCoverShape(value: string) {
   if (value === 'swap') {
     void studio.applySwap(lane.value)
     return
@@ -70,6 +68,60 @@ function shapeChange(field: HTMLSelectElement) {
   const amount = depth.value ?? 100
   preferred.value = shape
   if (!fades.value?.[shape]) void studio.applyBand(lane.value, shape, amount)
+}
+function shapeChange(field: HTMLSelectElement) {
+  const value = field.value
+  field.value = active.value ?? ''
+  applyCoverShape(value)
+}
+function stepList<T>(list: readonly T[], current: T, event: WheelEvent): T | undefined {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta || list.length < 2) return undefined
+  const idx = list.indexOf(current)
+  const next =
+    list[Math.max(0, Math.min(list.length - 1, (idx < 0 ? 0 : idx) + (delta > 0 ? 1 : -1)))]
+  return next !== current ? next : undefined
+}
+function wheelCoverParam(event: WheelEvent) {
+  const opts = [...lanes.value.map((l) => l.id), ...(fx.value ? ['effects'] : [])]
+  const next = stepList(opts, parameter.value, event)
+  if (next) chooseLane(next)
+}
+function wheelCoverFx(event: WheelEvent) {
+  if (!fx.value) return
+  const next = stepList(studioTransitionEffects, fx.value.selected, event)
+  if (next) effectChange(next)
+}
+function wheelCoverWet(event: WheelEvent) {
+  if (props.disabled || !fx.value || fx.value.busy || !effectEnabled.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const step = event.shiftKey ? 1 : 5
+  const next = Math.max(0, Math.min(100, wet.value + (delta < 0 ? step : -step)))
+  if (next !== wet.value) saveWet(next)
+}
+function wheelCoverShape(event: WheelEvent) {
+  if (props.disabled) return
+  const opts = [...shapes, 'swap'] as const
+  const cur = (
+    active.value && opts.includes(active.value as (typeof opts)[number]) ? active.value : shapes[0]
+  ) as (typeof opts)[number]
+  const next = stepList(opts, cur, event)
+  if (next) applyCoverShape(next)
+}
+function wheelCoverDepth(event: WheelEvent) {
+  if (props.disabled || !active.value) return
+  const rawList = swap.value
+    ? swapGaps.filter((n) => !(n > 0 && n >= lastSwapBeat(model.value?.beats ?? 0)))
+    : strengths
+  const current = (swap.value?.gap ?? depth.value ?? rawList[0]) as number
+  const next = stepList(rawList as readonly number[], current, event)
+  if (next !== undefined) amountChange(next)
+}
+function wheelCoverTool(event: WheelEvent) {
+  if (props.disabled) return
+  const next = stepList(tools, editor.envelopeTool.value, event)
+  if (next) toolChange(next)
 }
 function amountChange(value: number) {
   if (swap.value) {
@@ -103,6 +155,7 @@ function toolChange(value: string) {
       :value="parameter"
       :aria-label="t('mixtape.studio.coverEditLane')"
       @change="chooseLane(($event.target as HTMLSelectElement).value)"
+      @wheel.prevent="wheelCoverParam"
     >
       <option v-for="option in lanes" :key="option.id" :value="option.id">
         {{ t(option.label) }}
@@ -118,6 +171,7 @@ function toolChange(value: string) {
           :value="fx.selected"
           :aria-label="t('mixtape.studio.curveEffects')"
           @change="effectChange(($event.target as HTMLSelectElement).value)"
+          @wheel.prevent="wheelCoverFx"
         >
           <optgroup
             v-for="(items, id) in studioFxGroups"
@@ -153,9 +207,10 @@ function toolChange(value: string) {
           @input="mixDraft = ($event.target as HTMLInputElement).valueAsNumber"
           @change="saveWet(($event.target as HTMLInputElement).valueAsNumber)"
           @pointercancel="mixDraft = undefined"
+          @wheel.prevent="wheelCoverWet"
           @dblclick="saveWet(100)"
         />
-        <output>{{ wet }}%</output>
+        <output @wheel.prevent="wheelCoverWet" @dblclick="saveWet(100)">{{ wet }}%</output>
       </label>
     </template>
     <template v-else>
@@ -165,6 +220,7 @@ function toolChange(value: string) {
         :aria-label="t('mixtape.studio.precision.bandFades')"
         :disabled="disabled"
         @change="shapeChange($event.target as HTMLSelectElement)"
+        @wheel.prevent="wheelCoverShape"
       >
         <option disabled value="">{{ t('mixtape.studio.handoff.custom') }}</option>
         <option v-for="shape in shapes" :key="shape" :value="shape">
@@ -180,6 +236,7 @@ function toolChange(value: string) {
           :value="swap?.gap ?? depth"
           :disabled="disabled"
           @change="amountChange(Number(($event.target as HTMLSelectElement).value))"
+          @wheel.prevent="wheelCoverDepth"
         >
           <option
             v-for="n in swap ? swapGaps : strengths"
@@ -198,6 +255,7 @@ function toolChange(value: string) {
           :disabled="disabled"
           :aria-label="t('mixtape.envelopeTools')"
           @change="toolChange(($event.target as HTMLSelectElement).value)"
+          @wheel.prevent="wheelCoverTool"
         >
           <option v-for="tool in tools" :key="tool" :value="tool">
             {{ t('mixtape.envelopeTool_' + tool) }}

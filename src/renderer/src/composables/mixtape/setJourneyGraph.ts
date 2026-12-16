@@ -23,7 +23,16 @@ export type SetJourneyGraphModel = {
   energyArea: string
   minBpm: number
   maxBpm: number
+  avgBpm: number
+  minEnergyPct: number
+  maxEnergyPct: number
   hasEnergy: boolean
+}
+
+export function stepAlertNodeIndex(current: number, count: number, reverse = false): number {
+  if (count <= 0) return -1
+  if (current < 0 || current >= count) return reverse ? count - 1 : 0
+  return (current + (reverse ? -1 : 1) + count) % count
 }
 
 export function buildSetJourneyGraph(
@@ -41,6 +50,9 @@ export function buildSetJourneyGraph(
   const validBpms = items.map((i) => i.bpm).filter((b) => Number.isFinite(b) && b > 0)
   const minBpm = validBpms.length ? Math.min(...validBpms) : 120
   const maxBpm = validBpms.length ? Math.max(...validBpms) : 120
+  const avgBpm = validBpms.length
+    ? validBpms.reduce((sum, b) => sum + b, 0) / validBpms.length
+    : 120
   const bpmSpan = Math.max(4, maxBpm - minBpm)
   const bpmFloor = minBpm - (bpmSpan - (maxBpm - minBpm)) / 2
 
@@ -84,6 +96,9 @@ export function buildSetJourneyGraph(
     energyArea,
     minBpm: Number(minBpm.toFixed(1)),
     maxBpm: Number(maxBpm.toFixed(1)),
+    avgBpm: Number(avgBpm.toFixed(1)),
+    minEnergyPct: hasEnergy ? Math.round(minEnergy * 100) : 0,
+    maxEnergyPct: hasEnergy ? Math.round(maxEnergy * 100) : 0,
     hasEnergy
   }
 }

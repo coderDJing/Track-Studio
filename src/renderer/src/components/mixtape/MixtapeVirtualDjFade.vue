@@ -6,6 +6,7 @@ import singleCheckbox from '../singleCheckbox.vue'
 import { formatSongHotCueTime } from '@shared/hotCues'
 import {
   parseFadeTime,
+  stepFadeTimeText,
   virtualDjFadeRows,
   type FadeRow
 } from '../../composables/mixtape/virtualDjFadePoints'
@@ -27,6 +28,25 @@ function value(row: FadeRow, role: FadeRole) {
 function edit(row: FadeRow, role: FadeRole, event: Event) {
   const input = event.target as HTMLInputElement
   edits.set(row.id, { ...edits.get(row.id), [role]: input.value })
+}
+function stepFadeField(row: FadeRow, role: FadeRole, deltaSec: number) {
+  const next = stepFadeTimeText(value(row, role), row[role], row.duration, deltaSec)
+  if (next !== null) {
+    edits.set(row.id, { ...edits.get(row.id), [role]: next })
+  }
+}
+function wheelFadeField(row: FadeRow, role: FadeRole, event: WheelEvent) {
+  if (!enabled.value || !event.deltaY) return
+  const step = event.shiftKey ? 0.1 : 1
+  stepFadeField(row, role, event.deltaY < 0 ? step : -step)
+}
+function resetFadeField(row: FadeRow, role: FadeRole) {
+  const cur = edits.get(row.id)
+  if (!cur || !(role in cur)) return
+  const rest = { ...cur }
+  delete rest[role]
+  if (Object.keys(rest).length) edits.set(row.id, rest)
+  else edits.delete(row.id)
 }
 function invalid(row: FadeRow) {
   const a = parseFadeTime(value(row, 'fadeStart')),
@@ -76,6 +96,15 @@ defineExpose({ valid, selection })
       <summary>
         {{ t('mixtape.vdjFade.title') }}
         <span>{{ t('mixtape.vdjFade.count', { count: pointCount }) }}</span>
+        <button
+          v-if="edits.size > 0"
+          type="button"
+          class="reset-edits-btn"
+          :disabled="busy || !enabled"
+          @click.stop.prevent="edits.clear()"
+        >
+          ↺
+        </button>
       </summary>
       <p>{{ t('mixtape.vdjFade.hint') }}</p>
       <div class="scroll">
@@ -112,6 +141,12 @@ defineExpose({ valid, selection })
                   :aria-label="row.title + ' · ' + t('mixtape.vdjFade.' + role)"
                   :aria-invalid="invalid(row)"
                   @input="edit(row, role, $event)"
+                  @wheel.prevent="!busy && wheelFadeField(row, role, $event)"
+                  @keydown.up.exact.prevent="!busy && stepFadeField(row, role, 1)"
+                  @keydown.down.exact.prevent="!busy && stepFadeField(row, role, -1)"
+                  @keydown.shift.up.prevent="!busy && stepFadeField(row, role, 0.1)"
+                  @keydown.shift.down.prevent="!busy && stepFadeField(row, role, -0.1)"
+                  @dblclick="!busy && resetFadeField(row, role)"
                 />
               </td>
             </tr>
@@ -156,6 +191,22 @@ summary span {
   margin-inline-start: 6px;
   font-weight: 400;
   color: var(--text-secondary);
+}
+.reset-edits-btn {
+  margin-inline-start: 6px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-elev);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.reset-edits-btn:hover:enabled {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 p {
   color: var(--text-secondary);

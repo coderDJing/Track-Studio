@@ -28,6 +28,7 @@ const audio = props.preview.audio
 const sectionLabels = computed(() => sectionDisplayLabels(audio.value?.sections ?? []))
 const duration = computed(() => audio.value?.buffer.duration ?? 0)
 const elapsed = ref(0)
+const showRemaining = ref(false)
 const overview = shallowRef<WaveformGlobalOverviewData | null>(null)
 const hotCues = shallowRef<ISongHotCue[]>([])
 const memoryCues = shallowRef<ISongMemoryCue[]>([])
@@ -90,11 +91,36 @@ function tick() {
   frame = requestAnimationFrame(tick)
 }
 function seek(seconds: number) {
-  props.preview.seek(seconds)
+  props.preview.seek(Math.max(0, Math.min(duration.value || 0, seconds)))
   elapsed.value = props.preview.position()
+}
+function musicalSeekStep(fine: boolean) {
+  const bpm = Number(props.row.bpm)
+  if (Number.isFinite(bpm) && bpm > 0) {
+    return (60 / bpm) * (fine ? 1 : 4)
+  }
+  return fine ? 0.5 : 2
+}
+function onSeekWheel(e: WheelEvent) {
+  if (!duration.value) return
+  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+  if (!delta) return
+  const step = musicalSeekStep(e.shiftKey)
+  seek(elapsed.value + (delta > 0 ? step : -step))
 }
 function onSeekKeyDown(e: KeyboardEvent) {
   if (!duration.value) return
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= '1' && e.key <= '8') {
+    const slot = Number(e.key) - 1
+    const cue = hotCues.value.find((item) => item.slot === slot)
+    const section = audio.value?.sections[slot]
+    const targetSec = cue?.sec ?? section?.startSec
+    if (targetSec !== undefined) {
+      e.preventDefault()
+      seek(targetSec)
+    }
+    return
+  }
   const step = e.shiftKey ? 5 : 1
   if (e.key === 'ArrowLeft') {
     e.preventDefault()
@@ -148,7 +174,7 @@ onBeforeUnmount(() => {
       <small>{{ [row.bpm && row.bpm + ' BPM', row.key].filter(Boolean).join(' · ') }}</small>
     </div>
     <div class="source">
-      <div class="wave">
+      <div class="wave" @wheel.prevent="onSeekWheel">
         <canvas ref="canvas" aria-hidden="true"></canvas>
         <input
           type="range"
@@ -196,7 +222,14 @@ onBeforeUnmount(() => {
         </BubbleBoxTrigger>
       </div>
     </div>
-    <small class="clock">{{ time(Math.floor(elapsed)) }} / {{ time(duration) }}</small>
+    <button type="button" class="clock" @click="showRemaining = !showRemaining">
+      {{
+        showRemaining && duration > 0
+          ? `−${time(Math.max(0, Math.ceil(duration - elapsed)))}`
+          : time(Math.floor(elapsed))
+      }}
+      / {{ time(duration) }}
+    </button>
   </div>
 </template>
 <style scoped>
@@ -284,5 +317,18 @@ small {
 }
 .clock {
   white-space: nowrap;
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-weak);
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.clock:hover {
+  color: var(--text);
+  background: var(--hover);
 }
 </style>

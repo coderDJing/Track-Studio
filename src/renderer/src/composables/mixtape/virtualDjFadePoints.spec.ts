@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
-import { collectVirtualDjFadeRows, parseFadeTime } from './virtualDjFadePoints'
+import { collectVirtualDjFadeRows, parseFadeTime, stepFadeTimeText } from './virtualDjFadePoints'
 import { resetMixtapeGlobalTempoState } from './mixtapeGlobalTempoState'
 import type { MixtapeTrack } from './types'
 import type { MixtapeSampleClip } from '@shared/mixtapeSampleClips'
@@ -107,4 +107,12 @@ it('keeps DJ.Studio beat-derived cues in source audio seconds with a decoder off
     memoryCues: [{ sec: 8.25, comment: 'Mix In', source: 'djstudio' }]
   }
   expect(collectVirtualDjFadeRows([song], [], () => 60)[0].fadeStart).toBeCloseTo(8.25)
+})
+
+it('steps VirtualDJ fade timestamps cleanly within [0, duration] and formats hot cue timecodes', () => {
+  expect(stepFadeTimeText('1:12.500', undefined, 120, 1)).toBe('1:13.500')
+  expect(stepFadeTimeText('1:12.500', undefined, 120, -0.1)).toBe('1:12.400')
+  expect(stepFadeTimeText('', 10, 60, 1)).toBe('0:11.000')
+  expect(stepFadeTimeText('0:00.000', 0, 60, -1)).toBeNull()
+  expect(stepFadeTimeText('0:59.500', undefined, 60, 2)).toBe('1:00.000')
 })

@@ -153,6 +153,37 @@ const labels = { off: 'keyOff', swap: 'keySwap', manual: 'keyManual' }
 const position = computed(() =>
   t('mixtape.studio.keyPosition', { n: Number((pivot.value * beats.value).toFixed(2)) })
 )
+function wheelKeyMode(e: WheelEvent) {
+  if (props.locked || props.busy) return
+  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+  if (!delta) return
+  const enabled = options.filter((o) => !(o === 'swap' && !keys.value.steps))
+  const idx = enabled.indexOf(mode.value)
+  const next = enabled[Math.max(0, Math.min(enabled.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== mode.value) choose(next)
+}
+function wheelKeyGlide(e: WheelEvent) {
+  if (props.locked || props.busy || !saved.value) return
+  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+  if (!delta) return
+  const idx = keyGlides.indexOf(glide.value as (typeof keyGlides)[number])
+  const next =
+    keyGlides[
+      Math.max(0, Math.min(keyGlides.length - 1, (idx < 0 ? 0 : idx) + (delta > 0 ? 1 : -1)))
+    ]
+  if (next !== undefined && next !== glide.value) setTiming({ glide: next })
+}
+function handlePanelKeydown(e: KeyboardEvent) {
+  if (props.locked || props.busy || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+  if (e.target instanceof HTMLElement && e.target.closest('input,select,textarea')) return
+  if (e.key === '1' || e.key === '2' || e.key === '3') {
+    const pick = options[Number(e.key) - 1]
+    if (pick && !(pick === 'swap' && !keys.value.steps)) {
+      e.preventDefault()
+      choose(pick)
+    }
+  }
+}
 </script>
 
 <template>
@@ -182,10 +213,10 @@ const position = computed(() =>
     :aria-label="t('mixtape.studio.keyControl')"
     :style="panelStyle"
     @toggle="!panel?.matches(':popover-open') && (open = false)"
-    @keydown.stop
+    @keydown.stop="handlePanelKeydown"
     @keydown.esc.prevent="closeFromKeyboard"
   >
-    <div class="key-modes">
+    <div class="key-modes" @wheel.prevent="wheelKeyMode">
       <button
         v-for="option in options"
         :key="option"
@@ -300,13 +331,14 @@ const position = computed(() =>
           {{ t('mixtape.studio.keyPivot') }} · {{ position }}
         </button>
       </BubbleBoxTrigger>
-      <label
+      <label @dblclick="setTiming({ glide: 0 })"
         >{{ t('mixtape.studio.keyGlide') }}
         <select
           data-key-glide
           :value="glide"
           :disabled="busy || !saved"
           @change="setTiming({ glide: Number(($event.target as HTMLSelectElement).value) })"
+          @wheel.prevent="wheelKeyGlide"
         >
           <option v-for="n in keyGlides" :key="n" :value="n">
             {{ n ? t('mixtape.studio.delayBeatUnit', { n }) : t('mixtape.studio.keyInstant') }}

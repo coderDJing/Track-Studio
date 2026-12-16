@@ -228,6 +228,20 @@ function applyPreset(id: StudioMasterPresetId) {
     compressor: { ...preset.compressor }
   })
 }
+function wheelMasterPreset(event: WheelEvent) {
+  if (disabled.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const curIdx = activePreset.value ? studioMasterPresetIds.indexOf(activePreset.value) : -1
+  const nextIdx =
+    curIdx < 0
+      ? delta > 0
+        ? 0
+        : studioMasterPresetIds.length - 1
+      : Math.max(0, Math.min(studioMasterPresetIds.length - 1, curIdx + (delta > 0 ? 1 : -1)))
+  const target = studioMasterPresetIds[nextIdx]
+  if (target && target !== activePreset.value) applyPreset(target)
+}
 function change(param: Param, reset = false) {
   if (disabled.value) return
   if (reset) draft.value[param] = ranges[param].initial
@@ -280,6 +294,7 @@ function text(param: Param) {
         class="master-presets"
         role="group"
         :aria-label="t('mixtape.studio.masterPresets.label')"
+        @wheel.prevent="wheelMasterPreset"
       >
         <bubbleBoxTrigger
           v-for="presetId in studioMasterPresetIds"
@@ -421,7 +436,9 @@ function text(param: Param) {
             @wheel.prevent.stop="wheelParam(key, $event)"
             @keydown.home.prevent="change(key, true)"
           />
-          <output @dblclick="change(key, true)">{{ text(key) }}</output>
+          <output @dblclick="change(key, true)" @wheel.prevent.stop="wheelParam(key, $event)">{{
+            text(key)
+          }}</output>
         </label>
         <bubbleBoxTrigger
           v-if="bank === 'limiter'"

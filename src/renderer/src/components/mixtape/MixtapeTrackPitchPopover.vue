@@ -38,6 +38,15 @@ function handlePopoverKeydown(event: KeyboardEvent) {
   ) {
     event.preventDefault()
     void tool.change(bestMatch.value.shift)
+  } else if (
+    (event.key === 'f' || event.key === 'F') &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    mode.value === 'repitch'
+  ) {
+    event.preventDefault()
+    void tool.configure({ formants: !profile.value.formants })
   }
 }
 const profile = computed(() => tool.settings.value.pitchProfile)
@@ -86,6 +95,25 @@ function nudgePitchWheel(event: WheelEvent) {
   if (next === shift.value) return
   void tool.change(next)
 }
+function wheelPitchMode(event: WheelEvent) {
+  if (tool.busy.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = pitchModes.indexOf(mode.value)
+  const next = pitchModes[Math.max(0, Math.min(pitchModes.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== mode.value) void tool.setMode(next)
+}
+function wheelPitchPreset(event: WheelEvent) {
+  if (mode.value !== 'repitch' || tool.busy.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = pitchPresets.indexOf(profile.value.preset)
+  const next =
+    pitchPresets[Math.max(0, Math.min(pitchPresets.length - 1, idx + (delta > 0 ? 1 : -1)))]
+  if (next && next !== profile.value.preset) {
+    void tool.configure({ preset: next, formants: next === 'vocals' })
+  }
+}
 </script>
 
 <template>
@@ -103,7 +131,12 @@ function nudgePitchWheel(event: WheelEvent) {
       @keydown.stop="handlePopoverKeydown"
       @keydown.esc.stop.prevent="closeFromKeyboard"
     >
-      <div class="pitch-tabs" role="group" :aria-label="t('mixtape.studio.pitchMode')">
+      <div
+        class="pitch-tabs"
+        role="group"
+        :aria-label="t('mixtape.studio.pitchMode')"
+        @wheel.prevent="wheelPitchMode"
+      >
         <BubbleBoxTrigger
           v-for="item in pitchModes"
           :key="item"
@@ -120,7 +153,12 @@ function nudgePitchWheel(event: WheelEvent) {
       </div>
       <div class="pitch-material" :inert="mode !== 'repitch'">
         <span>{{ t('mixtape.studio.pitchPreset') }}</span>
-        <div class="pitch-tabs" role="group" :aria-label="t('mixtape.studio.pitchPreset')">
+        <div
+          class="pitch-tabs"
+          role="group"
+          :aria-label="t('mixtape.studio.pitchPreset')"
+          @wheel.prevent="wheelPitchPreset"
+        >
           <BubbleBoxTrigger
             v-for="item in pitchPresets"
             :key="item"
@@ -139,6 +177,7 @@ function nudgePitchWheel(event: WheelEvent) {
           tag="label"
           class="formant-toggle"
           :title="t('mixtape.studio.pitchFormantsHint')"
+          shortcut="F"
         >
           <input
             type="checkbox"
@@ -159,6 +198,7 @@ function nudgePitchWheel(event: WheelEvent) {
           tag="button"
           type="button"
           :title="t('mixtape.trackPitch.down')"
+          shortcut="↓"
           :aria-label="t('mixtape.trackPitch.down')"
           :aria-disabled="tool.busy.value || shift <= -MAX_PITCH_SEMITONES"
           @click="tool.change(shift - 1)"
@@ -169,6 +209,7 @@ function nudgePitchWheel(event: WheelEvent) {
           type="button"
           class="offset"
           :title="t('mixtape.trackPitch.reset')"
+          shortcut="0"
           :aria-label="t('mixtape.trackPitch.reset')"
           :aria-disabled="tool.busy.value || shift === 0"
           @click="tool.change(0)"
@@ -178,6 +219,7 @@ function nudgePitchWheel(event: WheelEvent) {
           tag="button"
           type="button"
           :title="t('mixtape.trackPitch.up')"
+          shortcut="↑"
           :aria-label="t('mixtape.trackPitch.up')"
           :aria-disabled="tool.busy.value || shift >= MAX_PITCH_SEMITONES"
           @click="tool.change(shift + 1)"
@@ -192,6 +234,7 @@ function nudgePitchWheel(event: WheelEvent) {
         data-pitch-automatch
         :disabled="tool.busy.value"
         :title="t('mixtape.studio.pitchAutoMatchHint')"
+        shortcut="M"
         @click="tool.change(bestMatch.shift)"
       >
         {{ t('mixtape.studio.pitchAutoMatch') }} · {{ formatPitchOffset(bestMatch.shift) }}
@@ -202,6 +245,7 @@ function nudgePitchWheel(event: WheelEvent) {
         :inert="mode === 'vinyl'"
         role="group"
         :aria-label="t('mixtape.studio.pitchCompare')"
+        @wheel.prevent="nudgePitchWheel"
       >
         <div class="pitch-labels">
           <strong>{{ tool.keyOf(tool.track.value) || '—' }}</strong>

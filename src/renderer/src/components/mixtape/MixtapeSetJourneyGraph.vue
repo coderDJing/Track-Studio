@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import {
   buildSetJourneyGraph,
+  stepAlertNodeIndex,
   type SetJourneyPointInput
 } from '../../composables/mixtape/setJourneyGraph'
 
@@ -37,12 +38,44 @@ const hoveredNode = computed(
   () => graph.value?.nodes.find((node) => node.id === hoveredNodeId.value) ?? null
 )
 const alertNodes = computed(() => graph.value?.nodes.filter((node) => node.hasAlert) ?? [])
+const nodesWrapRef = ref<HTMLElement>()
 let lastAlertIndex = -1
-function jumpToNextAlert() {
+function jumpToAlert(reverse = false) {
   const list = alertNodes.value
   if (!list.length) return
-  lastAlertIndex = (lastAlertIndex + 1) % list.length
+  lastAlertIndex = stepAlertNodeIndex(lastAlertIndex, list.length, reverse)
   emit('locate', list[lastAlertIndex].id)
+}
+function onAlertWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  jumpToAlert(delta < 0)
+}
+function onNodeKeydown(index: number, event: KeyboardEvent) {
+  const nodes = graph.value?.nodes
+  if (!nodes?.length) return
+  if (
+    (event.key === 'p' || event.key === 'P') &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey
+  ) {
+    event.preventDefault()
+    emit('play', nodes[index].id)
+    return
+  }
+  let targetIdx = -1
+  if (event.key === 'ArrowLeft') targetIdx = Math.max(0, index - 1)
+  else if (event.key === 'ArrowRight') targetIdx = Math.min(nodes.length - 1, index + 1)
+  else if (event.key === 'Home') targetIdx = 0
+  else if (event.key === 'End') targetIdx = nodes.length - 1
+  if (targetIdx < 0 || targetIdx === index) return
+  event.preventDefault()
+  const target = nodes[targetIdx]
+  hoveredNodeId.value = target.id
+  emit('locate', target.id)
+  const buttons = nodesWrapRef.value?.querySelectorAll<HTMLButtonElement>('.journey-node')
+  buttons?.[targetIdx]?.focus({ preventScroll: true })
 }
 </script>
 
@@ -77,18 +110,26 @@ function jumpToNextAlert() {
           type="button"
           class="legend-alert-btn"
           :title="t('mixtape.studio.setJourneyAlertJumpHint', { count: alertNodes.length })"
-          @click="jumpToNextAlert"
+          @click="jumpToAlert($event.shiftKey)"
+          @wheel.prevent="onAlertWheel"
         >
           {{ t('mixtape.studio.setJourneyAlertCount', { count: alertNodes.length }) }}
         </BubbleBoxTrigger>
-        <span class="legend-item is-bpm">
+        <BubbleBoxTrigger tag="span" class="legend-item is-bpm" :title="`Avg ${graph.avgBpm} BPM`">
           <i aria-hidden="true" />
           {{ t('mixtape.studio.setJourneyBpm', { min: graph.minBpm, max: graph.maxBpm }) }}
-        </span>
-        <span v-if="graph.hasEnergy" class="legend-item is-energy">
+        </BubbleBoxTrigger>
+        <BubbleBoxTrigger
+          v-if="graph.hasEnergy"
+          tag="span"
+          class="legend-item is-energy"
+          :title="`${t('mixtape.studio.setJourneyEnergy')} ${graph.minEnergyPct}%–${graph.maxEnergyPct}%`"
+        >
           <i aria-hidden="true" />
-          {{ t('mixtape.studio.setJourneyEnergy') }}
-        </span>
+          {{ t('mixtape.studio.setJourneyEnergy') }} {{ graph.minEnergyPct }}–{{
+            graph.maxEnergyPct
+          }}%
+        </BubbleBoxTrigger>
       </div>
     </header>
     <div v-if="!collapsed" class="set-journey-canvas">
@@ -110,9 +151,9 @@ function jumpToNextAlert() {
         <polyline v-if="graph.energyPolyline" class="energy-line" :points="graph.energyPolyline" />
         <polyline class="bpm-line" :points="graph.bpmPolyline" />
       </svg>
-      <div class="set-journey-nodes">
+      <div ref="nodesWrapRef" class="set-journey-nodes">
         <BubbleBoxTrigger
-          v-for="node in graph.nodes"
+          v-for="(node, idx) in graph.nodes"
           :key="node.id"
           tag="button"
           wrapper-tag="span"
@@ -149,6 +190,7 @@ function jumpToNextAlert() {
           @blur="hoveredNodeId === node.id && (hoveredNodeId = '')"
           @click="emit('locate', node.id)"
           @dblclick.stop="emit('play', node.id)"
+          @keydown="onNodeKeydown(idx, $event)"
         />
       </div>
     </div>
