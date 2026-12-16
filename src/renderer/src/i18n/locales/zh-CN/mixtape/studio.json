@@ -1337,6 +1337,7 @@
   "playTrackBlockHint": "从当前效果器块位置前 0.5 秒开始试听",
   "zoomTrackBlockHint": "在时间线中缩放定位到当前效果器块",
   "duplicateTrackBlockHint": "在紧邻位置复制当前效果器块",
+  "curveRowResetHint": "双击将此段曲线重置为 0 dB",
   "harmonizePrevProposal": "上一个编排方案",
   "cutEntire": "请至少保留一小段音频。",
   "cutLocked": "请先解锁受影响的交接。",

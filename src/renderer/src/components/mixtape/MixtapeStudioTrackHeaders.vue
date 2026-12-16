@@ -127,6 +127,23 @@ function locateDeckTrack(trackId: string, openEditor = false) {
   props.mix.locateTrackOnTimeline(trackId)
   if (openEditor) props.studio.selectStudioPanel('track')
 }
+function wheelActiveTrack(event: WheelEvent) {
+  if (!event.deltaY) return
+  const tracks = props.mix.tracks.value
+  if (!tracks.length) return
+  const curId = activeTrack.value?.id
+  const curIdx = curId ? tracks.findIndex((item) => item.id === curId) : -1
+  const nextIdx =
+    curIdx < 0
+      ? event.deltaY > 0
+        ? 0
+        : tracks.length - 1
+      : Math.max(0, Math.min(tracks.length - 1, curIdx + (event.deltaY > 0 ? 1 : -1)))
+  const target = tracks[nextIdx]
+  if (!target || target.id === curId) return
+  props.mix.transitionAudio.seek(Number(target.startSec) || 0)
+  props.mix.locateTrackOnTimeline(target.id)
+}
 </script>
 
 <template>
@@ -142,6 +159,7 @@ function locateDeckTrack(trackId: string, openEditor = false) {
           :disabled="!hasGrid"
           :title="t('mixtape.studio.rulerHint')"
           @click="showBars = !showBars"
+          @wheel.prevent="hasGrid && $event.deltaY && (showBars = !showBars)"
           >{{
             t(hasGrid && showBars ? 'mixtape.studio.bars' : 'mixtape.studio.time')
           }}</bubbleBoxTrigger
@@ -155,6 +173,8 @@ function locateDeckTrack(trackId: string, openEditor = false) {
           :disabled="!activeTrack"
           :title="t('mixtape.studio.trackPosition')"
           @click="activeTrack && mix.locateTrackOnTimeline(activeTrack.id)"
+          @dblclick="activeTrack && locateDeckTrack(activeTrack.id, true)"
+          @wheel.prevent="wheelActiveTrack"
         >
           <strong>{{ activeTrack?.mixOrder ?? 0 }} / {{ mix.tracks.value.length }}</strong>
         </bubbleBoxTrigger>
@@ -182,11 +202,19 @@ function locateDeckTrack(trackId: string, openEditor = false) {
       <div
         v-else-if="eqOverview"
         class="studio-transition-hint studio-eq-legend"
+        role="group"
         :aria-label="t('mixtape.studio.curveView.eq')"
       >
-        <span v-for="item in eqLegend" :key="item.id" :data-automation-param="item.id">
+        <button
+          v-for="item in eqLegend"
+          :key="item.id"
+          type="button"
+          class="studio-eq-legend__btn"
+          :data-automation-param="item.id"
+          @click="studio.selectStudioCurve(item.id)"
+        >
           {{ t(item.label) }}
-        </span>
+        </button>
       </div>
       <div
         v-else-if="hasTransitions || sampleMode"
@@ -651,13 +679,27 @@ function locateDeckTrack(trackId: string, openEditor = false) {
 .studio-transition-hint--sample {
   background: color-mix(in srgb, var(--studio-amber) 15%, var(--bg-elev));
 }
-.studio-eq-legend span {
+.studio-eq-legend span,
+.studio-eq-legend__btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   white-space: nowrap;
 }
-.studio-eq-legend span::before {
+.studio-eq-legend__btn {
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.studio-eq-legend__btn:hover {
+  background: var(--hover);
+}
+.studio-eq-legend span::before,
+.studio-eq-legend__btn::before {
   width: 8px;
   height: 2px;
   border-radius: 1px;

@@ -1,11 +1,10 @@
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { t } from '@renderer/utils/translate'
 import { redoChords, undoChord } from './mixtapeShortcuts'
 
 export function useMixtapeShortcutLabels() {
   const runtime = useRuntimeStore()
-  const { t } = useI18n()
   const isMac = computed(() => runtime.platform === 'Mac')
 
   function formatChord(chord: string) {

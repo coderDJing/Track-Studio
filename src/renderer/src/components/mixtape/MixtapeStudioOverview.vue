@@ -88,10 +88,14 @@ const transitionZones = computed(() => {
 })
 const clashZones = computed(() => transitionZones.value.filter((zone) => zone.hasClash))
 let lastClashJumpIndex = -1
-function jumpToNextClash() {
+function jumpToClash(delta: -1 | 1 = 1) {
   const list = clashZones.value
   if (!list.length || !hasArrangement.value) return
-  lastClashJumpIndex = (lastClashJumpIndex + 1) % list.length
+  if (lastClashJumpIndex < 0) {
+    lastClashJumpIndex = delta > 0 ? 0 : list.length - 1
+  } else {
+    lastClashJumpIndex = (lastClashJumpIndex + delta + list.length) % list.length
+  }
   const target = list[lastClashJumpIndex]
   const centerSec = (target.start + target.end) / 2
   mix.transitionAudio.seek(target.start)
@@ -244,6 +248,18 @@ function clearOverviewHover() {
 }
 function nudgeOverview(event: KeyboardEvent) {
   if (!hasArrangement.value || event.altKey || event.ctrlKey || event.metaKey) return
+  if (event.key === '0' || event.key === 'f' || event.key === 'F') {
+    event.preventDefault()
+    event.stopPropagation()
+    fitTimelineProject(mix)
+    return
+  }
+  if ((event.key === 'c' || event.key === 'C') && clashZones.value.length > 0) {
+    event.preventDefault()
+    event.stopPropagation()
+    jumpToClash(event.shiftKey ? -1 : 1)
+    return
+  }
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     event.preventDefault()
     event.stopPropagation()
@@ -317,7 +333,8 @@ function wheelLaneSize(event: WheelEvent) {
         type="button"
         class="studio-overview-clash-pill"
         :title="t('mixtape.studio.overviewClashJumpHint', { count: clashZones.length })"
-        @click="jumpToNextClash"
+        @click="jumpToClash($event.shiftKey ? -1 : 1)"
+        @wheel.prevent="jumpToClash($event.deltaY < 0 ? -1 : 1)"
       >
         {{ t('mixtape.studio.overviewClashCount', { count: clashZones.length }) }}
       </bubbleBoxTrigger>

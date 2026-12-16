@@ -1337,6 +1337,7 @@
   "playTrackBlockHint": "Audition from 0.5 s before this FX block",
   "zoomTrackBlockHint": "Zoom timeline to selected FX block",
   "duplicateTrackBlockHint": "Duplicate selected FX block right next to it",
+  "curveRowResetHint": "Double-click to flatten this curve segment to 0 dB",
   "harmonizePrevProposal": "Previous arrangement proposal",
   "cutEntire": "Keep a portion of the track when splicing.",
   "cutLocked": "Unlock the affected transition before splicing.",

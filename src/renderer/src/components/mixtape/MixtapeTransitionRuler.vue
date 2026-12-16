@@ -46,7 +46,12 @@ function finish(e: PointerEvent) {
   void props.move.move(amount)
 }
 function step(direction: number) {
-  if (!props.move.disabled.value) void props.move.move(props.move.offset(direction, 'beat'))
+  if (!props.move.disabled.value && props.move.room.value)
+    void props.move.move(props.move.offset(direction, 'beat'))
+}
+function onWheel(e: WheelEvent) {
+  if (!e.deltaY || gesture) return
+  step((e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 4 : 1))
 }
 watch([model, () => props.move.disabled.value], cancel)
 </script>
@@ -68,8 +73,11 @@ watch([model, () => props.move.disabled.value], cancel)
     @lostpointercapture="cancel"
     @mousedown.stop
     @click.stop
-    @keydown.left.stop.prevent="step(-1)"
-    @keydown.right.stop.prevent="step(1)"
+    @wheel.prevent.stop="onWheel"
+    @keydown.shift.left.stop.prevent="step(-4)"
+    @keydown.shift.right.stop.prevent="step(4)"
+    @keydown.left.exact.stop.prevent="step(-1)"
+    @keydown.right.exact.stop.prevent="step(1)"
     @keydown.esc.stop.prevent="cancel"
   />
 </template>

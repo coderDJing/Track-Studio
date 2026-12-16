@@ -97,6 +97,7 @@ const nextTransitionHint = computed(() => {
         :aria-label="t('mixtape.studio.clockToggleHint')"
         :aria-pressed="clockMode !== 'elapsed'"
         @click="toggleClockMode"
+        @dblclick.stop="clockMode = 'elapsed'"
         @wheel.prevent="onClockWheel"
       >
         <strong>{{ displayedClock }}</strong
@@ -219,7 +220,7 @@ const nextTransitionHint = computed(() => {
           <path d="M10 3v3m0 8v3M3 10h3m8 0h3" />
         </svg>
       </bubbleBoxTrigger>
-      <span class="dock-volume"
+      <span class="dock-volume" @dblclick.stop="emit('volume', 1)"
         ><WindowVolumeDial
           :model-value="volume"
           :size="26"

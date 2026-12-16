@@ -127,17 +127,19 @@ onUnmounted(() => {
         >
           <div class="mixtape-output-progress__fill" :style="progressFillStyle"></div>
         </div>
-        <div class="mixtape-output-progress__stage">{{ stageText }}</div>
+        <div class="mixtape-output-progress__stage" aria-live="polite">{{ stageText }}</div>
         <div v-if="timingText" class="mixtape-output-progress__timing">{{ timingText }}</div>
       </div>
       <div class="dialog-footer mixtape-output-progress__footer">
-        <div
+        <button
+          type="button"
           class="button mixtape-output-progress__action"
           :class="{ 'is-busy': cancelRequested }"
+          :disabled="cancelRequested"
           @click="requestCancel"
         >
           {{ cancelLabel }} <kbd v-if="!cancelRequested" aria-hidden="true">Esc</kbd>
-        </div>
+        </button>
       </div>
     </div>
   </div>
@@ -203,7 +205,13 @@ onUnmounted(() => {
 .mixtape-output-progress__action {
   min-width: 132px;
   box-sizing: border-box;
+  font: inherit;
   text-align: center;
+}
+
+.mixtape-output-progress__action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .mixtape-output-progress__action.is-busy {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   buildMixEnvelopePolylineByControlPoints,
@@ -12,6 +12,13 @@ import {
   resolveMagneticEnvelopeTime,
   splitEnvelopeAt
 } from '@renderer/composables/mixtape/gainEnvelopeEditing'
+import {
+  findNearestWindowPointIndex,
+  hasNonUnityWindowPoints,
+  nudgeEnvelopeGainByDb,
+  resetWindowPointsToUnity
+} from '@renderer/composables/mixtape/transitionCurveRowEdit'
+import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import {
   curveWindows,
   windowPoints,
@@ -91,7 +98,72 @@ const visible = computed(() =>
     }
   })
 )
+let wheelReadoutTimer: number | undefined
+onBeforeUnmount(() => {
+  window.clearTimeout(wheelReadoutTimer)
+})
+const hasWindowEdit = computed(() =>
+  spans.value.some((span) => hasNonUnityWindowPoints(windowPoints(props.lane, points.value, span)))
+)
+function resetRowWindowsToUnity() {
+  if (props.disabled || drag || !hasWindowEdit.value) return
+  const before = points.value
+  let current = before
+  for (const span of spans.value) {
+    const inner = windowPoints(props.lane, current, span)
+    if (!hasNonUnityWindowPoints(inner)) continue
+    current = commitWindowPoints(
+      props.lane,
+      current,
+      span,
+      resetWindowPointsToUnity(inner),
+      props.duration
+    )
+  }
+  if (current !== before) emit('edit', before, current)
+}
+function wheelPoint(e: WheelEvent, span: CurveWindow) {
+  if (props.disabled || drag || !e.deltaY) return
+  const target = e.currentTarget as HTMLElement
+  const r = target.getBoundingClientRect()
+  if (!(r.width > 0) || !(r.height > 0)) return
+  const inner = windowPoints(props.lane, points.value, span).map((p) => ({ ...p }))
+  const index = findNearestWindowPointIndex({
+    points: inner,
+    spanStart: span.start,
+    spanEnd: span.end,
+    lane: props.lane,
+    widthPx: r.width,
+    heightPx: r.height,
+    offsetX: e.clientX - r.left,
+    offsetY: e.clientY - r.top
+  })
+  if (index < 0) return
+  const stepDb = (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 0.1 : 0.5)
+  const nextGain = nudgeEnvelopeGainByDb(props.lane, inner[index].gain, stepDb)
+  if (Math.abs(nextGain - inner[index].gain) < 0.00001) return
+  const before = points.value
+  inner[index] = { ...inner[index], gain: nextGain }
+  const after = commitWindowPoints(props.lane, before, span, inner, props.duration)
+  const rangeSpan = props.range.end - props.range.start
+  const globalSec = span.begin + (inner[index].sec - span.start)
+  dragReadout.value = {
+    leftPct:
+      rangeSpan > 0
+        ? Math.max(4, Math.min(96, ((globalSec - props.range.start) / rangeSpan) * 100))
+        : 50,
+    text: formatGainReadout(nextGain),
+    spanBegin: span.begin,
+    index
+  }
+  window.clearTimeout(wheelReadoutTimer)
+  wheelReadoutTimer = window.setTimeout(() => {
+    if (!drag) dragReadout.value = null
+  }, 900)
+  emit('edit', before, after)
+}
 function cancel() {
+  window.clearTimeout(wheelReadoutTimer)
   const g = drag
   drag = undefined
   draft.value = undefined
@@ -234,7 +306,14 @@ watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
 </script>
 <template>
   <div class="curve-row" :data-handoff-stem="lane">
-    <span class="curve-name">{{ t('mixtape.laneNames.' + lane) }}</span>
+    <BubbleBoxTrigger
+      tag="span"
+      class="curve-name"
+      :class="{ 'is-edited': !disabled && hasWindowEdit }"
+      :title="!disabled && hasWindowEdit ? t('mixtape.studio.curveRowResetHint') : ''"
+      @dblclick.stop.prevent="resetRowWindowsToUnity"
+      >{{ t('mixtape.laneNames.' + lane) }}</BubbleBoxTrigger
+    >
     <div class="curve-plot">
       <i
         v-for="beat in beats"
@@ -254,6 +333,7 @@ watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
         @pointerdown.prevent="begin($event, span)"
         @dblclick.prevent.stop="editPointAction($event, span)"
         @contextmenu.prevent.stop="editPointAction($event, span)"
+        @wheel.prevent.stop="wheelPoint($event, span)"
         @pointermove="motion"
         @pointerup="end"
         @pointercancel="cancel"
@@ -301,6 +381,14 @@ watch([points, spans, () => props.disabled], cancel, { flush: 'sync' })
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  user-select: none;
+}
+.curve-name.is-edited {
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.curve-name.is-edited:hover {
+  color: var(--text);
 }
 .curve-plot {
   flex: 1;

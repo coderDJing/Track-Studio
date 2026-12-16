@@ -227,6 +227,24 @@ function zoomTransition() {
   props.mix.suspendFollowPlayhead()
   void zoomToTimelineRange(props.mix, props.row.start, props.row.end, 0.72)
 }
+function wheelPreset(event: WheelEvent) {
+  if (!event.deltaY) return
+  stepPreset(event.deltaY > 0 ? 1 : -1)
+}
+function wheelCategory(event: WheelEvent) {
+  if (!event.deltaY) return
+  const idx = categories.findIndex((item) => item.id === props.category)
+  if (idx < 0) return
+  const next = categories[idx + (event.deltaY > 0 ? 1 : -1)]
+  if (next) emit('category', next.id)
+}
+function wheelCompareVersion(event: WheelEvent) {
+  if (!event.deltaY || !props.audition.ready.value || props.audition.busy.value) return
+  const next = event.deltaY > 0 ? 'current' : 'before'
+  if (props.audition.trackSolo.value || props.audition.version.value !== next) {
+    props.audition.choose(next)
+  }
+}
 const versions = ['before', 'current'] as const
 const transitionMeta = computed(() => {
   const overlapSec = Math.max(0, props.row.end - props.row.start)
@@ -729,6 +747,7 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
         class="studio-compare"
         role="group"
         :aria-label="t('mixtape.audition.compare')"
+        @wheel.prevent="wheelCompareVersion"
       >
         <BubbleBoxTrigger
           v-for="(version, index) in versions"
@@ -784,7 +803,7 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
         role="group"
         :aria-label="t('mixtape.audition.presets')"
       >
-        <div class="studio-presets-heading">
+        <div class="studio-presets-heading" @wheel.prevent="wheelPreset">
           <span>{{ t('mixtape.audition.presets') }}</span>
           <div class="studio-presets-actions">
             <BubbleBoxTrigger
@@ -881,7 +900,12 @@ const categoryHasEdit = computed<Record<StudioTransitionCategory, boolean>>(() =
           {{ t('mixtape.audition.stemCrossfade', { stem: t('mixtape.laneNames.' + param) }) }}
         </button>
       </div>
-      <div class="studio-inspector-list" role="group" :aria-label="t('mixtape.audition.curves')">
+      <div
+        class="studio-inspector-list"
+        role="group"
+        :aria-label="t('mixtape.audition.curves')"
+        @wheel.prevent="wheelCategory"
+      >
         <span>{{ t('mixtape.audition.curves') }}</span>
         <button
           v-for="item in categories"

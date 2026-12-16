@@ -21,6 +21,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const phrases = computed(() => studioTrackPhrases(track, duration))
 type Phrase = (typeof phrases.value)[number]
+const railEl = shallowRef<HTMLElement | null>(null)
 const menu = shallowRef<{
   index: number
   x: number
@@ -37,8 +38,11 @@ watch(
   }
 )
 function openMenu(event: MouseEvent, p: Phrase) {
-  const target = event.currentTarget as HTMLElement
-  const rect = target.closest('.phrase-rail')!.getBoundingClientRect()
+  const rail =
+    railEl.value ??
+    (event.currentTarget as HTMLElement | null)?.closest<HTMLElement>('.phrase-rail')
+  if (!rail) return
+  const rect = rail.getBoundingClientRect()
   const left = rect.left + p.left * rect.width
   const width = p.width * rect.width
   const keyboard = event.clientX === 0 && event.clientY === 0
@@ -46,6 +50,18 @@ function openMenu(event: MouseEvent, p: Phrase) {
   const y = keyboard ? rect.bottom : event.clientY
   const point = phraseSourcePoint(track, duration, p, (x - left) / Math.max(1, width), event.altKey)
   menu.value = { index: p.index, x, y, ...point, free: event.altKey, label: p.label }
+}
+function openMenuAtPhrase(p: Phrase, atStartEdge = false) {
+  const rail = railEl.value
+  if (!rail) return
+  const rect = rail.getBoundingClientRect()
+  const left = rect.left + p.left * rect.width
+  const width = p.width * rect.width
+  const x = atStartEdge ? left : left + width / 2
+  const y = rect.bottom
+  const ratio = atStartEdge ? 0 : 0.5
+  const point = phraseSourcePoint(track, duration, p, ratio, false)
+  menu.value = { index: p.index, x, y, ...point, free: false, label: p.label }
 }
 function phraseBars(p: Phrase) {
   const bpm = Number(track.originalBpm ?? track.bpm)
@@ -57,7 +73,30 @@ function handlePhraseClick(event: MouseEvent, p: Phrase) {
   else emit('select', track.id, p)
 }
 function handlePhraseKeyDown(event: KeyboardEvent, index: number) {
-  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+  if (event.metaKey || event.ctrlKey || event.altKey) return
+  const current = phrases.value[index]
+  if (current && event.shiftKey && event.key === 'Enter') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('loop', track.id, current)
+    return
+  }
+  if (event.shiftKey) return
+  if (current && (event.key === 'l' || event.key === 'L')) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('loop', track.id, current)
+    return
+  }
+  if (
+    current &&
+    (event.key === 'e' || event.key === 'E' || event.key === 'm' || event.key === 'M')
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    openMenuAtPhrase(current)
+    return
+  }
   let nextIndex: number
   if (event.key === 'ArrowRight') nextIndex = Math.min(phrases.value.length - 1, index + 1)
   else if (event.key === 'ArrowLeft') nextIndex = Math.max(0, index - 1)
@@ -90,7 +129,7 @@ function hint(p: Phrase) {
 }
 </script>
 <template>
-  <div v-if="phrases.length" class="phrase-rail">
+  <div v-if="phrases.length" ref="railEl" class="phrase-rail">
     <BubbleBoxTrigger
       v-for="(p, idx) in phrases"
       :key="p.start"
@@ -127,6 +166,7 @@ function hint(p: Phrase) {
       :origin="origin"
       :phrases="phrases"
       @menu="openMenu"
+      @menu-edge="openMenuAtPhrase($event, true)"
     />
     <MixtapePhraseMenu
       v-if="menu"

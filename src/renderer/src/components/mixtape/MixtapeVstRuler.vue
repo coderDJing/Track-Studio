@@ -51,6 +51,12 @@ function key(e: KeyboardEvent) {
         : cursor.value + (e.key === 'ArrowLeft' ? -delta : delta)
   emit('seek', local(Math.min(at(1), Math.max(at(0), next))))
 }
+function onWheel(e: WheelEvent) {
+  if (disabled || drag.value || !e.deltaY) return
+  const delta = (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 0.1 : 1)
+  const next = Math.min(at(1), Math.max(at(0), cursor.value + delta))
+  emit('seek', local(next))
+}
 </script>
 <template>
   <div
@@ -69,6 +75,7 @@ function key(e: KeyboardEvent) {
     @pointerup.stop="finish"
     @lostpointercapture="drag = undefined"
     @pointercancel="drag = undefined"
+    @wheel.prevent.stop="onWheel"
     @keydown.stop="key"
   >
     <span v-for="i in 5" :key="i" :style="{ left: (i - 1) * 25 + '%' }">{{

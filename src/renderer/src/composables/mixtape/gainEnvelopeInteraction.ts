@@ -1,5 +1,6 @@
 import { interpolateMixtapeEnvelopeGain } from '@shared/mixtapeEnvelopeBend'
 import { computed, ref, shallowRef, watch } from 'vue'
+import { nudgeEnvelopeGainByDb } from './transitionCurveRowEdit'
 import {
   buildMixEnvelopePolylineByControlPoints,
   dbToLinearGain,
@@ -584,6 +585,27 @@ export const createGainEnvelopeInteraction = (options: {
           event.preventDefault()
         }
       }
+    } else if (
+      (event.key === '[' || event.key === ']') &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      selectedEnvelopePoint.value
+    ) {
+      const current = selectedEnvelopePoint.value
+      const param = editableParam()
+      if (!param || current.param !== param) return
+      const state = resolve(current.trackId, param)
+      const nextIndex = clampEnvelopeValue(
+        current.index + (event.key === ']' ? 1 : -1),
+        0,
+        Math.max(0, state.points.length - 1)
+      )
+      if (nextIndex !== current.index) {
+        event.preventDefault()
+        selectedEnvelopePoint.value = { trackId: current.trackId, param, index: nextIndex }
+        envelopeContextMenu.value = null
+      }
     } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       const step = (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.1 : 1)
       if (selectedEnvelopeValue.value) {
@@ -742,6 +764,31 @@ export const createGainEnvelopeInteraction = (options: {
     const hit = hover.value?.trackId === item.track.id ? hover.value.hit : null
     return hit?.type === 'point' ? 'grab' : hit ? 'ns-resize' : 'default'
   }
+  const selectEnvelopePoint = (item: TimelineTrackLayout, index: number) => {
+    const param = editableParam()
+    if (!param) return false
+    const state = resolve(item.track.id, param)
+    if (!state.track || !state.points[index]) return false
+    selectedEnvelopePoint.value = { trackId: item.track.id, param, index }
+    envelopeContextMenu.value = null
+    return true
+  }
+  const stepEnvelopePointWheel = (item: TimelineTrackLayout, index: number, deltaDb: number) => {
+    const param = editableParam()
+    if (!param || !Number.isFinite(deltaDb) || deltaDb === 0) return
+    cancelEnvelopeGesture()
+    const state = resolve(item.track.id, param)
+    const point = state.points[index]
+    if (!state.track || !point) return
+    selectedEnvelopePoint.value = { trackId: item.track.id, param, index }
+    envelopeContextMenu.value = null
+    const nextGain = nudgeEnvelopeGainByDb(param, point.gain, deltaDb)
+    if (Math.abs(nextGain - point.gain) < 0.00001) return
+    const next = cloneEnvelope(state.points)
+    next[index].gain = nextGain
+    update(param, item.track.id, next, false)
+    commit(param, item.track.id, state.points)
+  }
   return {
     envelopeTool,
     envelopeSnapEnabled,
@@ -756,8 +803,13 @@ export const createGainEnvelopeInteraction = (options: {
     },
     setEnvelopeTool,
     cancelEnvelopeGesture,
+    closeEnvelopeContextMenu: () => {
+      envelopeContextMenu.value = null
+    },
     deleteSelectedEnvelopePoint,
     setSelectedEnvelopeDb,
+    selectEnvelopePoint,
+    stepEnvelopePointWheel,
     handleEnvelopeKeydown,
     insertEnvelopePoint,
     handleEnvelopeStageDoubleClick,

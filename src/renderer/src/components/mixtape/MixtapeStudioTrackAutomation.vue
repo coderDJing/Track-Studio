@@ -155,6 +155,25 @@ const stemRows = computed(() =>
         }))
     : []
 )
+function handleStemRowKeydown(e: KeyboardEvent, currentStem: MixtapeEnvelopeParamId) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    const idx = studioStemParams.indexOf(currentStem as (typeof studioStemParams)[number])
+    if (idx < 0) return
+    const next = studioStemParams[idx + (e.key === 'ArrowDown' ? 1 : -1)]
+    if (!next) return
+    e.preventDefault()
+    e.stopPropagation()
+    emit('selectCurve', next)
+    return
+  }
+  const digit = Number.parseInt(e.key, 10)
+  if (digit >= 1 && digit <= studioStemParams.length) {
+    e.preventDefault()
+    e.stopPropagation()
+    emit('selectCurve', studioStemParams[digit - 1])
+  }
+}
 </script>
 
 <template>
@@ -197,6 +216,7 @@ const stemRows = computed(() =>
         @pointerdown.stop
         @mousedown.stop
         @click.stop="emit('selectCurve', row.stem)"
+        @keydown="handleStemRowKeydown($event, row.stem)"
       >
         <span v-if="item.width >= 64">{{ t('mixtape.studio.stemParam.' + row.stem) }}</span>
       </button>

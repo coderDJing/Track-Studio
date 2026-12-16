@@ -14,6 +14,7 @@ import { TIMELINE_SIDE_PADDING_PX } from '../../composables/mixtape/constants'
 import { snapToMixtapeMasterBeat } from '../../composables/mixtape/timelineBeatNavigation'
 import { FIRST_STUDIO_SAMPLE_MONITOR_LANE } from '../../composables/mixtape/mixtapeStudioWindow'
 import MixtapeArrangementSelectionBar from './MixtapeArrangementSelectionBar.vue'
+import { formatPlayerTime } from '@shared/playerTime'
 import {
   roundSampleSec,
   SAMPLE_MIN_LENGTH,
@@ -398,15 +399,25 @@ async function importSamples(
       @select-all="selection = new Set(mix.tracks.value.map((track) => track.id))"
       @clear="selection = new Set()"
     />
-    <i
+    <div
       v-if="hint"
       class="arrangement-drop"
+      aria-hidden="true"
       :style="{
         left: TIMELINE_SIDE_PADDING_PX + hint.sec * mix.resolveSampleTimelineScale() + 'px',
         top: `calc(var(--studio-sample-offset) + ${mix.display.rowMetrics(hint.lane)?.top}px)`,
         height: mix.display.sampleHeight(hint.lane)
       }"
-    />
+    >
+      <span class="arrangement-drop__badge"
+        >{{ formatPlayerTime(hint.sec) }} ·
+        {{
+          hint.lane === STUDIO_INPUT_LANE
+            ? t('mixtape.studio.inputLane')
+            : t('mixtape.studio.sampleLane', { lane: hint.lane + 1 })
+        }}</span
+      >
+    </div>
   </div>
 </template>
 
@@ -460,6 +471,20 @@ async function importSamples(
   left: -3px;
   border-inline: 4px solid transparent;
   border-top: 5px solid var(--accent);
+}
+.arrangement-drop__badge {
+  position: absolute;
+  top: -17px;
+  left: 4px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--accent);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 10px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 :deep(.arrangement-selected) {
   outline: 2px solid var(--accent);

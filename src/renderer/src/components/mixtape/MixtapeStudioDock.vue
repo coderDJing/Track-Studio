@@ -207,6 +207,7 @@ function selectInput() {
 watch(showInput, (on) => {
   if (!on && importLane.value === STUDIO_INPUT_LANE) importLane.value = 0
 })
+const DUCK_DB_STEPS = [0, 3, 6, 9, 12, 15, 18, 24, 30, 36] as const
 function changeDuck(id: string, event: Event) {
   const item = props.mix.sampleClips.clips.value.find((c) => c.id === id)
   if (!item || item.laneIndex !== STUDIO_INPUT_LANE) return
@@ -214,6 +215,61 @@ function changeDuck(id: string, event: Event) {
     ...item,
     duckDb: Number((event.target as HTMLSelectElement).value)
   })
+}
+function wheelDuck(id: string, event: WheelEvent) {
+  if (props.ui.sampleClipProps.value.busy || !event.deltaY) return
+  const item = props.mix.sampleClips.clips.value.find((c) => c.id === id)
+  if (!item || item.laneIndex !== STUDIO_INPUT_LANE) return
+  const current = item.duckDb ?? DEFAULT_INPUT_DUCK_DB
+  const idx = DUCK_DB_STEPS.indexOf(current as (typeof DUCK_DB_STEPS)[number])
+  const baseIdx = idx >= 0 ? idx : DUCK_DB_STEPS.findIndex((db) => db >= current)
+  const next = DUCK_DB_STEPS[(baseIdx < 0 ? 0 : baseIdx) + (event.deltaY > 0 ? 1 : -1)]
+  if (next !== undefined && next !== current) {
+    props.ui.sampleClipProps.value.onUpdate({ ...item, duckDb: next })
+  }
+}
+function handleSampleSearchEsc(event: KeyboardEvent) {
+  if (sampleSearch.value) {
+    sampleSearch.value = ''
+    return
+  }
+  ;(event.currentTarget as HTMLElement | null)?.blur()
+}
+function playSampleFromStart(start: number) {
+  props.mix.transitionAudio.seek(start)
+  if (!props.mix.transportPlaying.value) void props.mix.handleTransportToggle()
+}
+function handleSampleRowKeydown(
+  sample: { id: string; start: number; end: number; lane?: number },
+  event: KeyboardEvent
+) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    playSampleFromStart(sample.start)
+  } else if (event.key === 'z' || event.key === 'Z') {
+    event.preventDefault()
+    event.stopPropagation()
+    zoomToSample(sample)
+  } else if (event.key === 'f' || event.key === 'F' || event.key === 'e' || event.key === 'E') {
+    event.preventDefault()
+    event.stopPropagation()
+    switchSampleFx(sample.id)
+  } else if (
+    (event.key === 'Delete' || event.key === 'Backspace') &&
+    !props.ui.sampleClipProps.value.busy &&
+    !props.mix.outputRunning.value
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.ui.sampleClipProps.value.onRemove(sample.id)
+  }
+}
+function wheelDockTabs(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  cycleTab(delta > 0 ? 1 : -1)
 }
 const sampleCount = computed(() =>
   Math.max(props.mix.display.sampleLaneCount.value, props.mix.display.requiredSampleLanes.value)
@@ -679,7 +735,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
             :aria-label="t('mixtape.studio.sampleSearchPlaceholder')"
             :placeholder="t('mixtape.studio.sampleSearchPlaceholder')"
             @keydown.stop
-            @keydown.esc.prevent="sampleSearch = ''"
+            @keydown.enter.prevent="($event.currentTarget as HTMLElement | null)?.blur()"
+            @keydown.esc.prevent="handleSampleSearchEsc"
           />
         </div>
         <div v-if="filteredSamples.length" class="sample-list">
@@ -689,12 +746,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
               type="button"
               :title="t('mixtape.studio.locateSample')"
               @click="revealSample(sample.start, sample.end, sample.lane)"
-              @dblclick="
-                () => {
-                  mix.transitionAudio.seek(sample.start)
-                  if (!mix.transportPlaying.value) void mix.handleTransportToggle()
-                }
-              "
+              @dblclick="playSampleFromStart(sample.start)"
+              @keydown="handleSampleRowKeydown(sample, $event)"
             >
               <span v-if="sample.lane !== undefined">{{
                 sample.lane === STUDIO_INPUT_LANE
@@ -716,12 +769,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
               :data-sample-play="sample.id"
               :title="t('mixtape.studio.samplePlayHint')"
               :aria-label="t('mixtape.studio.samplePlayHint')"
-              @click="
-                () => {
-                  mix.transitionAudio.seek(sample.start)
-                  if (!mix.transportPlaying.value) void mix.handleTransportToggle()
-                }
-              "
+              @click="playSampleFromStart(sample.start)"
               >▶</BubbleBoxTrigger
             >
             <BubbleBoxTrigger
@@ -786,8 +834,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
                 :value="sample.duckDb"
                 :disabled="ui.sampleClipProps.value.busy"
                 @change="changeDuck(sample.id, $event)"
+                @wheel.prevent="wheelDuck(sample.id, $event)"
               >
-                <option v-for="db in [0, 3, 6, 9, 12, 15, 18, 24, 30, 36]" :key="db" :value="db">
+                <option v-for="db in DUCK_DB_STEPS" :key="db" :value="db">
                   {{ db === 0 ? t('mixtape.studio.inputDuckOff') : '−' + db + ' dB' }}
                 </option>
               </select></label
@@ -960,6 +1009,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
     role="tablist"
     :aria-label="t('mixtape.studio.panelNavigation')"
     @keydown="navigateTabs"
+    @wheel.prevent="wheelDockTabs"
   >
     <BubbleBoxTrigger
       v-for="(tab, tabIndex) in tabs"

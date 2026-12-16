@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ContextMenuIcon from '../ContextMenuIcon.vue'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
@@ -44,6 +44,22 @@ const segmentShapeOptions: ReadonlyArray<{
   { shape: 'sCurve', labelKey: 'mixtape.envelopeShapeSCurve', path: 'M2 10 C8 10 8 2 14 2' },
   { shape: 'sharp', labelKey: 'mixtape.envelopeShapeSharp', path: 'M2 10 L12 10 L14 2' }
 ]
+const menuEl = ref<HTMLElement | null>(null)
+let focusRestoreEl: HTMLElement | null = null
+watch(menu, (next) => {
+  if (next) {
+    focusRestoreEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    void nextTick(() => menuEl.value?.focus({ preventScroll: true }))
+  }
+})
+onBeforeUnmount(() => {
+  focusRestoreEl = null
+})
+const dismissMenu = () => {
+  props.editor.closeEnvelopeContextMenu()
+  focusRestoreEl?.focus({ preventScroll: true })
+  focusRestoreEl = null
+}
 const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
   if (!point.isBoundary) {
     props.editor.deleteSelectedEnvelopePoint()
@@ -51,6 +67,107 @@ const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
   }
   if (Math.abs(point.gainDb) > 0.05) {
     props.editor.setSelectedEnvelopeDb(0)
+  }
+}
+const handlePointWheel = (point: (typeof dots.value)[number], event: WheelEvent) => {
+  if (!event.deltaY) return
+  const step = (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 0.1 : 0.5)
+  props.editor.stepEnvelopePointWheel(props.item, point.index, step)
+}
+const handlePointKeydown = (point: (typeof dots.value)[number], event: KeyboardEvent) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === '[' || event.key === ']') {
+    const nextIdx = point.index + (event.key === ']' ? 1 : -1)
+    const stage = (event.currentTarget as HTMLElement | null)?.closest(
+      '.lane-track__envelope-points'
+    )
+    const buttons = stage?.querySelectorAll<HTMLButtonElement>('.lane-track__envelope-point')
+    const targetBtn = buttons?.[nextIdx]
+    if (!targetBtn) return
+    event.preventDefault()
+    event.stopPropagation()
+    props.editor.selectEnvelopePoint(props.item, nextIdx)
+    targetBtn.focus({ preventScroll: true })
+    return
+  }
+  if (event.key === '0' || event.key === 'Home' || event.key === 'r' || event.key === 'R') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (props.editor.selectEnvelopePoint(props.item, point.index)) {
+      props.editor.setSelectedEnvelopeDb(0)
+    }
+    return
+  }
+  if (event.key === 'm' || event.key === 'M') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (
+      props.editor.selectEnvelopePoint(props.item, point.index) &&
+      props.editor.selectedEnvelopeValue.value
+    ) {
+      props.editor.setSelectedEnvelopeDb(props.editor.selectedEnvelopeValue.value.min)
+    }
+    return
+  }
+  if ((event.key === 'Delete' || event.key === 'Backspace') && !point.isBoundary) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (props.editor.selectEnvelopePoint(props.item, point.index)) {
+      props.editor.deleteSelectedEnvelopePoint()
+    }
+  }
+}
+const handleMenuKeydown = (event: KeyboardEvent) => {
+  const currentMenu = menu.value
+  if (!currentMenu) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    dismissMenu()
+    return
+  }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    const root = menuEl.value
+    if (!root) return
+    const items = [...root.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:enabled')]
+    if (!items.length) return
+    event.preventDefault()
+    event.stopPropagation()
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement)
+    const dir = event.key === 'ArrowDown' ? 1 : -1
+    const nextIdx =
+      idx < 0 ? (dir > 0 ? 0 : items.length - 1) : (idx + dir + items.length) % items.length
+    items[nextIdx]?.focus({ preventScroll: true })
+    return
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (currentMenu.kind === 'segment') {
+    const digit = Number.parseInt(event.key, 10)
+    if (digit >= 1 && digit <= segmentShapeOptions.length) {
+      event.preventDefault()
+      event.stopPropagation()
+      props.editor.setEnvelopeSegmentShape(
+        props.item,
+        currentMenu.index,
+        segmentShapeOptions[digit - 1].shape
+      )
+    }
+    return
+  }
+  const sel = props.editor.selectedEnvelopeValue.value
+  if (!sel) return
+  if ((event.key === '0' || event.key === 'r' || event.key === 'R') && Math.abs(sel.db) > 0.05) {
+    event.preventDefault()
+    event.stopPropagation()
+    setMenuPointDb(0)
+  } else if ((event.key === 'm' || event.key === 'M') && sel.db > sel.min + 0.05) {
+    event.preventDefault()
+    event.stopPropagation()
+    setMenuPointDb(sel.min)
+  } else if ((event.key === 'Delete' || event.key === 'Backspace') && sel.removable) {
+    event.preventDefault()
+    event.stopPropagation()
+    props.editor.deleteSelectedEnvelopePoint()
   }
 }
 </script>
@@ -118,6 +235,8 @@ const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
           @pointerdown.stop.prevent="editor.handleEnvelopePointMouseDown(item, point.index, $event)"
           @mousedown.stop.prevent
           @dblclick.stop.prevent="handlePointDoubleClick(point)"
+          @wheel.prevent.stop="handlePointWheel(point, $event)"
+          @keydown="handlePointKeydown(point, $event)"
           @contextmenu.stop.prevent="
             editor.handleEnvelopePointContextMenu(item, point.index, $event)
           "
@@ -137,16 +256,19 @@ const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
       </div>
       <div
         v-if="menu"
+        ref="menuEl"
         class="envelope-point-menu"
         role="menu"
+        tabindex="-1"
         :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
         @pointerdown.stop
         @mousedown.stop
         @dblclick.stop
+        @keydown="handleMenuKeydown"
       >
         <template v-if="menu.kind === 'segment'">
           <button
-            v-for="option in segmentShapeOptions"
+            v-for="(option, optionIndex) in segmentShapeOptions"
             :key="option.shape"
             role="menuitem"
             type="button"
@@ -164,6 +286,7 @@ const handlePointDoubleClick = (point: (typeof dots.value)[number]) => {
               />
             </svg>
             {{ t(option.labelKey) }}
+            <span>{{ optionIndex + 1 }}</span>
           </button>
         </template>
         <template v-else>

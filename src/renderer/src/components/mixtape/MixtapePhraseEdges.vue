@@ -19,7 +19,10 @@ const props = defineProps<{
   origin: number
   phrases: Phrase[]
 }>()
-const emit = defineEmits<{ menu: [event: MouseEvent, phrase: Phrase] }>()
+const emit = defineEmits<{
+  menu: [event: MouseEvent, phrase: Phrase]
+  menuEdge: [phrase: Phrase]
+}>()
 const { t } = useI18n()
 const { busy, save, outputRunning } = inject(phraseOverridesKey)!
 const list = computed(
@@ -144,7 +147,30 @@ function nudgeEdge(edge: Edge, sign: -1 | 1, shiftKey: boolean, altKey: boolean)
   if (at !== undefined && at > grid.min && at < grid.max) commit(edge, grid.source(at))
 }
 function onKey(event: KeyboardEvent, edge: Edge) {
-  if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || event.ctrlKey || event.metaKey) return
+  if (event.ctrlKey || event.metaKey) return
+  if (!event.altKey && !event.shiftKey && (event.key === '[' || event.key === ']')) {
+    const container = (event.currentTarget as HTMLElement | null)?.closest('.phrase-edges')
+    const sliders = container ? [...container.querySelectorAll<HTMLElement>('[role="slider"]')] : []
+    const idx = sliders.indexOf(event.currentTarget as HTMLElement)
+    const target = sliders[idx + (event.key === ']' ? 1 : -1)]
+    if (target) {
+      event.preventDefault()
+      event.stopPropagation()
+      target.focus({ preventScroll: true })
+    }
+    return
+  }
+  if (
+    !event.altKey &&
+    !event.shiftKey &&
+    (event.key === 'e' || event.key === 'E' || event.key === 'm' || event.key === 'M')
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('menuEdge', edge.right)
+    return
+  }
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return
   event.preventDefault()
   event.stopPropagation()
   nudgeEdge(edge, event.key === 'ArrowRight' ? 1 : -1, event.shiftKey, event.altKey)

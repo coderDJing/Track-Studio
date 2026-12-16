@@ -161,6 +161,59 @@ const visible = computed(() =>
     ]
   })
 )
+function handleTransitionClick(row: TransitionDirectoryRow, event: MouseEvent) {
+  if (slide.consumeClick()) return
+  emit('select', row)
+  if (event.altKey) emit('zoom', row)
+}
+function handleTransitionKeydown(row: TransitionDirectoryRow, event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.key === '[' ||
+    event.key === ']'
+  ) {
+    const bar = (event.currentTarget as HTMLElement | null)?.closest('.studio-transition-bar')
+    if (!bar) return
+    const buttons = [...bar.querySelectorAll<HTMLButtonElement>('.studio-transition-button')]
+    const idx = buttons.indexOf(event.currentTarget as HTMLButtonElement)
+    if (idx < 0) return
+    const dir = event.key === 'ArrowRight' || event.key === ']' ? 1 : -1
+    const nextBtn = buttons[idx + dir]
+    const nextEntry = visible.value[idx + dir]
+    if (!nextBtn || !nextEntry) return
+    event.preventDefault()
+    event.stopPropagation()
+    emit('select', nextEntry.row)
+    nextBtn.focus({ preventScroll: true })
+    return
+  }
+  if (event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!props.busy) emit('audition', row)
+  } else if (event.key === 'z' || event.key === 'Z') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('zoom', row)
+  } else if (event.key === 'l' || event.key === 'L') {
+    if (props.busy || row.items.length !== 2) return
+    event.preventDefault()
+    event.stopPropagation()
+    emit('toggleLock', row)
+  } else if (event.key === 's' || event.key === 'S') {
+    if (props.busy || row.items.length !== 2) return
+    event.preventDefault()
+    event.stopPropagation()
+    emit('stems', row)
+  } else if (event.key === 'e' || event.key === 'E') {
+    if (props.busy) return
+    event.preventDefault()
+    event.stopPropagation()
+    openEffects(row)
+  }
+}
 function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
   void openStudioTransitionContextMenu({
     row,
@@ -253,7 +306,8 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
         @pointerdown="slide.begin(row, $event)"
         @keydown.shift.left.stop.prevent="slide.step(row, -1)"
         @keydown.shift.right.stop.prevent="slide.step(row, 1)"
-        @click="!slide.consumeClick() && emit('select', row)"
+        @keydown="handleTransitionKeydown(row, $event)"
+        @click="handleTransitionClick(row, $event)"
         @dblclick="emit('audition', row)"
         @contextmenu.stop.prevent="openMenu(row, $event)"
       >

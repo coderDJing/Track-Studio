@@ -287,6 +287,58 @@ const currentStemIsolateMode = computed(() =>
       )
     : 'full'
 )
+function wheelTrackTool(event: WheelEvent) {
+  if (!event.deltaY) return
+  const idx = tools.findIndex((tool) => tool.id === param)
+  if (idx < 0) return
+  const next = tools[idx + (event.deltaY > 0 ? 1 : -1)]
+  if (next) emit('select', next.id)
+}
+function wheelStemIsolate(event: WheelEvent) {
+  const row = current.value
+  if (
+    !row ||
+    !event.deltaY ||
+    row.track.fileMissing ||
+    mix.outputRunning.value ||
+    gridBusy ||
+    !currentHasStems.value
+  )
+    return
+  const idx = stemIsolateModes.findIndex((mode) => mode.id === currentStemIsolateMode.value)
+  if (idx < 0) return
+  const next = stemIsolateModes[idx + (event.deltaY > 0 ? 1 : -1)]
+  if (next) emit('isolateStem', row.track.id, next.id)
+}
+function handleCueKeydown(event: KeyboardEvent, index: number) {
+  const row = current.value
+  if (!row || event.ctrlKey || event.metaKey || event.altKey) return
+  if (!event.shiftKey && event.key === ' ') {
+    const cue = cues.value[index]
+    if (!cue) return
+    event.preventDefault()
+    event.stopPropagation()
+    playFromCue(row.startSec + cue.localSec)
+    return
+  }
+  if (event.shiftKey) return
+  let targetIdx = -1
+  if (event.key === 'ArrowLeft') targetIdx = Math.max(0, index - 1)
+  else if (event.key === 'ArrowRight') targetIdx = Math.min(cues.value.length - 1, index + 1)
+  else if (event.key === 'Home') targetIdx = 0
+  else if (event.key === 'End') targetIdx = cues.value.length - 1
+  else {
+    const digit = Number.parseInt(event.key, 10)
+    if (digit >= 1 && digit <= 9 && digit <= cues.value.length) targetIdx = digit - 1
+  }
+  if (targetIdx < 0 || targetIdx >= cues.value.length) return
+  event.preventDefault()
+  event.stopPropagation()
+  const targetCue = cues.value[targetIdx]
+  mix.transitionAudio.seek(row.startSec + targetCue.localSec)
+  const listEl = (event.currentTarget as HTMLElement | null)?.closest('.cue-list')
+  listEl?.querySelectorAll<HTMLButtonElement>('button')[targetIdx]?.focus({ preventScroll: true })
+}
 </script>
 <template>
   <div v-if="current" class="track-inspector">
@@ -568,6 +620,7 @@ const currentStemIsolateMode = computed(() =>
         class="track-step-nav"
         role="group"
         :aria-label="t('mixtape.studio.stemIsolateGroup')"
+        @wheel.prevent="wheelStemIsolate"
       >
         <BubbleBoxTrigger
           v-for="mode in stemIsolateModes"
@@ -749,7 +802,7 @@ const currentStemIsolateMode = computed(() =>
       </div>
     </div>
 
-    <div class="track-tools">
+    <div class="track-tools" @wheel.prevent="wheelTrackTool">
       <button
         v-for="tool in tools"
         :key="tool.id"
@@ -818,7 +871,7 @@ const currentStemIsolateMode = computed(() =>
     <slot />
     <div v-if="cues.length" class="cue-list">
       <BubbleBoxTrigger
-        v-for="cue in cues"
+        v-for="(cue, cueIndex) in cues"
         :key="cue.key"
         tag="button"
         type="button"
@@ -831,6 +884,7 @@ const currentStemIsolateMode = computed(() =>
             : mix.transitionAudio.seek(current.startSec + cue.localSec)
         "
         @dblclick.stop="playFromCue(current.startSec + cue.localSec)"
+        @keydown="handleCueKeydown($event, cueIndex)"
         >{{ cue.label }} · {{ formatPlayerTime(current.startSec + cue.localSec) }}</BubbleBoxTrigger
       >
     </div>
