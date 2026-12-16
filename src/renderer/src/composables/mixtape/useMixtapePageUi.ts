@@ -116,6 +116,7 @@ export const useMixtapePageUi = ({
         [
           { name: 'mixtape.studio.exportAbleton' },
           { name: 'mixtape.studio.exportRekordboxSet' },
+          { name: 'mixtape.studio.exportEngineSet' },
           { name: 'mixtape.studio.exportTraktorSet' },
           { name: 'mixtape.studio.exportSeratoCrate' },
           { name: 'mixtape.studio.exportM3u8Playlist' },
@@ -148,6 +149,7 @@ export const useMixtapePageUi = ({
   const {
     exportAbletonProject,
     exportRekordboxSetXml,
+    exportEngineDjSet,
     exportTraktorSetNml,
     exportSeratoCrate,
     exportM3u8Playlist,
@@ -172,6 +174,10 @@ export const useMixtapePageUi = ({
     }
     if (key === 'mixtape.studio.exportRekordboxSet') {
       void exportRekordboxSetXml()
+      return
+    }
+    if (key === 'mixtape.studio.exportEngineSet') {
+      void exportEngineDjSet()
       return
     }
     if (key === 'mixtape.studio.exportTraktorSet') {

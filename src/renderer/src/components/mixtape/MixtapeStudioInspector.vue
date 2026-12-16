@@ -4,6 +4,12 @@ import MixtapeStudioFxEditor from './MixtapeStudioFxEditor.vue'
 import MixtapeFxSolo from './MixtapeFxSolo.vue'
 import MixtapeOverlapControls from './MixtapeOverlapControls.vue'
 import MixtapeStudioInspectorMetaBar from './MixtapeStudioInspectorMetaBar.vue'
+import MixtapeTransitionAdvisorBar from './MixtapeTransitionAdvisorBar.vue'
+import { hasStudioStemAssets } from '../../composables/mixtape/mixtapeStudioStem'
+import {
+  recommendTransitionPrescriptions,
+  type TransitionPrescription
+} from '../../composables/mixtape/studioTransitionAdvisor'
 import type { OverlapFade, OverlapPreview } from '../../composables/mixtape/transitionLengthFade'
 import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
 import { computed, ref, watch } from 'vue'
@@ -360,6 +366,33 @@ const incomingIntro = computed(() =>
   inspectTransitionIncomingIntro(props.row, props.mix.resolveTrackDurationSeconds)
 )
 const categoryHasEdit = computed(() => detectInspectorCategoryEdits(props.row))
+const stemsReadyForPair = computed(
+  () =>
+    props.row.items.length === 2 &&
+    !props.stemPreparation &&
+    props.row.items.every(({ track }) => hasStudioStemAssets(track))
+)
+const advisorPrescriptions = computed(() =>
+  props.row.items.length === 2
+    ? recommendTransitionPrescriptions({
+        bpms: props.row.bpms,
+        compatible: transitionMeta.value.compatible,
+        energyTrend: transitionMeta.value.energyTrend,
+        hasUnresolvedVocalClash: Boolean(transitionClash.value && !transitionClash.value.resolved),
+        hasUnresolvedBassClash: Boolean(bassClash.value && !bassClash.value.resolved),
+        stemsReady: stemsReadyForPair.value
+      })
+    : []
+)
+function applyAdvisorPrescription(rec: TransitionPrescription, presetOnly: boolean) {
+  if (props.presetBusy || props.lockBusy || props.locked) return
+  if (props.category !== rec.category) emit('category', rec.category)
+  if (!presetOnly) {
+    const overlapCheck = props.previewOverlap(rec.bars, 'keep')
+    if (!overlapCheck.reason) emit('applyOverlap', rec.bars, 'keep')
+  }
+  choosePreset(rec.preset)
+}
 </script>
 
 <template>
@@ -624,6 +657,13 @@ const categoryHasEdit = computed(() => detectInspectorCategoryEdits(props.row))
       @toggle-mute-intro="emit('toggleMuteIntro', $event)"
       ><slot name="handoff-options"
     /></MixtapeOverlapControls>
+    <MixtapeTransitionAdvisorBar
+      v-if="row.items.length === 2 && category !== 'effects'"
+      :prescriptions="advisorPrescriptions"
+      :active-preset="lastAppliedPreset"
+      :disabled="presetBusy || lockBusy || locked"
+      @apply="applyAdvisorPrescription"
+    />
     <MixtapeStudioFxEditor
       v-if="category === 'effects' && effects"
       :fx="effects"

@@ -11,7 +11,10 @@ import { studioExportDurationKey } from '../composables/mixtape/useMixtapePageUi
 import { formatTransitionTime } from '@shared/playerTime'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type { MixtapeExportSettings } from '@renderer/composables/mixtape/mixtapeExportPreferences'
-import type { MixtapeExportPreflight } from '@renderer/composables/mixtape/useMixtapeDialogsLayerBindings'
+import type {
+  MixtapeExportPreflight,
+  MixtapeFlightCheckIssue
+} from '@renderer/composables/mixtape/useMixtapeDialogsLayerBindings'
 import MixtapeOutputDialog from '@renderer/components/mixtapeOutputDialog.vue'
 import MixtapeChapterDialog from '@renderer/components/mixtapeChapterDialog.vue'
 import MixtapeOutputProgressDialog from '@renderer/components/mixtape/MixtapeOutputProgressDialog.vue'
@@ -105,6 +108,8 @@ const props = defineProps<{
   exportPreflightBusy?: boolean
   handleExportResolveClashes?: () => void
   handleExportCloseGaps?: () => void
+  handleExportPrepareStems?: () => void
+  handleExportLocateIssue?: (issue: MixtapeFlightCheckIssue) => void
   chapterDialogVisible: boolean
   chapterText: string
   handleChapterDialogClose: () => void
@@ -566,6 +571,8 @@ const menuStyle = computed(() =>
     :output-filename="sampleOutputName || outputFilename"
     @resolve-clashes="handleExportResolveClashes?.()"
     @close-gaps="handleExportCloseGaps?.()"
+    @prepare-stems="handleExportPrepareStems?.()"
+    @locate="handleExportLocateIssue?.($event)"
     @confirm="handleOutputDialogConfirm"
     @cancel="handleOutputDialogCancel"
   />

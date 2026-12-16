@@ -42,6 +42,7 @@ type ExternalLibraryPlaylistWriteParams = {
   playlistName?: string
   localSource?: DjWriteSource
   kind?: ExternalLibraryKind
+  syncMixCues?: boolean
   prepareTracks?: (tracks: ISongInfo[]) => Promise<ISongInfo[] | null>
 }
 
@@ -215,6 +216,7 @@ async function writeExternalLibraryPlaylist(
             ? selectedTracks.map((track) => track.filePath)
             : undefined,
           returnStoredPaths,
+          syncMixCues: params.syncMixCues,
           trackMetadata
         })
       : await window.electron.ipcRenderer.invoke('external-library:import-tracks', importRequest)

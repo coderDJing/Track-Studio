@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { formatPlayerTime, formatTransitionTime } from '@shared/playerTime'
 import type { TransitionRange } from '../composables/mixtape/transitionPresets'
-import type { MixtapeExportPreflight } from '../composables/mixtape/useMixtapeDialogsLayerBindings'
+import type {
+  MixtapeExportPreflight,
+  MixtapeFlightCheckIssue
+} from '../composables/mixtape/useMixtapeDialogsLayerBindings'
+import MixtapeExportFlightCheckPanel from './mixtape/MixtapeExportFlightCheckPanel.vue'
 import {
   estimateMixtapeExportBytes,
   formatExportFileSize,
@@ -87,6 +91,8 @@ const emit = defineEmits<{
   (event: 'cancel'): void
   (event: 'resolveClashes'): void
   (event: 'closeGaps'): void
+  (event: 'prepareStems'): void
+  (event: 'locate', issue: MixtapeFlightCheckIssue): void
 }>()
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
@@ -158,21 +164,6 @@ const draftFilename = ref(selectionFilename(selectionKind.value))
 watch(selectionKind, (next, previous) => {
   if (draftFilename.value === selectionFilename(previous))
     draftFilename.value = selectionFilename(next)
-})
-const preflightIssues = computed(() => {
-  const p = props.preflight
-  if (!p) return []
-  const items: string[] = []
-  if (p.clashCount > 0) {
-    items.push(t('mixtape.studio.exportPreflightClashes', { count: p.clashCount }))
-  }
-  if (p.gapCount > 0) {
-    items.push(t('mixtape.studio.exportPreflightGaps', { count: p.gapCount }))
-  }
-  if (p.missingCount > 0) {
-    items.push(t('mixtape.studio.exportPreflightMissing', { count: p.missingCount }))
-  }
-  return items
 })
 
 const dialogInnerStyle =
@@ -477,43 +468,15 @@ onUnmounted(() => {
         }}</span>
       </div>
       <div class="dialog-content">
-        <div
+        <MixtapeExportFlightCheckPanel
           v-if="!sample && preflight"
-          class="export-preflight"
-          :class="{ 'is-warn': preflightIssues.length > 0 }"
-          data-export-preflight
-        >
-          <span class="export-preflight__text">
-            {{
-              preflightIssues.length > 0
-                ? t('mixtape.studio.exportPreflightWarn', { items: preflightIssues.join(' · ') })
-                : t('mixtape.studio.exportPreflightOk')
-            }}
-          </span>
-          <div
-            v-if="preflight.clashCount > 0 || preflight.gapCount > 0"
-            class="export-preflight__actions"
-          >
-            <button
-              v-if="preflight.clashCount > 0"
-              type="button"
-              class="export-preflight__btn"
-              :disabled="preflightBusy"
-              @click="emit('resolveClashes')"
-            >
-              {{ t('mixtape.studio.exportPreflightFixClashes') }}
-            </button>
-            <button
-              v-if="preflight.gapCount > 0"
-              type="button"
-              class="export-preflight__btn"
-              :disabled="preflightBusy"
-              @click="emit('closeGaps')"
-            >
-              {{ t('mixtape.studio.exportPreflightFixGaps') }}
-            </button>
-          </div>
-        </div>
+          :preflight="preflight"
+          :busy="preflightBusy"
+          @resolve-clashes="emit('resolveClashes')"
+          @close-gaps="emit('closeGaps')"
+          @prepare-stems="emit('prepareStems')"
+          @locate="emit('locate', $event)"
+        />
         <div v-if="!sample" class="form-row">
           <div class="form-label">{{ tLabel('mixtape.studio.exportPreset.label') }}</div>
           <div class="form-control">
@@ -1002,52 +965,5 @@ onUnmounted(() => {
   margin-right: 4px;
   border-radius: 50%;
   vertical-align: middle;
-}
-.export-preflight {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 6px 10px;
-  border-radius: 5px;
-  border: 1px solid color-mix(in srgb, var(--studio-sample, #2ea043) 45%, var(--border));
-  background: color-mix(in srgb, var(--studio-sample, #2ea043) 10%, var(--bg-elev));
-  color: var(--text);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.export-preflight.is-warn {
-  border-color: color-mix(in srgb, var(--studio-amber, #d97706) 55%, var(--border));
-  background: color-mix(in srgb, var(--studio-amber, #d97706) 12%, var(--bg-elev));
-}
-.export-preflight__text {
-  min-width: 0;
-  flex: 1 1 180px;
-}
-.export-preflight__actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.export-preflight__btn {
-  appearance: none;
-  border: 1px solid color-mix(in srgb, var(--studio-amber, #d97706) 55%, var(--border));
-  border-radius: 4px;
-  background: var(--bg-elev);
-  color: var(--text);
-  font-size: 11px;
-  padding: 3px 8px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.export-preflight__btn:hover:not(:disabled) {
-  background: var(--hover);
-  border-color: var(--studio-amber, #d97706);
-}
-.export-preflight__btn:disabled {
-  opacity: 0.45;
-  cursor: default;
 }
 </style>

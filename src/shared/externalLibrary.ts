@@ -145,6 +145,7 @@ export type ExternalPlaylistMutationRequest = {
   seq?: number
   trackPaths?: string[]
   trackMetadata?: ExternalTrackMetadata[]
+  syncMixCues?: boolean
 }
 
 export const isSeratoV4SourcePath = (sourcePath: string) =>

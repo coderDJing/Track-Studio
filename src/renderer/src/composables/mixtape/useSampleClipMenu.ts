@@ -63,6 +63,7 @@ export function useSampleClipMenu(props: MenuProps) {
                 ...(points
                   ? [{ menuName: 'mixtape.studio.scratchAddMenu' as const, shortcutKey: 'W' }]
                   : []),
+                { menuName: 'mixtape.studio.voiceoverAutoFit' as const, shortcutKey: 'A' },
                 { menuName: 'mixtape.studio.splitSample' as const },
                 ...(canJoin ? [{ menuName: 'mixtape.studio.joinSample' as const }] : []),
                 { menuName: 'mixtape.studio.duplicateSample' as const }

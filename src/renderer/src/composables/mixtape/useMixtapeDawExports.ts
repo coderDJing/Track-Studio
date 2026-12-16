@@ -6,6 +6,10 @@ import type { DjSetExportInput } from '@shared/mixtapeSeratoCrateExport'
 import type { CueSheetExportInput } from '@shared/mixtapeCueSheetExport'
 import type { TracklistTxtExportInput } from '@shared/mixtapeTracklistTxtExport'
 import type { SetReportCsvExportInput } from '@shared/mixtapeSetReportCsv'
+import { buildEngineDjSetSongs } from '@shared/mixtapeEngineSetExport'
+import { normalizeSongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
+import { openExternalLibraryPlaylistForSelectedTracks } from '@renderer/utils/externalLibraryPlaylist'
+import { useRuntimeStore } from '@renderer/stores/runtime'
 import { summarizeTrackGainBadge } from './trackGainSummary'
 import type { useMixtape } from '@renderer/composables/useMixtape'
 import { readMixtapeGlobalTempoSnapshot } from './mixtapeGlobalTempoState'
@@ -43,14 +47,25 @@ export function useMixtapeDawExports({ mixtape, canExport, busy }: UseMixtapeDaw
         id: item.track.id,
         title: mixtape.resolveTrackTitle(item.track),
         artist: item.track.artist,
+        genre: item.track.genre,
         filePath: item.track.filePath,
         durationSec: mixtape.resolveTrackSourceDurationSeconds(item.track),
         bpm: Number(item.track.originalBpm ?? item.track.bpm) || 120,
+        firstBeatMs:
+          Number.isFinite(item.track.firstBeatMs) && Number(item.track.firstBeatMs) >= 0
+            ? Number(item.track.firstBeatMs)
+            : undefined,
+        downbeatBeatOffset: item.track.downbeatBeatOffset,
+        beatGridMap:
+          normalizeSongBeatGridMapV2(item.track.beatGridMap, { allowSingleClip: true }) ??
+          undefined,
         firstBeatSec:
           Number.isFinite(item.track.firstBeatMs) && Number(item.track.firstBeatMs) > 0
             ? Number(item.track.firstBeatMs) / 1000
             : 0,
         key: mixtape.formatArrangementKey(item.track) || item.track.key || '',
+        hotCues: item.track.hotCues,
+        memoryCues: item.track.memoryCues,
         mixInSec: mixInByTrack.get(item.track.id),
         mixOutSec: outCue?.start,
         mixOutEndSec: outCue?.end
@@ -122,6 +137,25 @@ export function useMixtapeDawExports({ mixtape, canExport, busy }: UseMixtapeDaw
       tracks: buildDjSetTracks()
     }
     await window.electron.ipcRenderer.invoke('mixtape:export-rekordbox-set-xml', payload)
+  }
+
+  const exportEngineDjSet = async () => {
+    if (!canExport.value || busy.value) return
+    const songs = buildEngineDjSetSongs(buildDjSetTracks())
+    if (!songs.length) return
+    const runtime = useRuntimeStore()
+    try {
+      const latestSetting = await window.electron.ipcRenderer.invoke('getSetting')
+      if (latestSetting && typeof latestSetting === 'object') {
+        runtime.setting = latestSetting
+      }
+    } catch {}
+    await openExternalLibraryPlaylistForSelectedTracks({
+      kind: 'engineDj',
+      playlistName: mixtape.displayName.value || 'Mixtape',
+      tracks: songs,
+      syncMixCues: true
+    })
   }
 
   const exportTraktorSetNml = async () => {
@@ -224,6 +258,7 @@ export function useMixtapeDawExports({ mixtape, canExport, busy }: UseMixtapeDaw
   return {
     exportAbletonProject,
     exportRekordboxSetXml,
+    exportEngineDjSet,
     exportTraktorSetNml,
     exportSeratoCrate,
     exportM3u8Playlist,

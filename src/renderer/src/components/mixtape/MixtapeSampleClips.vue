@@ -19,6 +19,7 @@ import MixtapeSampleBackingSwap from './MixtapeSampleBackingSwap.vue'
 import MixtapeVocalEndingControl from './MixtapeVocalEndingControl.vue'
 import MixtapeBackingSwapControl from './MixtapeBackingSwapControl.vue'
 import { splitStudioSample, joinStudioSamples } from '../../composables/mixtape/studioSampleSplit'
+import { planVoiceoverAutoFit } from '../../composables/mixtape/studioVoiceoverFit'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseSelect, { type SelectOption } from '@renderer/components/BaseSelect.vue'
@@ -441,6 +442,32 @@ async function duplicateClipInPlace(clip: MixtapeSampleClip) {
     selectedId.value = id
   }
 }
+async function autoFitVoiceover(clip: MixtapeSampleClip) {
+  if (props.busy || props.input.active.value || props.mix.outputRunning.value) return
+  const plan = planVoiceoverAutoFit({
+    clipId: clip.id,
+    rows: props.mix.laneTracks.value.flat(),
+    clips: props.clips,
+    rawClips: props.mix.sampleClips.rawClips.value,
+    durationOf: props.durationOf,
+    sourceDurationOf: props.mix.resolveTrackSourceDurationSeconds,
+    snapSec: props.snapSec
+  })
+  if (!plan) {
+    props.notify(t('mixtape.studio.voiceoverAutoFitNone'))
+    return
+  }
+  props.closeAudition()
+  if (await props.commit(plan.change)) {
+    selectedId.value = clip.id
+    props.notify(
+      t('mixtape.studio.voiceoverAutoFitDone', {
+        sec: plan.pushedSec.toFixed(1),
+        duck: plan.duckDb
+      })
+    )
+  }
+}
 function stepClipFocus(clipId: string, direction: -1 | 1) {
   const ordered = [...items.value].sort((a, b) => a.clip.startSec - b.clip.startSec)
   if (ordered.length < 2) return
@@ -604,6 +631,13 @@ function clipKey(event: KeyboardEvent, clip: MixtapeSampleClip) {
       fxPanel.open(clip.id)
       return
     }
+    if (event.code === 'KeyA' && !editingVolume.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      selectedId.value = clip.id
+      void autoFitVoiceover(clip)
+      return
+    }
   }
   if (!(event.ctrlKey || event.metaKey) && Object.hasOwn(sampleCurveKeys, event.code)) {
     if (event.code === 'KeyL' ? !event.shiftKey && !editingVolume.value : event.shiftKey) return
@@ -657,6 +691,10 @@ async function sampleMenu(event: MouseEvent, clip: MixtapeSampleClip, track?: Mi
       current,
       point
     )
+    return
+  }
+  if (item.menuName === 'mixtape.studio.voiceoverAutoFit') {
+    await autoFitVoiceover(current)
     return
   }
   if (item.menuName === 'mixtape.studio.duplicateSample') {

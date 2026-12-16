@@ -1384,5 +1384,34 @@
     "overviewHint": "Drag horizontally to pan, or vertically to zoom. You can also use the arrow keys.",
     "collapse": "Collapse editor panel",
     "expand": "Expand editor panel"
-  }
+  },
+  "exportEngineSet": "Engine DJ Set",
+  "advisor": {
+    "label": "Smart Rx",
+    "reason_vocalClashStem": "Vocal clash detected: apply '{preset}' · {bars} bars for clean stem handoff (Shift-click for preset only)",
+    "reason_vocalClashFilter": "Vocal clash detected: apply '{preset}' · {bars} bars to clear mid/vocal overlap (Shift-click for preset only)",
+    "reason_bassClash": "Double-bass overlap detected: apply '{preset}' · {bars} bars for clean low-end swap (Shift-click for preset only)",
+    "reason_largeBpmGap": "BPM gap exceeds 8%: apply '{preset}' · {bars} bars for a tight tempo jump (Shift-click for preset only)",
+    "reason_keyClash": "Incompatible keys: apply '{preset}' · {bars} bars to avoid harmonic dissonance (Shift-click for preset only)",
+    "reason_energyLift": "Rising energy handoff: apply '{preset}' · {bars} bars to build momentum (Shift-click for preset only)",
+    "reason_energyCool": "Cooling energy handoff: apply '{preset}' · {bars} bars for a spacious wash-out (Shift-click for preset only)",
+    "reason_smoothHarmonic": "Harmonic & tempo match: apply '{preset}' · {bars} bars for a long seamless blend (Shift-click for preset only)"
+  },
+  "voiceoverAutoFit": "Auto-Fit Voiceover Bed",
+  "voiceoverAutoFitHint": "Route clip to −9 dB ducked voiceover lane, align incoming intro bed, and ripple-shift later tracks (A, undoable)",
+  "voiceoverAutoFitDone": "Voiceover bed fitted (−{duck} dB ducking, shifted arrangement +{sec}s)",
+  "voiceoverAutoFitNone": "Clip is already ducked and aligned with downstream tracks",
+  "exportPreflightStretch": "{count} extreme tempo stretch(es)",
+  "exportPreflightUnreadyStems": "{count} unready stem(s)",
+  "exportPreflightReviews": "{count} review flag(s)",
+  "exportPreflightFixStems": "Prepare stems",
+  "exportPreflightDetails": "Details ({count})",
+  "exportPreflightHideDetails": "Hide details",
+  "exportPreflightLocateHint": "Click to close dialog and jump directly to this issue",
+  "flightIssueMissing": "Missing audio file: {title}",
+  "flightIssueClash": "Transition clash ({detail}): {first} → {second}",
+  "flightIssueGap": "Timeline gap ({gap}): {first} → {second}",
+  "flightIssueStretch": "Extreme tempo stretch ({stretch}): {title}",
+  "flightIssueUnreadyStem": "Stems not separated yet: {title}",
+  "flightIssueReview": "Flagged for review: {first} → {second}"
 }

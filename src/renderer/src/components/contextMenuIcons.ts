@@ -267,6 +267,7 @@ const actions = {
   'mixtape.studio.duplicateRange': 'copy',
   'mixtape.studio.splice': 'trash',
   'mixtape.studio.clearCurveRange': 'remove',
+  'mixtape.studio.voiceoverAutoFit': 'layers',
   'mixtape.studio.splitSample': 'convert',
   'mixtape.studio.joinSample': 'restore',
   'mixtape.studio.duplicateSample': 'copy',

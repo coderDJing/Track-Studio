@@ -439,3 +439,44 @@ it('keeps audio committed to a second Engine database when the first import roll
     path.join(a.storageDir, 'Shared.wav')
   )
 })
+
+it('updates performance mix cues on an existing Engine track when syncMixCues is enabled', async () => {
+  const { sourcePath, dir, storageDir, create, mutate } = await fixture()
+  const firstList = await create('Original')
+  const file = await audio(dir, 'Existing.wav')
+  await mutate({
+    operation: 'write-tracks',
+    externalId: firstList,
+    storageDir,
+    trackPaths: [file]
+  })
+  const storedPath = (await readEngineDesktop(sourcePath)).tracks[0].filePath
+
+  const setList = await create('Mixtape Set')
+  await mutate({
+    operation: 'write-tracks',
+    externalId: setList,
+    storageDir,
+    trackPaths: [storedPath],
+    syncMixCues: true,
+    trackMetadata: [
+      {
+        storedPath,
+        hotCues: [
+          { slot: 5, sec: 0.5, label: 'MIX-IN', color: '#28e214' },
+          { slot: 6, sec: 1.5, label: 'MIX-OUT', color: '#e62828' }
+        ],
+        memoryCues: [{ sec: 0.5, comment: 'MIX-IN', color: '#28e214' }]
+      }
+    ]
+  })
+
+  const snapshot = await readEngineDesktop(sourcePath)
+  expect(snapshot.tracks).toHaveLength(1)
+  expect(hydrateEngineTracks(sourcePath, snapshot.tracks)[0].cues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: 'hotCue', slot: 5, positionMs: 500, name: 'MIX-IN' }),
+      expect.objectContaining({ kind: 'hotCue', slot: 6, positionMs: 1500, name: 'MIX-OUT' })
+    ])
+  )
+})

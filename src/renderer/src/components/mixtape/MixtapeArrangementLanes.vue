@@ -101,6 +101,7 @@ const clipboard = createSampleClipboard(
 )
 const sampleMutePending = ref(false)
 defineExpose({
+  commit,
   commitTime,
   clipboard,
   monitor,

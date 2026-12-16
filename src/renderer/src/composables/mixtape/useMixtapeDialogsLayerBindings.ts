@@ -1,15 +1,17 @@
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { useMixtape } from '../useMixtape'
 import type { useMixtapePageUi } from './useMixtapePageUi'
 import type { useMixtapeStudioUi } from './useMixtapeStudioUi'
 import type { useStudioLoopRegion } from './useStudioLoopRegion'
-import { detectTransitionBassClash, detectTransitionClash } from './studioTransitionClash'
+import {
+  buildMixtapeExportFlightCheck,
+  type MixtapeExportPreflight,
+  type MixtapeFlightCheckIssue
+} from './mixtapeExportFlightCheck'
+import { zoomToTimelineRange } from './timelineRangeZoom'
+import { transitionAtTime } from './transitionDirectory'
 
-export type MixtapeExportPreflight = {
-  clashCount: number
-  gapCount: number
-  missingCount: number
-}
+export type { MixtapeExportPreflight, MixtapeFlightCheckIssue }
 
 export function useMixtapeDialogsLayerBindings(
   mixtape: ReturnType<typeof useMixtape>,
@@ -17,33 +19,75 @@ export function useMixtapeDialogsLayerBindings(
   studio: ReturnType<typeof useMixtapeStudioUi>,
   loopRegion: ReturnType<typeof useStudioLoopRegion>
 ) {
+  const preparingPreflightStems = ref(false)
   const exportPreflight = computed<MixtapeExportPreflight | null>(() => {
     if (!mixtape.outputDialogVisible.value || mixtape.sampleOutput.value) return null
-    let clashCount = 0
-    for (const row of studio.studioRows.value) {
-      if (row.items.length !== 2) continue
-      const vocal = detectTransitionClash(
-        row,
-        mixtape.resolveTrackSourceDurationSeconds,
-        mixtape.resolveTrackDurationSeconds
-      )
-      const bass = detectTransitionBassClash(row, mixtape.resolveTrackDurationSeconds)
-      if ((vocal && !vocal.resolved) || (bass && !bass.resolved)) clashCount++
-    }
-    const items = mixtape.laneTracks.value
-      .flat()
-      .map((item) => ({
-        start: item.startSec,
-        end: item.startSec + mixtape.resolveTrackDurationSeconds(item.track)
-      }))
-      .sort((a, b) => a.start - b.start)
-    let gapCount = 0
-    for (let i = 1; i < items.length; i++) {
-      if (items[i].start - items[i - 1].end >= 0.2) gapCount++
-    }
-    const missingCount = mixtape.tracks.value.filter((track) => track.fileMissing).length
-    return { clashCount, gapCount, missingCount }
+    return buildMixtapeExportFlightCheck({
+      tracks: mixtape.tracks.value,
+      layoutItems: mixtape.laneTracks.value.flat(),
+      studioRows: studio.studioRows.value,
+      isStemMixMode: mixtape.mixtapeMixMode.value === 'stem',
+      resolveTrackDurationSeconds: mixtape.resolveTrackDurationSeconds,
+      resolveTrackSourceDurationSeconds: mixtape.resolveTrackSourceDurationSeconds,
+      resolveTrackTitle: mixtape.resolveTrackTitle,
+      hasReviewFlag: (ids) => pageUi.reviews.ready.value && pageUi.reviews.has(ids)
+    })
   })
+
+  async function handleExportPrepareStems() {
+    if (preparingPreflightStems.value) return
+    const filePaths = exportPreflight.value?.unreadyStemFilePaths ?? []
+    if (!filePaths.length || !mixtape.mixtapePlaylistId.value) return
+    preparingPreflightStems.value = true
+    try {
+      const result = await window.electron.ipcRenderer.invoke('mixtape:stem:enqueue', {
+        playlistId: mixtape.mixtapePlaylistId.value,
+        filePaths,
+        profile: mixtape.mixtapeStemProfile.value
+      })
+      if (
+        !result?.total ||
+        result.skipped ||
+        result.queued + result.merged + result.readyFromCache === 0
+      ) {
+        pageUi.showToast(mixtape.t('mixtape.studio.stemsStartFailed'))
+      }
+    } catch (error) {
+      console.error('[mixtape] preflight stem enqueue failed', error)
+      pageUi.showToast(mixtape.t('mixtape.studio.stemsStartFailed'))
+    } finally {
+      preparingPreflightStems.value = false
+    }
+  }
+
+  function handleExportLocateIssue(issue: MixtapeFlightCheckIssue) {
+    mixtape.handleOutputDialogCancel()
+    if (issue.kind === 'clash' || issue.kind === 'reviewFlag') {
+      const row =
+        studio.studioRows.value.find(
+          (item) =>
+            Math.abs(item.start - issue.startSec) < 0.05 && Math.abs(item.end - issue.endSec) < 0.05
+        ) ?? transitionAtTime(studio.studioRows.value, (issue.startSec + issue.endSec) / 2)
+      if (row) studio.selectStudioTransition(row)
+      return
+    }
+    if (issue.kind === 'gap') {
+      mixtape.suspendFollowPlayhead()
+      void zoomToTimelineRange(
+        mixtape,
+        Math.max(0, issue.startSec - 4),
+        Math.max(issue.startSec + 4, issue.endSec + 4),
+        0.65
+      )
+      mixtape.transitionAudio.seek(Math.max(0, issue.startSec))
+      return
+    }
+    if (issue.trackId) {
+      mixtape.locateTrackOnTimeline(issue.trackId)
+      mixtape.arrangementSelection.value = new Set([issue.trackId])
+      studio.selectStudioPanel(issue.kind === 'missing' ? 'tracks' : 'track')
+    }
+  }
 
   return computed(() => ({
     t: mixtape.t,
@@ -97,9 +141,12 @@ export function useMixtapeDialogsLayerBindings(
     exportLoop: loopRegion.range.value,
     exportTransition: studio.studioTransition.value,
     exportPreflight: exportPreflight.value,
-    exportPreflightBusy: studio.presetBusy.value || mixtape.outputRunning.value,
+    exportPreflightBusy:
+      studio.presetBusy.value || mixtape.outputRunning.value || preparingPreflightStems.value,
     handleExportResolveClashes: studio.resolveAllStudioTransitionClashes,
     handleExportCloseGaps: studio.closeArrangementGaps,
+    handleExportPrepareStems,
+    handleExportLocateIssue,
     chapterDialogVisible: mixtape.chapterDialogVisible.value,
     chapterText: mixtape.chapterText.value,
     handleChapterDialogClose: mixtape.closeChapterDialog,

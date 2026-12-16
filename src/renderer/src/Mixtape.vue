@@ -1048,6 +1048,7 @@ function handleRulerMarkerKey(event: KeyboardEvent) {
           :selected-track-id="selectedStudioTrackId"
           :phrase-edit="phraseEdit"
           :sample-import-disabled="arrangementLanes?.sampleImportDisabled ?? true"
+          :commit="arrangementLanes?.commit"
           @locate="locateStudioTrack"
           @add-sample="(lane) => arrangementLanes?.chooseSamples(lane)"
           @master-change="onStudioMasterChanged"

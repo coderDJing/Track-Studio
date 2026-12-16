@@ -33,6 +33,7 @@ type Request = ExternalPlaylistMutationRequest & {
   sourcePlaylistId?: number
   storageDir?: string
   returnStoredPaths?: boolean
+  syncMixCues?: boolean
 }
 type Summary = Omit<ExternalLibraryMutationResponse['summary'], 'errorMessage'>
 function mutateTree(db: DatabaseSync, request: Request): Summary {
@@ -138,27 +139,7 @@ async function prepareAudio(
   }
 }
 type Audio = Awaited<ReturnType<typeof prepareAudio>>
-function insertTrack(db: DatabaseSync, root: string, file: string, audio: Audio) {
-  const stored = path.relative(root, file).split(path.sep).join('/')
-  const { lastInsertRowid } = db
-    .prepare(
-      `INSERT INTO Track(path,filename,title,artist,album,genre,length,bpm,key,bitrate,fileBytes,fileType,dateAdded,dateCreated,isAvailable,isAnalyzed,isMetadataImported)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,unixepoch(),unixepoch(),1,0,1)`
-    )
-    .run(
-      stored,
-      path.basename(file),
-      audio.title,
-      audio.artist,
-      audio.album,
-      audio.genre,
-      Math.round(audio.duration),
-      audio.bpm,
-      audio.key < 0 ? null : audio.key,
-      audio.bitrate,
-      audio.size,
-      path.extname(file).slice(1).toLowerCase()
-    )
+function syncTrackPerformance(db: DatabaseSync, trackId: number, file: string, audio: Audio) {
   let mappedMemoryCueCount = 0
   if (
     audio.overview ||
@@ -183,23 +164,49 @@ function insertTrack(db: DatabaseSync, root: string, file: string, audio: Audio)
       data.trackData,
       data.quickCues,
       data.loops,
-      lastInsertRowid
+      trackId
     )
     if (audio.meta?.beatGridMap) {
       const blob = encodeEngineBeatGrid(audio.meta.beatGridMap, audio.rate, audio.samples)
-      db.prepare(`UPDATE ${table} SET beatData=? WHERE ${key}=?`).run(blob, lastInsertRowid)
+      db.prepare(`UPDATE ${table} SET beatData=? WHERE ${key}=?`).run(blob, trackId)
       db.prepare('UPDATE Track SET bpmAnalyzed=? WHERE id=?').run(
         audio.meta.beatGridMap.clips[0].bpm,
-        lastInsertRowid
+        trackId
       )
     }
     if (audio.overview)
       db.prepare(`UPDATE ${table} SET overviewWaveFormData=? WHERE ${key}=?`).run(
         encodeEngineOverview(audio.overview, audio.samples),
-        lastInsertRowid
+        trackId
       )
   }
-  return { id: Number(lastInsertRowid), mappedMemoryCueCount }
+  return mappedMemoryCueCount
+}
+
+function insertTrack(db: DatabaseSync, root: string, file: string, audio: Audio) {
+  const stored = path.relative(root, file).split(path.sep).join('/')
+  const { lastInsertRowid } = db
+    .prepare(
+      `INSERT INTO Track(path,filename,title,artist,album,genre,length,bpm,key,bitrate,fileBytes,fileType,dateAdded,dateCreated,isAvailable,isAnalyzed,isMetadataImported)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,unixepoch(),unixepoch(),1,0,1)`
+    )
+    .run(
+      stored,
+      path.basename(file),
+      audio.title,
+      audio.artist,
+      audio.album,
+      audio.genre,
+      Math.round(audio.duration),
+      audio.bpm,
+      audio.key < 0 ? null : audio.key,
+      audio.bitrate,
+      audio.size,
+      path.extname(file).slice(1).toLowerCase()
+    )
+  const trackId = Number(lastInsertRowid)
+  const mappedMemoryCueCount = syncTrackPerformance(db, trackId, file, audio)
+  return { id: trackId, mappedMemoryCueCount }
 }
 
 function mutateEntries(db: DatabaseSync, request: Request, prepared: Map<string, Audio>): Summary {
@@ -254,6 +261,12 @@ function mutateEntries(db: DatabaseSync, request: Request, prepared: Map<string,
           summary.mappedMemoryCueCount =
             (summary.mappedMemoryCueCount || 0) + inserted.mappedMemoryCueCount
         byPath.set(key, id)
+      } else if (request.syncMixCues) {
+        const audio = prepared.get(key)
+        if (audio) {
+          const mapped = syncTrackPerformance(db, id, file, audio)
+          if (mapped) summary.mappedMemoryCueCount = (summary.mappedMemoryCueCount || 0) + mapped
+        }
       }
       if (existing.has(id)) {
         skipped++
@@ -338,10 +351,14 @@ export async function mutateEngineDesktop(
         copiesBySource.set(sourceKey, file)
         files.push(file)
         const key = mainFilePathKey(file)
-        if (!existingPaths.has(key) && !prepared.has(key))
+        if ((!existingPaths.has(key) || request.syncMixCues) && !prepared.has(key))
           prepared.set(
             key,
-            await prepareAudio(file, metadata.get(sourceKey), await loadOverview?.(source))
+            await prepareAudio(
+              file,
+              metadata.get(sourceKey),
+              existingPaths.has(key) ? undefined : await loadOverview?.(source)
+            )
           )
       }
       await assertEngineClosed()

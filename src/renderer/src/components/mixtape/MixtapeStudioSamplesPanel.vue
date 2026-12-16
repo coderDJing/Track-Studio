@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n'
 import {
   DEFAULT_INPUT_DUCK_DB,
   STUDIO_INPUT_LANE,
-  STUDIO_SAMPLE_LANE_LIMIT
+  STUDIO_SAMPLE_LANE_LIMIT,
+  type ArrangementChanges
 } from '@shared/mixtapeSampleClips'
 import { formatPlayerTime, formatTransitionTime } from '@shared/playerTime'
 import {
@@ -13,6 +14,7 @@ import {
   stepSampleDuckDb,
   type StudioDockSampleRow
 } from '../../composables/mixtape/studioDockSamples'
+import { planVoiceoverAutoFit } from '../../composables/mixtape/studioVoiceoverFit'
 import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
 import type { useMixtape } from '../../composables/useMixtape'
 import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageUi'
@@ -27,6 +29,7 @@ const props = defineProps<{
   studio: ReturnType<typeof useMixtapeStudioUi>
   samples: StudioDockSampleRow[]
   sampleImportDisabled: boolean
+  commit?: (change: ArrangementChanges) => Promise<boolean>
 }>()
 
 const emit = defineEmits<{
@@ -124,6 +127,39 @@ function duplicateSampleAtPlayhead(id: string) {
     id: crypto.randomUUID(),
     startSec: targetSec
   })
+}
+
+async function autoFitSampleVoiceover(id: string) {
+  if (
+    !props.commit ||
+    props.ui.sampleClipProps.value.busy ||
+    props.mix.outputRunning.value ||
+    props.studio.inputRecorder.active.value
+  )
+    return
+  const plan = planVoiceoverAutoFit({
+    clipId: id,
+    rows: props.mix.laneTracks.value.flat(),
+    clips: props.mix.sampleClips.clips.value,
+    rawClips: props.mix.sampleClips.rawClips.value,
+    durationOf: props.mix.resolveTrackDurationSeconds,
+    sourceDurationOf: props.mix.resolveTrackSourceDurationSeconds,
+    snapSec: props.ui.sampleClipProps.value.snapSec
+  })
+  if (!plan) {
+    props.ui.showToast(t('mixtape.studio.voiceoverAutoFitNone'))
+    return
+  }
+  props.ui.audition.close()
+  if (await props.commit(plan.change)) {
+    revealSample(plan.voiceStartSec, plan.voiceEndSec, STUDIO_INPUT_LANE)
+    props.ui.showToast(
+      t('mixtape.studio.voiceoverAutoFitDone', {
+        sec: plan.pushedSec.toFixed(1),
+        duck: plan.duckDb
+      })
+    )
+  }
 }
 
 function changeDuck(id: string, event: Event) {
@@ -319,6 +355,10 @@ function handleSampleRowKeydown(
     event.preventDefault()
     event.stopPropagation()
     duplicateSampleAtPlayhead(sample.id)
+  } else if (event.key === 'a' || event.key === 'A') {
+    event.preventDefault()
+    event.stopPropagation()
+    void autoFitSampleVoiceover(sample.id)
   } else if (event.key === 'f' || event.key === 'F' || event.key === 'e' || event.key === 'E') {
     event.preventDefault()
     event.stopPropagation()
@@ -542,6 +582,18 @@ function handleSampleRowKeydown(
           :aria-label="t('mixtape.studio.sampleDupPlayheadHint')"
           @click="duplicateSampleAtPlayhead(sample.id)"
           >＋</BubbleBoxTrigger
+        >
+        <BubbleBoxTrigger
+          tag="button"
+          wrapper-tag="span"
+          type="button"
+          class="open-sample-fx"
+          :data-sample-autofit="sample.id"
+          :disabled="!commit || ui.sampleClipProps.value.busy || mix.outputRunning.value"
+          :title="t('mixtape.studio.voiceoverAutoFitHint')"
+          :aria-label="t('mixtape.studio.voiceoverAutoFitHint')"
+          @click="autoFitSampleVoiceover(sample.id)"
+          >⇄</BubbleBoxTrigger
         >
         <BubbleBoxTrigger
           tag="button"

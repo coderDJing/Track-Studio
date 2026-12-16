@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { useStudioPhraseEditing } from '../../composables/mixtape/useStudioPhraseEditing'
-import { STUDIO_INPUT_LANE } from '@shared/mixtapeSampleClips'
+import { STUDIO_INPUT_LANE, type ArrangementChanges } from '@shared/mixtapeSampleClips'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, provide } from 'vue'
 import { fxDragKey } from '../../composables/mixtape/studioFxDrag'
 import { fxRecorderKey } from '../../composables/mixtape/studioFxRecorder'
@@ -40,6 +40,7 @@ const props = defineProps<{
   compact: boolean
   selectedTrackId: string
   sampleImportDisabled: boolean
+  commit?: (change: ArrangementChanges) => Promise<boolean>
 }>()
 provide(fxDragKey, props.studio.fxDrag)
 provide(fxRecorderKey, props.studio.fxRecorder)
@@ -407,6 +408,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
         :studio="studio"
         :samples="samples"
         :sample-import-disabled="sampleImportDisabled"
+        :commit="commit"
         @add-sample="emit('addSample', $event)"
       />
       <MixtapeStudioInspector

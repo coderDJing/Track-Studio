@@ -9,7 +9,10 @@
   background: var(--bg);
   color: var(--text);
 }
-.studio-inspector:has(.overlap-controls) {
+.studio-inspector:has(.overlap-controls):has(.transition-advisor) {
+  grid-template-rows: auto auto auto minmax(112px, 1fr);
+}
+.studio-inspector:has(.overlap-controls):not(:has(.transition-advisor)) {
   grid-template-rows: auto auto minmax(112px, 1fr);
 }
 .studio-inspector-heading,
