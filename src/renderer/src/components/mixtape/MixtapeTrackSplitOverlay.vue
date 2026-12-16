@@ -67,10 +67,10 @@ function finish(event: PointerEvent) {
   } else if (Math.abs(event.clientX - state.x) < 4)
     props.splits.choose(props.item, visible.value, state.start.sec, event.shiftKey)
 }
-function nudgeSplitPoint(point: VisibleSplit, dir: -1 | 1, fine: boolean) {
+function nudgeSplitPoint(point: VisibleSplit, dir: -1 | 1, fine: boolean, beats = 1) {
   if (props.splits.disabled.value) return
   const beatSec = 60 / Math.max(20, Number(props.item.track.bpm) || 120)
-  const delta = fine ? 0.05 : beatSec
+  const delta = fine ? 0.05 : beatSec * beats
   const position = clock.value.snap(point.sec + dir * delta, fine)
   if (
     position &&
@@ -114,10 +114,17 @@ function key(event: KeyboardEvent, point: VisibleSplit) {
   if (event.key === 'Delete' || event.key === 'Backspace') {
     event.preventDefault()
     if (!event.repeat) void props.splits.edit(props.item, point.point)
-  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+  } else if (
+    event.key === 'ArrowLeft' ||
+    event.key === 'ArrowRight' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown'
+  ) {
     event.preventDefault()
     if (event.repeat) return
-    nudgeSplitPoint(point, event.key === 'ArrowLeft' ? -1 : 1, event.shiftKey)
+    const dir = event.key === 'ArrowRight' || event.key === 'PageUp' ? 1 : -1
+    const coarse = event.key === 'PageUp' || event.key === 'PageDown'
+    nudgeSplitPoint(point, dir, !coarse && event.shiftKey, coarse ? 4 : 1)
   } else if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
     props.splits.choose(props.item, visible.value, point.sec, event.shiftKey)

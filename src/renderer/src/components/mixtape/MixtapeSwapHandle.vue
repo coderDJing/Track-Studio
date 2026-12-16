@@ -110,17 +110,34 @@ function handleGripKeydown(e: KeyboardEvent) {
     cancel()
     return
   }
-  if (e.key === 'Home') {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key === 'Home' || (!e.shiftKey && (e.key === '0' || (!e.repeat && e.code === 'KeyR')))) {
     if (props.disabled) return
     e.preventDefault()
     e.stopPropagation()
     resetCenter()
     return
   }
-  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+  if (e.key === 'End') {
+    if (props.disabled) return
+    e.preventDefault()
+    e.stopPropagation()
+    const maxBeat = lastSwapBeat(props.model.beats)
+    if (maxBeat > gap.value && maxBeat !== beat.value) {
+      flashBeatReadout()
+      emit('change', props.swap.param, { beat: maxBeat, gap: gap.value })
+    }
+    return
+  }
+  const right =
+    e.key === 'ArrowRight' || e.key === 'PageUp' || e.code === 'BracketRight' || e.key === ']'
+  const left =
+    e.key === 'ArrowLeft' || e.key === 'PageDown' || e.code === 'BracketLeft' || e.key === '['
+  if (!left && !right) return
   e.preventDefault()
   e.stopPropagation()
-  step((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 4 : 1))
+  const coarse = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown'
+  step((right ? 1 : -1) * (coarse ? 4 : 1))
 }
 function handleGripWheel(e: WheelEvent) {
   if (props.disabled || drag || !e.deltaY) return

@@ -29,6 +29,7 @@ describe('tracklistSummaryMetrics', () => {
       {
         id: 't1',
         filePath: '/a.mp3',
+        stemStatus: 'ready',
         stemVocalPath: '/v.wav',
         stemInstPath: '/i.wav',
         stemBassPath: '/b.wav',

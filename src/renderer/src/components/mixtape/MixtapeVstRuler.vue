@@ -56,12 +56,19 @@ function key(e: KeyboardEvent) {
   if (disabled || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
   const isLeft = e.key === 'ArrowLeft' || e.code === 'BracketLeft' || e.key === '['
   const isRight = e.key === 'ArrowRight' || e.code === 'BracketRight' || e.key === ']'
-  const isHome = e.key === 'Home' || e.key === '0'
+  const isPageBack = e.key === 'PageDown'
+  const isPageFwd = e.key === 'PageUp'
+  const isHome = e.key === 'Home' || e.key === '0' || (!e.repeat && e.code === 'KeyR')
   const isEnd = e.key === 'End'
-  if (!isLeft && !isRight && !isHome && !isEnd) return
+  if (!isLeft && !isRight && !isPageBack && !isPageFwd && !isHome && !isEnd) return
   e.preventDefault()
-  const delta = e.shiftKey ? 0.1 : 1
-  const next = isHome ? at(0) : isEnd ? at(1) : cursor.value + (isLeft ? -delta : delta)
+  const delta =
+    isPageBack || isPageFwd ? Math.max(0.25, view.value.width * 0.25) : e.shiftKey ? 0.1 : 1
+  const next = isHome
+    ? at(0)
+    : isEnd
+      ? at(1)
+      : cursor.value + (isLeft || isPageBack ? -delta : delta)
   const clamped = Math.min(at(1), Math.max(at(0), next))
   triggerFlash(clamped)
   emit('seek', local(clamped))

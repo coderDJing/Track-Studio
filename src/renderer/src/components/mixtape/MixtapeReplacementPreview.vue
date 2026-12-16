@@ -32,6 +32,11 @@ function stepListenSide(dir: -1 | 1) {
   const next = canListen(preferred) ? preferred : canListen(fallback) ? fallback : null
   if (next && !hearing(next)) void listen(next)
 }
+function onLocationsWheel(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  stepListenSide(delta > 0 ? 1 : -1)
+}
 function onKeyDown(e: KeyboardEvent) {
   const current = plan.value
   if (!current || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
@@ -53,10 +58,10 @@ function onKeyDown(e: KeyboardEvent) {
       e.preventDefault()
       toggleSpaceListen()
     }
-  } else if (e.key === '1' && canListen('entry')) {
+  } else if ((e.key === '1' || e.key === 'Home') && canListen('entry')) {
     e.preventDefault()
     void listen('entry')
-  } else if (e.key === '2' && canListen('exit')) {
+  } else if ((e.key === '2' || e.key === 'End') && canListen('exit')) {
     e.preventDefault()
     void listen('exit')
   } else if (
@@ -91,7 +96,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
         <b v-if="plan.keySummary">{{ plan.keySummary }}</b>
       </div>
     </div>
-    <div class="locations">
+    <div class="locations" @wheel.prevent="onLocationsWheel">
       <div v-for="(side, idx) in sides" :key="side" class="side">
         <BubbleBoxTrigger
           tag="button"

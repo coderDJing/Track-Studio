@@ -29,9 +29,23 @@ function onGainWheel(event: WheelEvent) {
 }
 function onGainKeydown(event: KeyboardEvent) {
   if (props.busy || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    const host = event.currentTarget as HTMLElement | null
+    const buttons = host ? [...host.querySelectorAll<HTMLButtonElement>('button:enabled')] : []
+    const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    if (idx >= 0 && buttons.length > 1) {
+      event.preventDefault()
+      event.stopPropagation()
+      const next =
+        buttons[(idx + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length]
+      next?.focus({ preventScroll: true })
+    }
+    return
+  }
   if (
     (event.key === '-' ||
       event.key === 'ArrowDown' ||
+      event.key === 'PageDown' ||
       event.code === 'BracketLeft' ||
       event.key === '[') &&
     props.canDecrease
@@ -43,6 +57,7 @@ function onGainKeydown(event: KeyboardEvent) {
     (event.key === '=' ||
       event.key === '+' ||
       event.key === 'ArrowUp' ||
+      event.key === 'PageUp' ||
       event.code === 'BracketRight' ||
       event.key === ']') &&
     props.canIncrease

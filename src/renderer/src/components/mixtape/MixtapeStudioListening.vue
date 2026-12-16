@@ -44,9 +44,29 @@ function onReviewWheel(event: WheelEvent) {
         (!studio.studioTransition.value ? studioRows.value.at(-1) : undefined))
   if (next) studio.selectStudioTransition(next)
 }
+function onListeningKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  const forward = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  const backward = event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
+  if (!forward && !backward && event.key !== 'Home' && event.key !== 'End') return
+  const host = event.currentTarget as HTMLElement | null
+  if (!host) return
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  if (idx < 0 || buttons.length < 2) return
+  event.preventDefault()
+  event.stopPropagation()
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? buttons.length - 1
+        : (idx + (forward ? 1 : -1) + buttons.length) % buttons.length
+  buttons[nextIdx]?.focus({ preventScroll: true })
+}
 </script>
 <template>
-  <div class="studio-listening" :aria-busy="pending">
+  <div class="studio-listening" :aria-busy="pending" @keydown="onListeningKeydown">
     <BubbleBoxTrigger
       tag="button"
       wrapper-tag="span"

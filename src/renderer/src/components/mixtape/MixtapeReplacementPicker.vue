@@ -99,6 +99,30 @@ const statusText = computed(() =>
     ? t('mixtape.studio.replacement.unavailable')
     : selected.value?.title || t('mixtape.studio.replacement.choose')
 )
+function onBarKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight' &&
+    event.code !== 'BracketLeft' &&
+    event.code !== 'BracketRight' &&
+    event.key !== '[' &&
+    event.key !== ']'
+  )
+    return
+  const host = event.currentTarget as HTMLElement | null
+  if (!host) return
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  if (buttons.length < 2) return
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  const forward = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  const next = buttons[(Math.max(0, idx) + (forward ? 1 : -1) + buttons.length) % buttons.length]
+  if (next) {
+    event.preventDefault()
+    event.stopPropagation()
+    next.focus({ preventScroll: true })
+  }
+}
 onMounted(() => {
   ipc.on('mixtape:studio-replacement', onEvent)
   window.addEventListener('keydown', onKeydown)
@@ -109,7 +133,7 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <div v-if="pick" class="studio-picker-bar replacement-picker">
+  <div v-if="pick" class="studio-picker-bar replacement-picker" @keydown="onBarKeydown">
     <BubbleBoxTrigger
       tag="strong"
       class="studio-picker-title"

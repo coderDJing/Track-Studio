@@ -58,12 +58,18 @@ function onRangeKeydown(event: KeyboardEvent) {
     event.code === 'BracketLeft' ||
     event.code === 'BracketRight' ||
     event.key === '[' ||
-    event.key === ']'
+    event.key === ']' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown'
   ) {
     event.preventDefault()
-    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const dir =
+      event.code === 'BracketRight' || event.key === ']' || event.key === 'PageUp' ? 1 : -1
     const next = Math.max(0, Math.min(max.value, props.beat + dir * 4))
     if (next !== props.beat) emit('change', next)
+  } else if (props.optional && !event.shiftKey && !event.repeat && event.code === 'KeyM') {
+    event.preventDefault()
+    emit('change', null)
   }
 }
 </script>

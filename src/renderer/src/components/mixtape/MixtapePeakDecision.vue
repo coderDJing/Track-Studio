@@ -17,19 +17,19 @@ function key(e: KeyboardEvent) {
     emit('choose', 'cancel')
     return
   }
-  if (!e.repeat && (e.key === 'l' || e.key === 'L')) {
+  if (!e.repeat && (e.key === 'l' || e.key === 'L' || e.key === '1')) {
     e.preventDefault()
     e.stopImmediatePropagation()
     emit('choose', 'limit')
     return
   }
-  if (!e.repeat && (e.key === 'k' || e.key === 'K')) {
+  if (!e.repeat && (e.key === 'k' || e.key === 'K' || e.key === '2')) {
     e.preventDefault()
     e.stopImmediatePropagation()
     emit('choose', 'export')
     return
   }
-  if (!e.repeat && (e.key === 'j' || e.key === 'J')) {
+  if (!e.repeat && (e.key === 'j' || e.key === 'J' || e.key === '3')) {
     e.preventDefault()
     e.stopImmediatePropagation()
     emit('choose', 'seek')

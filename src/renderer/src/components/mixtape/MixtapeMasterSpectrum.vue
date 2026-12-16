@@ -26,7 +26,7 @@ function onStageKeydown(event: KeyboardEvent) {
     toggleFreeze()
   } else if (
     !event.repeat &&
-    (event.key === 'Home' || event.key === '0' || event.code === 'KeyR')
+    (event.key === 'Home' || event.key === '0' || event.code === 'KeyR' || event.code === 'KeyC')
   ) {
     event.preventDefault()
     resetPeakHold()
@@ -45,9 +45,24 @@ const crestHint = computed(() => {
     rms.value <= -100
   )
     return ''
-  return t('mixtape.studio.spectrumCrestHint', {
+  const crestText = t('mixtape.studio.spectrumCrestHint', {
     crest: '+' + Math.max(0, peak.value - rms.value).toFixed(1)
   })
+  const [left, right] = channels.value
+  if (
+    left &&
+    right &&
+    Number.isFinite(left.rms) &&
+    Number.isFinite(right.rms) &&
+    left.rms > -90 &&
+    right.rms > -90
+  ) {
+    const diff = right.rms - left.rms
+    if (Math.abs(diff) >= 0.5) {
+      return `${crestText} · ${diff > 0 ? 'R' : 'L'} +${Math.abs(diff).toFixed(1)} dB`
+    }
+  }
+  return crestText
 })
 function percent(db: number) {
   return Math.min(100, Math.max(0, 100 + (100 * db) / 60)) + '%'

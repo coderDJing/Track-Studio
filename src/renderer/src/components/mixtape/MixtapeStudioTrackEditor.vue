@@ -1,15 +1,21 @@
 <script setup lang="ts">
 import { pitchMode } from '@shared/mixtapeTrackPitch'
-import { readStudioSourceGrid, studioSourceGridRevision } from '@shared/mixtapeStudioSourceGrid'
-import { setStudioGridFixedBpm } from '@shared/studioInlineBeatGridEdit'
 import type { useStudioPhraseEditing } from '../../composables/mixtape/useStudioPhraseEditing'
 import type { useStudioSourceGrids } from '../../composables/mixtape/useStudioSourceGrids'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM } from '../../composables/mixtape/gainEnvelope'
 import type { useMixtape } from '../../composables/useMixtape'
-import type { MixtapeEnvelopeParamId } from '../../composables/mixtape/types'
 import type { MixParamId } from '../../composables/mixtape/useMixtapeMixParamUi'
+import {
+  STUDIO_STEM_ISOLATE_MODES as stemIsolateModes,
+  STUDIO_TRACK_EDITOR_TOOLS as tools,
+  buildScaledFixedStudioGrid,
+  computePhraseBarCount,
+  hasStudioTrackToolEdit,
+  hasUnresolvedTransitionRowClash,
+  resolveActiveTrackCueKey,
+  resolveStudioTrackGridStatus
+} from '../../composables/mixtape/studioTrackEditorHelpers'
 import { studioCurveKeys } from '../../composables/mixtape/studioTransitionControls'
 import { buildMixtapeTrackCueMarkers } from '../../composables/mixtape/mixtapeTrackCueMarkers'
 import { formatPlayerTime } from '@shared/playerTime'
@@ -24,10 +30,6 @@ import {
   detectTrackStemIsolateMode,
   type TrackStemIsolateMode
 } from '../../composables/mixtape/studioTrackStemIsolate'
-import {
-  detectTransitionBassClash,
-  detectTransitionClash
-} from '../../composables/mixtape/studioTransitionClash'
 
 const { mix, id, param, phraseEdit, sourceGrids, gridBusy, transitionRows } = defineProps<{
   mix: ReturnType<typeof useMixtape>
@@ -116,18 +118,20 @@ const outgoingTransition = computed(() => {
   if (!trackId || !transitionRows?.length) return undefined
   return transitionRows.find((row) => row.items.length === 2 && row.items[0].track.id === trackId)
 })
-function hasUnresolvedTransitionClash(row?: TransitionDirectoryRow) {
-  if (!row || row.items.length !== 2) return false
-  const vocal = detectTransitionClash(
-    row,
+const incomingHasClash = computed(() =>
+  hasUnresolvedTransitionRowClash(
+    incomingTransition.value,
     mix.resolveTrackSourceDurationSeconds,
     mix.resolveTrackDurationSeconds
   )
-  const bass = detectTransitionBassClash(row, mix.resolveTrackDurationSeconds)
-  return Boolean((vocal && !vocal.resolved) || (bass && !bass.resolved))
-}
-const incomingHasClash = computed(() => hasUnresolvedTransitionClash(incomingTransition.value))
-const outgoingHasClash = computed(() => hasUnresolvedTransitionClash(outgoingTransition.value))
+)
+const outgoingHasClash = computed(() =>
+  hasUnresolvedTransitionRowClash(
+    outgoingTransition.value,
+    mix.resolveTrackSourceDurationSeconds,
+    mix.resolveTrackDurationSeconds
+  )
+)
 function zoomSelectedPhrase() {
   const row = current.value
   const phrase = phraseEdit.selected.value
@@ -149,68 +153,35 @@ const selectedPhraseBars = computed(() => {
   const row = current.value
   const phrase = phraseEdit.selected.value
   if (!row || !phrase) return 0
-  const bpm = Number(row.track.originalBpm ?? row.track.bpm)
-  if (!Number.isFinite(bpm) || bpm <= 0) return 0
-  return Math.max(1, Math.round(((phrase.end - phrase.start) * bpm) / 240))
+  return computePhraseBarCount(phrase.start, phrase.end, row.track.originalBpm ?? row.track.bpm)
 })
 function stepPhrase(delta: -1 | 1) {
   const row = current.value
   const target = currentPhrases.value[selectedPhraseIndex.value + delta]
   if (row && target) phraseEdit.select(row.track.id, target)
 }
-const gridStatus = computed(() => {
-  const track = current.value?.track
-  if (!track) return null
-  const raw = mix.mixtapeRawItems.value.find((r) => r.id === track.id)
-  const currentGrid = readStudioSourceGrid(track)
-  const originalGrid =
-    raw?.originalSourceGrid &&
-    currentGrid &&
-    studioSourceGridRevision(raw.originalSourceGrid) !== studioSourceGridRevision(currentGrid)
-      ? raw.originalSourceGrid
-      : undefined
-  return {
-    pinned: !!raw?.studioGridPinned,
-    currentGrid,
-    originalGrid,
-    edited: !!originalGrid,
-    dynamic: (currentGrid?.beatGridMap.clips.length ?? 0) > 1
-  }
-})
+const gridStatus = computed(() =>
+  resolveStudioTrackGridStatus(current.value?.track, mix.mixtapeRawItems.value)
+)
 const currentTrackBpm = computed(() => {
   const track = current.value?.track
   const bpm = Number(track?.originalBpm ?? track?.bpm)
   return Number.isFinite(bpm) && bpm > 0 ? bpm : 0
 })
-function scaleProjectGridBpm(factor: 0.5 | 2) {
-  const track = current.value?.track
-  const status = gridStatus.value
-  const baseBpm = currentTrackBpm.value
-  if (!track || !status?.pinned || !status.currentGrid || !sourceGrids || !baseBpm) return
-  const nextBpm = Number((baseBpm * factor).toFixed(2))
-  if (nextBpm < 20 || nextBpm > 300) return
-  const durationSec = mix.resolveTrackSourceDurationSeconds(track)
-  const next = setStudioGridFixedBpm(
-    status.currentGrid,
-    nextBpm,
-    status.currentGrid.beatGridMap.clips[0]?.anchorSec ?? 0,
-    durationSec
-  )
-  if (next) void sourceGrids.change(track, next, 'edit')
-}
-function lockFixedBpm() {
+function scaleProjectGridBpm(factor: 0.5 | 1 | 2) {
   const track = current.value?.track
   const status = gridStatus.value
   if (!track || !status?.pinned || !status.currentGrid || !sourceGrids) return
-  const baseBpm = Number(track.originalBpm ?? track.bpm)
-  const durationSec = mix.resolveTrackSourceDurationSeconds(track)
-  const next = setStudioGridFixedBpm(
-    status.currentGrid,
-    baseBpm,
-    status.currentGrid.beatGridMap.clips[0]?.anchorSec ?? 0,
-    durationSec
-  )
+  const next = buildScaledFixedStudioGrid({
+    currentGrid: status.currentGrid,
+    baseBpm: currentTrackBpm.value,
+    factor,
+    durationSec: mix.resolveTrackSourceDurationSeconds(track)
+  })
   if (next) void sourceGrids.change(track, next, 'edit')
+}
+function lockFixedBpm() {
+  scaleProjectGridBpm(1)
 }
 function resetProjectGrid() {
   const track = current.value?.track
@@ -230,52 +201,19 @@ const cues = computed(() => {
 })
 const activeCueKey = computed(() => {
   const row = current.value
-  if (!row || !cues.value.length) return ''
-  const at = mix.playheadSec.value
-  const end = row.startSec + mix.resolveTrackDurationSeconds(row.track)
-  if (at < row.startSec - 0.15 || at > end) return ''
-  let active = ''
-  for (const cue of cues.value) {
-    if (row.startSec + cue.localSec <= at + 0.15) active = cue.key
-    else break
-  }
-  return active
+  if (!row) return ''
+  return resolveActiveTrackCueKey({
+    trackStartSec: row.startSec,
+    trackDurationSec: mix.resolveTrackDurationSeconds(row.track),
+    playheadSec: mix.playheadSec.value,
+    cues: cues.value
+  })
 })
 const curveKeys = computed<MixParamId[]>(() =>
   studioCurveKeys(false, mix.mixtapeMixMode.value === 'stem')
 )
-const tools = [
-  { id: 'position', label: 'mixtape.mixParamPosition' },
-  { id: 'sample', label: 'mixtape.studio.rangeEdit' },
-  { id: 'loop', label: 'mixtape.mixParamLoop' },
-  { id: 'gain', label: 'mixtape.mixParamGain' },
-  { id: 'volume', label: 'mixtape.mixParamVolume' },
-  { id: 'low', label: 'mixtape.mixParamLow' },
-  { id: 'mid', label: 'mixtape.mixParamMid' },
-  { id: 'high', label: 'mixtape.mixParamHigh' }
-] as const
-function hasToolEdit(toolId: (typeof tools)[number]['id']) {
-  const track = current.value?.track
-  if (!track) return false
-  if (toolId === 'loop') return !!track.loopSegments?.length
-  if (
-    toolId === 'gain' ||
-    toolId === 'volume' ||
-    toolId === 'low' ||
-    toolId === 'mid' ||
-    toolId === 'high'
-  ) {
-    const field = MIXTAPE_ENVELOPE_TRACK_FIELD_BY_PARAM[toolId as MixtapeEnvelopeParamId]
-    return !!track[field]?.some((point) => Math.abs(point.gain - 1) > 0.001)
-  }
-  return false
-}
-const stemIsolateModes = [
-  { id: 'full', label: 'mixtape.studio.stemIsolateFull' },
-  { id: 'instrumental', label: 'mixtape.studio.stemIsolateInstrumental' },
-  { id: 'acapella', label: 'mixtape.studio.stemIsolateAcapella' },
-  { id: 'noDrums', label: 'mixtape.studio.stemIsolateNoDrums' }
-] as const
+const hasToolEdit = (toolId: (typeof tools)[number]['id']) =>
+  hasStudioTrackToolEdit(current.value?.track, toolId)
 const currentHasStems = computed(() =>
   current.value ? hasStudioStemAssets(current.value.track) : false
 )
@@ -340,6 +278,24 @@ function handleCueKeydown(event: KeyboardEvent, index: number) {
   const listEl = (event.currentTarget as HTMLElement | null)?.closest('.cue-list')
   listEl?.querySelectorAll<HTMLButtonElement>('button')[targetIdx]?.focus({ preventScroll: true })
 }
+function onButtonStripKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const host = event.currentTarget as HTMLElement | null
+  if (!host) return
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  if (idx < 0 || buttons.length < 2) return
+  event.preventDefault()
+  event.stopPropagation()
+  const nextIdx =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? buttons.length - 1
+        : (idx + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
+  buttons[nextIdx]?.focus({ preventScroll: true })
+}
 function onTrackEditorKeydown(event: KeyboardEvent) {
   const row = current.value
   if (!row || event.defaultPrevented || event.isComposing || event.repeat) return
@@ -372,7 +328,20 @@ function onTrackEditorKeydown(event: KeyboardEvent) {
     }
     return
   }
-  if (event.code === 'BracketLeft' || event.key === '[') {
+  if ((event.code === 'Space' || event.key === ' ') && !target?.closest('button')) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (mix.transportPlaying.value) void mix.handleTransportToggle()
+    else playCurrentTrack()
+  } else if (event.key === 'Home' && layout.value[0]) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('locate', layout.value[0].track.id)
+  } else if (event.key === 'End' && layout.value.at(-1)) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('locate', layout.value.at(-1)!.track.id)
+  } else if (event.code === 'BracketLeft' || event.key === '[') {
     event.preventDefault()
     event.stopPropagation()
     stepTrack(-1)
@@ -380,6 +349,23 @@ function onTrackEditorKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     stepTrack(1)
+  } else if (event.code === 'KeyM' && !mix.outputRunning.value && !row.track.fileMissing) {
+    event.preventDefault()
+    event.stopPropagation()
+    toggleCurrentMute()
+  } else if (event.code === 'KeyS' && !mix.outputRunning.value && !row.track.fileMissing) {
+    event.preventDefault()
+    event.stopPropagation()
+    toggleCurrentSolo()
+  } else if (
+    (event.code === 'KeyK' || event.code === 'KeyL') &&
+    !mix.outputRunning.value &&
+    !row.track.fileMissing &&
+    !gridBusy
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('toggleMasterTempo', row.track.id)
   } else if (event.code === 'KeyZ') {
     event.preventDefault()
     event.stopPropagation()
@@ -684,6 +670,7 @@ function onTrackEditorKeydown(event: KeyboardEvent) {
         role="group"
         :aria-label="t('mixtape.studio.stemIsolateGroup')"
         @wheel.prevent="wheelStemIsolate"
+        @keydown="onButtonStripKeydown"
       >
         <BubbleBoxTrigger
           v-for="mode in stemIsolateModes"
@@ -840,6 +827,7 @@ function onTrackEditorKeydown(event: KeyboardEvent) {
         class="track-step-nav"
         role="group"
         :aria-label="t('mixtape.studio.phraseStemIsolateGroup')"
+        @keydown="onButtonStripKeydown"
       >
         <BubbleBoxTrigger
           v-for="mode in stemIsolateModes"
@@ -865,7 +853,7 @@ function onTrackEditorKeydown(event: KeyboardEvent) {
       </div>
     </div>
 
-    <div class="track-tools" @wheel.prevent="wheelTrackTool">
+    <div class="track-tools" @wheel.prevent="wheelTrackTool" @keydown="onButtonStripKeydown">
       <button
         v-for="tool in tools"
         :key="tool.id"

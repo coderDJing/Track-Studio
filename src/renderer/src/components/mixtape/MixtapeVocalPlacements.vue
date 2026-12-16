@@ -9,10 +9,11 @@ function stamp(s: number) {
   const tenths = Math.round(s * 10)
   return Math.floor(tenths / 600) + ':' + ((tenths % 600) / 10).toFixed(1).padStart(4, '0')
 }
-function stepCandidate(delta: 1 | -1) {
+function stepCandidate(delta: number) {
   if (phase.value === 'saving' || !clips.value.length) return
   const base = selected.value < 0 ? 0 : selected.value
-  const next = (base + delta + clips.value.length) % clips.value.length
+  const len = clips.value.length
+  const next = (((base + delta) % len) + len) % len
   listen(next)
 }
 function onCandidatesWheel(event: WheelEvent) {
@@ -51,10 +52,20 @@ function handleKeydown(event: KeyboardEvent) {
     )
     return
   }
-  if (event.key === 'Home' || event.key === 'End') {
+  if (
+    event.key === 'Home' ||
+    event.key === 'End' ||
+    (!event.shiftKey && !event.repeat && (event.key === '0' || event.code === 'KeyR'))
+  ) {
     event.preventDefault()
     event.stopPropagation()
-    listen(event.key === 'Home' ? 0 : clips.value.length - 1)
+    listen(event.key === 'End' ? clips.value.length - 1 : 0)
+    return
+  }
+  if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    stepCandidate(event.key === 'PageDown' ? 3 : -3)
     return
   }
   if (!event.repeat && /^[1-9]$/.test(event.key)) {

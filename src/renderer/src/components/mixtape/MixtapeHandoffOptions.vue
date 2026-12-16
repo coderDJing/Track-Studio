@@ -62,6 +62,31 @@ function onTempoKeydown(event: KeyboardEvent) {
     activateMode(allModes[Number(event.key) - 1], true)
     return
   }
+  if (!event.shiftKey && !event.repeat) {
+    if (
+      event.key === 'Home' ||
+      event.key === '0' ||
+      event.code === 'KeyR' ||
+      event.code === 'KeyF'
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      activateMode('full', true)
+      return
+    }
+    if (event.code === 'KeyH') {
+      event.preventDefault()
+      event.stopPropagation()
+      activateMode('half', true)
+      return
+    }
+    if (event.key === 'End' || event.code === 'KeyC') {
+      event.preventDefault()
+      event.stopPropagation()
+      activateMode('custom', true)
+      return
+    }
+  }
   if (
     event.key === 'ArrowLeft' ||
     event.key === 'ArrowRight' ||

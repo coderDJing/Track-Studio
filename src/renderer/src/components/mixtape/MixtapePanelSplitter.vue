@@ -81,6 +81,36 @@ function onSplitterWheel(event: WheelEvent) {
   const step = (event.deltaY < 0 ? 1 : -1) * (event.shiftKey ? 64 : 24)
   nudge(step)
 }
+function onSplitterKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    emit('close')
+  } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    const sign = event.key === 'ArrowUp' ? 1 : -1
+    nudge(sign * (event.shiftKey ? 64 : 24))
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    nudge(event.key === 'PageUp' ? 96 : -96)
+  } else if (
+    event.key === 'Home' ||
+    (!event.shiftKey && !event.repeat && (event.key === '0' || event.code === 'KeyR'))
+  ) {
+    event.preventDefault()
+    resetHeight()
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    measure()
+    if (maximum.value) height.value = maximum.value
+  } else if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault()
+    measure()
+    if (height.value !== null && maximum.value && Math.abs(height.value - maximum.value) < 4)
+      resetHeight()
+    else if (maximum.value) height.value = maximum.value
+  }
+}
 onBeforeUnmount(() => observer?.disconnect())
 function begin(event: PointerEvent) {
   measure()
@@ -124,11 +154,7 @@ function end(event: PointerEvent) {
       @lostpointercapture="end"
       @dblclick.stop.prevent="resetHeight"
       @wheel.prevent="onSplitterWheel"
-      @keydown.up.stop.prevent="nudge($event.shiftKey ? 64 : 24)"
-      @keydown.down.stop.prevent="nudge($event.shiftKey ? -64 : -24)"
-      @keydown.home.stop.prevent="resetHeight"
-      @keydown.end.stop.prevent="height = maximum"
-      @keydown.esc.stop.prevent="emit('close')"
+      @keydown.stop="onSplitterKeydown"
     ></BubbleBoxTrigger>
     <slot :panel-style="panelStyle"></slot>
   </div>

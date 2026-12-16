@@ -8,7 +8,7 @@ import { formatPlayerTime } from '@shared/playerTime'
 import type { MixtapeTrack } from '../../composables/mixtape/types'
 import { studioTrackPhrases } from '../../composables/mixtape/studioTrackPhrases'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
-const { track, duration, origin } = defineProps<{
+const { track, duration, origin, selectedStart } = defineProps<{
   track: MixtapeTrack
   duration: number
   selectedStart?: number
@@ -72,6 +72,30 @@ function handlePhraseClick(event: MouseEvent, p: Phrase) {
   if (event.shiftKey) emit('loop', track.id, p)
   else emit('select', track.id, p)
 }
+function onPhraseRailWheel(event: WheelEvent) {
+  if (phrases.value.length < 2) return
+  if (
+    !event.altKey &&
+    Math.abs(event.deltaX) <= Math.abs(event.deltaY) &&
+    selectedStart === undefined
+  )
+    return
+  const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+  if (!delta) return
+  event.preventDefault()
+  const curIdx =
+    selectedStart === undefined
+      ? -1
+      : phrases.value.findIndex((p) => Math.abs(p.start - selectedStart) < 0.01)
+  const nextIdx =
+    curIdx < 0
+      ? delta > 0
+        ? 0
+        : phrases.value.length - 1
+      : Math.max(0, Math.min(phrases.value.length - 1, curIdx + (delta > 0 ? 1 : -1)))
+  const target = phrases.value[nextIdx]
+  if (target && nextIdx !== curIdx) emit('select', track.id, target)
+}
 function handlePhraseKeyDown(event: KeyboardEvent, index: number) {
   if (event.metaKey || event.ctrlKey || event.altKey) return
   const current = phrases.value[index]
@@ -112,6 +136,8 @@ function handlePhraseKeyDown(event: KeyboardEvent, index: number) {
     nextIndex = Math.min(phrases.value.length - 1, index + 1)
   else if (event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '[')
     nextIndex = Math.max(0, index - 1)
+  else if (event.key === 'PageDown') nextIndex = Math.min(phrases.value.length - 1, index + 2)
+  else if (event.key === 'PageUp') nextIndex = Math.max(0, index - 2)
   else if (event.key === 'Home') nextIndex = 0
   else if (event.key === 'End') nextIndex = phrases.value.length - 1
   else return
@@ -141,7 +167,7 @@ function hint(p: Phrase) {
 }
 </script>
 <template>
-  <div v-if="phrases.length" ref="railEl" class="phrase-rail">
+  <div v-if="phrases.length" ref="railEl" class="phrase-rail" @wheel="onPhraseRailWheel">
     <BubbleBoxTrigger
       v-for="(p, idx) in phrases"
       :key="p.start"

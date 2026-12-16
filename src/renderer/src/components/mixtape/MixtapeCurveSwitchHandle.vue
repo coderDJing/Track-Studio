@@ -108,6 +108,27 @@ function handleWheel(e: WheelEvent) {
   if (props.disabled || drag || !e.deltaY) return
   nudge(e.deltaY < 0 ? 1 : -1, e.shiftKey ? 4 : 1)
 }
+function onSwitchKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    cancel()
+    return
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key === 'Home' || (!e.shiftKey && (e.key === '0' || (!e.repeat && e.code === 'KeyR')))) {
+    e.preventDefault()
+    resetCenter()
+    return
+  }
+  const right =
+    e.key === 'ArrowRight' || e.key === 'PageUp' || e.code === 'BracketRight' || e.key === ']'
+  const left =
+    e.key === 'ArrowLeft' || e.key === 'PageDown' || e.code === 'BracketLeft' || e.key === '['
+  if (!left && !right) return
+  e.preventDefault()
+  const coarse = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown'
+  nudge(right ? 1 : -1, coarse ? 4 : 1)
+}
 watch([() => props.cut, () => props.disabled], cancel)
 onBeforeUnmount(() => {
   window.clearTimeout(flashTimer)
@@ -130,10 +151,7 @@ onBeforeUnmount(() => {
     @pointercancel="cancel"
     @dblclick.stop="resetCenter"
     @wheel.prevent.stop="handleWheel"
-    @keydown.esc.stop.prevent="cancel"
-    @keydown.home.stop.prevent="resetCenter"
-    @keydown.left.stop.prevent="nudge(-1, $event.shiftKey ? 4 : 1)"
-    @keydown.right.stop.prevent="nudge(1, $event.shiftKey ? 4 : 1)"
+    @keydown.stop="onSwitchKeydown"
   >
     <span aria-hidden="true">↔</span>
     <output v-if="isDragging || flashActive" class="switch-readout">{{ readoutLabel }}</output>

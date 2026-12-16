@@ -82,10 +82,19 @@ function onNodeKeydown(index: number, event: KeyboardEvent) {
       if (!event.repeat) jumpToAlert(event.shiftKey)
       return
     }
+    if (!event.repeat && (event.key === 'c' || event.key === 'C')) {
+      event.preventDefault()
+      toggleCollapsed()
+      return
+    }
   }
   let targetIdx = -1
-  if (event.key === 'ArrowLeft') targetIdx = Math.max(0, index - 1)
-  else if (event.key === 'ArrowRight') targetIdx = Math.min(nodes.length - 1, index + 1)
+  if (event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '[')
+    targetIdx = Math.max(0, index - 1)
+  else if (event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']')
+    targetIdx = Math.min(nodes.length - 1, index + 1)
+  else if (event.key === 'PageUp') targetIdx = Math.max(0, index - 4)
+  else if (event.key === 'PageDown') targetIdx = Math.min(nodes.length - 1, index + 4)
   else if (event.key === 'Home') targetIdx = 0
   else if (event.key === 'End') targetIdx = nodes.length - 1
   if (targetIdx < 0 || targetIdx === index) return

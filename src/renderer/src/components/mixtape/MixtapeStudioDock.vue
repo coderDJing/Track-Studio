@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import type { useStudioPhraseEditing } from '../../composables/mixtape/useStudioPhraseEditing'
-import {
-  STUDIO_INPUT_LANE,
-  STUDIO_SAMPLE_LANE_LIMIT,
-  DEFAULT_INPUT_DUCK_DB
-} from '@shared/mixtapeSampleClips'
+import { STUDIO_INPUT_LANE } from '@shared/mixtapeSampleClips'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, provide } from 'vue'
-import MixtapeVstRack from './MixtapeVstRack.vue'
-import MixtapeStudioFxEditor from './MixtapeStudioFxEditor.vue'
 import { fxDragKey } from '../../composables/mixtape/studioFxDrag'
 import { fxRecorderKey } from '../../composables/mixtape/studioFxRecorder'
 import { useI18n } from 'vue-i18n'
@@ -15,12 +9,7 @@ import type { useMixtape } from '../../composables/useMixtape'
 import type { StudioPanel } from '../../composables/mixtape/useMixtapeStudioUi'
 import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageUi'
 import type { useMixtapeStudioUi } from '../../composables/mixtape/useMixtapeStudioUi'
-import { formatPlayerTime, formatTransitionTime } from '@shared/playerTime'
-import {
-  sampleClipLength,
-  sampleSourceDuration
-} from '../../composables/mixtape/timelineSampleClips'
-import { zoomToTimelineRange } from '../../composables/mixtape/timelineRangeZoom'
+import { buildStudioDockSampleRows } from '../../composables/mixtape/studioDockSamples'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import MixtapeBandFades from './MixtapeBandFades.vue'
 import MixtapeHandoffOptions from './MixtapeHandoffOptions.vue'
@@ -30,6 +19,7 @@ import MixtapePanelSplitter from './MixtapePanelSplitter.vue'
 import MixtapeStudioTracklist from './MixtapeStudioTracklist.vue'
 import MixtapeStudioMasterControls from './MixtapeStudioMasterControls.vue'
 import MixtapeStudioPersonalPresets from './MixtapeStudioPersonalPresets.vue'
+import MixtapeStudioSamplesPanel from './MixtapeStudioSamplesPanel.vue'
 import MixtapeTrackEffects from './MixtapeTrackEffects.vue'
 import MixtapeStudioTrackEditor from './MixtapeStudioTrackEditor.vue'
 import MixtapeStudioInspector from './MixtapeStudioInspector.vue'
@@ -56,8 +46,6 @@ provide(fxRecorderKey, props.studio.fxRecorder)
 const trackFx = props.studio.trackFx
 const blocks = trackFx.state
 const clipFx = props.studio.sampleFx.state
-const clipRack = props.studio.sampleFx.vst
-const clipPlugins = clipRack.visible
 watch(
   () => props.selectedTrackId,
   (id) => {
@@ -85,7 +73,6 @@ const {
   studioTransitionNames,
   selectStudioTransition,
   closeStudioTransition,
-  openStudioSample,
   auditionStudioTransition,
   applyStudioPreset,
   applyStudioStemFade,
@@ -100,8 +87,7 @@ const {
   prepareStudioStems,
   studioPanel: panel,
   studioRows: rows,
-  trackOrder: order,
-  hasStudioSampleSource: sampleSource
+  trackOrder: order
 } = props.studio
 const {
   toggleTrackPitch,
@@ -125,51 +111,6 @@ const bandFades = computed(() => {
   return undefined
 })
 const height = ref<number | null>(null)
-const sampleSearch = ref('')
-const filteredSamples = computed(() => {
-  const q = sampleSearch.value.trim().toLowerCase()
-  if (!q) return samples.value
-  return samples.value.filter((s) =>
-    `${s.name} ${t('mixtape.sampleSources.' + s.kind)}`.toLowerCase().includes(q)
-  )
-})
-function wheelSampleFxClip(event: WheelEvent) {
-  if (props.studio.fxRecorder.active.value || clipFx.value?.controls.busy || !event.deltaY) return
-  const list = samples.value
-  const index = list.findIndex((item) => item.id === clipFx.value?.id)
-  if (index < 0) return
-  const next = list[index + (event.deltaY > 0 ? 1 : -1)]
-  if (next) switchSampleFx(next.id)
-}
-function wheelSampleFxBlock(event: WheelEvent) {
-  const fx = clipFx.value
-  if (!fx || props.studio.fxRecorder.active.value || fx.controls.busy || !event.deltaY) return
-  const index = fx.strips.findIndex((strip) => strip.key === fx.selectedKey)
-  if (index < 0) return
-  const next = fx.strips[index + (event.deltaY > 0 ? 1 : -1)]
-  if (next) fx.choose(next.key)
-}
-function wheelImportLane(event: WheelEvent) {
-  if (!event.deltaY) return
-  const choices = Array.from({ length: sampleCount.value }, (_, i) => i)
-  if (showInput.value) choices.push(STUDIO_INPUT_LANE)
-  const index = choices.indexOf(importLane.value)
-  if (index < 0) return
-  const next = choices[index + (event.deltaY > 0 ? 1 : -1)]
-  if (next !== undefined) {
-    importLane.value = next
-    revealRow(next)
-  }
-}
-function zoomToSample(sample: { start: number; end: number; lane?: number }) {
-  if (sample.lane !== undefined) revealRow(sample.lane)
-  props.mix.suspendFollowPlayhead()
-  if (sample.end > sample.start) {
-    void zoomToTimelineRange(props.mix, sample.start, sample.end, 0.72)
-  } else {
-    revealSample(sample.start, sample.end, sample.lane)
-  }
-}
 const tabs = [
   { id: 'timeline', path: 'M2 7V3h4m4 0h4v4M2 9v4h4m4 0h4V9' },
   { id: 'tracks', path: 'M5 4h9M5 8h9M5 12h9M2 4h.1M2 8h.1M2 12h.1' },
@@ -199,121 +140,8 @@ function activateTab(tab: StudioPanel) {
   if (tab !== panel.value) selectStudioPanel(tab)
 }
 const { importLane, showInput } = props.mix.display
-function selectInput() {
-  showInput.value = true
-  importLane.value = STUDIO_INPUT_LANE
-  revealRow(STUDIO_INPUT_LANE)
-}
 watch(showInput, (on) => {
   if (!on && importLane.value === STUDIO_INPUT_LANE) importLane.value = 0
-})
-const DUCK_DB_STEPS = [0, 3, 6, 9, 12, 15, 18, 24, 30, 36] as const
-function changeDuck(id: string, event: Event) {
-  const item = props.mix.sampleClips.clips.value.find((c) => c.id === id)
-  if (!item || item.laneIndex !== STUDIO_INPUT_LANE) return
-  props.ui.sampleClipProps.value.onUpdate({
-    ...item,
-    duckDb: Number((event.target as HTMLSelectElement).value)
-  })
-}
-function wheelDuck(id: string, event: WheelEvent) {
-  if (props.ui.sampleClipProps.value.busy || !event.deltaY) return
-  const item = props.mix.sampleClips.clips.value.find((c) => c.id === id)
-  if (!item || item.laneIndex !== STUDIO_INPUT_LANE) return
-  const current = item.duckDb ?? DEFAULT_INPUT_DUCK_DB
-  const idx = DUCK_DB_STEPS.indexOf(current as (typeof DUCK_DB_STEPS)[number])
-  const baseIdx = idx >= 0 ? idx : DUCK_DB_STEPS.findIndex((db) => db >= current)
-  const next = DUCK_DB_STEPS[(baseIdx < 0 ? 0 : baseIdx) + (event.deltaY > 0 ? 1 : -1)]
-  if (next !== undefined && next !== current) {
-    props.ui.sampleClipProps.value.onUpdate({ ...item, duckDb: next })
-  }
-}
-function handleSampleSearchEsc(event: KeyboardEvent) {
-  if (sampleSearch.value) {
-    sampleSearch.value = ''
-    return
-  }
-  ;(event.currentTarget as HTMLElement | null)?.blur()
-}
-function playSampleFromStart(start: number) {
-  props.mix.transitionAudio.seek(start)
-  if (!props.mix.transportPlaying.value) void props.mix.handleTransportToggle()
-}
-function handleSampleRowKeydown(
-  sample: { id: string; start: number; end: number; lane?: number },
-  event: KeyboardEvent
-) {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-  if (
-    event.key === 'ArrowDown' ||
-    event.key === 'ArrowUp' ||
-    event.key === 'Home' ||
-    event.key === 'End' ||
-    event.key === '[' ||
-    event.key === ']'
-  ) {
-    const listEl = (event.currentTarget as HTMLElement | null)?.closest('.sample-list')
-    const rows = [
-      ...(listEl?.querySelectorAll<HTMLButtonElement>('.studio-sample-row > button:first-child') ??
-        [])
-    ]
-    const idx = rows.indexOf(event.currentTarget as HTMLButtonElement)
-    if (idx >= 0 && rows.length > 1) {
-      event.preventDefault()
-      event.stopPropagation()
-      const forward = event.key === 'ArrowDown' || event.key === ']'
-      const targetIdx =
-        event.key === 'Home'
-          ? 0
-          : event.key === 'End'
-            ? rows.length - 1
-            : (idx + (forward ? 1 : -1) + rows.length) % rows.length
-      rows[targetIdx]?.focus({ preventScroll: true })
-      rows[targetIdx]?.scrollIntoView({ block: 'nearest' })
-    }
-    return
-  }
-  if (event.key === ' ') {
-    event.preventDefault()
-    event.stopPropagation()
-    playSampleFromStart(sample.start)
-  } else if (event.key === 'z' || event.key === 'Z') {
-    event.preventDefault()
-    event.stopPropagation()
-    zoomToSample(sample)
-  } else if (event.key === 'm' || event.key === 'M') {
-    event.preventDefault()
-    event.stopPropagation()
-    moveSampleToPlayhead(sample.id)
-  } else if (event.key === 'd' || event.key === 'D') {
-    event.preventDefault()
-    event.stopPropagation()
-    duplicateSampleAtPlayhead(sample.id)
-  } else if (event.key === 'f' || event.key === 'F' || event.key === 'e' || event.key === 'E') {
-    event.preventDefault()
-    event.stopPropagation()
-    switchSampleFx(sample.id)
-  } else if (
-    (event.key === 'Delete' || event.key === 'Backspace') &&
-    !props.ui.sampleClipProps.value.busy &&
-    !props.mix.outputRunning.value
-  ) {
-    event.preventDefault()
-    event.stopPropagation()
-    props.ui.sampleClipProps.value.onRemove(sample.id)
-  }
-}
-function wheelDockTabs(event: WheelEvent) {
-  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-  if (!delta) return
-  cycleTab(delta > 0 ? 1 : -1)
-}
-const sampleCount = computed(() =>
-  Math.max(props.mix.display.sampleLaneCount.value, props.mix.display.requiredSampleLanes.value)
-)
-watch(sampleCount, (count) => {
-  if (importLane.value !== STUDIO_INPUT_LANE && importLane.value >= count)
-    importLane.value = count - 1
 })
 watch(props.mix.mixtapePlaylistId, () => {
   importLane.value = 0
@@ -325,56 +153,19 @@ function revealRow(index: number) {
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   )
 }
-function addLane() {
-  if (sampleCount.value >= STUDIO_SAMPLE_LANE_LIMIT) return
-  const index = sampleCount.value
-  props.mix.display.setSampleCount(index + 1)
-  importLane.value = index
-  revealRow(index)
+function wheelDockTabs(event: WheelEvent) {
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  cycleTab(delta > 0 ? 1 : -1)
 }
-const samples = computed(() => {
-  const mix = props.mix
-  const tracks = new Map(mix.tracks.value.map((track) => [track.id, track]))
-  return mix.sampleClips.clips.value
-    .flatMap((clip) => {
-      const source = tracks.get(clip.trackId)
-      const length = sampleClipLength(
-        clip,
-        source ? sampleSourceDuration(source, mix.resolveTrackDurationSeconds, clip) : 0
-      )
-      if (!length) return []
-      const name =
-        clip.externalSource?.label ||
-        clip.externalSource?.filePath.split(/[\\/]/).pop() ||
-        source?.title
-      return [
-        {
-          id: clip.id,
-          fxCount:
-            Object.keys(clip.studioFxRanges ?? {}).length +
-            (clip.studioFxBlocks?.length ?? 0) +
-            (clip.studioVst?.length ?? 0),
-          name,
-          lane: props.ui.sampleClipProps.value.displayLanes.get(clip.id),
-          duckDb: clip.duckDb ?? DEFAULT_INPUT_DUCK_DB,
-          gainDb: clip.gainDb,
-          kind: clip.kind,
-          start: clip.startSec,
-          end: clip.startSec + length
-        }
-      ]
-    })
-    .sort((a, b) => a.start - b.start)
-})
-function revealSample(start: number, end: number, lane?: number) {
-  if (lane !== undefined) {
-    if (lane === STUDIO_INPUT_LANE) showInput.value = true
-    importLane.value = lane
-    revealRow(lane)
-  }
-  props.mix.suspendFollowPlayhead()
-  void zoomToTimelineRange(props.mix, start, end, 0.65)
-}
+const samples = computed(() =>
+  buildStudioDockSampleRows({
+    clips: props.mix.sampleClips.clips.value,
+    tracks: props.mix.tracks.value,
+    displayLanes: props.ui.sampleClipProps.value.displayLanes,
+    resolveTrackDurationSeconds: props.mix.resolveTrackDurationSeconds
+  })
+)
 watch(
   [props.mix.timelineViewport, () => clipFx.value?.id],
   ([el, id], _, dispose) => {
@@ -388,31 +179,6 @@ watch(
   },
   { flush: 'post' }
 )
-function switchSampleFx(id: string) {
-  const sample = samples.value.find((s) => s.id === id)
-  if (!sample) return
-  revealSample(sample.start, sample.end, sample.lane)
-  props.studio.sampleFx.open(id)
-}
-function moveSampleToPlayhead(id: string) {
-  if (props.ui.sampleClipProps.value.busy || props.mix.outputRunning.value) return
-  const clip = props.mix.sampleClips.clips.value.find((c) => c.id === id)
-  if (!clip) return
-  const targetSec = Math.max(0, Number(props.mix.playheadSec.value.toFixed(4)))
-  if (Math.abs(clip.startSec - targetSec) < 0.01) return
-  props.ui.sampleClipProps.value.onUpdate({ ...clip, startSec: targetSec })
-}
-function duplicateSampleAtPlayhead(id: string) {
-  if (props.ui.sampleClipProps.value.busy || props.mix.outputRunning.value) return
-  const clip = props.mix.sampleClips.clips.value.find((c) => c.id === id)
-  if (!clip) return
-  const targetSec = Math.max(0, Number(props.mix.playheadSec.value.toFixed(4)))
-  void props.ui.saveSampleClip({
-    ...JSON.parse(JSON.stringify(clip)),
-    id: crypto.randomUUID(),
-    startSec: targetSec
-  })
-}
 function unavailableHint(tab: StudioPanel) {
   if ((tab === 'tracks' || tab === 'track') && !props.mix.tracks.value.length)
     return t('mixtape.trackEmptyHint')
@@ -510,8 +276,9 @@ function handleDockTabShortcut(event: KeyboardEvent) {
     props.studio.tracklistFull.value
   )
     return
+  const isBracket = event.code === 'BracketLeft' || event.code === 'BracketRight'
   const match = /^Digit([1-7])$/.exec(event.code)
-  if (!match) return
+  if (!match && !isBracket) return
   if (document.querySelector('[aria-modal="true"],.dialog-visible,:popover-open')) return
   if (
     event.target instanceof Element &&
@@ -520,7 +287,13 @@ function handleDockTabShortcut(event: KeyboardEvent) {
     )
   )
     return
-  const tab = tabs[Number(match[1]) - 1]
+  if (isBracket) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) cycleTab(event.code === 'BracketRight' ? 1 : -1)
+    return
+  }
+  const tab = tabs[Number(match![1]) - 1]
   if (!tab || unavailableHint(tab.id)) return
   event.preventDefault()
   event.stopPropagation()
@@ -627,268 +400,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
           @toggle-expanded="envelopeLaneExpanded = !envelopeLaneExpanded"
         />
       </MixtapeStudioTrackEditor>
-      <template v-else-if="panel === 'samples' && clipFx">
-        <div
-          class="sample-fx-bar"
-          @keydown.esc.stop.prevent="
-            !studio.fxRecorder.active.value && !clipFx.controls.busy && studio.sampleFx.close()
-          "
-        >
-          <button
-            type="button"
-            data-close-sample-fx
-            :disabled="studio.fxRecorder.active.value || clipFx.controls.busy"
-            @click="studio.sampleFx.close"
-          >
-            ‹ {{ t('mixtape.studio.sampleFxBack') }}
-          </button>
-          <select
-            :aria-label="t('mixtape.studio.sampleFx')"
-            :disabled="studio.fxRecorder.active.value || clipFx.controls.busy"
-            :value="clipFx.id"
-            @change="switchSampleFx(($event.target as HTMLSelectElement).value)"
-            @wheel.prevent="wheelSampleFxClip"
-          >
-            <option v-for="sample in samples" :key="sample.id" :value="sample.id">
-              {{ formatPlayerTime(sample.start) }} · {{ sample.name }}
-            </option>
-          </select>
-          <span>{{ formatPlayerTime(clipFx.grid.end - clipFx.grid.start) }}</span>
-          <select
-            v-if="!clipPlugins && clipFx.strips.length > 1"
-            data-sample-block-select
-            :aria-label="t('mixtape.studio.selectSampleBlock')"
-            :disabled="studio.fxRecorder.active.value || clipFx.controls.busy"
-            :value="clipFx.selectedKey"
-            @change="clipFx.choose(($event.target as HTMLSelectElement).value)"
-            @wheel.prevent="wheelSampleFxBlock"
-          >
-            <option v-for="(strip, index) in clipFx.strips" :key="strip.key" :value="strip.key">
-              {{ index + 1 }} · {{ formatTransitionTime(strip.at) }} ·
-              {{ t('mixtape.studio.transitionEffects.' + strip.control.selected) }}
-            </option>
-          </select>
-          <BubbleBoxTrigger
-            v-if="!clipPlugins"
-            wrapper-tag="span"
-            tag="button"
-            type="button"
-            data-sample-block-add
-            :title="t('mixtape.studio.addSampleBlockHint')"
-            :disabled="studio.fxRecorder.active.value || clipFx.controls.busy"
-            @click="
-              clipFx.insert(clipFx.controls.selected, mix.playheadSec.value, undefined, 4, true)
-            "
-          >
-            ＋ {{ t('mixtape.studio.addBlock') }}
-          </BubbleBoxTrigger>
-          <BubbleBoxTrigger
-            tag="button"
-            type="button"
-            wrapper-tag="span"
-            data-sample-vst
-            :title="t('mixtape.studio.vstClipHint')"
-            :aria-pressed="clipPlugins"
-            :disabled="studio.fxRecorder.active.value || clipFx.controls.busy"
-            @click="clipPlugins = !clipPlugins"
-          >
-            VST3<template v-if="clipRack.usedSlots.value">
-              · {{ clipRack.usedSlots.value }}</template
-            >
-          </BubbleBoxTrigger>
-        </div>
-        <div v-if="clipPlugins" class="clip-inserts">
-          <MixtapeVstRack :key="clipFx.id" :v="clipRack" :mix="mix" />
-        </div>
-        <MixtapeStudioFxEditor
-          v-else
-          :key="clipFx.id"
-          :block-id="clipFx.selectedKey"
-          :transport="mix"
-          :rack="clipRack"
-          :row="clipFx.grid"
-          :fx="clipFx.controls"
-          :source-duration-of="mix.resolveTrackSourceDurationSeconds"
-        />
-      </template>
-      <template v-else-if="panel === 'samples'">
-        <div class="sample-actions">
-          <select
-            v-model.number="importLane"
-            :aria-label="t('mixtape.studio.sampleTarget')"
-            @change="revealRow(importLane)"
-            @wheel.prevent="wheelImportLane"
-          >
-            <option v-for="n in sampleCount" :key="n" :value="n - 1">
-              {{ t('mixtape.studio.sampleLane', { lane: n }) }}
-            </option>
-            <option v-if="showInput" :value="STUDIO_INPUT_LANE">
-              {{ t('mixtape.studio.inputLane') }}
-            </option>
-          </select>
-          <button
-            type="button"
-            :disabled="sampleImportDisabled"
-            @click="emit('addSample', importLane)"
-          >
-            {{
-              importLane === STUDIO_INPUT_LANE
-                ? t('mixtape.studio.importInput')
-                : t('mixtape.studio.addSample', { lane: importLane + 1 })
-            }}
-          </button>
-          <BubbleBoxTrigger
-            tag="button"
-            type="button"
-            wrapper-tag="span"
-            class="studio-add-row"
-            :title="t('mixtape.studio.sampleCountHint', { count: STUDIO_SAMPLE_LANE_LIMIT })"
-            :disabled="sampleCount >= STUDIO_SAMPLE_LANE_LIMIT"
-            @click="addLane"
-          >
-            ＋ {{ t('mixtape.studio.addSampleLane') }}
-          </BubbleBoxTrigger>
-          <BubbleBoxTrigger
-            tag="button"
-            type="button"
-            class="select-input"
-            :aria-pressed="importLane === STUDIO_INPUT_LANE"
-            :title="t('mixtape.studio.inputHint')"
-            @click="selectInput"
-            >{{ t('mixtape.studio.inputLane') }}</BubbleBoxTrigger
-          >
-          <BubbleBoxTrigger
-            tag="button"
-            wrapper-tag="span"
-            type="button"
-            :disabled="!sampleSource"
-            :aria-pressed="selectedMixParam === 'sample'"
-            :title="t(sampleSource ? 'mixtape.sampleSelectionHint' : 'mixtape.studio.sampleEmpty')"
-            @click="
-              selectedMixParam === 'sample' ? selectStudioPanel('samples') : openStudioSample()
-            "
-          >
-            {{ t('mixtape.studio.selectSample') }}
-          </BubbleBoxTrigger>
-          <input
-            v-if="samples.length >= 4"
-            v-model="sampleSearch"
-            type="search"
-            class="sample-search-input"
-            data-sample-search
-            :aria-label="t('mixtape.studio.sampleSearchPlaceholder')"
-            :placeholder="t('mixtape.studio.sampleSearchPlaceholder')"
-            @keydown.stop
-            @keydown.enter.prevent="($event.currentTarget as HTMLElement | null)?.blur()"
-            @keydown.esc.prevent="handleSampleSearchEsc"
-          />
-        </div>
-        <div v-if="filteredSamples.length" class="sample-list">
-          <div v-for="sample in filteredSamples" :key="sample.id" class="studio-sample-row">
-            <BubbleBoxTrigger
-              tag="button"
-              type="button"
-              :title="t('mixtape.studio.locateSample')"
-              @click="revealSample(sample.start, sample.end, sample.lane)"
-              @dblclick="playSampleFromStart(sample.start)"
-              @keydown="handleSampleRowKeydown(sample, $event)"
-            >
-              <span v-if="sample.lane !== undefined">{{
-                sample.lane === STUDIO_INPUT_LANE
-                  ? t('mixtape.studio.inputLane')
-                  : t('mixtape.studio.sampleLane', { lane: sample.lane + 1 })
-              }}</span>
-              <span>{{ formatPlayerTime(sample.start) }}</span
-              ><strong>{{ sample.name }}</strong>
-              <span>{{ t('mixtape.sampleSources.' + sample.kind) }}</span>
-              <span v-if="sample.gainDb !== 0" class="sample-gain-pill"
-                >{{ sample.gainDb > 0 ? '+' : '' }}{{ sample.gainDb.toFixed(1) }} dB</span
-              >
-            </BubbleBoxTrigger>
-            <BubbleBoxTrigger
-              tag="button"
-              wrapper-tag="span"
-              type="button"
-              class="open-sample-fx"
-              :data-sample-play="sample.id"
-              :title="t('mixtape.studio.samplePlayHint')"
-              :aria-label="t('mixtape.studio.samplePlayHint')"
-              @click="playSampleFromStart(sample.start)"
-              >▶</BubbleBoxTrigger
-            >
-            <BubbleBoxTrigger
-              tag="button"
-              wrapper-tag="span"
-              type="button"
-              class="open-sample-fx"
-              :data-sample-zoom="sample.id"
-              :title="t('mixtape.studio.sampleZoomHint')"
-              :aria-label="t('mixtape.studio.sampleZoomHint')"
-              @click="zoomToSample(sample)"
-              >⌖</BubbleBoxTrigger
-            >
-            <BubbleBoxTrigger
-              tag="button"
-              wrapper-tag="span"
-              type="button"
-              class="open-sample-fx"
-              :data-sample-move-playhead="sample.id"
-              :disabled="ui.sampleClipProps.value.busy || mix.outputRunning.value"
-              :title="t('mixtape.studio.sampleMovePlayheadHint')"
-              :aria-label="t('mixtape.studio.sampleMovePlayheadHint')"
-              @click="moveSampleToPlayhead(sample.id)"
-              >→|</BubbleBoxTrigger
-            >
-            <BubbleBoxTrigger
-              tag="button"
-              wrapper-tag="span"
-              type="button"
-              class="open-sample-fx"
-              :data-sample-dup-playhead="sample.id"
-              :disabled="ui.sampleClipProps.value.busy || mix.outputRunning.value"
-              :title="t('mixtape.studio.sampleDupPlayheadHint')"
-              :aria-label="t('mixtape.studio.sampleDupPlayheadHint')"
-              @click="duplicateSampleAtPlayhead(sample.id)"
-              >＋</BubbleBoxTrigger
-            >
-            <BubbleBoxTrigger
-              tag="button"
-              type="button"
-              class="open-sample-fx"
-              :data-sample-fx="sample.id"
-              :title="t('mixtape.studio.sampleFx')"
-              @click="switchSampleFx(sample.id)"
-              >FX{{ sample.fxCount ? ' · ' + sample.fxCount : '' }}</BubbleBoxTrigger
-            >
-            <BubbleBoxTrigger
-              tag="button"
-              wrapper-tag="span"
-              type="button"
-              class="remove-sample-btn"
-              :data-sample-remove="sample.id"
-              :disabled="ui.sampleClipProps.value.busy || mix.outputRunning.value"
-              :title="t('mixtape.sampleRemove')"
-              :aria-label="t('mixtape.sampleRemove')"
-              @click="ui.sampleClipProps.value.onRemove(sample.id)"
-              >×</BubbleBoxTrigger
-            >
-            <label v-if="sample.lane === STUDIO_INPUT_LANE" class="input-duck">
-              {{ t('mixtape.studio.inputDuck') }}
-              <select
-                :value="sample.duckDb"
-                :disabled="ui.sampleClipProps.value.busy"
-                @change="changeDuck(sample.id, $event)"
-                @wheel.prevent="wheelDuck(sample.id, $event)"
-              >
-                <option v-for="db in DUCK_DB_STEPS" :key="db" :value="db">
-                  {{ db === 0 ? t('mixtape.studio.inputDuckOff') : '−' + db + ' dB' }}
-                </option>
-              </select></label
-            >
-          </div>
-        </div>
-        <div v-else class="studio-panel-empty">{{ t('mixtape.studio.emptySamples') }}</div>
-      </template>
+      <MixtapeStudioSamplesPanel
+        v-else-if="panel === 'samples'"
+        :mix="mix"
+        :ui="ui"
+        :studio="studio"
+        :samples="samples"
+        :sample-import-disabled="sampleImportDisabled"
+        @add-sample="emit('addSample', $event)"
+      />
       <MixtapeStudioInspector
         v-else-if="studioTransition"
         :mix="mix"

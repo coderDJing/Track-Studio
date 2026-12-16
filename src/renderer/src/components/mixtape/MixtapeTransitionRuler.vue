@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatTransitionTime } from '@shared/playerTime'
 import type { useTransitionMove } from '@renderer/composables/mixtape/useTransitionMove'
@@ -10,6 +10,16 @@ const props = defineProps<{
 }>()
 const { t } = useI18n()
 const delta = ref(0)
+const stepFlash = ref(false)
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+function triggerFlash() {
+  stepFlash.value = true
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => {
+    stepFlash.value = false
+  }, 850)
+}
+onBeforeUnmount(() => clearTimeout(flashTimer))
 let gesture: { id: number; x: number; el: HTMLElement } | undefined
 const model = computed(() => props.move.plan.value)
 const hint = computed(() =>
@@ -47,8 +57,10 @@ function finish(e: PointerEvent) {
   void props.move.move(amount)
 }
 function step(direction: number) {
-  if (!props.move.disabled.value && props.move.room.value)
+  if (!props.move.disabled.value && props.move.room.value) {
+    triggerFlash()
     void props.move.move(props.move.offset(direction, 'beat'))
+  }
 }
 function onWheel(e: WheelEvent) {
   if (!e.deltaY || gesture) return
@@ -62,14 +74,18 @@ function onKeydown(e: KeyboardEvent) {
   } else if (
     e.key === 'ArrowLeft' ||
     e.key === 'ArrowRight' ||
+    e.key === 'PageUp' ||
+    e.key === 'PageDown' ||
     e.code === 'BracketLeft' ||
     e.code === 'BracketRight' ||
     e.key === '[' ||
     e.key === ']'
   ) {
     e.preventDefault()
-    const forward = e.key === 'ArrowRight' || e.code === 'BracketRight' || e.key === ']'
-    step((forward ? 1 : -1) * (e.shiftKey ? 4 : 1))
+    const forward =
+      e.key === 'ArrowRight' || e.key === 'PageUp' || e.code === 'BracketRight' || e.key === ']'
+    const coarse = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown'
+    step((forward ? 1 : -1) * (coarse ? 4 : 1))
   }
 }
 watch([model, () => props.move.disabled.value], cancel)
@@ -95,7 +111,7 @@ watch([model, () => props.move.disabled.value], cancel)
     @wheel.prevent.stop="onWheel"
     @keydown.stop="onKeydown"
   >
-    <output v-if="delta" class="transition-move-readout"
+    <output v-if="delta || stepFlash" class="transition-move-readout"
       >{{ formatTransitionTime(model.first + delta) }} –
       {{ formatTransitionTime(model.last + delta) }}</output
     >

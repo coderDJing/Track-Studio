@@ -20,20 +20,22 @@ function handleLockKeydown(marker: PositionLockMarker, event: KeyboardEvent) {
     emit('toggle', marker)
     return
   }
-  if (
-    event.key === 'ArrowLeft' ||
-    event.key === 'ArrowRight' ||
-    event.key === '[' ||
-    event.key === ']'
-  ) {
+  const forward = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  const backward = event.key === 'ArrowLeft' || event.code === 'BracketLeft' || event.key === '['
+  if (forward || backward || event.key === 'Home' || event.key === 'End') {
     const parent = (event.currentTarget as HTMLElement | null)?.closest(
       '.position-link'
     )?.parentElement
     if (!parent) return
     const buttons = [...parent.querySelectorAll<HTMLButtonElement>('button.position-lock')]
     const idx = buttons.indexOf(event.currentTarget as HTMLButtonElement)
-    const next = buttons[idx + (event.key === 'ArrowRight' || event.key === ']' ? 1 : -1)]
-    if (!next) return
+    const next =
+      event.key === 'Home'
+        ? buttons[0]
+        : event.key === 'End'
+          ? buttons.at(-1)
+          : buttons[idx + (forward ? 1 : -1)]
+    if (!next || next === event.currentTarget) return
     event.preventDefault()
     event.stopPropagation()
     next.focus({ preventScroll: true })

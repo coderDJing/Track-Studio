@@ -93,6 +93,18 @@ function handleTabsKeydown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     activateTabByIndex(tabItems.length - 1, true)
+  } else if (event.code === 'KeyV') {
+    const volIdx = tabItems.findIndex((item) => item.kind === 'param' && item.id === 'volume')
+    if (volIdx >= 0) {
+      event.preventDefault()
+      event.stopPropagation()
+      activateTabByIndex(volIdx, true)
+    }
+  } else if (event.code === 'KeyC') {
+    const toneIndex = studioToneParams.findIndex((option) => option.id === props.param)
+    event.preventDefault()
+    event.stopPropagation()
+    activateTabByIndex(toneIndex >= 0 ? toneIndex + 1 : 1, true)
   } else if (event.key >= '1' && event.key <= '4') {
     const idx = Number(event.key)
     if (tabItems[idx]) {

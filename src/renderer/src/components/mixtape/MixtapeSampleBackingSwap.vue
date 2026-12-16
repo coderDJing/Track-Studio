@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { bassSwitchTime, lastBackingSwapBeat, type BackingSwap } from '@shared/mixtapeBackingSwap'
 import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
@@ -8,6 +8,16 @@ const props = defineProps<{ swap: BackingSwap; start: number; end: number; busy:
 const emit = defineEmits<{ change: [beat: number] }>()
 const { t } = useI18n()
 const draft = ref<number>()
+const stepFlash = ref(false)
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+function triggerFlash() {
+  stepFlash.value = true
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => {
+    stepFlash.value = false
+  }, 850)
+}
+onBeforeUnmount(() => clearTimeout(flashTimer))
 const root = ref<HTMLElement>()
 const beat = computed(() => draft.value ?? props.swap.beat)
 const band = computed(() => {
@@ -74,7 +84,10 @@ function finish(event: PointerEvent) {
 }
 function step(offset: number) {
   const next = Math.max(0, Math.min(lastBackingSwapBeat(props.swap.beats), beat.value + offset))
-  if (!props.busy && next !== beat.value) emit('change', next)
+  if (!props.busy && next !== beat.value) {
+    triggerFlash()
+    emit('change', next)
+  }
 }
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && drag) {
@@ -83,23 +96,44 @@ function handleKeydown(event: KeyboardEvent) {
     cancel()
     return
   }
-  if (event.key === 'Home') {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (
+    event.key === 'Home' ||
+    (!event.shiftKey && (event.key === '0' || (!event.repeat && event.code === 'KeyR')))
+  ) {
     event.preventDefault()
     event.stopPropagation()
-    if (!props.busy && beat.value !== 0) emit('change', 0)
+    if (!props.busy && beat.value !== 0) {
+      triggerFlash()
+      emit('change', 0)
+    }
     return
   }
   if (event.key === 'End') {
     event.preventDefault()
     event.stopPropagation()
     const last = lastBackingSwapBeat(props.swap.beats)
-    if (!props.busy && beat.value !== last) emit('change', last)
+    if (!props.busy && beat.value !== last) {
+      triggerFlash()
+      emit('change', last)
+    }
     return
   }
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  const right =
+    event.key === 'ArrowRight' ||
+    event.key === 'PageUp' ||
+    event.code === 'BracketRight' ||
+    event.key === ']'
+  const left =
+    event.key === 'ArrowLeft' ||
+    event.key === 'PageDown' ||
+    event.code === 'BracketLeft' ||
+    event.key === '['
+  if (!left && !right) return
   event.preventDefault()
   event.stopPropagation()
-  step((event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 4 : 1))
+  const coarse = event.shiftKey || event.key === 'PageUp' || event.key === 'PageDown'
+  step((right ? 1 : -1) * (coarse ? 4 : 1))
 }
 function wheelStep(event: WheelEvent) {
   if (props.busy || drag || !event.deltaY) return
@@ -136,7 +170,7 @@ function resetToStart() {
       @keydown="handleKeydown"
     />
     <output
-      v-if="draft !== undefined && band"
+      v-if="(draft !== undefined || stepFlash) && band"
       class="swap-band__readout"
       :style="{ left: band.left }"
     >

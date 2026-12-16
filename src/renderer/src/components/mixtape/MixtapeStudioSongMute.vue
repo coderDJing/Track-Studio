@@ -38,6 +38,36 @@ function onSoloWheel(event: WheelEvent) {
   }
   if (listening.canCycle.value) listening.cycle()
 }
+function onPillKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (!event.repeat && event.code === 'KeyM' && listening.canMute.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    listening.toggleMute(item.track.id)
+  } else if (!event.repeat && event.code === 'KeyS' && !listening.blocked.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    listening.toggleTrackSolo(item.track.id)
+  } else if (!event.repeat && event.code === 'KeyA' && soloed.value && !listening.blocked.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    listening.bypass()
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    const parent = (event.currentTarget as HTMLElement | null)?.closest(
+      '.clip-mute-anchor'
+    )?.parentElement
+    const pills = parent
+      ? [...parent.querySelectorAll<HTMLButtonElement>('button.clip-mute:enabled')]
+      : []
+    const idx = pills.indexOf(event.currentTarget as HTMLButtonElement)
+    const next = pills[(idx + (event.key === 'ArrowRight' ? 1 : -1) + pills.length) % pills.length]
+    if (idx >= 0 && next && pills.length > 1) {
+      event.preventDefault()
+      event.stopPropagation()
+      next.focus({ preventScroll: true })
+    }
+  }
+}
 </script>
 <template>
   <BubbleBoxTrigger
@@ -54,6 +84,7 @@ function onSoloWheel(event: WheelEvent) {
     :aria-pressed="muted"
     @pointerdown.stop
     @mousedown.stop
+    @keydown="onPillKeydown"
     @click.stop="listening.toggleMute(item.track.id)"
     >M</BubbleBoxTrigger
   >
@@ -72,6 +103,7 @@ function onSoloWheel(event: WheelEvent) {
     :aria-pressed="soloed"
     @pointerdown.stop
     @mousedown.stop
+    @keydown="onPillKeydown"
     @click.stop="onSoloClick"
     @wheel.prevent.stop="onSoloWheel"
     >S</BubbleBoxTrigger

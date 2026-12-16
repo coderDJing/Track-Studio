@@ -54,9 +54,31 @@ function wheelPitch(event: WheelEvent) {
 }
 function handlePitchKeydown(event: KeyboardEvent) {
   if (props.busy || event.ctrlKey || event.metaKey || event.altKey) return
-  if (event.key === '0' || event.key === 'Home' || event.key === 'Backspace') {
+  if (
+    event.key === '0' ||
+    event.key === 'Home' ||
+    event.key === 'Backspace' ||
+    (!event.shiftKey && !event.repeat && event.code === 'KeyR')
+  ) {
     event.preventDefault()
     setPitch('inherit')
+  } else if (
+    event.code === 'BracketLeft' ||
+    event.code === 'BracketRight' ||
+    event.key === '[' ||
+    event.key === ']' ||
+    event.key === 'PageUp' ||
+    event.key === 'PageDown'
+  ) {
+    event.preventDefault()
+    const current = props.clip.pitchSemitones ?? inherited.value
+    const up = event.code === 'BracketRight' || event.key === ']' || event.key === 'PageUp'
+    const mag = event.key === 'PageUp' || event.key === 'PageDown' || event.shiftKey ? 12 : 1
+    const next = Math.max(
+      -MAX_PITCH_SEMITONES,
+      Math.min(MAX_PITCH_SEMITONES, current + (up ? mag : -mag))
+    )
+    setPitch(next)
   }
 }
 </script>

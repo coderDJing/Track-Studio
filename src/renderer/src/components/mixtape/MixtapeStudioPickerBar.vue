@@ -142,6 +142,30 @@ function onKeydown(event: KeyboardEvent) {
 const statusText = computed(
   () => error.value || destination.value?.name || t('mixtape.studio.exportChoosePlaylist')
 )
+function onBarKeydown(event: KeyboardEvent) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (
+    event.key !== 'ArrowLeft' &&
+    event.key !== 'ArrowRight' &&
+    event.code !== 'BracketLeft' &&
+    event.code !== 'BracketRight' &&
+    event.key !== '[' &&
+    event.key !== ']'
+  )
+    return
+  const host = event.currentTarget as HTMLElement | null
+  if (!host) return
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button:enabled')]
+  if (buttons.length < 2) return
+  const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  const forward = event.key === 'ArrowRight' || event.code === 'BracketRight' || event.key === ']'
+  const next = buttons[(Math.max(0, idx) + (forward ? 1 : -1) + buttons.length) % buttons.length]
+  if (next) {
+    event.preventDefault()
+    event.stopPropagation()
+    next.focus({ preventScroll: true })
+  }
+}
 onMounted(() => {
   window.electron.ipcRenderer.on('mixtape:studio-show-project', showProject)
   window.electron.ipcRenderer.on('mixtape:studio-focus-source', handleFocusSource)
@@ -161,7 +185,7 @@ onUnmounted(() => {
 
 <template>
   <MixtapeReplacementPicker />
-  <div v-if="request" class="studio-picker-bar studio-export-picker">
+  <div v-if="request" class="studio-picker-bar studio-export-picker" @keydown="onBarKeydown">
     <BubbleBoxTrigger
       tag="strong"
       class="studio-picker-title"

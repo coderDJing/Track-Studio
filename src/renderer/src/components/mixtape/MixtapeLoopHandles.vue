@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatTransitionTime } from '@shared/playerTime'
 import type { useStudioLoopRegion } from '../../composables/mixtape/useStudioLoopRegion'
@@ -12,6 +12,19 @@ const props = defineProps<{
 const emit = defineEmits<{ seek: [sec: number] }>()
 const { t } = useI18n()
 const grip = shallowRef<{ id: number; x: number; part: LoopPart; el: HTMLElement }>()
+const loopParts = ['start', 'move', 'end'] as const
+const stepFlash = ref(false)
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+function triggerFlash() {
+  stepFlash.value = true
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => {
+    stepFlash.value = false
+  }, 850)
+}
+const activeSpan = computed(
+  () => props.region.draft.value ?? (stepFlash.value ? props.region.range.value : null)
+)
 function begin(e: PointerEvent, part: LoopPart) {
   if (grip.value || !e.isPrimary || e.button !== 0 || e.shiftKey) return
   e.stopPropagation()
@@ -43,9 +56,31 @@ function cancel() {
 }
 function key(e: KeyboardEvent, part: LoopPart) {
   if (e.key === 'Escape' && grip.value) cancel()
-  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-    props.region.step(part, (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 4 : 1))
-  else if (e.key === 'Delete' || e.key === 'Backspace') props.region.clear()
+  else if (
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    (e.code === 'BracketLeft' || e.code === 'BracketRight' || e.key === '[' || e.key === ']')
+  ) {
+    const idx = loopParts.indexOf(part)
+    const dir = e.code === 'BracketRight' || e.key === ']' ? 1 : -1
+    const nextPart = loopParts[(idx + dir + loopParts.length) % loopParts.length]
+    const host = (e.currentTarget as HTMLElement | null)?.closest('.loop-band')
+    host
+      ?.querySelector<HTMLButtonElement>(`[data-loop-grip="${nextPart}"]`)
+      ?.focus({ preventScroll: true })
+  } else if (
+    e.key === 'ArrowLeft' ||
+    e.key === 'ArrowRight' ||
+    e.key === 'PageUp' ||
+    e.key === 'PageDown'
+  ) {
+    const forward = e.key === 'ArrowRight' || e.key === 'PageUp'
+    const coarse = e.shiftKey || e.key === 'PageUp' || e.key === 'PageDown'
+    triggerFlash()
+    props.region.step(part, (forward ? 1 : -1) * (coarse ? 4 : 1))
+  } else if (e.key === 'Delete' || e.key === 'Backspace') props.region.clear()
   else if (
     !e.ctrlKey &&
     !e.metaKey &&
@@ -71,10 +106,14 @@ function handleGripDblClick(part: LoopPart) {
 function handleGripWheel(e: WheelEvent, part: LoopPart) {
   if (grip.value || !e.deltaY) return
   const dir = e.deltaY < 0 ? 1 : -1
+  triggerFlash()
   props.region.step(part, dir * (e.shiftKey ? 4 : 1))
 }
 watch(props.region.range, cancel)
-onBeforeUnmount(cancel)
+onBeforeUnmount(() => {
+  clearTimeout(flashTimer)
+  cancel()
+})
 </script>
 <template>
   <div class="loop-band" :class="{ 'is-inactive': !region.active.value }" :style="position">
@@ -103,11 +142,10 @@ onBeforeUnmount(cancel)
     />
   </div>
   <output
-    v-if="region.draft.value"
+    v-if="activeSpan"
     :style="{ left: `clamp(96px, calc(${position.left} + ${position.width} / 2), 100% - 96px)` }"
-    >{{ formatTransitionTime(region.draft.value.start) }} –
-    {{ formatTransitionTime(region.draft.value.end) }} ·
-    {{ formatTransitionTime(region.draft.value.end - region.draft.value.start) }}</output
+    >{{ formatTransitionTime(activeSpan.start) }} – {{ formatTransitionTime(activeSpan.end) }} ·
+    {{ formatTransitionTime(activeSpan.end - activeSpan.start) }}</output
   >
 </template>
 <style scoped>

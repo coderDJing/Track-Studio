@@ -164,6 +164,26 @@ function onSeekKeyDown(e: KeyboardEvent) {
       showRemaining.value = !showRemaining.value
       return
     }
+    if (e.key === 'PageUp' || e.key === 'PageDown') {
+      e.preventDefault()
+      const phraseStep = musicalSeekStep(false) * 4
+      seek(elapsed.value + (e.key === 'PageDown' ? phraseStep : -phraseStep))
+      return
+    }
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && audio.value?.sections.length) {
+      e.preventDefault()
+      const sections = audio.value.sections
+      const cur = activeSectionIndex.value
+      const nextIdx =
+        cur < 0
+          ? e.key === 'ArrowDown'
+            ? 0
+            : sections.length - 1
+          : Math.max(0, Math.min(sections.length - 1, cur + (e.key === 'ArrowDown' ? 1 : -1)))
+      const target = sections[nextIdx]
+      if (target) seek(target.startSec)
+      return
+    }
   }
   const step = e.shiftKey ? 5 : 1
   if (e.key === 'ArrowLeft') {
@@ -274,11 +294,15 @@ onBeforeUnmount(() => {
         </BubbleBoxTrigger>
       </div>
     </div>
-    <button
+    <BubbleBoxTrigger
+      tag="button"
       type="button"
       class="clock"
+      :title="t('mixtape.studio.clockToggleHint')"
+      :aria-pressed="showRemaining"
       @click="showRemaining = !showRemaining"
       @dblclick.stop="showRemaining = false"
+      @wheel.prevent="$event.deltaY && (showRemaining = $event.deltaY > 0)"
     >
       {{
         showRemaining && duration > 0
@@ -286,7 +310,7 @@ onBeforeUnmount(() => {
           : time(Math.floor(elapsed))
       }}
       / {{ time(duration) }}
-    </button>
+    </BubbleBoxTrigger>
   </div>
 </template>
 <style scoped>

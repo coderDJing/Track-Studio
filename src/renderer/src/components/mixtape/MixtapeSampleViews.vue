@@ -42,6 +42,21 @@ function onViewsKeydown(event: KeyboardEvent) {
     return
   }
   if (
+    event.key === 'Home' ||
+    (!event.shiftKey && !event.repeat && (event.key === '0' || event.code === 'KeyR'))
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    activateByIndex(0)
+    return
+  }
+  if (event.key === 'End') {
+    event.preventDefault()
+    event.stopPropagation()
+    activateByIndex(options.length - 1)
+    return
+  }
+  if (
     event.key === 'ArrowLeft' ||
     event.key === 'ArrowRight' ||
     event.code === 'BracketLeft' ||

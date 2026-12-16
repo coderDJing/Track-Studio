@@ -87,9 +87,9 @@ function save(pivot: number, flash = false) {
     void props.control.save({ ...props.change, pivot: clamped })
   }
 }
-function nudgePivot(dir: -1 | 1, fine: boolean) {
+function nudgePivot(dir: -1 | 1, fine: boolean, beats = 1) {
   if (props.busy || !props.control || drag) return
-  const stepBeats = fine ? 0.25 : 1
+  const stepBeats = fine ? 0.25 : beats
   const next = Math.min(1, Math.max(0, ratio.value + (dir * stepBeats) / length.value))
   if (Math.abs(next - ratio.value) < 0.0001) return
   save(next, true)
@@ -98,7 +98,13 @@ function handleWheel(e: WheelEvent) {
   nudgePivot(e.deltaY < 0 ? 1 : -1, e.shiftKey)
 }
 function onHandleKeydown(e: KeyboardEvent) {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
+  if (e.ctrlKey || e.metaKey || e.isComposing) return
+  if (e.altKey && e.key === 'Home') {
+    e.preventDefault()
+    save(0, true)
+    return
+  }
+  if (e.altKey) return
   if (e.key === 'Escape') {
     e.preventDefault()
     cancel()
@@ -108,6 +114,9 @@ function onHandleKeydown(e: KeyboardEvent) {
   } else if (e.key === 'End') {
     e.preventDefault()
     save(1, true)
+  } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+    e.preventDefault()
+    nudgePivot(e.key === 'PageUp' ? 1 : -1, false, 4)
   } else if (e.key === 'ArrowLeft' || e.code === 'BracketLeft' || e.key === '[') {
     e.preventDefault()
     nudgePivot(-1, e.shiftKey)

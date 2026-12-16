@@ -71,17 +71,74 @@ function resetField(field: RhythmField) {
   delete draft.value[field]
   void props.rhythm.set(field, 0)
 }
+function resetAllFields() {
+  if (props.disabled) return
+  for (const field of rhythmFields) {
+    if (!isFieldDisabled(field) && value(field) !== 0) {
+      delete draft.value[field]
+      void props.rhythm.set(field, 0)
+    }
+  }
+}
 function onFieldInputKeydown(field: RhythmField, event: KeyboardEvent) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
-  if (!event.repeat && (event.key === 'Home' || event.key === '0' || event.code === 'KeyR')) {
+  if (event.shiftKey && !event.repeat && event.code === 'KeyR') {
+    event.preventDefault()
+    resetAllFields()
+    return
+  }
+  if (
+    !event.shiftKey &&
+    !event.repeat &&
+    (event.key === 'Home' || event.key === '0' || event.code === 'KeyR')
+  ) {
     event.preventDefault()
     resetField(field)
+  } else if (!event.shiftKey && !event.repeat && event.key === 'End') {
+    if (isFieldDisabled(field) || value(field) === 100) return
+    event.preventDefault()
+    delete draft.value[field]
+    void props.rhythm.set(field, 1)
+  } else if (!event.shiftKey && !event.repeat && event.code === 'KeyM') {
+    if (isFieldDisabled(field)) return
+    event.preventDefault()
+    delete draft.value[field]
+    void props.rhythm.set(field, value(field) === 0 ? 0.5 : 0)
+  } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+    if (isFieldDisabled(field)) return
+    event.preventDefault()
+    const next = Math.max(0, Math.min(100, value(field) + (event.key === 'PageUp' ? 20 : -20)))
+    if (next !== value(field)) {
+      delete draft.value[field]
+      void props.rhythm.set(field, next / 100)
+    }
+  } else if (
+    !event.shiftKey &&
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
+  ) {
+    const host = (event.currentTarget as HTMLElement | null)?.closest('.rhythm-controls')
+    const sliders = host
+      ? [...host.querySelectorAll<HTMLInputElement>('input[type="range"]:enabled')]
+      : []
+    const idx = sliders.indexOf(event.currentTarget as HTMLInputElement)
+    const dir = event.code === 'BracketRight' || event.key === ']' ? 1 : -1
+    const nextSlider = sliders[(idx + dir + sliders.length) % sliders.length]
+    if (idx >= 0 && nextSlider && sliders.length > 1) {
+      event.preventDefault()
+      nextSlider.focus({ preventScroll: true })
+    }
   }
 }
 function onControlsKeydown(event: KeyboardEvent) {
   if (props.disabled || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
   if (event.target instanceof Element && event.target.closest('input, select, textarea')) return
-  if (!event.repeat && event.code === 'KeyA') {
+  if (!event.repeat && (event.key === '0' || event.code === 'KeyR')) {
+    event.preventDefault()
+    resetAllFields()
+  } else if (!event.repeat && event.code === 'KeyA') {
     event.preventDefault()
     selectSide('outgoing')
   } else if (!event.repeat && event.code === 'KeyB') {

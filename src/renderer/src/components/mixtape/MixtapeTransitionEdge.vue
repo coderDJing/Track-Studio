@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import { transitionMusicalClock } from '../../composables/mixtape/timelineBeatNavigation'
@@ -44,6 +44,16 @@ const maxBars = computed(() => {
   return Math.floor((clock.value.beatAt(limit) - startBeat.value) / 4 + 0.0001)
 })
 const preview = ref<number | null>(null)
+const flashActive = ref(false)
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+function triggerFlash() {
+  flashActive.value = true
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => {
+    flashActive.value = false
+  }, 800)
+}
+onBeforeUnmount(() => clearTimeout(flashTimer))
 const barLabel = computed(() =>
   t('mixtape.transitionSize.bars', { n: preview.value ?? Number(length.value.toFixed(2)) })
 )
@@ -98,7 +108,10 @@ function finish(event: PointerEvent) {
 function step(direction: -1 | 1, count = 1) {
   const base = direction > 0 ? Math.floor(length.value + 0.0001) : Math.ceil(length.value - 0.0001)
   const bars = Math.min(maxBars.value, Math.max(1, base + direction * count))
-  if (!props.disabled && Math.abs(bars - length.value) > 0.0001) emit('resize', bars, props.edge)
+  if (!props.disabled && Math.abs(bars - length.value) > 0.0001) {
+    triggerFlash()
+    emit('resize', bars, props.edge)
+  }
 }
 function handleEdgeKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
@@ -107,20 +120,52 @@ function handleEdgeKeydown(event: KeyboardEvent) {
     cancel()
     return
   }
+  if (event.ctrlKey || event.metaKey || event.altKey) return
   if (
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey &&
     !event.shiftKey &&
-    (event.key === '[' || event.key === ']')
+    (event.code === 'BracketLeft' ||
+      event.code === 'BracketRight' ||
+      event.key === '[' ||
+      event.key === ']')
   ) {
     if (props.disabled) return
     event.preventDefault()
     event.stopPropagation()
-    const scaled =
-      event.key === '[' ? Math.round(length.value / 2) : Math.round(Math.max(1, length.value) * 2)
+    const halve = event.code === 'BracketLeft' || event.key === '['
+    const scaled = halve ? Math.round(length.value / 2) : Math.round(Math.max(1, length.value) * 2)
     const bars = Math.min(maxBars.value, Math.max(1, scaled))
-    if (Math.abs(bars - length.value) > 0.0001) emit('resize', bars, props.edge)
+    if (Math.abs(bars - length.value) > 0.0001) {
+      triggerFlash()
+      emit('resize', bars, props.edge)
+    }
+    return
+  }
+  if (!event.shiftKey && !event.repeat && ['1', '2', '4', '8'].includes(event.key)) {
+    if (props.disabled) return
+    const bars = Math.min(maxBars.value, Math.max(1, Number(event.key)))
+    if (Math.abs(bars - length.value) > 0.0001) {
+      event.preventDefault()
+      event.stopPropagation()
+      triggerFlash()
+      emit('resize', bars, props.edge)
+    }
+    return
+  }
+  if (event.key === 'Home' || event.key === 'End') {
+    if (props.disabled) return
+    const bars = event.key === 'Home' ? 1 : maxBars.value
+    if (Math.abs(bars - length.value) > 0.0001) {
+      event.preventDefault()
+      event.stopPropagation()
+      triggerFlash()
+      emit('resize', bars, props.edge)
+    }
+    return
+  }
+  if (event.key === 'PageUp' || event.key === 'PageDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    step(event.key === 'PageUp' ? 1 : -1, 4)
     return
   }
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
@@ -141,7 +186,7 @@ watch([() => props.row, () => props.scale, () => props.disabled], cancel)
     tag="button"
     type="button"
     class="transition-edge"
-    :class="{ dragging: preview !== null }"
+    :class="{ dragging: preview !== null, 'is-flashing': flashActive }"
     :data-edge="edge"
     :style="previewStyle"
     :aria-label="barLabel + ' · ' + t(edgeHint)"
@@ -210,7 +255,8 @@ watch([() => props.row, () => props.scale, () => props.disabled], cancel)
 }
 .transition-edge:hover .edge-label,
 .transition-edge:focus-visible .edge-label,
-.transition-edge.dragging .edge-label {
+.transition-edge.dragging .edge-label,
+.transition-edge.is-flashing .edge-label {
   display: block;
 }
 </style>
