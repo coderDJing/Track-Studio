@@ -101,6 +101,7 @@ const emit = defineEmits<{
 // 创建一个 ref 来存储可见的、可拖拽的列
 const draggableVisibleColumns = ref<ISongsAreaColumn[]>([])
 const draggableInstanceKey = ref(0) // 新增：用于强制重新渲染 draggable 容器的 key
+const filterActiveKey = ref('')
 
 // 监听 props.columns 的变化，仅在可见列序列变化时重建 draggable 实例，避免排序/调宽销毁整棵表头 DOM
 let prevVisibleKeySignature = ''
@@ -110,6 +111,9 @@ watch(
     const visible = newFullColumns.filter((item) => item.show)
     const nextSignature = visible.map((item) => item.key).join('\0')
     draggableVisibleColumns.value = visible
+    if (filterActiveKey.value && !visible.some((item) => item.key === filterActiveKey.value)) {
+      filterActiveKey.value = ''
+    }
     if (prevVisibleKeySignature && nextSignature !== prevVisibleKeySignature) {
       draggableInstanceKey.value++
     }
@@ -178,8 +182,8 @@ const finishResize = (commitWidth: boolean) => {
 const handleResizeBlur = () => finishResize(true)
 
 const startResize = (e: MouseEvent, col: ISongsAreaColumn) => {
-  // 封面列禁止调整宽度
-  if (col.key === 'cover') return
+  // 仅主按钮可拖拽，封面列禁止调整宽度
+  if (e.button !== 0 || col.key === 'cover') return
   e.stopPropagation()
   e.preventDefault()
   isResizeClick.value = true
@@ -390,7 +394,9 @@ const handleColumnClick = (col: ISongsAreaColumn) => {
   emit('column-click', col)
 }
 
-const filterActiveKey = ref('')
+const activeFilterColumn = computed(
+  () => draggableVisibleColumns.value.find((col) => col.key === filterActiveKey.value) ?? null
+)
 function openFilterDialog(column: ISongsAreaColumn) {
   if (column.filterType) filterActiveKey.value = column.key
 }
@@ -414,8 +420,23 @@ function getFilterPrefix(col: ISongsAreaColumn): string {
   if (col.filterType === 'duration') return props.t('filters.filterByDuration')
   if (col.filterType === 'bpm') return props.t('filters.filterByBpm')
   if (col.filterType === 'date') return props.t('filters.filterByDate')
-  if (col.filterType === 'number') return props.t(`filters.filterBy.${col.key}`)
+  if (col.filterType === 'number') {
+    const specificKey = `filters.filterBy.${col.key}`
+    const translated = props.t(specificKey)
+    return translated === specificKey ? props.t('filters.filterByNumber') : translated
+  }
   return props.t('filters.filterByText')
+}
+
+function handleColumnKeydown(col: ISongsAreaColumn, event: KeyboardEvent) {
+  if (unsortableKeys.has(col.key) || event.isComposing || event.keyCode === 229 || event.repeat) {
+    return
+  }
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    handleColumnClick(col)
+  }
 }
 
 function getFilterTooltip(col: ISongsAreaColumn): string {
@@ -461,12 +482,24 @@ const handleIndexActionClick = () => {
       :key="col.key"
       class="unselectable header-column lightBackground"
       :class="{ 'is-sortable': !unsortableKeys.has(col.key) }"
+      role="columnheader"
+      :tabindex="!unsortableKeys.has(col.key) ? 0 : undefined"
+      :aria-sort="
+        unsortableKeys.has(col.key)
+          ? undefined
+          : col.order === 'asc'
+            ? 'ascending'
+            : col.order === 'desc'
+              ? 'descending'
+              : 'none'
+      "
       :data-user-guide-target="col.key === 'index' ? 'songs-index-col' : undefined"
       :style="{
         width: `var(--songs-col-${col.key}, ${col.width}px)`,
         color: col.order ? 'var(--accent)' : 'var(--text)'
       }"
       @click="!unsortableKeys.has(col.key) && handleColumnClick(col)"
+      @keydown.self="handleColumnKeydown(col, $event)"
     >
       <SongListColumnTitle
         :full-title="t(col.columnName)"
@@ -533,23 +566,6 @@ const handleIndexActionClick = () => {
       >
         <span class="mask-icon filter-icon" :style="filterIconMaskStyle" aria-hidden="true" />
       </bubbleBoxTrigger>
-      <Teleport to="body">
-        <KeyFilterDialog
-          v-if="filterActiveKey === col.key && col.key === 'key'"
-          :selected="parseSelectedKeyFilter(col.filterValue || '') || []"
-          :style-name="runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'"
-          @confirm="(keys) => updateFilter(col, { type: 'keys', keys })"
-          @clear="updateFilter(col)"
-          @cancel="closeFilterDialog"
-        />
-        <filterDialog
-          v-else-if="filterActiveKey === col.key && col.filterType"
-          v-bind="getColumnFilterFields(col)"
-          @confirm="updateFilter(col, $event)"
-          @clear="updateFilter(col)"
-          @cancel="closeFilterDialog"
-        />
-      </Teleport>
       <div
         v-if="col.key !== 'cover'"
         class="resize-handle"
@@ -558,6 +574,23 @@ const handleIndexActionClick = () => {
         @dblclick.stop.prevent="autoFitColumnWidth(col)"
       ></div>
     </div>
+    <Teleport to="body">
+      <KeyFilterDialog
+        v-if="activeFilterColumn && activeFilterColumn.key === 'key'"
+        :selected="parseSelectedKeyFilter(activeFilterColumn.filterValue || '') || []"
+        :style-name="runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'"
+        @confirm="(keys) => updateFilter(activeFilterColumn!, { type: 'keys', keys })"
+        @clear="updateFilter(activeFilterColumn!)"
+        @cancel="closeFilterDialog"
+      />
+      <filterDialog
+        v-else-if="activeFilterColumn && activeFilterColumn.filterType"
+        v-bind="getColumnFilterFields(activeFilterColumn)"
+        @confirm="updateFilter(activeFilterColumn!, $event)"
+        @clear="updateFilter(activeFilterColumn!)"
+        @cancel="closeFilterDialog"
+      />
+    </Teleport>
   </div>
 </template>
 
@@ -586,6 +619,11 @@ const handleIndexActionClick = () => {
 
   &.is-sortable {
     cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
   }
 }
 

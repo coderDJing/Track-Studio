@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
@@ -335,11 +335,21 @@ watch(
   },
   { flush: 'sync' }
 )
-onMounted(() => {
-  if (props.live)
-    root.value?.querySelector<HTMLElement>('input:not([type="radio"]), [role="combobox"]')?.focus()
+const getInitialFocusTarget = (): HTMLElement | null => {
+  if (includeKeywordInputRef.value) return includeKeywordInputRef.value
+  return (
+    root.value?.querySelector<HTMLElement>('input:not([type="radio"]):not(:disabled)') ??
+    root.value?.querySelector<HTMLElement>('[role="combobox"]:not([aria-disabled="true"])') ??
+    root.value?.querySelector<HTMLElement>('button:not(:disabled)') ??
+    null
+  )
+}
+defineExpose({
+  rangeMode,
+  getPayload,
+  getSearchInput: () => includeKeywordInputRef.value,
+  getInitialFocusTarget
 })
-defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputRef.value })
 </script>
 
 <template>
@@ -380,6 +390,7 @@ defineExpose({ rangeMode, getPayload, getSearchInput: () => includeKeywordInputR
     <TagFilterPicker
       v-if="props.type === 'tags'"
       :selected="parseTagFilter(text)"
+      :negated="negated"
       @change="(tags) => (text = JSON.stringify(tags))"
     />
     <template v-else-if="props.type === 'text'">

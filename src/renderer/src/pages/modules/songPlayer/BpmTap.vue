@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, useTemplateRef } from 'vue'
+import { computed, onUnmounted, ref, watch, useTemplateRef } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import { t } from '@renderer/utils/translate'
@@ -21,7 +21,16 @@ const isManual = ref(false)
 const isTapActive = ref(false)
 const manualBpm = ref<number | null>(null)
 const tapTimestamps = ref<number[]>([])
+let tapActiveTimer: ReturnType<typeof setTimeout> | null = null
 
+const clearTapActiveTimer = () => {
+  if (tapActiveTimer) {
+    clearTimeout(tapActiveTimer)
+    tapActiveTimer = null
+  }
+}
+
+const tapButtonRef = useTemplateRef<HTMLButtonElement>('tapButtonRef')
 const valueDomRef = useTemplateRef<HTMLSpanElement>('valueDomRef')
 const runtime = useRuntimeStore()
 
@@ -56,7 +65,12 @@ const displayValue = computed<string>(() => {
   return `${tappedBpm} · ${keyText}`
 })
 
-const bubbleTitle = computed(() => fieldText.value.titleText || displayValue.value)
+const bubbleTitle = computed(() => {
+  if (isManual.value && manualBpm.value !== null && canTap.value) {
+    return displayValue.value
+  }
+  return fieldText.value.titleText || displayValue.value
+})
 
 watch(
   () => [
@@ -74,6 +88,11 @@ watch(
 const handleLeftClick = () => {
   if (!canTap.value) return
   isTapActive.value = true
+  clearTapActiveTimer()
+  tapActiveTimer = setTimeout(() => {
+    tapActiveTimer = null
+    isTapActive.value = false
+  }, 2000)
   const now = Date.now()
 
   const last = tapTimestamps.value[tapTimestamps.value.length - 1]
@@ -111,32 +130,62 @@ const handleRightClick = (e: MouseEvent) => {
   resetManual()
 }
 
+const handleKeydown = (e: KeyboardEvent) => {
+  if (!canTap.value || e.isComposing || e.keyCode === 229) return
+  if (e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Escape') {
+    if (!isManual.value) return
+    e.preventDefault()
+    e.stopPropagation()
+    resetManual()
+    return
+  }
+  if (e.key === 'Enter' || e.key === ' ') {
+    if (e.repeat) return
+    e.preventDefault()
+    e.stopPropagation()
+    handleLeftClick()
+  }
+}
+
 const resetManual = () => {
+  clearTapActiveTimer()
   isManual.value = false
   isTapActive.value = false
   manualBpm.value = null
   tapTimestamps.value = []
 }
+
+onUnmounted(() => {
+  clearTapActiveTimer()
+})
 </script>
 
 <template>
-  <div
+  <button
+    v-if="canTap"
     v-show="waveformShow"
-    class="unselectable bpm-tap"
-    :class="{ 'is-manual': isManual, 'is-tappable': canTap }"
+    ref="tapButtonRef"
+    type="button"
+    class="unselectable bpm-tap is-tappable"
+    :class="{ 'is-manual': isManual }"
+    :aria-label="`${bubbleTitle} ${t('player.tapBeat')}`.trim()"
     @click.left="handleLeftClick"
     @contextmenu="handleRightClick"
+    @keydown="handleKeydown"
   >
+    <span ref="valueDomRef" class="bpm-tap__value">{{ displayValue }}</span>
+  </button>
+  <div v-else v-show="waveformShow" class="unselectable bpm-tap">
     <span ref="valueDomRef" class="bpm-tap__value">{{ displayValue }}</span>
   </div>
   <bubbleBox
     v-if="!isTapActive"
-    :dom="valueDomRef || undefined"
+    :dom="(canTap ? tapButtonRef : valueDomRef) || undefined"
     :title="bubbleTitle"
     :shortcut="canTap ? t('player.tapBeat') : ''"
     :max-width="250"
     :interactive="false"
-    :only-when-overflow="true"
+    :only-when-overflow="!canTap"
   />
 </template>
 
@@ -147,14 +196,26 @@ const resetManual = () => {
   min-width: 112px;
   max-width: 112px;
   box-sizing: border-box;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
   display: flex;
   align-items: center;
   font-size: 16px;
   font-weight: bold;
+  border-radius: 4px;
 }
 
 .bpm-tap.is-tappable {
   cursor: pointer;
+}
+
+.bpm-tap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .bpm-tap.is-manual {

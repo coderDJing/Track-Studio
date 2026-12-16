@@ -23,6 +23,8 @@ const props = defineProps<{
   neteaseSummaryText?: string
   /** 已不在任何歌单的缓存数量；0 表示没有可清理的 */
   neteaseOrphanCount?: number
+  /** 正在执行清理/导入操作时禁用清理缓存按钮 */
+  neteaseOrphanBusy?: boolean
 }>()
 const searchQuery = defineModel<string>('searchQuery', { required: true })
 const compatibleKeyOnly = defineModel<boolean>('compatibleKeyOnly', { required: true })
@@ -88,13 +90,18 @@ const emit = defineEmits<{
     }}</span>
     <bubbleBoxTrigger
       v-if="(props.neteaseOrphanCount || 0) > 0"
-      tag="button"
-      class="songs-pane-header__button songs-pane-header__button--text"
-      type="button"
+      tag="span"
       :title="t('netease.orphanHint')"
-      @click.stop="emit('cleanup-netease-orphans')"
     >
-      {{ t('netease.orphanGroup') }} ({{ props.neteaseOrphanCount }})
+      <button
+        class="songs-pane-header__button songs-pane-header__button--text"
+        type="button"
+        :disabled="props.neteaseOrphanBusy"
+        :aria-busy="props.neteaseOrphanBusy"
+        @click.stop="emit('cleanup-netease-orphans')"
+      >
+        {{ t('netease.orphanGroup') }} ({{ props.neteaseOrphanCount }})
+      </button>
     </bubbleBoxTrigger>
     <bubbleBoxTrigger
       v-if="showEmptyRecycleBinButton"
@@ -102,6 +109,7 @@ const emit = defineEmits<{
       class="songs-pane-header__button"
       type="button"
       :title="t('recycleBin.emptyRecycleBin')"
+      :aria-label="t('recycleBin.emptyRecycleBin')"
       @click.stop="emit('empty-recycle-bin')"
     >
       <EmptyRecycleBinIcon />

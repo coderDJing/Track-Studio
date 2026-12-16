@@ -38,6 +38,7 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
   const fingerprintMode = ref<FingerprintMode | ''>('')
   const windowsHideExt = ref(false)
   const submitting = ref(false)
+  let disposed = false
   const sep = computed(() => (runtime.setting.platform === 'win32' ? '\\' : '/'))
   const targetDir = computed(() =>
     folderPathVal.value && dbName.value.trim()
@@ -105,14 +106,16 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
     try {
       await action()
     } catch (error) {
-      await confirm({
-        title: t('common.error'),
-        content: [
-          t('database.setupActionFailed'),
-          ...(error instanceof Error ? [error.message] : [])
-        ],
-        confirmShow: false
-      })
+      if (!disposed) {
+        await confirm({
+          title: t('common.error'),
+          content: [
+            t('database.setupActionFailed'),
+            ...(error instanceof Error ? [error.message] : [])
+          ],
+          confirmShow: false
+        })
+      }
     } finally {
       submitting.value = false
     }
@@ -303,13 +306,15 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
   }
 
   const handleShowErrorHint = async (_event: unknown, payload: unknown) => {
+    if (disposed) return
     const hint: LibrarySetupErrorHint =
       typeof payload === 'string'
         ? { kind: 'cannot-read', databaseUrl: payload }
         : (payload as LibrarySetupErrorHint)
     await showErrorHint(hint)
+    if (disposed) return
     await window.electron.ipcRenderer.invoke('library-setup:clearErrorHint')
-    runtime.librarySetupErrorHint = null
+    if (!disposed) runtime.librarySetupErrorHint = null
   }
 
   const hotkeyScope = uuidV4()
@@ -320,14 +325,26 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
     return top === hotkeyScope
   }
   const handleConfirmHotkey = (event: KeyboardEvent) => {
-    if (!isLibrarySetupHotkeyForeground() || event.isComposing || event.keyCode === 229) return
+    if (
+      !isLibrarySetupHotkeyForeground() ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.repeat
+    )
+      return
     if (step.value === 'create-fingerprint') {
       event.preventDefault()
       void submitCreate()
     }
   }
   const handleEscapeHotkey = (event: KeyboardEvent) => {
-    if (!isLibrarySetupHotkeyForeground() || event.isComposing || event.keyCode === 229) return
+    if (
+      !isLibrarySetupHotkeyForeground() ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.repeat
+    )
+      return
     event.preventDefault()
     void cancelOrExit()
   }
@@ -336,26 +353,30 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
     hotkeys('E,Enter', hotkeyScope, handleConfirmHotkey)
     hotkeys('Esc', hotkeyScope, handleEscapeHotkey)
     utils.setHotkeysScpoe(hotkeyScope)
+    window.electron.ipcRenderer.on('databaseInitWindow-showErrorHint', handleShowErrorHint)
     try {
       const hidden = await window.electron.ipcRenderer.invoke('get-windows-hide-ext')
-      windowsHideExt.value = !!hidden
+      if (!disposed) windowsHideExt.value = !!hidden
     } catch {}
+    if (disposed) return
     try {
       const parentDir = await window.electron.ipcRenderer.invoke('get-default-database-parent-dir')
-      if (typeof parentDir === 'string' && parentDir.trim() && !folderPathVal.value) {
+      if (!disposed && typeof parentDir === 'string' && parentDir.trim() && !folderPathVal.value) {
         folderPathVal.value = parentDir.trim()
       }
     } catch {}
+    if (disposed) return
     const pendingHint = runtime.librarySetupErrorHint
     if (pendingHint) {
       await showErrorHint(pendingHint)
+      if (disposed) return
       await window.electron.ipcRenderer.invoke('library-setup:clearErrorHint')
-      runtime.librarySetupErrorHint = null
+      if (!disposed) runtime.librarySetupErrorHint = null
     }
-    window.electron.ipcRenderer.on('databaseInitWindow-showErrorHint', handleShowErrorHint)
   })
 
   onUnmounted(() => {
+    disposed = true
     clearFlashTimer()
     window.electron.ipcRenderer.removeListener(
       'databaseInitWindow-showErrorHint',

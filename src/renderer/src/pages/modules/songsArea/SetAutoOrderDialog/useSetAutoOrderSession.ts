@@ -84,6 +84,13 @@ export function useSetAutoOrderSession(options: {
 
   const undoKey = JSON.stringify([libraryTreeUuid, playlistUuid])
   const undo = shallowRef(undoByPlaylist.get(undoKey))
+  let disposed = false
+  let previewRequestSeq = 0
+
+  function disposeSession() {
+    disposed = true
+    previewRequestSeq += 1
+  }
 
   const invoke = (
     request:
@@ -139,12 +146,14 @@ export function useSetAutoOrderSession(options: {
   }
 
   async function loadPreview(message = '') {
+    const seq = ++previewRequestSeq
     let viewToRestore = captureView()
     loading.value = true
     previewError.value = null
     notice.value = message
     try {
       const result = await invoke({ action: 'preview' })
+      if (disposed || seq !== previewRequestSeq) return
       if (result.status !== 'preview') {
         previewError.value = 'retry'
         notice.value = t(
@@ -171,15 +180,16 @@ export function useSetAutoOrderSession(options: {
       viewToRestore ??= result.savedView ?? undefined
       if (viewToRestore) mode.value = viewToRestore.mode
     } catch (error) {
+      if (disposed || seq !== previewRequestSeq) return
       console.error('[setList] load auto-order preview failed', error)
       previewError.value = 'retry'
       notice.value = t('playlist.setAutoOrderPreviewFailed')
     } finally {
-      loading.value = false
+      if (!disposed && seq === previewRequestSeq) loading.value = false
     }
-    if (viewToRestore) {
+    if (!disposed && seq === previewRequestSeq && viewToRestore) {
       await nextTick()
-      await restorePreviewPosition(viewToRestore)
+      if (!disposed && seq === previewRequestSeq) await restorePreviewPosition(viewToRestore)
     }
   }
 
@@ -238,7 +248,7 @@ export function useSetAutoOrderSession(options: {
   async function locate(song: SetAutoOrderSong, event: MouseEvent) {
     const row =
       event.currentTarget instanceof HTMLElement ? event.currentTarget.closest('tr') : null
-    if (!row || busy.value || confirmingDiscard.value) return
+    if (!row || busy.value || !dialogVisible.value || confirmingDiscard.value) return
     const view = captureView(row)
     if (!(await confirmDiscardIfNeeded('leave'))) return
     finish(view, song.setItemId)
@@ -247,12 +257,14 @@ export function useSetAutoOrderSession(options: {
   async function save(
     request: Extract<Parameters<typeof invoke>[0], { action: 'apply' | 'undo' }>
   ) {
-    if (busy.value || loading.value) return
+    if (busy.value || loading.value || !dialogVisible.value) return
     const view = captureView()
     busy.value = true
     notice.value = ''
+    let closing = false
     try {
       const result = await invoke({ ...request, view })
+      if (disposed) return
       if (result.status === 'ordered' || result.status === 'restored') {
         if (result.status === 'ordered') {
           undoByPlaylist.set(undoKey, result.undo)
@@ -269,6 +281,7 @@ export function useSetAutoOrderSession(options: {
               : 'playlist.setAutoOrderRestored'
           )
         })
+        closing = true
         busy.value = false
         finish()
       } else if (result.status === 'conflict' || result.status === 'unchanged') {
@@ -288,9 +301,9 @@ export function useSetAutoOrderSession(options: {
       }
     } catch (error) {
       console.error('[setList] save auto-order failed', error)
-      notice.value = t('playlist.setAutoOrderFailed')
+      if (!disposed) notice.value = t('playlist.setAutoOrderFailed')
     } finally {
-      busy.value = false
+      if (!closing) busy.value = false
     }
   }
 
@@ -324,8 +337,9 @@ export function useSetAutoOrderSession(options: {
     selectionAnchor.value = -1
   }
 
-  function chooseHarmonyMode(next: HarmonyMode) {
-    if (next === harmonyMode.value || busy.value || loading.value) return
+  async function chooseHarmonyMode(next: HarmonyMode) {
+    if (next === harmonyMode.value || busy.value || loading.value || confirmingDiscard.value) return
+    if (!(await confirmDiscardIfNeeded('switchMode')) || disposed) return
     harmonyMode.value = next
     if (tracks.value.length) {
       plans.value = buildSetAutoOrderPlans(tracks.value, blocks.value, next)
@@ -343,6 +357,7 @@ export function useSetAutoOrderSession(options: {
     apply,
     restore,
     chooseMode,
-    chooseHarmonyMode
+    chooseHarmonyMode,
+    disposeSession
   }
 }

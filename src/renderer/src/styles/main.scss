@@ -88,6 +88,8 @@ body,
   --text-muted: #6e6e6e;
   --text-secondary: var(--text-weak);
   --harmonic-match: #4ec9b0;
+  --curated-artist-hit-color: #d4af45;
+  --curated-artist-hit-shadow: 0 0 10px rgba(200, 162, 60, 0.18);
   --success-text: #89d185;
   --danger-text: #f14c4c;
   --warning-text: #cca700;
@@ -144,6 +146,8 @@ body,
   --text-muted: #8c8c8c;
   --text-secondary: var(--text-weak);
   --harmonic-match: #16825d;
+  --curated-artist-hit-color: #8a6200;
+  --curated-artist-hit-shadow: none;
   --success-text: #388a34;
   --danger-text: #e51400;
   --warning-text: #bf8803;
@@ -324,6 +328,11 @@ body:has(.dialog.dialog-visible) .window-controls .rightIcon:not(:hover)::after 
     color: var(--text-bright, var(--text));
     border-color: var(--border-strong, var(--border));
     background-color: var(--vscode-btn-hover, var(--hover));
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 }
 

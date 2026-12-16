@@ -2,8 +2,8 @@
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
-import utils from '@renderer/utils/utils'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import ChoiceDialog from '@renderer/components/choiceDialog.vue'
 import confirm from '@renderer/components/confirmDialog'
@@ -30,7 +30,8 @@ const props = defineProps<{
 
 const emits = defineEmits(['close'])
 const runtime = useRuntimeStore()
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 
 type PreviewFilter = 'all' | 'issues' | 'checked' | 'unchecked'
 
@@ -39,27 +40,11 @@ const previewSearch = ref('')
 const previewSearchInputRef = useTemplateRef<HTMLInputElement>('previewSearchInputRef')
 const shell = useTemplateRef<HTMLElement>('shell')
 const footer = useTemplateRef<InstanceType<typeof DialogActionFooter>>('footer')
-const titleId = uuidV4()
-const { keepTabInDialog } = useDialogFocus(shell)
-watch(
-  shell,
-  (element, _, onCleanup) => {
-    if (!element) return
-    utils.setHotkeysScpoe(titleId)
-    previewSearchInputRef.value?.focus({ preventScroll: true })
-    onCleanup(() => utils.delHotkeysScope(titleId))
-  },
-  { flush: 'post' }
-)
-useSearchFocusTarget({
-  getInput: () => previewSearchInputRef.value,
-  scope: titleId,
-  priority: SEARCH_FOCUS_PRIORITY.dialog
-})
 const selectionMap = ref<Record<string, boolean>>(
   Object.fromEntries(props.items.map((item) => [item.id, item.status === 'executable']))
 )
 const executing = ref(false)
+const cancellingExecution = ref(false)
 const executionTaskId = ref('')
 const backgrounded = ref(false)
 const cancelError = ref('')
@@ -162,12 +147,17 @@ async function turnPage(delta: number) {
   const next =
     shell.value?.querySelector<HTMLElement>('.preview-row input:enabled') ??
     shell.value?.querySelector<HTMLElement>('.pagination span')
-  next?.focus({ preventScroll: true })
+  if (next) next.focus({ preventScroll: true })
+  else footer.value?.focusCancel()
 }
 
 const canExecute = computed(
   () =>
-    !executing.value && !runtime.isProgressing && renameCount.value > 0 && blockingCount.value === 0
+    !closing.value &&
+    !executing.value &&
+    !runtime.isProgressing &&
+    renameCount.value > 0 &&
+    blockingCount.value === 0
 )
 
 const actionDisabledHint = computed(() => {
@@ -182,6 +172,15 @@ const actionDisabledHint = computed(() => {
   return ''
 })
 
+const bulkActionDisabledHint = computed(() => {
+  if (executing.value) return t('batchRename.progressExecuting')
+  if (!sortedPreviewItems.value.length) return t('batchRename.previewNoMatches')
+  return ''
+})
+
+const showBulkScope = computed(
+  () => pageCount.value > 1 || previewFilter.value !== 'all' || !!previewSearch.value.trim()
+)
 const clearPreviewSearch = () => {
   previewSearch.value = ''
   previewSearchInputRef.value?.focus({ preventScroll: true })
@@ -306,6 +305,7 @@ const finalizeExecution = async (result: IBatchRenameExecutionResult) => {
 }
 
 const executeRename = async () => {
+  if (closing.value) return
   if (!canExecute.value) {
     if (blockingCount.value > 0) {
       await confirm({
@@ -342,21 +342,40 @@ const executeRename = async () => {
 }
 
 const handleClose = () => {
-  if (!dialogVisible.value) return
+  if (closing.value || !dialogVisible.value || cancellingExecution.value) return
   if (executing.value) choosingCloseAction.value = true
   else closeWithAnimation(() => emits('close'))
 }
 
-const handleEscape = (event: KeyboardEvent) => {
-  if (event.isComposing || event.keyCode === 229 || event.repeat) return
-  event.preventDefault()
-  event.stopPropagation()
-  if (document.activeElement === previewSearchInputRef.value && previewSearch.value) {
+const handleEscapeAction = () => {
+  if (
+    typeof document !== 'undefined' &&
+    document.activeElement === previewSearchInputRef.value &&
+    previewSearch.value
+  ) {
     previewSearch.value = ''
     return
   }
   handleClose()
 }
+
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, handleEscapeAction, {
+  focusShell: false
+})
+
+watch(
+  shell,
+  (element) => {
+    if (element) previewSearchInputRef.value?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
+
+useSearchFocusTarget({
+  getInput: () => previewSearchInputRef.value,
+  scope: titleId,
+  priority: SEARCH_FOCUS_PRIORITY.dialog
+})
 
 const selectCloseAction = async (action: string) => {
   if (!choosingCloseAction.value) return
@@ -366,10 +385,15 @@ const selectCloseAction = async (action: string) => {
     footer.value?.focusCancel()
     return
   }
-  backgrounded.value = true
-  dialogVisible.value = false
+  if (action === 'enter') {
+    backgrounded.value = true
+    dialogVisible.value = false
+    return
+  }
   if (action === 'reset') {
     cancelError.value = ''
+    shell.value?.focus({ preventScroll: true })
+    cancellingExecution.value = true
     const taskId = executionTaskId.value
     try {
       const accepted = await window.electron.ipcRenderer.invoke('playlist:batchRename:cancel', {
@@ -378,14 +402,18 @@ const selectCloseAction = async (action: string) => {
       if (accepted !== true && executionTaskId.value === taskId) {
         throw new Error(t('batchRename.cancelUnavailable'))
       }
+      if (executionTaskId.value === taskId) {
+        backgrounded.value = true
+        dialogVisible.value = false
+      }
     } catch (error) {
-      if (executionTaskId.value === taskId && backgrounded.value) {
-        backgrounded.value = false
-        dialogVisible.value = true
+      if (executionTaskId.value === taskId) {
         cancelError.value = error instanceof Error ? error.message : t('common.unknownError')
         await nextTick()
         footer.value?.focusCancel()
       }
+    } finally {
+      cancellingExecution.value = false
     }
   }
 }
@@ -395,8 +423,9 @@ const selectCloseAction = async (action: string) => {
   <div
     v-if="!backgrounded"
     class="dialog unselectable"
-    :inert="choosingCloseAction"
+    :inert="choosingCloseAction || closing"
     :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <div
       v-dialog-drag="'.dialog-title'"
@@ -422,11 +451,7 @@ const selectCloseAction = async (action: string) => {
                 :class="{ 'has-clear': !!previewSearch }"
                 :placeholder="t('batchRename.searchPlaceholder')"
               />
-              <PlaylistSearchClearButton
-                v-if="previewSearch"
-                :disabled="executing"
-                @clear="clearPreviewSearch"
-              />
+              <PlaylistSearchClearButton v-if="previewSearch" @clear="clearPreviewSearch" />
             </div>
           </label>
 
@@ -451,42 +476,50 @@ const selectCloseAction = async (action: string) => {
 
         <div class="preview-table">
           <div class="table-toolbar">
-            <span v-if="pageCount > 1" class="bulk-scope">
+            <span v-if="showBulkScope" class="bulk-scope">
               {{ t('batchRename.bulkScope', { count: sortedPreviewItems.length }) }}
             </span>
             <div class="action-list">
-              <button
-                type="button"
-                class="action-button"
-                :disabled="executing || !sortedPreviewItems.length"
-                @click="applyBulkSelection('all')"
-              >
-                {{ t('batchRename.selectAll') }}
-              </button>
-              <button
-                type="button"
-                class="action-button"
-                :disabled="executing || !sortedPreviewItems.length"
-                @click="applyBulkSelection('none')"
-              >
-                {{ t('batchRename.selectNone') }}
-              </button>
-              <button
-                type="button"
-                class="action-button"
-                :disabled="executing || !sortedPreviewItems.length"
-                @click="applyBulkSelection('valid')"
-              >
-                {{ t('batchRename.selectValidOnly') }}
-              </button>
-              <button
-                type="button"
-                class="action-button"
-                :disabled="executing || !sortedPreviewItems.length"
-                @click="applyBulkSelection('invert')"
-              >
-                {{ t('batchRename.selectInvert') }}
-              </button>
+              <bubbleBoxTrigger tag="span" class="action-anchor" :title="bulkActionDisabledHint">
+                <button
+                  type="button"
+                  class="action-button"
+                  :disabled="executing || !sortedPreviewItems.length"
+                  @click="applyBulkSelection('all')"
+                >
+                  {{ t('batchRename.selectAll') }}
+                </button>
+              </bubbleBoxTrigger>
+              <bubbleBoxTrigger tag="span" class="action-anchor" :title="bulkActionDisabledHint">
+                <button
+                  type="button"
+                  class="action-button"
+                  :disabled="executing || !sortedPreviewItems.length"
+                  @click="applyBulkSelection('none')"
+                >
+                  {{ t('batchRename.selectNone') }}
+                </button>
+              </bubbleBoxTrigger>
+              <bubbleBoxTrigger tag="span" class="action-anchor" :title="bulkActionDisabledHint">
+                <button
+                  type="button"
+                  class="action-button"
+                  :disabled="executing || !sortedPreviewItems.length"
+                  @click="applyBulkSelection('valid')"
+                >
+                  {{ t('batchRename.selectValidOnly') }}
+                </button>
+              </bubbleBoxTrigger>
+              <bubbleBoxTrigger tag="span" class="action-anchor" :title="bulkActionDisabledHint">
+                <button
+                  type="button"
+                  class="action-button"
+                  :disabled="executing || !sortedPreviewItems.length"
+                  @click="applyBulkSelection('invert')"
+                >
+                  {{ t('batchRename.selectInvert') }}
+                </button>
+              </bubbleBoxTrigger>
             </div>
           </div>
           <div class="preview-header">
@@ -544,7 +577,7 @@ const selectCloseAction = async (action: string) => {
             </div>
           </OverlayScrollbarsComponent>
           <div v-if="pageCount > 1" class="pagination">
-            <span aria-live="polite"
+            <span tabindex="-1" aria-live="polite"
               >{{ pageStart + 1 }}–{{ pageStart + pageItems.length }} /
               {{ sortedPreviewItems.length }}</span
             >
@@ -576,7 +609,9 @@ const selectCloseAction = async (action: string) => {
         </div>
       </div>
 
-      <p v-if="cancelError" class="cancel-error danger-text" role="alert">{{ cancelError }}</p>
+      <p v-if="cancelError" class="cancel-error danger-text selectable" role="alert">
+        {{ cancelError }}
+      </p>
       <DialogActionFooter
         ref="footer"
         :action-label="
@@ -586,6 +621,7 @@ const selectCloseAction = async (action: string) => {
         "
         hide-shortcuts
         :cancel-label="t('common.close')"
+        :cancel-disabled="cancellingExecution || closing"
         :action-disabled="!canExecute"
         :action-disabled-hint="actionDisabledHint"
         @confirm="executeRename"
@@ -599,7 +635,7 @@ const selectCloseAction = async (action: string) => {
     :content="[t('batchRename.executingCloseDescription')]"
     :options="[
       { key: 'enter', label: t('batchRename.continueInBackground') },
-      { key: 'reset', label: t('batchRename.cancelExecution') },
+      { key: 'reset', label: t('batchRename.cancelExecution'), destructive: true },
       { key: 'cancel', label: t('batchRename.backToDialog') }
     ]"
     :inner-height="220"
@@ -713,6 +749,7 @@ const selectCloseAction = async (action: string) => {
   background: var(--bg);
   color: var(--text-weak);
   font-size: 12px;
+  cursor: pointer;
 }
 
 .filter-tab.active {
@@ -747,6 +784,11 @@ const selectCloseAction = async (action: string) => {
   gap: 8px;
 }
 
+.action-anchor {
+  display: inline-flex;
+  align-items: center;
+}
+
 .action-button {
   min-height: 30px;
   padding: 0 12px;
@@ -755,6 +797,15 @@ const selectCloseAction = async (action: string) => {
   background: var(--bg-elev);
   color: var(--text);
   font-size: 12px;
+}
+
+.action-button:enabled {
+  cursor: pointer;
+}
+
+.action-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .action-button:enabled:hover {

@@ -16,7 +16,7 @@ const dismiss = () => {
         <summary>
           {{ t('tracks.auditionReadFailed', { count: status.failed.length, total: status.total }) }}
         </summary>
-        <ul>
+        <ul class="selectable">
           <li v-for="path in status.failed" :key="path">{{ path }}</li>
         </ul>
       </details>
@@ -57,5 +57,14 @@ button {
   background: transparent;
   border: 1px solid var(--border);
   border-radius: 4px;
+}
+button:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+summary:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 </style>

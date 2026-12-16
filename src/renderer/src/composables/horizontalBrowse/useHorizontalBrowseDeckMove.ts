@@ -24,6 +24,11 @@ export type HorizontalBrowseDeckMoveTargetLibrary =
 type UseHorizontalBrowseDeckMoveParams = {
   getDeckSong: (deck: HorizontalBrowseDeckKey) => ISongInfo | null
   setDeckSong: (deck: HorizontalBrowseDeckKey, song: ISongInfo | null) => void
+  onDeckSongMoved?: (
+    deck: HorizontalBrowseDeckKey,
+    nextSong: ISongInfo,
+    targetSongListUUID: string
+  ) => Promise<void> | void
 }
 
 type MixtapeAppendResult = {
@@ -243,8 +248,30 @@ export const useHorizontalBrowseDeckMove = (params: UseHorizontalBrowseDeckMoveP
       }
       if (!copyMode && target.source === EXTERNAL_PLAYLIST_UUID) {
         removeExternalPlaylistSongs([song.filePath])
-      } else if (!copyMode && stillLoaded()) {
-        setDeckSong(deck, buildMovedDeckSong(song, nextFilePath))
+      }
+      if (!copyMode) {
+        const oldPathKey = normalizePath(song.filePath)
+        for (const candidateDeck of ['top', 'bottom'] as const) {
+          const candidateSong = getDeckSong(candidateDeck)
+          if (!candidateSong || normalizePath(candidateSong.filePath) !== oldPathKey) continue
+          const movedSong = buildMovedDeckSong(candidateSong, nextFilePath)
+          setDeckSong(candidateDeck, movedSong)
+          runtime.horizontalBrowseDecks[`${candidateDeck}SongListUUID`] = targetSongListUUID
+          const existingList = runtime.horizontalBrowseDecks[`${candidateDeck}SongListData`]
+          if (
+            candidateDeck === deck &&
+            targetSongListUUID === sourceSongListUuid &&
+            Array.isArray(existingList) &&
+            existingList.length > 0
+          ) {
+            runtime.horizontalBrowseDecks[`${candidateDeck}SongListData`] = existingList.map(
+              (item) => (normalizePath(item.filePath) === oldPathKey ? movedSong : item)
+            )
+          } else {
+            runtime.horizontalBrowseDecks[`${candidateDeck}SongListData`] = [movedSong]
+          }
+          await params.onDeckSongMoved?.(candidateDeck, movedSong, targetSongListUUID)
+        }
       }
       await copySongCueDefinitionsToTargets([{ targetFilePath: nextFilePath, sourceSong: song }])
 

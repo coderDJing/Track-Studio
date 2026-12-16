@@ -72,6 +72,7 @@ const parseUltraModelInfo = (value: unknown): DemucsUltraModelInfo | null => {
 
 export const useDemucsUltraModel = (selectedProfile: Ref<StemProfile>) => {
   const ultraModelInfo = ref<DemucsUltraModelInfo | null>(null)
+  let inFlightRefresh: Promise<void> | null = null
   const ultraModelReady = computed(
     () =>
       selectedProfile.value !== 'ultra' ||
@@ -83,13 +84,20 @@ export const useDemucsUltraModel = (selectedProfile: Ref<StemProfile>) => {
     return status === 'downloading' || status === 'extracting'
   })
   const refreshUltraModelInfo = async () => {
-    try {
-      const next = await window.electron.ipcRenderer.invoke('demucs-model:get-ultra-status')
-      const parsed = parseUltraModelInfo(next)
-      if (parsed) ultraModelInfo.value = parsed
-    } catch {
-      ultraModelInfo.value = null
-    }
+    if (inFlightRefresh) return inFlightRefresh
+    const task = (async () => {
+      try {
+        const next = await window.electron.ipcRenderer.invoke('demucs-model:get-ultra-status')
+        const parsed = parseUltraModelInfo(next)
+        if (parsed) ultraModelInfo.value = parsed
+      } catch {
+        ultraModelInfo.value = null
+      } finally {
+        inFlightRefresh = null
+      }
+    })()
+    inFlightRefresh = task
+    return task
   }
 
   const handleUltraModelDownloadState = (_event: unknown, payload: unknown) => {

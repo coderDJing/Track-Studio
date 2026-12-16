@@ -114,7 +114,7 @@ export async function planUsbGridFamily(
     tempo = false
   for (const cmd of plan.commands) {
     grid = editUsbGrid(grid, cmd)
-    if (['bpm', 'double', 'half', 'tap', 'spacing'].includes(cmd.type)) {
+    if (['bpm', 'double', 'half', 'tap', 'spacing', 'replace'].includes(cmd.type)) {
       tempo = true
       whole ||= cmd.rangeMs === undefined
     }

@@ -47,6 +47,8 @@
     "autoPlayNext": "自动播放下一曲",
     "enablePlaybackRange": "启用区间播放",
     "playbackRange": "区间播放",
+    "playbackRangeStart": "区间起点（{percent}%）",
+    "playbackRangeEnd": "区间终点（{percent}%）",
     "playbackRangeMode": "范围来源",
     "playbackRangeModeCustom": "自定义区间",
     "playbackRangeModeSection": "指定段落",

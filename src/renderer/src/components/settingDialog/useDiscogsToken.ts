@@ -23,6 +23,7 @@ export const useDiscogsToken = (
   const isDirty = computed(() => draft.value.trim() !== (runtime.setting.discogsUserToken || ''))
   let inFlight: Promise<boolean> | null = null
   let savedTimer: ReturnType<typeof setTimeout> | null = null
+  let unmounted = false
 
   const clearSavedNotice = () => {
     savedNotice.value = false
@@ -32,11 +33,22 @@ export const useDiscogsToken = (
     }
   }
 
-  if (getCurrentInstance()) onBeforeUnmount(clearSavedNotice)
+  if (getCurrentInstance()) {
+    onBeforeUnmount(() => {
+      unmounted = true
+      clearSavedNotice()
+    })
+  }
 
   const openDeveloperSettings = () => {
     // Same pattern as AcoustID: open login/register, then land on the token page.
     window.electron.ipcRenderer.send('openLocalBrowser', DISCOGS_TOKEN_LOGIN_URL)
+  }
+
+  const revertDraft = () => {
+    draft.value = runtime.setting.discogsUserToken || ''
+    errorText.value = ''
+    clearSavedNotice()
   }
 
   const handleBlur = async (): Promise<boolean> => {
@@ -53,22 +65,24 @@ export const useDiscogsToken = (
           try {
             await window.electron.ipcRenderer.invoke('discogs:validateToken', value)
           } catch (error) {
-            errorText.value = mapDiscogsClientError(getErrorMessage(error))
+            if (!unmounted) errorText.value = mapDiscogsClientError(getErrorMessage(error))
             return false
           }
         }
+        if (unmounted) return false
         await persist('discogsUserToken', { discogsUserToken: value })
+        if (unmounted) return true
         savedNotice.value = true
         savedTimer = setTimeout(() => {
           savedTimer = null
-          savedNotice.value = false
+          if (!unmounted) savedNotice.value = false
         }, 2500)
         return true
       } catch {
-        errorText.value = t('metadata.discogsTokenSaveFailed')
+        if (!unmounted) errorText.value = t('metadata.discogsTokenSaveFailed')
         return false
       } finally {
-        validating.value = false
+        if (!unmounted) validating.value = false
         inFlight = null
       }
     })()
@@ -83,6 +97,7 @@ export const useDiscogsToken = (
     discogsTokenSaved: savedNotice,
     discogsTokenDirty: isDirty,
     openDiscogsDeveloperSettings: openDeveloperSettings,
-    handleDiscogsTokenBlur: handleBlur
+    handleDiscogsTokenBlur: handleBlur,
+    revertDiscogsTokenDraft: revertDraft
   }
 }

@@ -65,11 +65,21 @@ const mapKeyToCamelot = (keyText: string): string => {
   return KEY_TO_CAMELOT[ENHARMONIC_KEYS[normalized] || normalized] || normalized
 }
 
+const CAMELOT_TO_CLASSIC_KEY: Record<string, string> = Object.fromEntries(
+  Object.entries(KEY_TO_CAMELOT).map(([classic, camelot]) => [camelot, classic])
+)
+
 export const normalizeCamelotKey = (keyText: string): string => {
   const camelot = mapKeyToCamelot(keyText)
   const match = camelot.match(CAMELOT_KEY_PATTERN)
   if (!match) return ''
   return `${Number(match[1])}${match[2].toUpperCase()}`
+}
+
+/** 将任意合法调性文本（经典调名、等音异名或 Camelot）归一为标准经典调名（如 "Am"、"Db"）；非法返回空串。 */
+export const resolveCanonicalClassicKey = (keyText: string): string => {
+  const camelot = normalizeCamelotKey(keyText)
+  return camelot ? CAMELOT_TO_CLASSIC_KEY[camelot] || '' : ''
 }
 
 export const isHarmonicMixCompatible = (referenceKeyText: string, candidateKeyText: string) => {

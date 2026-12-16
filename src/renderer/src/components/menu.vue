@@ -75,6 +75,14 @@ const releaseHotkeyScope = () => {
   utils.delHotkeysScope(uuid)
 }
 
+const focusSelectedMenuItem = () => {
+  void nextTick(() => {
+    const activeEl = menuRef.value?.querySelector<HTMLElement>('.menuButtonHover')
+    activeEl?.scrollIntoView({ block: 'nearest' })
+    activeEl?.focus({ preventScroll: true })
+  })
+}
+
 watch(
   () => props.modelValue,
   () => {
@@ -89,6 +97,7 @@ watch(
         if (menuArr.length === 0) return false
         if (selectedMenuButton.value === '') {
           selectedMenuButton.value = getButtonKey(menuArr[menuArr.length - 1])
+          focusSelectedMenuItem()
           return false
         }
         const index = menuArr.findIndex((item) => getButtonKey(item) === selectedMenuButton.value)
@@ -97,6 +106,7 @@ watch(
         } else {
           selectedMenuButton.value = getButtonKey(menuArr[index - 1])
         }
+        focusSelectedMenuItem()
         return false
       })
       hotkeys('s,down', uuid, () => {
@@ -104,6 +114,7 @@ watch(
         if (menuArr.length === 0) return false
         if (selectedMenuButton.value === '') {
           selectedMenuButton.value = getButtonKey(menuArr[0])
+          focusSelectedMenuItem()
           return false
         }
         const index = menuArr.findIndex((item) => getButtonKey(item) === selectedMenuButton.value)
@@ -112,9 +123,12 @@ watch(
         } else {
           selectedMenuButton.value = getButtonKey(menuArr[index + 1])
         }
+        focusSelectedMenuItem()
         return false
       })
-      hotkeys('e,enter', uuid, () => {
+      hotkeys('e,enter,space', uuid, (event) => {
+        if (event.isComposing || event.keyCode === 229 || event.repeat) return false
+        event.preventDefault()
         if (selectedMenuButton.value === '') {
           return false
         }
@@ -127,8 +141,15 @@ watch(
         }
         return false
       })
-      hotkeys('q,esc', uuid, () => {
-        closeMenu()
+      hotkeys('q,esc', uuid, (event) => {
+        if (event.isComposing || event.keyCode === 229 || event.repeat) return false
+        event.preventDefault()
+        closeMenu(true)
+        return false
+      })
+      hotkeys('tab,shift+tab', uuid, (event) => {
+        event.preventDefault()
+        closeMenu(true)
         return false
       })
       hotkeys('d,right', uuid, () => {
@@ -146,10 +167,13 @@ watch(
   }
 )
 
-const closeMenu = () => {
+const closeMenu = (restoreTriggerFocus = false) => {
   if (!props.modelValue) return
   if (runtime.activeMenuUUID === uuid) runtime.activeMenuUUID = ''
   emits('update:modelValue', false)
+  if (restoreTriggerFocus) {
+    props.triggerEl?.focus({ preventScroll: true })
+  }
 }
 
 const handleGlobalPointerDown = (event: MouseEvent) => {
@@ -211,7 +235,8 @@ function getButtonKey(button: {
     @click.stop="() => {}"
   >
     <div
-      v-for="item of props.menuArr"
+      v-for="(item, groupIndex) of props.menuArr"
+      :key="groupIndex"
       class="menuGroup"
       @mouseleave="
         () => {
@@ -219,17 +244,23 @@ function getButtonKey(button: {
         }
       "
     >
-      <div
+      <button
         v-for="button of item"
+        :key="getButtonKey(button)"
+        type="button"
+        tabindex="-1"
+        :role="typeof button.checked === 'boolean' ? 'menuitemcheckbox' : 'menuitem'"
+        :aria-checked="typeof button.checked === 'boolean' ? button.checked : undefined"
         class="menuButton"
         :class="{ menuButtonHover: selectedMenuButton === getButtonKey(button) }"
         @click="menuButtonClick(button)"
+        @focus="selectedMenuButton = getButtonKey(button)"
         @mouseenter="
           () => {
             selectedMenuButton = getButtonKey(button)
           }
         "
-        @contextmenu="menuButtonClick(button)"
+        @contextmenu.prevent
       >
         <span class="menuButtonLabel">
           {{
@@ -247,7 +278,7 @@ function getButtonKey(button: {
             {{ button.checked ? '✓' : '' }}
           </span>
         </span>
-      </div>
+      </button>
     </div>
   </div>
 </template>
@@ -269,11 +300,24 @@ function getButtonKey(button: {
     padding: 4px;
 
     .menuButton {
+      width: 100%;
+      box-sizing: border-box;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
       display: flex;
       justify-content: space-between;
       align-items: center;
       padding: 5px 16px;
       border-radius: 4px;
+
+      &:focus-visible {
+        outline: 1px solid var(--accent);
+        outline-offset: -1px;
+      }
     }
 
     .menuButtonLabel {

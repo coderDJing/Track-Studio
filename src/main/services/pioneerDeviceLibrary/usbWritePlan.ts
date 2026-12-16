@@ -187,6 +187,18 @@ export const planUsbWrite = (
           offsetMs: operation.offsetMs
         })
         break
+      case 'set-key':
+        mutation.keyUpdates.push({
+          trackId: mapTrack(operation.trackId),
+          key: operation.key
+        })
+        break
+      case 'set-energy-comment':
+        mutation.commentUpdates.push({
+          trackId: mapTrack(operation.trackId),
+          commentTag: operation.commentTag
+        })
+        break
     }
     result[type] = mutation
   }

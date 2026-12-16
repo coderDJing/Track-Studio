@@ -197,18 +197,23 @@ const drawSpectrum = () => {
   }
 }
 
+let disposed = false
 const runDetect = async () => {
   loading.value = true
   errorText.value = ''
   result.value = null
+  shell.value?.focus({ preventScroll: true })
   try {
-    result.value = await invokeAudioQualityDetect(props.filePath)
+    const next = await invokeAudioQualityDetect(props.filePath)
+    if (!disposed) result.value = next
   } catch (error) {
-    errorText.value = error instanceof Error ? error.message : String(error)
+    if (!disposed) errorText.value = error instanceof Error ? error.message : String(error)
   } finally {
-    loading.value = false
-    await nextTick()
-    requestAnimationFrame(drawSpectrum)
+    if (!disposed) {
+      loading.value = false
+      await nextTick()
+      requestAnimationFrame(drawSpectrum)
+    }
   }
 }
 
@@ -217,23 +222,36 @@ watch(result, async () => {
   requestAnimationFrame(drawSpectrum)
 })
 
+watch(
+  canvasRef,
+  (canvas) => {
+    resizeObserver?.disconnect()
+    resizeObserver = null
+    if (canvas && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => requestAnimationFrame(drawSpectrum))
+      resizeObserver.observe(canvas)
+    }
+  },
+  { flush: 'post' }
+)
+
 onMounted(async () => {
   await runDetect()
-  const canvas = canvasRef.value
-  if (canvas && typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => requestAnimationFrame(drawSpectrum))
-    resizeObserver.observe(canvas)
-  }
 })
 
 onUnmounted(() => {
+  disposed = true
   resizeObserver?.disconnect()
   resizeObserver = null
 })
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"

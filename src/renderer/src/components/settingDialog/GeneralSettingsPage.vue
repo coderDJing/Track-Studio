@@ -118,6 +118,22 @@ const recentCacheCountDraft = ref<number | string>(
   runtime.setting.recentDialogSelectedSongListMaxCount
 )
 
+const handleNumberInputEnter = (event: KeyboardEvent, commit: () => void) => {
+  if (
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return
+  }
+  event.preventDefault()
+  commit()
+}
+
 // 更新“最近使用歌单缓存数量”并按需截断本地缓存
 const updateRecentDialogCacheMaxCount = async () => {
   const previous = runtime.setting.recentDialogSelectedSongListMaxCount
@@ -235,7 +251,7 @@ onBeforeUnmount(() => {
           min="0"
           step="1"
           @change="updateRecentDialogCacheMaxCount()"
-          @keydown.enter.prevent="updateRecentDialogCacheMaxCount()"
+          @keydown.enter="handleNumberInputEnter($event, updateRecentDialogCacheMaxCount)"
           @blur="updateRecentDialogCacheMaxCount()"
         />
       </SettingRow>

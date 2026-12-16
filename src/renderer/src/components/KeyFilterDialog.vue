@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { onMounted, ref, useTemplateRef } from 'vue'
 import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
 import SongKeyFilterWheel from './SongKeyFilterWheel.vue'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 
@@ -17,41 +16,52 @@ const emit = defineEmits<{
   (e: 'cancel'): void
 }>()
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
 useConfirmDialogPresence()
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, () => close(() => emit('cancel')))
 const selected = ref([...new Set(props.selected)])
-const uuid = uuidV4()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 function close(action: () => void) {
   closeWithAnimation(action)
 }
+const isInteractiveShortcutTarget = (target: EventTarget | null) =>
+  target instanceof Element &&
+  Boolean(
+    target.closest(
+      'button, a, input, textarea, select, [role="button"], [role="checkbox"], [role="radio"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
 onMounted(() => {
-  shell.value?.focus({ preventScroll: true })
-  utils.setHotkeysScpoe(uuid)
-  hotkeys('E,Enter', uuid, () => {
+  hotkeys('E,Enter', uuid, (event) => {
+    if (event.repeat || event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
     close(() => emit('confirm', [...selected.value]))
     return false
   })
-  hotkeys('Q', uuid, () => {
+  hotkeys('Q', uuid, (event) => {
+    if (event.repeat || event.isComposing || event.keyCode === 229) return
     close(() => emit('clear'))
     return false
   })
-  hotkeys('Esc', uuid, () => {
-    close(() => emit('cancel'))
-    return false
-  })
 })
-onUnmounted(() => utils.delHotkeysScope(uuid))
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       ref="shell"
       class="inner key-dialog"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc.stop="handleEscape"
       role="dialog"
       aria-modal="true"
       :aria-label="t('filters.filterByKey')"
@@ -66,7 +76,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
           ><button
             type="button"
             class="button"
-            @keydown.enter.stop.prevent="close(() => emit('clear'))"
+            @keydown.enter.stop="runDialogShortcut($event, () => close(() => emit('clear')))"
             @click="close(() => emit('clear'))"
           >
             {{ t('filters.clearThisColumn') }} <kbd aria-hidden="true">Q</kbd>

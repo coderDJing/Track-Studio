@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import hotkeys from 'hotkeys-js'
 import DialogActionFooter from './DialogActionFooter.vue'
-import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
-import { v4 as uuidV4 } from 'uuid'
+import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { t, tLabel } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import type { RekordboxXmlExportMode } from '@shared/rekordboxXmlExport'
 
 type DialogPayload = {
@@ -20,9 +19,9 @@ type DialogPayload = {
 }
 
 const STORAGE_KEY = 'rekordboxXmlExportDialog'
-const uuid = uuidV4()
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
+useConfirmDialogPresence()
+const { titleId: uuid, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => cancel())
 
 const props = defineProps<{
   dialogTitle: string
@@ -99,6 +98,7 @@ const chooseDirectory = async () => {
   if (choosingDir.value || checkingDir.value || !dialogVisible.value) return
   choosingDir.value = true
   directoryError.value = ''
+  let shouldRestoreFocus = false
   try {
     const folderPath = await window.electron.ipcRenderer.invoke('select-folder', false)
     if (dialogVisible.value && Array.isArray(folderPath) && typeof folderPath[0] === 'string') {
@@ -109,6 +109,20 @@ const chooseDirectory = async () => {
     if (dialogVisible.value) directoryError.value = t('rekordboxXmlExport.directoryPickerFailed')
   } finally {
     choosingDir.value = false
+    shouldRestoreFocus = dialogVisible.value
+  }
+  if (shouldRestoreFocus) {
+    await nextTick()
+    if (!dialogVisible.value) return
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    if (
+      !active ||
+      active === document.body ||
+      active === shell.value ||
+      !shell.value?.contains(active)
+    ) {
+      document.getElementById(uuid + 'targetRootDir')?.focus({ preventScroll: true })
+    }
   }
 }
 
@@ -138,6 +152,7 @@ const confirm = async () => {
     }
   }
 
+  let dirCheckFailed = false
   checkingDir.value = true
   try {
     const exists = await window.electron.ipcRenderer.invoke(
@@ -148,17 +163,22 @@ const confirm = async () => {
     if (!dialogVisible.value) return
     if (!exists) {
       directoryError.value = t('tracks.exportPathNotDirectory')
-      document.getElementById(uuid + 'targetRootDir')?.focus()
-      return
+      dirCheckFailed = true
     }
   } catch (e) {
-    if (dialogVisible.value) {
-      directoryError.value =
-        e instanceof Error ? e.message : t('rekordboxXmlExport.directoryPickerFailed')
-    }
-    return
+    if (!dialogVisible.value) return
+    directoryError.value =
+      e instanceof Error ? e.message : t('rekordboxXmlExport.directoryPickerFailed')
+    dirCheckFailed = true
   } finally {
     checkingDir.value = false
+  }
+  if (dirCheckFailed) {
+    await nextTick()
+    if (dialogVisible.value) {
+      document.getElementById(uuid + 'targetRootDir')?.focus({ preventScroll: true })
+    }
+    return
   }
 
   try {
@@ -184,38 +204,27 @@ const cancel = () => {
   })
 }
 
-const handleEscape = (event: KeyboardEvent) => {
-  runDialogShortcut(event, cancel)
-}
-
 const handleInputEnter = (event: KeyboardEvent) => {
   if (mode.value === 'move') return
   runDialogShortcut(event, () => void confirm())
 }
 
 onMounted(() => {
-  shell.value?.focus({ preventScroll: true })
   hotkeys('E,Enter', uuid, (event) => {
     if (event.repeat || event.isComposing || event.keyCode === 229) return
     if (mode.value === 'move') return
     void confirm()
     return false
   })
-  hotkeys('Esc', uuid, (event) => {
-    if (event.repeat || event.isComposing || event.keyCode === 229) return
-    cancel()
-    return false
-  })
-  utils.setHotkeysScpoe(uuid)
-})
-
-onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
 })
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner xml-export-dialog"
@@ -248,7 +257,7 @@ onUnmounted(() => {
                   .filter(Boolean)
                   .join(' — ')
               "
-              class="choose-dir"
+              class="choose-dir selectable"
               :title="targetRootDir"
               :aria-invalid="invalidField === 'targetRootDir' || !!directoryError"
               :aria-describedby="
@@ -261,7 +270,7 @@ onUnmounted(() => {
             <p
               v-if="invalidField === 'targetRootDir' || directoryError"
               :id="uuid + '-error'"
-              class="field-error"
+              class="field-error selectable"
               role="alert"
             >
               {{ directoryError || t('rekordboxXmlExport.directoryRequired') }}
@@ -308,7 +317,7 @@ onUnmounted(() => {
             <p
               v-if="invalidField === 'exportDirName'"
               :id="uuid + '-error'"
-              class="field-error"
+              class="field-error selectable"
               role="alert"
             >
               {{ t('rekordboxXmlExport.nameRequired') }}
@@ -333,7 +342,7 @@ onUnmounted(() => {
             <p
               v-if="invalidField === 'xmlFileName'"
               :id="uuid + '-error'"
-              class="field-error"
+              class="field-error selectable"
               role="alert"
             >
               {{ t('rekordboxXmlExport.nameRequired') }}
@@ -358,7 +367,7 @@ onUnmounted(() => {
             <p
               v-if="invalidField === 'xmlPlaylistName'"
               :id="uuid + '-error'"
-              class="field-error"
+              class="field-error selectable"
               role="alert"
             >
               {{ t('rekordboxXmlExport.nameRequired') }}

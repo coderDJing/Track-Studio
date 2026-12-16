@@ -1,5 +1,5 @@
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import { ref, type Ref } from 'vue'
+import { onScopeDispose, ref, type Ref } from 'vue'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IPioneerPlaylistTreeNode, ISongInfo } from 'src/types/globals'
 import { isEditablePioneerUsbSong } from '@renderer/utils/pioneerUsbEditing'
@@ -38,14 +38,28 @@ export const usePioneerUsbPlaylistDrop = (params: {
     !node.isSmartPlaylist &&
     node.id > 0 &&
     resolveSongs().length > 0
+  const clearTarget = () => {
+    targetId.value = null
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('dragend', clearTarget, true)
+    window.addEventListener('drop', clearTarget)
+    window.addEventListener('blur', clearTarget)
+    onScopeDispose(() => {
+      window.removeEventListener('dragend', clearTarget, true)
+      window.removeEventListener('drop', clearTarget)
+      window.removeEventListener('blur', clearTarget)
+      targetId.value = null
+    }, true)
+  }
   const dragOver = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
-    if (!params.runtime.songDragActive) return false
+    if (!params.enabled.value || !params.runtime.songDragActive) return false
     targetId.value = accepts(node) ? node.id : null
     if (event.dataTransfer) event.dataTransfer.dropEffect = targetId.value ? 'copy' : 'none'
     return true
   }
   const drop = async (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
-    if (!params.runtime.songDragActive) return false
+    if (!params.enabled.value || !params.runtime.songDragActive) return false
     targetId.value = null
     if (!accepts(node)) return true
     const songs = resolveSongs()

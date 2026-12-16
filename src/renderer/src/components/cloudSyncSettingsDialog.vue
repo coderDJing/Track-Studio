@@ -4,6 +4,7 @@ import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import hotkeys from 'hotkeys-js'
 import { t } from '@renderer/utils/translate'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import hintIconAsset from '@renderer/assets/hint.svg?asset'
@@ -35,13 +36,29 @@ const userKey = ref('')
 const loadingConfig = ref(true)
 const testing = ref(false)
 const saving = ref(false)
+const closing = ref(false)
 const resettingCloudLibrary = ref(false)
+const resetFlowActive = ref(false)
 const copyEmailStatus = ref<'idle' | 'copied' | 'failed'>('idle')
 let copyEmailTimer: ReturnType<typeof setTimeout> | null = null
+let disposed = false
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
-const cancel = () => {
-  if (saving.value || resettingCloudLibrary.value) return
+useConfirmDialogPresence()
+const closeDialog = () => {
+  if (closing.value) return
+  closing.value = true
   closeWithAnimation(() => emits('cancel'))
+}
+const cancel = () => {
+  if (
+    saving.value ||
+    testing.value ||
+    resettingCloudLibrary.value ||
+    resetFlowActive.value ||
+    closing.value
+  )
+    return
+  closeDialog()
 }
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
 
@@ -57,29 +74,47 @@ const dialogScrollOptions = {
   }
 }
 
-const persistSetting = async () => {
-  await window.electron.ipcRenderer.invoke(
-    'setSetting',
-    JSON.parse(JSON.stringify(runtime.setting))
-  )
+const persistSetting = async (rollback?: { enabled?: boolean; intervalMs?: number }) => {
+  try {
+    await window.electron.ipcRenderer.invoke(
+      'setSetting',
+      JSON.parse(JSON.stringify(runtime.setting))
+    )
+  } catch (error) {
+    if (rollback?.enabled !== undefined) runtime.setting.cloudSyncAutoEnabled = rollback.enabled
+    if (rollback?.intervalMs !== undefined)
+      runtime.setting.cloudSyncAutoIntervalMs = rollback.intervalMs
+    console.error('[cloudSyncSettings] persistSetting failed', error)
+    if (disposed) return
+    await confirm({
+      title: t('common.error'),
+      content: [error instanceof Error && error.message ? error.message : t('common.error')],
+      confirmShow: false
+    })
+  }
 }
 
 const cloudSyncAutoEnabledModel = computed<boolean>({
   get: () => normalizeCloudSyncAutoEnabled(runtime.setting.cloudSyncAutoEnabled),
   set: (value) => {
+    const prevEnabled = normalizeCloudSyncAutoEnabled(runtime.setting.cloudSyncAutoEnabled)
+    const prevInterval = normalizeCloudSyncAutoIntervalMs(runtime.setting.cloudSyncAutoIntervalMs)
     runtime.setting.cloudSyncAutoEnabled = value
     if (value) {
       runtime.setting.cloudSyncAutoIntervalMs = normalizeCloudSyncAutoIntervalMs(
         runtime.setting.cloudSyncAutoIntervalMs
       )
     }
+    void persistSetting({ enabled: prevEnabled, intervalMs: prevInterval })
   }
 })
 
 const cloudSyncAutoIntervalModel = computed<number>({
   get: () => normalizeCloudSyncAutoIntervalMs(runtime.setting.cloudSyncAutoIntervalMs),
   set: (value) => {
+    const prevInterval = normalizeCloudSyncAutoIntervalMs(runtime.setting.cloudSyncAutoIntervalMs)
     runtime.setting.cloudSyncAutoIntervalMs = normalizeCloudSyncAutoIntervalMs(value)
+    void persistSetting({ intervalMs: prevInterval })
   }
 })
 
@@ -119,30 +154,38 @@ const notifyConnectivity = async (res: {
 }
 
 const clickTest = async () => {
-  if (testing.value || loadingConfig.value) return
+  if (testing.value || loadingConfig.value || disposed) return
   testing.value = true
+  shell.value?.focus({ preventScroll: true })
   try {
     const res = await window.electron.ipcRenderer.invoke('cloudSync/testConnectivity', {
       userKey: userKey.value
     })
+    if (disposed) return
     await notifyConnectivity(res)
   } catch {
+    if (disposed) return
     await notifyConnectivity({ success: false, message: 'cloudSync.errors.cannotConnect' })
   } finally {
-    testing.value = false
+    if (!disposed) {
+      testing.value = false
+      shell.value?.focus({ preventScroll: true })
+    }
   }
 }
 
 const clickSave = async () => {
-  if (saving.value || loadingConfig.value) return
+  if (saving.value || loadingConfig.value || disposed) return
   saving.value = true
+  shell.value?.focus({ preventScroll: true })
   try {
     const res = await window.electron.ipcRenderer.invoke('cloudSync/config/save', {
       userKey: userKey.value
     })
+    if (disposed) return
     if (res?.success) {
       runtime.setting.cloudSyncUserKey = res.userKey
-      cancel()
+      closeDialog()
       return
     }
     await notifyConnectivity({
@@ -151,9 +194,13 @@ const clickSave = async () => {
     })
   } catch (error) {
     console.error('[cloudSyncSettings] save failed', error)
+    if (disposed) return
     await notifyConnectivity({ success: false, message: 'cloudSync.errors.cannotConnect' })
   } finally {
-    saving.value = false
+    if (!disposed) {
+      saving.value = false
+      if (!closing.value) shell.value?.focus({ preventScroll: true })
+    }
   }
 }
 
@@ -175,67 +222,96 @@ const clickCopyEmail = async () => {
 }
 
 const resetCloudCuratedLibrary = async () => {
-  if (resettingCloudLibrary.value) return
-  if (runtime.isProgressing) {
-    await confirm({
-      title: t('common.setting'),
-      content: [t('import.waitForTask')],
-      confirmShow: false
-    })
-    return
-  }
-  const cfg = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
-  const savedUserKey = String(cfg?.userKey || '').trim()
-  if (!savedUserKey) {
-    await confirm({
-      title: t('cloudSync.settings'),
-      content: [t('cloudSync.curatedLibrary.reset.needUserKey')],
-      confirmShow: false
-    })
-    return
-  }
-  const danger = await dangerConfirmWithInput({
-    title: t('cloudSync.curatedLibrary.reset.title'),
-    confirmText: t('cloudSync.curatedLibrary.reset.short'),
-    description: t('cloudSync.curatedLibrary.reset.description'),
-    confirmKeyword: 'DELETE',
-    placeholder: 'DELETE',
-    innerWidth: 480
-  })
-  if (danger === 'cancel') return
-  resettingCloudLibrary.value = true
+  if (resettingCloudLibrary.value || resetFlowActive.value) return
+  resetFlowActive.value = true
   try {
-    const res = await window.electron.ipcRenderer.invoke('curatedLibrarySync/resetCloud')
-    if (res?.success) {
-      await curatedSettingsRef.value?.refreshOverview()
+    if (runtime.isProgressing) {
       await confirm({
-        title: t('common.success'),
-        content: [t('cloudSync.curatedLibrary.reset.success')],
+        title: t('common.setting'),
+        content: [t('import.waitForTask')],
         confirmShow: false
       })
       return
     }
-    await confirm({
-      title: t('common.error'),
-      content: [t(res?.message || 'common.error')],
-      confirmShow: false
+    let savedUserKey = ''
+    try {
+      const cfg = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
+      if (disposed) return
+      savedUserKey = String(cfg?.userKey || '').trim()
+    } catch {
+      if (disposed) return
+      await confirm({
+        title: t('common.error'),
+        content: [t('cloudSync.errors.loadConfigFailed')],
+        confirmShow: false
+      })
+      return
+    }
+    if (!savedUserKey) {
+      await confirm({
+        title: t('cloudSync.settings'),
+        content: [t('cloudSync.curatedLibrary.reset.needUserKey')],
+        confirmShow: false
+      })
+      return
+    }
+    const danger = await dangerConfirmWithInput({
+      title: t('cloudSync.curatedLibrary.reset.title'),
+      confirmText: t('cloudSync.curatedLibrary.reset.short'),
+      description: t('cloudSync.curatedLibrary.reset.description'),
+      confirmKeyword: 'DELETE',
+      placeholder: 'DELETE',
+      innerWidth: 480
     })
-  } catch {
-    await confirm({
-      title: t('common.error'),
-      content: [t('cloudSync.errors.cannotConnect')],
-      confirmShow: false
-    })
+    if (disposed || danger === 'cancel') return
+    resettingCloudLibrary.value = true
+    shell.value?.focus({ preventScroll: true })
+    try {
+      const res = await window.electron.ipcRenderer.invoke('curatedLibrarySync/resetCloud')
+      if (disposed) return
+      if (res?.success) {
+        await curatedSettingsRef.value?.refreshOverview()
+        if (disposed) return
+        await confirm({
+          title: t('common.success'),
+          content: [t('cloudSync.curatedLibrary.reset.success')],
+          confirmShow: false
+        })
+        return
+      }
+      await confirm({
+        title: t('common.error'),
+        content: [t(res?.message || 'common.error')],
+        confirmShow: false
+      })
+    } catch {
+      if (disposed) return
+      await confirm({
+        title: t('common.error'),
+        content: [t('cloudSync.errors.cannotConnect')],
+        confirmShow: false
+      })
+    } finally {
+      if (!disposed) resettingCloudLibrary.value = false
+    }
   } finally {
-    resettingCloudLibrary.value = false
+    if (!disposed) resetFlowActive.value = false
   }
 }
 
 const emailHintIconRef = useTemplateRef<HTMLImageElement>('emailHintIconRef')
+const isInteractiveShortcutTarget = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  Boolean(
+    target.closest(
+      'button, a, input, textarea, select, [role="button"], [role="combobox"], [role="listbox"], [role="checkbox"], [role="radio"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
 
 onMounted(async () => {
   hotkeys('E,Enter', titleId, (event) => {
     if (event.repeat || event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
     void clickSave()
     return false
   })
@@ -251,15 +327,17 @@ onMounted(async () => {
   })
   try {
     const cfg = await window.electron.ipcRenderer.invoke('cloudSync/config/get')
+    if (disposed) return
     userKey.value = cfg?.userKey || ''
     runtime.setting.cloudSyncUserKey = userKey.value
   } catch (error) {
     console.error('[cloudSyncSettings] load config failed', error)
   } finally {
-    loadingConfig.value = false
+    if (!disposed) loadingConfig.value = false
   }
 })
 onUnmounted(() => {
+  disposed = true
   if (copyEmailTimer) {
     clearTimeout(copyEmailTimer)
     copyEmailTimer = null
@@ -268,7 +346,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -341,11 +423,7 @@ onUnmounted(() => {
               {{ t('cloudSync.autoEnabled') }}
             </label>
             <div class="setting-control">
-              <singleCheckbox
-                id="cloud-sync-auto-enabled"
-                v-model="cloudSyncAutoEnabledModel"
-                @change="persistSetting()"
-              />
+              <singleCheckbox id="cloud-sync-auto-enabled" v-model="cloudSyncAutoEnabledModel" />
               <div class="hint">{{ t('cloudSync.autoEnabledHint') }}</div>
               <div class="hint">{{ t('cloudSync.autoNeedUserKeyHint') }}</div>
             </div>
@@ -357,7 +435,6 @@ onUnmounted(() => {
                 :options="cloudSyncAutoIntervalOptions"
                 :width="220"
                 :disabled="!cloudSyncAutoEnabledModel"
-                @change="persistSetting"
               />
             </div>
           </section>
@@ -380,7 +457,7 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="danger-button"
-                  :disabled="resettingCloudLibrary || loadingConfig"
+                  :disabled="resettingCloudLibrary || resetFlowActive || loadingConfig"
                   @keydown.enter.stop
                   @click="void resetCloudCuratedLibrary()"
                 >
@@ -395,7 +472,7 @@ onUnmounted(() => {
         :action-label="saving ? t('cloudSync.saving') : t('common.save')"
         :action-disabled="saving || loadingConfig"
         :action-disabled-hint="loadingConfig ? t('common.loading') : ''"
-        :cancel-disabled="saving || resettingCloudLibrary"
+        :cancel-disabled="saving || testing || resettingCloudLibrary || resetFlowActive"
         :aria-busy="saving || loadingConfig"
         @confirm="clickSave"
         @cancel="cancel"
@@ -404,10 +481,12 @@ onUnmounted(() => {
             type="button"
             class="button"
             :disabled="testing || loadingConfig"
-            @keydown.enter.stop.prevent="clickTest"
+            :aria-busy="testing"
+            @keydown.enter.stop="runDialogShortcut($event, () => void clickTest())"
             @click="clickTest"
           >
-            {{ t('cloudSync.testConnectivity') }} <kbd aria-hidden="true">T</kbd>
+            {{ testing ? t('common.loading') : t('cloudSync.testConnectivity') }}
+            <kbd v-if="!testing" aria-hidden="true">T</kbd>
           </button></template
         ></DialogActionFooter
       >
@@ -482,7 +561,7 @@ onUnmounted(() => {
 }
 
 .settings-section--danger .section-title::before {
-  background: rgba(232, 17, 35, 0.5);
+  background: color-mix(in srgb, var(--danger-text) 50%, transparent);
 }
 
 .setting-block {
@@ -593,7 +672,8 @@ label.setting-block {
 
   &:hover:not(:disabled) {
     color: #ffffff;
-    background-color: #e81123;
+    background-color: var(--danger-text);
+    border-color: var(--danger-text);
   }
 
   &:focus-visible {

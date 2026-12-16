@@ -10,13 +10,16 @@ import { resolveHorizontalBrowseDeckToolbarPresentation } from '../composables/h
 import { createDefaultDeckToolbarState } from '../composables/horizontalBrowse/horizontalBrowseModeShellTypes'
 import type { ISongInfo } from 'src/types/globals'
 vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
-vi.mock('@renderer/components/bubbleBoxTrigger.vue', () => ({
-  default: defineComponent({
-    props: { tag: String, title: String, wrapperTag: String },
-    setup: (props, context) => () =>
-      h(props.tag || 'span', context.attrs, context.slots.default?.())
-  })
-}))
+vi.mock('@renderer/components/bubbleBoxTrigger.vue', async () => {
+  const { defineComponent, h } = await import('vue')
+  return {
+    default: defineComponent({
+      props: { tag: String, title: String, wrapperTag: String },
+      setup: (props, context) => () =>
+        h(props.tag || 'span', context.attrs, context.slots.default?.())
+    })
+  }
+})
 vi.mock('@renderer/components/HorizontalBrowseDeckInfoCard.vue', () => ({
   default: { render: () => null }
 }))

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { v4 as uuidV4 } from 'uuid'
-import { computed } from 'vue'
+import { computed, nextTick } from 'vue'
 
 const uuid = uuidV4()
 const props = defineProps({
@@ -38,9 +38,14 @@ const emits = defineEmits<{
 }>()
 
 function handleChange(event: Event) {
-  const checked = (event.currentTarget as HTMLInputElement).checked
+  const input = event.currentTarget as HTMLInputElement
+  const checked = input.checked
   emits('update:modelValue', checked)
   emits('change', checked)
+  void nextTick(() => {
+    input.checked = props.modelValue
+    input.indeterminate = props.indeterminate
+  })
 }
 </script>
 <template>
@@ -97,7 +102,13 @@ input[type='checkbox'] {
 
 .checkBoxContainer.is-disabled {
   opacity: 0.55;
-  pointer-events: none;
+  cursor: not-allowed;
+}
+
+.checkBoxContainer.is-disabled input[type='checkbox'],
+.checkBoxContainer.is-disabled .box,
+.checkBoxContainer.is-disabled .text {
+  cursor: not-allowed;
 }
 
 .checkBox {

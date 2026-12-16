@@ -144,9 +144,15 @@ const totalHits = computed(() => props.groups.length)
                   >
                     {{ ownedText(hit) }}
                   </bubbleBoxTrigger>
-                  <span class="variant-track-sub">
+                  <bubbleBoxTrigger
+                    tag="span"
+                    class="variant-track-sub"
+                    :title="hit.artist || t('collectionHealth.unknownArtist')"
+                    :max-width="320"
+                    only-when-overflow
+                  >
                     {{ hit.artist || t('collectionHealth.unknownArtist') }}
-                  </span>
+                  </bubbleBoxTrigger>
                 </div>
                 <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
                 <HealthTrackActions
@@ -176,7 +182,15 @@ const totalHits = computed(() => props.groups.length)
                 >
                   {{ displayName(hit) }}
                 </bubbleBoxTrigger>
-                <span class="variant-track-sub">{{ hit.album || hit.fileName }}</span>
+                <bubbleBoxTrigger
+                  tag="span"
+                  class="variant-track-sub"
+                  :title="hit.album || hit.fileName"
+                  :max-width="320"
+                  only-when-overflow
+                >
+                  {{ hit.album || hit.fileName }}
+                </bubbleBoxTrigger>
               </div>
               <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
               <button
@@ -324,7 +338,7 @@ const totalHits = computed(() => props.groups.length)
   border-radius: 4px;
   padding: 3px 8px;
   flex-shrink: 0;
-  &:hover {
+  &:hover:not(:disabled) {
     color: #ffffff;
     border-color: var(--accent);
     background-color: var(--accent);

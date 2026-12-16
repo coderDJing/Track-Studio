@@ -20,6 +20,9 @@
       "breakdownScore": "按 Breakdown 对比筛选",
       "peakScore": "按峰值能量筛选",
       "rangeScore": "按动态范围筛选",
+      "drivingScore": "按持续推动力筛选",
+      "mainSectionScore": "按主体段落能量筛选",
+      "highEnergyCoverageScore": "按高能量覆盖度筛选",
       "confidence": "按能量置信度筛选"
     },
     "equals": "等于",
@@ -78,6 +81,9 @@
       "breakdownScore": "例如 50",
       "peakScore": "例如 85",
       "rangeScore": "例如 40",
+      "drivingScore": "例如 70",
+      "mainSectionScore": "例如 75",
+      "highEnergyCoverageScore": "例如 60",
       "confidence": "例如 70"
     },
     "noResults": "未找到符合筛选条件的曲目",

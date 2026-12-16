@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PlaylistScanNotice from './PlaylistScanNotice.vue'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -26,7 +26,9 @@ const emits = defineEmits<{
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const closing = ref(false)
+const managingPresets = ref(false)
 const shell = useTemplateRef<HTMLElement>('shell')
+const managePresetsBtn = useTemplateRef<HTMLButtonElement>('managePresetsBtn')
 const footer = useTemplateRef<InstanceType<typeof DialogActionFooter>>('footer')
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => handleClose())
 const {
@@ -43,6 +45,7 @@ const {
   resolvePreviewStatusLabel,
   sampleItems,
   sampleLoading,
+  sourceTracks,
   scanNow,
   scanTotal,
   failedPlaylists,
@@ -66,20 +69,44 @@ const presetOptions = computed(() =>
   }))
 )
 
+watch(
+  scanning,
+  async (isScanning, wasScanning) => {
+    if (wasScanning && !isScanning && !closing.value && !managingPresets.value) {
+      await nextTick()
+      if (typeof document !== 'undefined' && document.activeElement === document.body) {
+        shell.value?.focus({ preventScroll: true })
+      }
+    }
+  },
+  { flush: 'post' }
+)
+
 const handleClose = () => {
+  if (managingPresets.value) return
   stopPreviewWork()
   closing.value = true
   closeWithAnimation(() => emits('close'))
 }
 
 const handleManagePresets = async () => {
-  const nextPresetId = await openPresetManagerDialog({
-    title: props.title,
-    songLists: props.songLists,
-    tracks: props.tracks || [],
-    selectedPresetId: selectedPresetId.value
-  })
-  reloadPresetState(nextPresetId ?? selectedPresetId.value)
+  if (managingPresets.value || previewLoading.value || closing.value) return
+  managingPresets.value = true
+  try {
+    const nextPresetId = await openPresetManagerDialog({
+      title: props.title,
+      songLists: props.songLists,
+      tracks: props.tracks || [],
+      selectedPresetId: selectedPresetId.value,
+      initialScannedTracks: scanning.value ? undefined : sourceTracks.value,
+      initialFailedPlaylists: scanning.value ? undefined : failedPlaylists.value
+    })
+    reloadPresetState(nextPresetId ?? selectedPresetId.value)
+  } finally {
+    managingPresets.value = false
+    await nextTick()
+    if (!closing.value) managePresetsBtn.value?.focus({ preventScroll: true })
+  }
 }
 
 const handleGeneratePreview = async () => {
@@ -94,7 +121,12 @@ const handleGeneratePreview = async () => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :inert="closing" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :inert="closing || managingPresets"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner"
@@ -128,7 +160,7 @@ const handleGeneratePreview = async () => {
               v-if="failedPlaylists.length"
               :failed="failedPlaylists"
               :track-count="scannedTrackCount"
-              :disabled="previewLoading"
+              :disabled="previewLoading || managingPresets || closing"
               @retry="scanTracks"
             />
             <div class="toolbar">
@@ -136,14 +168,15 @@ const handleGeneratePreview = async () => {
                 :model-value="selectedPresetId"
                 :options="presetOptions"
                 width="min(220px, 100%)"
-                :disabled="previewLoading"
+                :disabled="previewLoading || managingPresets"
                 :aria-label="t('batchRename.presetListTitle')"
                 @change="(value) => (typeof value === 'string' ? switchPreset(value) : null)"
               />
               <button
+                ref="managePresetsBtn"
                 type="button"
                 class="button manage-presets"
-                :disabled="previewLoading"
+                :disabled="previewLoading || managingPresets"
                 @click="handleManagePresets"
               >
                 {{ t('batchRename.managePresets') }}
@@ -210,8 +243,9 @@ const handleGeneratePreview = async () => {
         :action-label="
           t(previewLoading ? 'batchRename.previewGenerating' : 'batchRename.generatePreview')
         "
-        :action-disabled="previewLoading || !!previewDisabledHint"
+        :action-disabled="previewLoading || managingPresets || !!previewDisabledHint"
         :action-disabled-hint="previewDisabledHint"
+        :cancel-disabled="managingPresets"
         hide-shortcuts
         :cancel-label="t('common.close')"
         @confirm="handleGeneratePreview"

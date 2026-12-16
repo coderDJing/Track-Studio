@@ -142,3 +142,15 @@ it('clears non-empty search on Escape before cancelling the dialog', async () =>
   handlePlaylistSearchKey(makeEsc(), move, accept, cancel, clearIfNonEmpty)
   expect(cancel).toHaveBeenCalledOnce()
 })
+
+it('returns an empty list when stored recent playlists JSON is malformed', async () => {
+  const { loadRecentDialogSelectedSongListUUIDs } = await import('./selectSongListDialogNav')
+  const storage = createLocalStorageStub()
+  storage.setItem('recentDialogSelectedSongListUUIDFilterLibrary', '{bad json')
+  vi.stubGlobal('localStorage', storage)
+  try {
+    expect(loadRecentDialogSelectedSongListUUIDs('FilterLibrary', 10)).toEqual([])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

@@ -52,6 +52,7 @@
     "pausePreviewForStem": "Pause {stem} preview",
     "seekPreview": "Click the waveform to preview or seek",
     "seekPreviewForStem": "Click the {stem} waveform to preview or seek",
+    "previewPlayFailed": "Could not play preview",
     "exportAll": "Export All",
     "exportOne": "Export",
     "exported": "Exported {count} stem(s)",

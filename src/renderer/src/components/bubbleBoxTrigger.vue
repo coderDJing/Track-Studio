@@ -74,6 +74,10 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  showOnFocus: {
+    type: Boolean,
+    default: true
+  },
   wrapperTag: {
     type: String,
     default: ''
@@ -152,5 +156,6 @@ const resolvedWrapperStyle = computed(() => {
     :z-index="zIndex"
     :only-when-overflow="onlyWhenOverflow"
     :force-visible="forceVisible"
+    :show-on-focus="showOnFocus"
   />
 </template>

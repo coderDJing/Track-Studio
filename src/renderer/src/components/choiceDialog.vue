@@ -1,13 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
+import { computed, onMounted, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type { OverlayScrollbars } from 'overlayscrollbars'
 import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
-import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
-import utils from '../utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 
 export interface ChoiceDialogOption {
@@ -18,9 +15,7 @@ export interface ChoiceDialogOption {
 }
 
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
 useConfirmDialogPresence()
-const uuid = uuidV4()
 const emit = defineEmits<{ select: [key: string] }>()
 const props = defineProps<{
   title?: string
@@ -32,7 +27,7 @@ const props = defineProps<{
 
 const footerKeys = new Set(['cancel', 'reset', 'enter'])
 const defaultShortcuts = new Map([
-  ['enter', 'Q'],
+  ['enter', 'E'],
   ['cancel', 'Esc']
 ])
 
@@ -55,6 +50,13 @@ const actions = computed(() =>
 const hasCancelAction = computed(() => actions.value.some((option) => option.key === 'cancel'))
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const select = (key: string) => closeWithAnimation(() => emit('select', key))
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, () => {
+  if (hasCancelAction.value) select('cancel')
+})
 
 function updateScrollFocus(instance: OverlayScrollbars) {
   const { viewport } = instance.elements()
@@ -69,17 +71,21 @@ function updateScrollFocus(instance: OverlayScrollbars) {
   }
 }
 
-function handleEsc(event: KeyboardEvent) {
-  if (!hasCancelAction.value) return
-  runDialogShortcut(event, () => select('cancel'))
-}
+const isInteractiveShortcutTarget = (target: EventTarget | null) =>
+  typeof Element !== 'undefined' &&
+  target instanceof Element &&
+  Boolean(
+    target.closest(
+      'button, a, input, textarea, select, [role="button"], [role="checkbox"], [role="radio"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
 
 onMounted(() => {
-  shell.value?.focus({ preventScroll: true })
   for (const action of actions.value) {
     const shortcut = resolveOptionShortcut(action)
-    if (!shortcut) continue
-    hotkeys(shortcut, uuid, (event) => {
+    if (!shortcut || action.key === 'cancel') continue
+    const binding = action.key === 'enter' ? `${shortcut},Enter` : shortcut
+    hotkeys(binding, uuid, (event) => {
       if (
         !actions.value.some((option) => option.key === action.key) ||
         event.repeat ||
@@ -87,24 +93,27 @@ onMounted(() => {
         event.keyCode === 229
       )
         return
+      if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
       event.preventDefault()
       select(action.key)
     })
   }
-  utils.setHotkeysScpoe(uuid)
 })
-onUnmounted(() => utils.delHotkeysScope(uuid))
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner choice-dialog"
       ref="shell"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
-      @keydown.esc.stop="handleEsc"
+      @keydown.esc.stop="handleEscape"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="uuid"
@@ -121,7 +130,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
         @os-initialized="updateScrollFocus"
         @os-updated="updateScrollFocus"
       >
-        <div class="choice-content">
+        <div class="choice-content selectable">
           <p v-for="(line, index) in content" :key="index">{{ line }}</p>
           <div v-if="listOptions.length" class="choice-list">
             <button

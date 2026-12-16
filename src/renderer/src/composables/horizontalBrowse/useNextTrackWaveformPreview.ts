@@ -102,6 +102,7 @@ export function useNextTrackWaveformPreview(params: {
   onPruneMissingMatch: (matchId: string) => void
 }) {
   const ownedPreviewFilePath = ref('')
+  let previewRequestToken = 0
 
   const visibleSongsWithIndex = computed(() =>
     params.isOpen.value
@@ -144,31 +145,52 @@ export function useNextTrackWaveformPreview(params: {
     getAnalysisProgress: () => null
   })
 
-  const verifySongPlayable = async (song: ISongInfo) => {
+  const verifySongPlayable = async (
+    song: ISongInfo,
+    token: number,
+    startSession: typeof params.session.value
+  ) => {
     const filePath = typeof song?.filePath === 'string' ? song.filePath.trim() : ''
     if (!filePath || song.fileMissing) return false
-    if (params.session.value?.isDjPlaylist && window.electron?.ipcRenderer?.invoke) {
-      const exists = await window.electron.ipcRenderer.invoke('check-path-exists', filePath)
+    if (startSession?.isDjPlaylist && window.electron?.ipcRenderer?.invoke) {
+      let exists: boolean
+      try {
+        exists = Boolean(await window.electron.ipcRenderer.invoke('check-path-exists', filePath))
+      } catch {
+        return false
+      }
+      if (
+        token !== previewRequestToken ||
+        !params.isOpen.value ||
+        params.session.value !== startSession
+      ) {
+        return false
+      }
       if (!exists) {
         song.fileMissing = true
         params.onPruneMissingMatch(nextTrackSongId(song))
         return false
       }
     }
-    return params.isOpen.value
+    return (
+      token === previewRequestToken && params.isOpen.value && params.session.value === startSession
+    )
   }
 
   const handleWaveformClick = async (song: ISongInfo, event: MouseEvent) => {
     if (event.button !== 0) return
-    const clientX = event.clientX
-    if (!(await verifySongPlayable(song))) return
+    const token = ++previewRequestToken
+    const startSession = params.session.value
+    const percent = waveform.getWaveformClickPercent(song.filePath, event.clientX)
+    if (!(await verifySongPlayable(song, token, startSession))) return
     ownedPreviewFilePath.value = song.filePath
-    const percent = waveform.getWaveformClickPercent(song.filePath, clientX)
     waveform.requestWaveformPreview(song, percent)
   }
 
   const handleWaveformHotCueClick = async (song: ISongInfo, sec: number) => {
-    if (!(await verifySongPlayable(song))) return
+    const token = ++previewRequestToken
+    const startSession = params.session.value
+    if (!(await verifySongPlayable(song, token, startSession))) return
     ownedPreviewFilePath.value = song.filePath
     waveform.requestWaveformPreviewAtSeconds(song, sec)
   }
@@ -176,15 +198,18 @@ export function useNextTrackWaveformPreview(params: {
   const handleWaveformStopClick = (event: MouseEvent) => {
     event.stopPropagation()
     event.preventDefault()
+    previewRequestToken += 1
     ownedPreviewFilePath.value = ''
     waveform.stopWaveformPreview()
   }
 
   const releaseOwnedPreviewForSwitch = () => {
+    previewRequestToken += 1
     ownedPreviewFilePath.value = ''
   }
 
   const stopOwnedPreview = () => {
+    previewRequestToken += 1
     if (!ownedPreviewFilePath.value) return
     ownedPreviewFilePath.value = ''
     waveform.stopWaveformPreview()
@@ -208,6 +233,10 @@ export function useNextTrackWaveformPreview(params: {
 
   watch(params.isOpen, (open) => {
     if (!open) stopOwnedPreview()
+  })
+
+  watch(params.session, () => {
+    previewRequestToken += 1
   })
 
   emitter.on('waveform-preview:state', handleWaveformPreviewState)

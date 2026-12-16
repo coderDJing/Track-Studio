@@ -147,9 +147,16 @@ const visibleMarkers = computed(() => {
   padding: 0;
   border: 0;
   transform: translateX(-50%);
-  background: var(--memorycue-marker-color, #df4d4d);
-  pointer-events: auto;
+  background: transparent;
+  pointer-events: none;
   z-index: 3;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--memorycue-marker-color, #df4d4d);
+  }
 
   &:hover,
   &:focus-visible {
@@ -157,19 +164,31 @@ const visibleMarkers = computed(() => {
     filter: brightness(1.15);
   }
 
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
   &.is-clickable {
     cursor: pointer;
+    pointer-events: auto;
   }
 }
 
 .memorycue-marker--top {
   top: var(--memorycue-marker-offset, 0px);
-  clip-path: polygon(0 0, 100% 0, 50% 100%);
+
+  &::before {
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
 }
 
 .memorycue-marker--bottom {
   bottom: var(--memorycue-marker-offset, 0px);
-  clip-path: polygon(50% 0, 0 100%, 100% 100%);
+
+  &::before {
+    clip-path: polygon(50% 0, 0 100%, 100% 100%);
+  }
 }
 
 .memorycue-marker.is-compact {

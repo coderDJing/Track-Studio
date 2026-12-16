@@ -135,7 +135,11 @@ const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, c
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner set-duration-dialog"

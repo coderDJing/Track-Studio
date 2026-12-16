@@ -23,7 +23,8 @@ export function useAnchoredMenuPopover(options: UseAnchoredMenuPopoverOptions) {
   const popoverStyle = useAnchoredPopover(open, anchor, panel, {
     width: options.width,
     maxHeight: options.maxHeight,
-    alignBefore: options.alignBefore
+    alignBefore: options.alignBefore,
+    onHide: () => closeWithFocusRestore(false)
   })
 
   const getMenuItems = () =>
@@ -38,29 +39,49 @@ export function useAnchoredMenuPopover(options: UseAnchoredMenuPopoverOptions) {
     onClose()
   }
 
-  const handleOutsidePointerDown = (event: PointerEvent) => {
-    if (!open.value) return
-    const target = event.target as Node | null
-    if (!target) return
-    if (panel.value?.contains(target) || anchor.value?.contains(target)) return
+  const isOutsideTarget = (target: Node | null) => {
+    if (!target) return false
+    if (panel.value?.contains(target) || anchor.value?.contains(target)) return false
     if (
       options.outsideIgnoreSelector &&
       target instanceof Element &&
       target.closest(options.outsideIgnoreSelector)
     ) {
-      return
+      return false
     }
+    return true
+  }
+
+  const handleOutsidePointerDown = (event: PointerEvent) => {
+    if (!open.value) return
+    if (isOutsideTarget(event.target as Node | null)) {
+      closeWithFocusRestore(false)
+    }
+  }
+
+  const handleDocumentFocusIn = (event: FocusEvent) => {
+    if (!open.value) return
+    if (isOutsideTarget(event.target as Node | null)) {
+      closeWithFocusRestore(false)
+    }
+  }
+
+  const handleWindowBlur = () => {
+    if (!open.value) return
     closeWithFocusRestore(false)
   }
 
   const activate = () => {
     if (scopeActive) return
-    hotkeys('esc', scopeId, () => {
+    hotkeys('esc', scopeId, (event) => {
+      if (event.isComposing || event.keyCode === 229 || event.repeat) return false
       closeWithFocusRestore(true)
       return false
     })
     utils.setHotkeysScpoe(scopeId)
     window.addEventListener('pointerdown', handleOutsidePointerDown, true)
+    document.addEventListener('focusin', handleDocumentFocusIn, true)
+    window.addEventListener('blur', handleWindowBlur)
     scopeActive = true
   }
 
@@ -69,6 +90,8 @@ export function useAnchoredMenuPopover(options: UseAnchoredMenuPopoverOptions) {
       hotkeys.unbind('esc', scopeId)
       utils.delHotkeysScope(scopeId)
       window.removeEventListener('pointerdown', handleOutsidePointerDown, true)
+      document.removeEventListener('focusin', handleDocumentFocusIn, true)
+      window.removeEventListener('blur', handleWindowBlur)
       scopeActive = false
     }
     if (restoreFocus && anchor.value?.isConnected) {
@@ -92,11 +115,18 @@ export function useAnchoredMenuPopover(options: UseAnchoredMenuPopoverOptions) {
   })
 
   const handleMenuKeydown = (event: KeyboardEvent) => {
-    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+    if (
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    )
+      return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      closeWithFocusRestore(true)
+      if (!event.repeat) closeWithFocusRestore(true)
       return
     }
     if (event.key === 'Tab') {

@@ -263,12 +263,19 @@
 
   .libraryEmptyHint {
     min-height: 40px;
+    padding: 8px;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
     color: var(--text-weak);
     font-size: 12px;
     text-align: center;
+
+    .button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
   }
 
   .dialogBusyMask {

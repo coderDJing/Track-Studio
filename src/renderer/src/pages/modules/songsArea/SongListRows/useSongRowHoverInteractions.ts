@@ -11,6 +11,7 @@ interface UseSongRowHoverInteractionsOptions {
   songs: Ref<ISongInfo[] | undefined>
   coverPreviewState: CoverPreviewStateLike
   closeCoverPreview: () => void
+  emitSongClick: (event: MouseEvent, song: ISongInfo) => void
   emitSongContextmenu: (event: MouseEvent, song: ISongInfo) => void
   emitSongDblclick: (song: ISongInfo, event: MouseEvent) => void
   shouldSuppressPointerAction: (event?: MouseEvent) => boolean
@@ -21,6 +22,7 @@ export function useSongRowHoverInteractions({
   songs,
   coverPreviewState,
   closeCoverPreview,
+  emitSongClick,
   emitSongContextmenu,
   emitSongDblclick,
   shouldSuppressPointerAction
@@ -62,6 +64,13 @@ export function useSongRowHoverInteractions({
     emitSongDblclick(song, event)
   }
 
+  const handleCoverPreviewClick = (event: MouseEvent) => {
+    if (shouldSuppressPointerAction(event)) return
+    const song = resolvePreviewSong()
+    if (!song) return
+    emitSongClick(event, song)
+  }
+
   const handleCoverPreviewDblclick = (event: MouseEvent) => {
     if (shouldSuppressPointerAction(event)) return
     event.stopPropagation()
@@ -76,6 +85,7 @@ export function useSongRowHoverInteractions({
     event.stopPropagation()
     event.preventDefault()
     const song = resolvePreviewSong()
+    closeCoverPreview()
     if (song) {
       emitSongContextmenu(event, song)
     }
@@ -85,6 +95,7 @@ export function useSongRowHoverInteractions({
     onRowsMouseOver,
     onRowsMouseLeave,
     handleCoverDblclick,
+    handleCoverPreviewClick,
     handleCoverPreviewDblclick,
     handleCoverPreviewContextmenu
   }

@@ -9,6 +9,8 @@ export default (options: {
   songLists: BatchRenameSongListTarget[]
   tracks?: IBatchRenameTrackInput[]
   selectedPresetId?: string
+  initialScannedTracks?: IBatchRenameTrackInput[]
+  initialFailedPlaylists?: BatchRenameSongListTarget[]
 }): Promise<string | null> =>
   new Promise((resolve) => {
     const div = document.createElement('div')
@@ -25,6 +27,8 @@ export default (options: {
       songLists: options.songLists,
       tracks: options.tracks || [],
       selectedPresetId: options.selectedPresetId || '',
+      initialScannedTracks: options.initialScannedTracks,
+      initialFailedPlaylists: options.initialFailedPlaylists,
       onClose
     })
     attachAppContext(vnode)

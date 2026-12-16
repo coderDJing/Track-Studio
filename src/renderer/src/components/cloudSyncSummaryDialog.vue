@@ -79,8 +79,10 @@ const sections = computed(() => {
       <p v-if="section.mode" class="section-note">
         {{ t('fingerprints.backupMode', { mode: fingerprintModeLabel(section.mode) }) }}
       </p>
-      <p v-if="section.issue" class="warning">{{ t(section.issue) }}</p>
-      <p v-if="section.uploadUnconfirmed" class="warning">{{ t('cloudSync.uploadUnconfirmed') }}</p>
+      <p v-if="section.issue" class="warning selectable">{{ t(section.issue) }}</p>
+      <p v-if="section.uploadUnconfirmed" class="warning selectable">
+        {{ t('cloudSync.uploadUnconfirmed') }}
+      </p>
       <p v-if="section.skipped">{{ t('cloudSync.curatedArtistSkippedUnsupported') }}</p>
       <template v-else-if="section.metrics.some((metric) => metric.value !== undefined)">
         <dl class="metrics">

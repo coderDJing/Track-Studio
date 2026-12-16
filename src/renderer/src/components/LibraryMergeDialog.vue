@@ -1,18 +1,17 @@
 <script setup lang="ts">
 import DialogActionFooter from './DialogActionFooter.vue'
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-import { v4 as uuidV4 } from 'uuid'
-import hotkeys from 'hotkeys-js'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 import confirmDialog from '@renderer/components/confirmDialog'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { t } from '@renderer/utils/translate'
 import {
   getLibraryMergeErrorMessage,
   localizeLibraryMergeMessage
 } from '@renderer/utils/libraryMergeMessages'
-import utils from '@renderer/utils/utils'
 import {
   formatBytes,
   getBusyDetails,
@@ -47,7 +46,7 @@ const emit = defineEmits<{
   close: []
 }>()
 
-const uuid = uuidV4()
+useConfirmDialogPresence()
 const isCuratedScope = computed(() => props.scope === 'curated')
 const dialogTextPrefix = computed(() =>
   isCuratedScope.value ? 'migration.mergeCuratedDialog' : 'migration.mergeDialog'
@@ -61,7 +60,7 @@ const phaseDescriptionPrefix = computed(() =>
 const lockedHintKey = computed(() =>
   isCuratedScope.value ? 'migration.mergeCuratedLockedHint' : 'migration.mergeLockedHint'
 )
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 const step = ref<LibraryMergeStep>('intro')
 const mode = ref<LibraryMergeMode>('copy')
 /** Curated-only: how to handle same-name playlists under the same folder. */
@@ -73,7 +72,6 @@ const failureMessage = ref('')
 const isSelectingSource = ref(false)
 const isStartingMerge = ref(false)
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
 const progress = ref<LibraryMergeProgress>({
   phase: 'preflight',
   copiedBytes: 0,
@@ -138,7 +136,8 @@ const isWorking = computed(
     step.value === 'checking' ||
     step.value === 'running' ||
     isSelectingSource.value ||
-    isStartingMerge.value
+    isStartingMerge.value ||
+    closing.value
 )
 const canStart = computed(
   () => step.value === 'setup' && sourceCheckPassed.value && !isWorking.value
@@ -152,7 +151,8 @@ const startDisabledHint = computed(() => {
 // Allow closing during source inspection so a multi-second integrity check cannot trap the UI.
 // The actual merge run remains non-cancellable.
 const canClose = computed(
-  () => step.value !== 'running' && !isSelectingSource.value && !isStartingMerge.value
+  () =>
+    step.value !== 'running' && !isSelectingSource.value && !isStartingMerge.value && !closing.value
 )
 const inspectGeneration = ref(0)
 const currentPath = computed(() => getString(progress.value.currentPath))
@@ -188,6 +188,7 @@ const close = () => {
   if (step.value === 'checking') cancelActiveInspect()
   closeWithAnimation(() => emit('close'))
 }
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close)
 
 const openSetup = () => {
   if (isWorking.value) return
@@ -228,7 +229,6 @@ const runSourceInspect = async (selectedRoot: string) => {
 
 const selectSource = async () => {
   if (isWorking.value) return
-  sourceCheckIssue.value = null
   isSelectingSource.value = true
   let selectedRoot = ''
   try {
@@ -242,6 +242,7 @@ const selectSource = async () => {
     }
     selectedRoot = getString(response.sourceRoot)
     if (!selectedRoot) return
+    sourceCheckIssue.value = null
     sourceRoot.value = selectedRoot
     sourceChecked.value = false
   } catch (error) {
@@ -425,27 +426,39 @@ const handleProgress = (_event: unknown, payload: unknown) => {
   }
 }
 
+function handleDialogKeydown(event: KeyboardEvent) {
+  if (
+    closing.value ||
+    event.key !== 'Enter' ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('button, input, textarea, select, a')) return
+  if (step.value === 'intro') runDialogShortcut(event, openSetup)
+  else if (canStart.value && mode.value !== 'delete-source')
+    runDialogShortcut(event, () => void startMerge())
+}
+
+watch(
+  [step, isWorking],
+  () => {
+    if (typeof document !== 'undefined' && document.activeElement === document.body) {
+      shell.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
+
 onMounted(() => {
-  shell.value?.focus({ preventScroll: true })
-  hotkeys('Esc', uuid, () => {
-    close()
-    return false
-  })
-  hotkeys('Enter', uuid, (event) => {
-    if (event.isComposing || event.keyCode === 229) return
-    const target = event.target as HTMLElement | null
-    if (target?.closest('button, input, textarea, select, a')) return
-    if (step.value === 'intro') openSetup()
-    else if (canStart.value && mode.value !== 'delete-source') void startMerge()
-    return false
-  })
-  utils.setHotkeysScpoe(uuid)
   window.electron.ipcRenderer.on('library-merge:progress', handleProgress)
 })
 
 onUnmounted(() => {
   cancelActiveInspect()
-  utils.delHotkeysScope(uuid)
   window.electron.ipcRenderer.removeListener('library-merge:progress', handleProgress)
 })
 </script>
@@ -456,7 +469,8 @@ onUnmounted(() => {
     :class="{ 'dialog-visible': dialogVisible }"
     role="dialog"
     aria-modal="true"
-    aria-labelledby="library-merge-dialog-title"
+    :aria-labelledby="titleId"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <section
       ref="shell"
@@ -464,8 +478,10 @@ onUnmounted(() => {
       class="inner"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+      @keydown="handleDialogKeydown"
     >
-      <div id="library-merge-dialog-title" class="dialog-title dialog-header">
+      <div :id="titleId" class="dialog-title dialog-header">
         {{ t(`${dialogTextPrefix}.title`) }}
       </div>
       <div class="library-merge-dialog__body">
@@ -504,7 +520,11 @@ onUnmounted(() => {
                 {{ t(`${dialogTextPrefix}.sourceSelected`) }}
               </span>
             </div>
-            <div v-if="sourceRoot" ref="sourcePathRef" class="library-merge-dialog__path">
+            <div
+              v-if="sourceRoot"
+              ref="sourcePathRef"
+              class="library-merge-dialog__path selectable"
+            >
               {{ sourceRoot }}
             </div>
             <bubbleBox
@@ -520,12 +540,16 @@ onUnmounted(() => {
               {{ t(`${dialogTextPrefix}.checkingSource`) }}
             </div>
             <div
-              v-else-if="sourceRoot && !sourceCheckIssue"
+              v-else-if="sourceCheckPassed"
               class="library-merge-dialog__status library-merge-dialog__status--success"
             >
               {{ t(`${dialogTextPrefix}.sourceCheckPassed`) }}
             </div>
-            <div v-else-if="sourceCheckIssue" class="library-merge-dialog__source-issue">
+            <div
+              v-else-if="sourceCheckIssue"
+              class="library-merge-dialog__source-issue selectable"
+              role="alert"
+            >
               <div class="library-merge-dialog__source-issue-icon" aria-hidden="true">!</div>
               <div>
                 <strong>{{ t(sourceCheckIssueTitleKey) }}</strong>
@@ -609,7 +633,11 @@ onUnmounted(() => {
           <div class="library-merge-dialog__file-stats">
             {{ progress.copiedFiles }} / {{ progress.totalFiles }} {{ t('migration.mergeFiles') }}
           </div>
-          <div v-if="currentPath" ref="currentPathRef" class="library-merge-dialog__path">
+          <div
+            v-if="currentPath"
+            ref="currentPathRef"
+            class="library-merge-dialog__path selectable"
+          >
             {{ currentPath }}
           </div>
           <bubbleBox
@@ -638,7 +666,7 @@ onUnmounted(() => {
             class="library-merge-dialog__status library-merge-dialog__status--warning"
           >
             <div>{{ t(`${dialogTextPrefix}.sourceDeleteWarning`) }}</div>
-            <div class="library-merge-dialog__error-detail">
+            <div class="library-merge-dialog__error-detail selectable">
               {{ resultSummary.sourceDeleteError }}
             </div>
           </div>
@@ -648,8 +676,11 @@ onUnmounted(() => {
           <div class="library-merge-dialog__result-title">
             {{ t(`${dialogTextPrefix}.failedTitle`) }}
           </div>
-          <div class="library-merge-dialog__status library-merge-dialog__status--error">
-            <div class="library-merge-dialog__error-detail">{{ failureMessage }}</div>
+          <div
+            class="library-merge-dialog__status library-merge-dialog__status--error"
+            role="alert"
+          >
+            <div class="library-merge-dialog__error-detail selectable">{{ failureMessage }}</div>
           </div>
         </template>
       </div>
@@ -676,8 +707,8 @@ onUnmounted(() => {
             type="button"
             class="button"
             :disabled="isWorking"
-            @keydown.enter.stop.prevent="step = 'intro'"
-            @click="step = 'intro'"
+            @keydown.enter.stop="runDialogShortcut($event, () => !isWorking && (step = 'intro'))"
+            @click="!isWorking && (step = 'intro')"
           >
             {{ t(`${dialogTextPrefix}.back`) }}
           </button>
@@ -699,7 +730,8 @@ onUnmounted(() => {
           v-else-if="step === 'completed'"
           type="button"
           class="button button--primary"
-          @keydown.enter.stop.prevent="close"
+          :disabled="closing"
+          @keydown.enter.stop="runDialogShortcut($event, close)"
           @click="close"
         >
           {{ t('common.close') }} <kbd aria-hidden="true">Esc</kbd>
@@ -765,6 +797,11 @@ onUnmounted(() => {
   border: 0;
   color: var(--text);
   cursor: pointer;
+}
+
+.library-merge-dialog__button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .library-merge-dialog__button--disabled {
@@ -877,6 +914,11 @@ onUnmounted(() => {
 .library-merge-dialog__mode-option:has(input:checked) {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+}
+
+.library-merge-dialog__mode-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .library-merge-dialog__mode-option:has(input:disabled) {

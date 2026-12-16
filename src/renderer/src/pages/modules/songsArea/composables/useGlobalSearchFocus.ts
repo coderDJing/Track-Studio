@@ -16,6 +16,7 @@ import type {
 } from '@renderer/stores/runtime'
 import type { ISongInfo, ISongsAreaColumn } from '../../../../../../types/globals'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
+import { clearColumnFilter } from '@renderer/utils/songColumnFilterEdit'
 
 export type FocusSongPayload = {
   pane?: SongsAreaPaneKey | 'pioneer'
@@ -70,7 +71,9 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
   let focusRetryDeadline = 0
   let focusApplying = false
   let focusHasHit = false
+  let focusFlashed = false
   let focusAutoPlayed = false
+  let focusLastScrolledIndex = -1
   let focusStabilizeUntil = 0
 
   const matchesTarget = (song: ISongInfo, targetPath: string, rowKey?: string) =>
@@ -83,32 +86,23 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
         Boolean(col.filterActive) ||
         Boolean(String(col.filterValue || '').trim()) ||
         Boolean(String(col.filterExcludeValue || '').trim()) ||
+        Boolean(col.filterCuratedOnly) ||
         Boolean(col.filterOp) ||
         Boolean(String(col.filterDuration || '').trim()) ||
         Boolean(String(col.filterDurationTo || '').trim()) ||
         Boolean(String(col.filterNumber || '').trim()) ||
         Boolean(String(col.filterNumberTo || '').trim()) ||
         Boolean(String(col.filterDate || '').trim()) ||
-        Boolean(String(col.filterDateTo || '').trim())
+        Boolean(String(col.filterDateTo || '').trim()) ||
+        Boolean(col.filterDateRelativeDays) ||
+        Boolean(col.filterNegated)
     )
     const hasPlaylistSearch = !!songsAreaState.searchQuery.trim()
     if (!hasActiveFilter && !hasPlaylistSearch && !songsAreaState.compatibleKeyOnly) return false
     songsAreaState.searchQuery = ''
     songsAreaState.compatibleKeyOnly = false
 
-    columnData.value = columnData.value.map((col) => ({
-      ...col,
-      filterActive: false,
-      filterValue: undefined,
-      filterExcludeValue: undefined,
-      filterOp: undefined,
-      filterDuration: undefined,
-      filterDurationTo: undefined,
-      filterNumber: undefined,
-      filterNumberTo: undefined,
-      filterDate: undefined,
-      filterDateTo: undefined
-    }))
+    columnData.value = columnData.value.map((col) => clearColumnFilter(col))
     applyFiltersAndSorting()
     return true
   }
@@ -146,12 +140,21 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
     }
     const targetSong = songsAreaState.songInfoArr[targetIndex]
     const rowKey = getRowKey(targetSong)
-    songsAreaState.selectedSongFilePath = [rowKey]
-    await nextTick()
-    if (!isCurrent(payload) || !songsAreaState.selectedSongFilePath.includes(rowKey)) return false
+    if (focusHasHit) {
+      if (!songsAreaState.selectedSongFilePath.includes(rowKey)) {
+        return true
+      }
+    } else {
+      songsAreaState.selectedSongFilePath = [rowKey]
+      await nextTick()
+      if (!isCurrent(payload) || !songsAreaState.selectedSongFilePath.includes(rowKey)) return false
+    }
     const visibleIndex = findTargetIndex()
     if (visibleIndex < 0) return false
-    scrollToIndex(visibleIndex)
+    if (!focusHasHit || visibleIndex !== focusLastScrolledIndex) {
+      focusLastScrolledIndex = visibleIndex
+      scrollToIndex(visibleIndex)
+    }
     if (payload.autoPlay && !focusAutoPlayed) {
       focusAutoPlayed = true
       await songDblClick(targetSong)
@@ -159,14 +162,15 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
     }
     if (!focusHasHit) {
       focusHasHit = true
+      if (payload.flash && !focusFlashed) {
+        focusFlashed = true
+        onFocusHit?.(rowKey)
+      }
       focusStabilizeUntil =
         payload.waitForListStabilize === false ? 0 : Date.now() + FOCUS_STABILIZE_MS
     }
     if (Date.now() < focusStabilizeUntil) {
       return false
-    }
-    if (payload.flash) {
-      onFocusHit?.(rowKey)
     }
     return true
   }
@@ -224,7 +228,9 @@ export function useGlobalSearchFocus(params: UseGlobalSearchFocusParams) {
     if (!payload) return
     if (payload.pane && payload.pane !== toValue(pane)) return
     focusHasHit = false
+    focusFlashed = false
     focusAutoPlayed = false
+    focusLastScrolledIndex = -1
     focusStabilizeUntil = 0
     pendingFocusPayload.value = payload
     ensureFocusRetryLoop()

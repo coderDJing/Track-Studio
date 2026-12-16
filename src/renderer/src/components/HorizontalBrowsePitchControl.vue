@@ -84,6 +84,24 @@ function stepAmount(delta: number) {
     state.value.setAmount(next)
   }
 }
+async function handleStepButton(delta: -1 | 1, event: Event) {
+  const button =
+    typeof HTMLButtonElement !== 'undefined' && event.currentTarget instanceof HTMLButtonElement
+      ? event.currentTarget
+      : null
+  const wasFocused =
+    typeof document !== 'undefined' && button !== null && document.activeElement === button
+  stepAmount(delta)
+  if (!wasFocused) return
+  await nextTick()
+  if (
+    button.disabled &&
+    open.value &&
+    (document.activeElement === document.body || document.activeElement === null)
+  ) {
+    ;(amountRange.value ?? panel.value)?.focus({ preventScroll: true })
+  }
+}
 function handlePanelKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
   if (state.value.disabled.value) return
@@ -106,7 +124,13 @@ function handleRangeWheel(event: WheelEvent) {
   stepAmount(event.deltaY < 0 ? 1 : -1)
 }
 function escape(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
+  if (
+    event.key === 'Escape' &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.repeat
+  ) {
     event.preventDefault()
     event.stopImmediatePropagation()
     close(true)
@@ -116,12 +140,16 @@ function blur() {
   close()
 }
 function startHold(event: PointerEvent) {
-  if (event.button !== 0) return
+  if (!event.isPrimary || event.button !== 0) return
   const button = event.currentTarget as HTMLElement
-  button.setPointerCapture(event.pointerId)
+  try {
+    button.setPointerCapture(event.pointerId)
+  } catch {}
   state.value.hold(true)
 }
 function holdKey(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.type === 'keydown' && event.repeat) return
   if (event.key === ' ' || event.key === 'Enter') {
     event.preventDefault()
     state.value.hold(event.type === 'keydown')
@@ -237,7 +265,7 @@ onBeforeUnmount(() => state.value.hold(false))
               :title="t('horizontalBrowse.pitchDown')"
               :aria-label="t('horizontalBrowse.pitchDown')"
               :disabled="state.amount.value <= -MAX_PITCH_SEMITONES"
-              @click="state.setAmount(state.amount.value - 1)"
+              @click="handleStepButton(-1, $event)"
             >
               <span class="pitch-step-mark" aria-hidden="true" />
             </bubbleBoxTrigger>
@@ -253,7 +281,7 @@ onBeforeUnmount(() => state.value.hold(false))
               :title="t('horizontalBrowse.pitchUp')"
               :aria-label="t('horizontalBrowse.pitchUp')"
               :disabled="state.amount.value >= MAX_PITCH_SEMITONES"
-              @click="state.setAmount(state.amount.value + 1)"
+              @click="handleStepButton(1, $event)"
             >
               <span class="pitch-step-mark pitch-step-mark--plus" aria-hidden="true" />
             </bubbleBoxTrigger>
@@ -311,9 +339,15 @@ onBeforeUnmount(() => state.value.hold(false))
       </footer>
       <div v-if="state.editing.value" class="save-note">
         <span>{{ t('audioEdit.pitchWriteHint') }}</span>
-        <button type="button" :disabled="!state.canSave.value" @click="openSave">
-          {{ t('audioEdit.save') }}
-        </button>
+        <bubbleBoxTrigger
+          tag="span"
+          wrapper-tag="span"
+          :title="!state.canSave.value ? state.saveDisabledHint.value : ''"
+        >
+          <button type="button" :disabled="!state.canSave.value" @click="openSave">
+            {{ t('audioEdit.save') }}
+          </button>
+        </bubbleBoxTrigger>
       </div>
     </div>
   </Teleport>
@@ -368,6 +402,10 @@ onBeforeUnmount(() => state.value.hold(false))
 .pitch-panel button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
+}
+.pitch-trigger.active:focus-visible {
+  outline: 2px solid var(--shell-active-control-text, #ffffff);
+  outline-offset: -3px;
 }
 .pitch-trigger:disabled,
 .pitch-panel button:disabled {

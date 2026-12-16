@@ -12,6 +12,7 @@ import {
 import { t } from '@renderer/utils/translate'
 import MetadataFillDiffList from './MetadataFillDiffList.vue'
 import bubbleBox from './bubbleBox.vue'
+import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import singleCheckbox from './singleCheckbox.vue'
 import {
   isCurrentRendererWindowsPathPlatform,
@@ -28,16 +29,15 @@ const pending = computed(() =>
   props.items.filter((item) => item.status === 'confirm' && item.pendingUpdate)
 )
 const ids = computed(() => pending.value.map((item) => item.filePath))
-const failedPaths = ref(new Set<string>())
 const failedItems = computed(() =>
-  props.items.filter(
-    (item) => item.status === 'error' && item.pendingUpdate && failedPaths.value.has(item.filePath)
-  )
+  props.items.filter((item) => item.status === 'error' && item.pendingUpdate)
 )
 const selection = ref<MetadataFillSelection>(emptyMetadataFillSelection())
 const busy = ref(false)
 const error = ref('')
 const listRef = ref<HTMLElement | null>(null)
+const retryButtonRef = ref<HTMLButtonElement | null>(null)
+const backButtonRef = ref<HTMLButtonElement | null>(null)
 const hoveredFile = ref<{ anchor: HTMLElement; path: string } | null>(null)
 
 const selectedCount = computed(
@@ -46,20 +46,24 @@ const selectedCount = computed(
 const allSelected = computed(() => ids.value.length > 0 && selectedCount.value === ids.value.length)
 const someSelected = computed(() => selectedCount.value > 0 && !allSelected.value)
 
-watch(ids, (next) => {
-  const allowed = new Set(next)
-  selection.value = {
-    selectedIds: selection.value.selectedIds.filter((id) => allowed.has(id)),
-    anchorId:
-      selection.value.anchorId && allowed.has(selection.value.anchorId)
-        ? selection.value.anchorId
-        : null,
-    activeId:
-      selection.value.activeId && allowed.has(selection.value.activeId)
-        ? selection.value.activeId
-        : next[0] || null
-  }
-})
+watch(
+  ids,
+  (next) => {
+    const allowed = new Set(next)
+    selection.value = {
+      selectedIds: selection.value.selectedIds.filter((id) => allowed.has(id)),
+      anchorId:
+        selection.value.anchorId && allowed.has(selection.value.anchorId)
+          ? selection.value.anchorId
+          : null,
+      activeId:
+        selection.value.activeId && allowed.has(selection.value.activeId)
+          ? selection.value.activeId
+          : next[0] || null
+    }
+  },
+  { immediate: true }
+)
 
 watch([ids, busy], () => {
   if (!ids.value.length && !busy.value && !error.value && !failedItems.value.length) {
@@ -80,11 +84,25 @@ function isSelected(id: string) {
 }
 
 function focusList() {
-  listRef.value?.focus()
+  listRef.value?.focus({ preventScroll: true })
+}
+
+async function restoreQueueFocus() {
+  await nextTick()
+  if (ids.value.length > 0) {
+    focusList()
+    return
+  }
+  if (failedItems.value.length > 0 && retryButtonRef.value) {
+    retryButtonRef.value.focus({ preventScroll: true })
+    return
+  }
+  backButtonRef.value?.focus({ preventScroll: true })
 }
 
 function onRowClick(event: MouseEvent, id: string) {
   if (busy.value) return
+  if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) return
   selection.value = clickMetadataFillRow(ids.value, selection.value, id, {
     shift: event.shiftKey,
     toggle: event.metaKey || event.ctrlKey
@@ -113,7 +131,7 @@ async function scrollActive() {
 }
 
 async function onKeydown(event: KeyboardEvent) {
-  if (busy.value || !ids.value.length) return
+  if (busy.value || !ids.value.length || event.isComposing || event.keyCode === 229) return
   const target = event.target
   if (
     (target instanceof HTMLInputElement || target instanceof HTMLButtonElement) &&
@@ -122,6 +140,7 @@ async function onKeydown(event: KeyboardEvent) {
     return
   }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
+    if (event.repeat) return
     event.preventDefault()
     selection.value = selectAllMetadataFillRows(ids.value, selection.value)
     return
@@ -138,6 +157,7 @@ async function onKeydown(event: KeyboardEvent) {
     return
   }
   if (event.key === ' ') {
+    if (event.repeat) return
     event.preventDefault()
     selection.value = toggleMetadataFillActive(ids.value, selection.value)
   }
@@ -164,6 +184,7 @@ function skipSelected() {
     summary.skipped++
   }
   selection.value = emptyMetadataFillSelection()
+  void restoreQueueFocus()
 }
 
 type MetadataUpdateResponse = {
@@ -178,55 +199,55 @@ type MetadataUpdateResponse = {
 async function writeItems(targets: IMetadataAutoFillItemResult[], isRetry = false) {
   const summary = props.summary
   if (!summary || !targets.length) return
+  focusList()
   busy.value = true
   error.value = ''
   let failed = 0
-  const nextFailedPaths = new Set(failedPaths.value)
-  for (const item of targets) {
-    const payload = item.pendingUpdate
-    if (!payload) continue
-    const wasError = item.status === 'error'
-    try {
-      const response = (await window.electron.ipcRenderer.invoke(
-        'audio:metadata:update',
-        payload
-      )) as MetadataUpdateResponse
-      if (response?.success && response.songInfo) {
-        if (wasError && summary.errors > 0) summary.errors--
-        item.status = 'applied'
-        item.updatedSongInfo = response.songInfo
-        item.oldFilePath = response.renamedFrom
-        item.messageCode = 'SUCCESS'
-        item.messageDetail = ''
-        item.pendingUpdate = undefined
-        nextFailedPaths.delete(item.filePath)
-        summary.applied++
-        if (item.method === 'fingerprint') summary.fingerprintApplied++
-        else summary.searchApplied++
-      } else {
+  try {
+    for (const item of targets) {
+      const payload = item.pendingUpdate
+      if (!payload) continue
+      const wasError = item.status === 'error'
+      try {
+        const response = (await window.electron.ipcRenderer.invoke(
+          'audio:metadata:update',
+          payload
+        )) as MetadataUpdateResponse
+        if (response?.success && response.songInfo) {
+          if (wasError && summary.errors > 0) summary.errors--
+          item.status = 'applied'
+          item.updatedSongInfo = response.songInfo
+          item.oldFilePath = response.renamedFrom
+          item.messageCode = 'SUCCESS'
+          item.messageDetail = ''
+          item.pendingUpdate = undefined
+          summary.applied++
+          if (item.method === 'fingerprint') summary.fingerprintApplied++
+          else summary.searchApplied++
+        } else {
+          failed++
+          item.status = 'error'
+          item.messageCode = 'UPDATE_FAILED'
+          item.messageDetail =
+            response?.errorCode === 'METADATA_FILE_CHANGED'
+              ? t('metadata.review.stale')
+              : response?.errorDetail || response?.message || ''
+          if (!wasError) summary.errors++
+        }
+      } catch (reason) {
         failed++
         item.status = 'error'
         item.messageCode = 'UPDATE_FAILED'
-        item.messageDetail =
-          response?.errorCode === 'METADATA_FILE_CHANGED'
-            ? t('metadata.review.stale')
-            : response?.errorDetail || response?.message || ''
-        nextFailedPaths.add(item.filePath)
+        item.messageDetail = reason instanceof Error ? reason.message : String(reason)
         if (!wasError) summary.errors++
       }
-    } catch (reason) {
-      failed++
-      item.status = 'error'
-      item.messageCode = 'UPDATE_FAILED'
-      item.messageDetail = reason instanceof Error ? reason.message : String(reason)
-      nextFailedPaths.add(item.filePath)
-      if (!wasError) summary.errors++
     }
+    if (!isRetry) selection.value = emptyMetadataFillSelection()
+    if (failed) error.value = t('metadata.confirm.writeFailed', { count: failed })
+  } finally {
+    busy.value = false
+    await restoreQueueFocus()
   }
-  failedPaths.value = nextFailedPaths
-  if (!isRetry) selection.value = emptyMetadataFillSelection()
-  busy.value = false
-  if (failed) error.value = t('metadata.confirm.writeFailed', { count: failed })
 }
 
 async function acceptSelected() {
@@ -357,11 +378,18 @@ function sourceLabel(item: IMetadataAutoFillItemResult) {
     <bubbleBox v-if="hoveredFile" :dom="hoveredFile.anchor" :title="hoveredFile.path" />
   </div>
   <div class="dialog-footer">
-    <button class="button back" type="button" :disabled="busy" @click="emit('back')">
+    <button
+      ref="backButtonRef"
+      class="button back"
+      type="button"
+      :disabled="busy"
+      @click="emit('back')"
+    >
       {{ t('metadata.confirm.back') }}
     </button>
     <button
       v-if="failedItems.length"
+      ref="retryButtonRef"
       class="button"
       type="button"
       :disabled="busy"
@@ -369,17 +397,29 @@ function sourceLabel(item: IMetadataAutoFillItemResult) {
     >
       {{ t('metadata.confirm.retryFailed', { count: failedItems.length }) }}
     </button>
-    <button class="button" type="button" :disabled="busy || !selectedCount" @click="skipSelected">
-      {{ t('metadata.confirm.skip') }}
-    </button>
-    <button
-      class="button button--primary"
-      type="button"
-      :disabled="busy || !selectedCount"
-      @click="acceptSelected"
+    <bubbleBoxTrigger
+      tag="span"
+      class="action-anchor"
+      :title="!busy && !selectedCount ? t('metadata.confirm.noSelection') : ''"
     >
-      {{ busy ? t('metadata.saving') : t('metadata.confirm.accept') }}
-    </button>
+      <button class="button" type="button" :disabled="busy || !selectedCount" @click="skipSelected">
+        {{ t('metadata.confirm.skip') }}
+      </button>
+    </bubbleBoxTrigger>
+    <bubbleBoxTrigger
+      tag="span"
+      class="action-anchor"
+      :title="!busy && !selectedCount ? t('metadata.confirm.noSelection') : ''"
+    >
+      <button
+        class="button button--primary"
+        type="button"
+        :disabled="busy || !selectedCount"
+        @click="acceptSelected"
+      >
+        {{ busy ? t('metadata.saving') : t('metadata.confirm.accept') }}
+      </button>
+    </bubbleBoxTrigger>
   </div>
 </template>
 
@@ -509,6 +549,10 @@ function sourceLabel(item: IMetadataAutoFillItemResult) {
 }
 .back {
   margin-right: auto;
+}
+.action-anchor {
+  display: inline-flex;
+  align-items: center;
 }
 .failed-section {
   border-top: 1px solid var(--border);

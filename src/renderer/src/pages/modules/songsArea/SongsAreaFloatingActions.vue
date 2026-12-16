@@ -21,6 +21,7 @@ const emit = defineEmits<{
   <div
     v-if="showPlaying || deckTargets.length || analysisVisible"
     class="songs-area-floating-actions"
+    data-native-space-activation
   >
     <PlaylistAnalysisFloatingButton
       v-if="analysisVisible"

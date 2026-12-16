@@ -2,9 +2,53 @@ import { orderedUsbEntries, resolveUsbRemoval, usbMemberPermutation } from './us
 import { UsbPdbContainer, type UsbPdbRow } from './usbPdbContainer'
 import { isKnownUsbPdbSettingsTable, readUsbPdbExportMetadata } from './usbPdbSettings'
 import { pruneUsbPdbBankTracks, readUsbPdbBanks } from './usbPdbBanks'
+import { deviceText } from './usbDeviceGeneration'
+import { resolvePioneerUsbKeyAssignment, type UsbKeyTableRow } from './usbKeyResolution'
+import { upsertFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
+import { DJ_USB_MAX_COMMENT_LENGTH } from '../../../shared/djFrkbCommentTags'
 import type { UsbLibraryMutation, UsbLibrarySnapshot } from './usbWriteModel'
 
 const TRACKS = 0
+const KEYS = 5
+const TRACK_COMMENT_SLOT = 16
+
+const alignBuffer4 = (parts: Buffer[]): Buffer => {
+  const size = parts.reduce((total, part) => total + part.length, 0)
+  return Buffer.concat(parts, Math.ceil(size / 4) * 4)
+}
+
+const PDB_MAX_SINGLE_ROW_BYTES = 4020
+const PDB_TRACK_STRING_SLOT_COUNT = 21
+
+const rebuildPdbTrackRowWithStringSlot = (
+  db: UsbPdbContainer,
+  row: UsbPdbRow,
+  slotIndex: number,
+  nextValue: string
+): Buffer => {
+  db.requireRowBytes(row, 0, 136)
+  const head = db.rowBytes(row, 0, 94)
+  let data: Buffer = Buffer.alloc(0)
+  const offsets: Buffer[] = []
+  for (let i = 0; i < PDB_TRACK_STRING_SLOT_COUNT; i++) {
+    const part =
+      i === slotIndex ? deviceText(nextValue) : db.rawStringBytes(row, db.u16(row, 94 + i * 2))
+    if (!(part[0] & 1)) data = alignBuffer4([data])
+    const stringOffset = 136 + data.length
+    if (stringOffset > 0xffff) {
+      throw new Error('PDB 曲目行字符串偏移超出 DeviceSQL 上限，已取消写入以保护 U 盘')
+    }
+    const offsetBuf = Buffer.alloc(2)
+    offsetBuf.writeUInt16LE(stringOffset)
+    offsets.push(offsetBuf)
+    data = Buffer.concat([data, part])
+  }
+  const rebuilt = alignBuffer4([head, ...offsets, data])
+  if (rebuilt.length > PDB_MAX_SINGLE_ROW_BYTES) {
+    throw new Error('PDB 曲目记录超出单页安全容量，已取消写入以保护 U 盘')
+  }
+  return rebuilt
+}
 const PLAYLISTS = 7
 const ENTRIES = 8
 const HISTORY_ENTRIES = 12
@@ -34,6 +78,14 @@ export class UsbPdbEditor {
 
   snapshot(): UsbLibrarySnapshot {
     return this.readSnapshot(this.db)
+  }
+
+  readKeys(): UsbKeyTableRow[] {
+    if (!this.db.hasTable(KEYS)) return []
+    return this.db.rows(KEYS).map((row) => ({
+      id: this.db.u32(row, 0),
+      name: this.db.string(row, 8)
+    }))
   }
 
   private readSnapshot(db: UsbPdbContainer): UsbLibrarySnapshot {
@@ -126,24 +178,121 @@ export class UsbPdbEditor {
   /** Each apply is atomic in memory; failed validation preserves the original bytes. */
   apply(mutation: UsbLibraryMutation): void {
     const candidate = new UsbPdbContainer(this.db.toBuffer())
-    this.applyTo(candidate, mutation)
+    const expectedCommentRows = new Map<
+      number,
+      { head4To94: Buffer; strings: string[]; expectedComment: string }
+    >()
+    this.applyTo(candidate, mutation, expectedCommentRows)
     candidate.refresh()
     this.readSnapshot(candidate)
-    this.db = new UsbPdbContainer(candidate.toBuffer())
+    const verifiedDb = new UsbPdbContainer(candidate.toBuffer())
     for (const { trackId, bpm100 } of mutation.gridUpdates) {
       if (bpm100 === undefined) continue
-      const row = this.db.rows(TRACKS).find((item) => this.db.u32(item, 0x48) === trackId)
-      if (!row || this.db.u32(row, 0x38) !== bpm100) throw new Error('PDB 网格 BPM 读回不一致')
+      const row = verifiedDb.rows(TRACKS).find((item) => verifiedDb.u32(item, 0x48) === trackId)
+      if (!row || verifiedDb.u32(row, 0x38) !== bpm100) throw new Error('PDB 网格 BPM 读回不一致')
     }
+    if (mutation.keyUpdates.length) {
+      const keysById = new Map(
+        (verifiedDb.hasTable(KEYS) ? verifiedDb.rows(KEYS) : []).map((row) => [
+          verifiedDb.u32(row, 0),
+          verifiedDb.string(row, 8)
+        ])
+      )
+      for (const update of mutation.keyUpdates) {
+        const row = verifiedDb
+          .rows(TRACKS)
+          .find((item) => verifiedDb.u32(item, 0x48) === update.trackId)
+        const writtenId = row ? verifiedDb.u32(row, 0x20) : 0
+        if (!row || !writtenId || (update.keyId !== undefined && writtenId !== update.keyId))
+          throw new Error('PDB 曲目调性读回不一致')
+        if (update.keyName !== undefined && keysById.get(writtenId) !== update.keyName)
+          throw new Error('PDB 调性字典读回不一致')
+      }
+    }
+    for (const [trackId, snapshot] of expectedCommentRows) {
+      if (mutation.deleteTrackIds.includes(trackId)) continue
+      const row = verifiedDb.rows(TRACKS).find((item) => verifiedDb.u32(item, 0x48) === trackId)
+      if (!row) throw new Error('PDB 曲目备注读回失败：曲目记录缺失')
+      if (!verifiedDb.rowBytes(row, 4, 90).equals(snapshot.head4To94)) {
+        throw new Error('PDB 曲目头部字段校验不一致，已取消写入以保护 U 盘')
+      }
+      for (let i = 0; i < PDB_TRACK_STRING_SLOT_COUNT; i++) {
+        const actual = verifiedDb.string(row, verifiedDb.u16(row, 94 + i * 2))
+        const expected = i === TRACK_COMMENT_SLOT ? snapshot.expectedComment : snapshot.strings[i]
+        if (actual !== expected) {
+          throw new Error('PDB 曲目字符串槽位读回不一致，已取消写入以保护 U 盘')
+        }
+      }
+      if (snapshot.expectedComment.length > DJ_USB_MAX_COMMENT_LENGTH) {
+        throw new Error('PDB 曲目备注超出设备安全长度上限')
+      }
+    }
+    this.db = verifiedDb
   }
 
-  private applyTo(db: UsbPdbContainer, mutation: UsbLibraryMutation): void {
+  private applyTo(
+    db: UsbPdbContainer,
+    mutation: UsbLibraryMutation,
+    expectedCommentRows: Map<
+      number,
+      { head4To94: Buffer; strings: string[]; expectedComment: string }
+    >
+  ): void {
     for (const update of mutation.gridUpdates) {
       if (update.bpm100 === undefined) continue
       const row = db.rows(TRACKS).find((item) => db.u32(item, 0x48) === update.trackId)
       if (!row || !Number.isInteger(update.bpm100) || update.bpm100 < 1 || update.bpm100 > 65535)
         throw new Error('无效的网格 BPM')
       db.patchU32(row, 0x38, update.bpm100)
+    }
+    if (mutation.keyUpdates.length) {
+      requireInvariant(db.hasTable(KEYS), `required table ${KEYS} missing`)
+      const currentKeys: UsbKeyTableRow[] = db
+        .rows(KEYS)
+        .map((row) => ({ id: db.u32(row, 0), name: db.string(row, 8) }))
+      for (const update of mutation.keyUpdates) {
+        const row = db.rows(TRACKS).find((item) => db.u32(item, 0x48) === update.trackId)
+        if (!row) throw new Error('PDB 中未找到目标曲目')
+        const assigned =
+          update.keyId !== undefined && update.keyName
+            ? { keyId: update.keyId, keyName: update.keyName }
+            : resolvePioneerUsbKeyAssignment(update.key, currentKeys)
+        if (!Number.isInteger(assigned.keyId) || assigned.keyId <= 0 || assigned.keyId > 0xffffffff)
+          throw new Error('无效的调性 ID')
+        const existing = currentKeys.find((item) => item.id === assigned.keyId)
+        if (existing && existing.name !== assigned.keyName) {
+          throw new Error('PDB 调性 ID 与现有名称冲突')
+        }
+        if (!existing) {
+          const text = deviceText(assigned.keyName)
+          const record = Buffer.alloc(8 + Math.ceil(text.length / 4) * 4)
+          record.writeUInt32LE(assigned.keyId, 0)
+          record.writeUInt32LE(assigned.keyId, 4)
+          text.copy(record, 8)
+          db.appendRow(KEYS, record)
+          currentKeys.push({ id: assigned.keyId, name: assigned.keyName })
+        }
+        db.patchU32(row, 0x20, assigned.keyId)
+      }
+    }
+    for (const update of mutation.commentUpdates) {
+      const row = db.rows(TRACKS).find((item) => db.u32(item, 0x48) === update.trackId)
+      if (!row) throw new Error('PDB 中未找到目标曲目')
+      const strings = Array.from({ length: PDB_TRACK_STRING_SLOT_COUNT }, (_, idx) =>
+        db.string(row, db.u16(row, 94 + idx * 2))
+      )
+      const currentComment = strings[TRACK_COMMENT_SLOT]
+      const nextComment = upsertFrkbEnergyCommentTag(currentComment, update.commentTag)
+      expectedCommentRows.set(update.trackId, {
+        head4To94: Buffer.from(db.rowBytes(row, 4, 90)),
+        strings,
+        expectedComment: nextComment
+      })
+      if (nextComment !== currentComment) {
+        const rebuilt = rebuildPdbTrackRowWithStringSlot(db, row, TRACK_COMMENT_SLOT, nextComment)
+        db.deleteRow(row)
+        db.appendRow(TRACKS, rebuilt, true)
+      }
     }
     const before = this.readSnapshot(db)
     const tracks = new Set(before.tracks.map((track) => track.id))

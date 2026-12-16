@@ -1,24 +1,31 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, useId, useTemplateRef } from 'vue'
-import hotkeys from 'hotkeys-js'
+import { onMounted, useTemplateRef } from 'vue'
 import { TRACK_VERSION_STEM_IDS, type RelatedTrackVersion } from '@shared/trackVersions'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 
 defineProps<{ versions: readonly RelatedTrackVersion[]; songName: string; playLabel: string }>()
 const emit = defineEmits<{
   close: []
   open: [version: RelatedTrackVersion, autoPlay: boolean]
 }>()
-const headingId = useId()
-const hotkeyScope = `track-versions-${headingId}`
+const shell = useTemplateRef<HTMLElement>('shell')
 const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const close = () => closeWithAnimation(() => emit('close'))
 const open = (version: RelatedTrackVersion, autoPlay: boolean) =>
   closeWithAnimation(() => emit('open', version, autoPlay))
+const {
+  titleId: headingId,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, close, {
+  focusShell: false
+})
+useConfirmDialogPresence()
 
 const versionLabel = (version: RelatedTrackVersion) => {
   const stemId = TRACK_VERSION_STEM_IDS.find((id) => version.kind === `stem-${id}`)
@@ -41,24 +48,26 @@ const versionLabel = (version: RelatedTrackVersion) => {
 }
 
 onMounted(() => {
-  closeButton.value?.focus()
-  hotkeys('esc', hotkeyScope, close)
-  utils.setHotkeysScpoe(hotkeyScope)
-})
-onUnmounted(() => {
-  hotkeys.unbind('esc', hotkeyScope)
-  utils.delHotkeysScope(hotkeyScope)
+  closeButton.value?.focus({ preventScroll: true })
 })
 </script>
 
 <template>
-  <div class="dialog" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <section
+      ref="shell"
       v-dialog-drag="'.dialog-title'"
       class="inner versions-dialog"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="headingId"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
       <div :id="headingId" class="dialog-title dialog-header">{{ t('tracks.trackVersions') }}</div>
       <div class="versions-body">
@@ -143,5 +152,10 @@ onUnmounted(() => {
   display: flex;
   flex: none;
   gap: 6px;
+}
+
+.versions-dialog button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 </style>

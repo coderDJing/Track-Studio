@@ -192,15 +192,27 @@ export function useSetOrderGhostDrag(options: SetOrderGhostDragOptions) {
     }
   }
 
+  let attachedSourceRow: HTMLElement | null = null
+
+  const detachSourceRowDragEnd = () => {
+    if (!attachedSourceRow) return
+    attachedSourceRow.removeEventListener('dragend', onWindowDragEnd)
+    attachedSourceRow = null
+  }
+
   const onWindowDragOver = (event: DragEvent) => {
     if (!active.value) return
-    event.preventDefault()
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
     if (event.clientX !== 0 || event.clientY !== 0) {
       pointer = { x: event.clientX, y: event.clientY }
       lockedScroller.updatePointer(pointer)
     }
     recomputeFromPointer()
+    if (target) {
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+    } else if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'none'
+    }
   }
 
   const onWindowDrop = (event: DragEvent) => {
@@ -219,18 +231,33 @@ export function useSetOrderGhostDrag(options: SetOrderGhostDragOptions) {
     clearGhostDrag()
   }
 
+  const onWindowKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') clearGhostDrag()
+  }
+
+  const onWindowPointerMove = (event: PointerEvent) => {
+    if (typeof event.buttons === 'number' && (event.buttons & 1) === 0) {
+      clearGhostDrag()
+    }
+  }
+
   const attachListeners = () => {
     window.addEventListener('dragover', onWindowDragOver, true)
     window.addEventListener('drop', onWindowDrop, true)
     window.addEventListener('dragend', onWindowDragEnd, true)
     window.addEventListener('blur', onWindowDragEnd)
+    window.addEventListener('keydown', onWindowKeyDown, true)
+    window.addEventListener('pointermove', onWindowPointerMove, true)
   }
 
   const detachListeners = () => {
+    detachSourceRowDragEnd()
     window.removeEventListener('dragover', onWindowDragOver, true)
     window.removeEventListener('drop', onWindowDrop, true)
     window.removeEventListener('dragend', onWindowDragEnd, true)
     window.removeEventListener('blur', onWindowDragEnd)
+    window.removeEventListener('keydown', onWindowKeyDown, true)
+    window.removeEventListener('pointermove', onWindowPointerMove, true)
   }
 
   const startGhostDrag = (
@@ -253,6 +280,11 @@ export function useSetOrderGhostDrag(options: SetOrderGhostDragOptions) {
       payload.sourceRowElement ??
       findRowElement(normalizeTrackRowKey(payload.grabbedKey)) ??
       findRowElement(normalizedTrackKeys[0] || '')
+    detachSourceRowDragEnd()
+    if (sourceRow) {
+      attachedSourceRow = sourceRow
+      attachedSourceRow.addEventListener('dragend', onWindowDragEnd, { once: true })
+    }
     const meta = extractTrackMetaFromRow(sourceRow)
 
     startTrackFloatingGhost(event, {
@@ -278,8 +310,8 @@ export function useSetOrderGhostDrag(options: SetOrderGhostDragOptions) {
   const clearGhostDrag = () => {
     stopLockedScroller()
     if (!active.value) {
+      detachSourceRowDragEnd()
       removeIndicatorElement()
-      clearFloatingGhost(true)
       return
     }
     active.value = false
@@ -298,10 +330,11 @@ export function useSetOrderGhostDrag(options: SetOrderGhostDragOptions) {
   const resolveRowTransform = (_rowIndex: number) => undefined
 
   onUnmounted(() => {
+    const wasActive = active.value
     stopLockedScroller()
     detachListeners()
     removeIndicatorElement()
-    clearFloatingGhost(false)
+    if (wasActive) clearFloatingGhost(false)
   })
 
   return {

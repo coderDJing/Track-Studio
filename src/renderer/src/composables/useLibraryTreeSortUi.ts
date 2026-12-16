@@ -75,18 +75,40 @@ export function useLibraryTreeSortUi(options: {
     return sortLibraryTreeChildren(children, currentSortRule.value)
   })
 
+  const buildPlaylistTreeSignature = (root?: IDir | null): string => {
+    if (!root) return ''
+    const parts: string[] = []
+    const walk = (node?: IDir | null) => {
+      if (!node) return
+      if (node.type === 'songList' || node.type === 'setList' || node.type === 'mixtapeList') {
+        parts.push(`${node.uuid}:${String(node.dirName || '').trim()}`)
+      }
+      if (node.children?.length) {
+        for (const child of node.children) walk(child)
+      }
+    }
+    walk(root)
+    return parts.join('|')
+  }
+
+  const playlistTreeSignature = computed(() => buildPlaylistTreeSignature(libraryRoot.value))
+
   /**
-   * 按曲目数排序且尚无任何数量数据时，先不渲染列表：
+   * 按曲目数排序且尚无完整数量数据时，先在批量预取期间不渲染列表：
    * 否则会先按手动序闪一帧、再随统计结果整体重排。
-   * 有持久化缓存的正常情况下这里立刻为 false，不会引入额外等待。
+   * 预取结束后（无论成功、失败或部分目录缺失）一律放行，避免永久卡在加载态。
    */
   const isAwaitingTrackCounts = ref(false)
-  const refreshTrackCountReadiness = () => {
-    if (!isActive.value || forceManual.value || !isCountSortRule.value) {
+  let prefetchSeq = 0
+  const clearAwaitingIfReady = () => {
+    if (
+      !isActive.value ||
+      forceManual.value ||
+      !isCountSortRule.value ||
+      hasCompleteLibraryTreeTrackCounts(libraryRoot.value)
+    ) {
       isAwaitingTrackCounts.value = false
-      return
     }
-    isAwaitingTrackCounts.value = !hasCompleteLibraryTreeTrackCounts(libraryRoot.value)
   }
 
   watch(
@@ -95,18 +117,25 @@ export function useLibraryTreeSortUi(options: {
         libraryName.value,
         isActive.value,
         currentSortRule.value,
-        libraryRoot.value?.children?.length,
+        playlistTreeSignature.value,
         runtime.setting.showPlaylistTrackCount
       ] as const,
     () => {
-      refreshTrackCountReadiness()
-      if (!isActive.value || forceManual.value) return
+      const seq = ++prefetchSeq
+      if (!isActive.value || forceManual.value) {
+        isAwaitingTrackCounts.value = false
+        return
+      }
+      const root = libraryRoot.value
+      const shouldWaitForCountSort =
+        isCountSortRule.value && Boolean(root) && !hasCompleteLibraryTreeTrackCounts(root)
+      isAwaitingTrackCounts.value = shouldWaitForCountSort
       // 数量徽标和按数量排序都依赖这份数据，统一走一次批量预取
       if (!isCountSortRule.value && !runtime.setting.showPlaylistTrackCount) return
-      const root = libraryRoot.value
       if (!root) return
-      void prefetchLibraryTreeTrackCounts(root).then(() => {
-        refreshTrackCountReadiness()
+      void prefetchLibraryTreeTrackCounts(root).finally(() => {
+        if (seq !== prefetchSeq) return
+        isAwaitingTrackCounts.value = false
       })
     },
     { immediate: true }
@@ -115,7 +144,7 @@ export function useLibraryTreeSortUi(options: {
   watch(
     () => [libraryTreeTrackCountVersion.value, currentSortRule.value] as const,
     () => {
-      refreshTrackCountReadiness()
+      clearAwaitingIfReady()
     }
   )
 

@@ -20,11 +20,18 @@ const emit = defineEmits<{ confirm: [payload: { text: string }]; cancel: [] }>()
 const errorId = `danger-confirm-error-${uuidV4()}`
 const inputText = ref('')
 const attemptedSubmit = ref(false)
+const blurred = ref(false)
 const valid = computed(
   () => inputText.value.trim().toLowerCase() === props.confirmKeyword.toLowerCase()
 )
+const isValidPrefix = computed(() =>
+  props.confirmKeyword.toLowerCase().startsWith(inputText.value.trim().toLowerCase())
+)
 const showValidationError = computed(
-  () => !valid.value && (attemptedSubmit.value || inputText.value.trim().length > 0)
+  () =>
+    !valid.value &&
+    (attemptedSubmit.value ||
+      (inputText.value.trim().length > 0 && (blurred.value || !isValidPrefix.value)))
 )
 const confirmDisabledHint = computed(() =>
   t('common.enterKeywordToConfirm', { keyword: props.confirmKeyword })
@@ -32,6 +39,7 @@ const confirmDisabledHint = computed(() =>
 
 function handleInput() {
   if (attemptedSubmit.value) attemptedSubmit.value = false
+  if (blurred.value) blurred.value = false
 }
 
 function handleKeywordKey(event: KeyboardEvent, confirm: () => void, cancel: () => void) {
@@ -78,6 +86,7 @@ function handleKeywordKey(event: KeyboardEvent, confirm: () => void, cancel: () 
         autocomplete="off"
         spellcheck="false"
         @input="handleInput"
+        @blur="blurred = true"
         @keydown.stop="handleKeywordKey($event, confirm, cancel)"
       />
       <span v-if="showValidationError" :id="errorId" class="keyword-error" role="alert">
@@ -107,13 +116,17 @@ function handleKeywordKey(event: KeyboardEvent, confirm: () => void, cancel: () 
   font: inherit;
 }
 
-.keyword input:focus-visible {
+.keyword input:focus {
   border-color: var(--accent);
-  outline: none;
 }
 
 .keyword input[aria-invalid='true'] {
   border-color: var(--danger-text);
+}
+
+.keyword input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .keyword-error {

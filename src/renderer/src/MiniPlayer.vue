@@ -11,6 +11,7 @@ import {
   watch
 } from 'vue'
 import { formatPlayerTime } from '@shared/playerTime'
+import { qqCoverPath } from '@shared/qqMusic'
 import playerControls from '@renderer/components/playerControls.vue'
 import BpmTap from '@renderer/pages/modules/songPlayer/BpmTap.vue'
 import PlayerCoverSlot from '@renderer/pages/modules/songPlayer/PlayerCoverSlot.vue'
@@ -211,7 +212,7 @@ const showCoverPopup = async () => {
   )
   coverPopupOpen.value = true
   await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.showCoverPopup, {
-    filePath: current.filePath,
+    filePath: qqCoverPath(current.qqMusicOrigin) || current.filePath,
     title: String(current.title || ''),
     artist: String(current.artist || ''),
     album: String(current.album || ''),

@@ -23,9 +23,15 @@ const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, c
 useConfirmDialogPresence()
 const makeResultsScrollableWithKeyboard = (instance: OverlayScrollbars) => {
   const { viewport } = instance.elements()
-  viewport.tabIndex = 0
-  viewport.setAttribute('role', 'region')
-  viewport.setAttribute('aria-labelledby', titleId)
+  const scrollable = instance.state().overflowAmount.y > 0
+  viewport.tabIndex = scrollable ? 0 : -1
+  if (scrollable) {
+    viewport.setAttribute('role', 'region')
+    viewport.setAttribute('aria-labelledby', titleId)
+  } else {
+    viewport.removeAttribute('role')
+    viewport.removeAttribute('aria-labelledby')
+  }
 }
 
 const formatDurationSec = (ms?: number) => {
@@ -84,7 +90,11 @@ const detailRows = computed(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       class="inner"
@@ -100,6 +110,7 @@ const detailRows = computed(() => {
       <OverlayScrollbarsComponent
         class="stats-body"
         @os-initialized="makeResultsScrollableWithKeyboard"
+        @os-updated="makeResultsScrollableWithKeyboard"
         :options="{
           scrollbars: { autoHide: 'leave', autoHideDelay: 50, clickScroll: true },
           overflow: { x: 'hidden', y: 'scroll' }
@@ -303,6 +314,10 @@ dd {
 }
 .details-toggle[aria-expanded='true'] svg {
   transform: rotate(90deg);
+}
+.stats-body :deep([data-overlayscrollbars-viewport]:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .dialog-footer button:focus-visible {
   outline: 2px solid var(--accent);

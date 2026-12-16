@@ -21,8 +21,8 @@ const emit = defineEmits<{ cancel: []; confirm: [] }>()
 const actionButton = useTemplateRef<HTMLButtonElement>('actionButton')
 const cancelButton = useTemplateRef<HTMLButtonElement>('cancelButton')
 defineExpose({
-  focusAction: () => actionButton.value?.focus(),
-  focusCancel: () => cancelButton.value?.focus()
+  focusAction: () => actionButton.value?.focus({ preventScroll: true }),
+  focusCancel: () => cancelButton.value?.focus({ preventScroll: true })
 })
 </script>
 
@@ -34,7 +34,7 @@ defineExpose({
       type="button"
       class="button"
       :disabled="cancelDisabled"
-      @keydown.enter.stop="runDialogShortcut($event, () => emit('cancel'))"
+      @keydown.enter.exact.stop="runDialogShortcut($event, () => emit('cancel'))"
       @click="emit('cancel')"
     >
       {{ cancelLabel || t('common.cancel') }}
@@ -52,7 +52,7 @@ defineExpose({
         class="button"
         :class="destructive ? 'button--danger' : 'button--primary'"
         :disabled="actionDisabled"
-        @keydown.enter.stop="runDialogShortcut($event, () => emit('confirm'))"
+        @keydown.enter.exact.stop="runDialogShortcut($event, () => emit('confirm'))"
         @click="emit('confirm')"
       >
         <slot name="action">{{ actionLabel }}</slot>

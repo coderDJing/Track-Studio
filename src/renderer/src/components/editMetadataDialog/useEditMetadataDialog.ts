@@ -17,7 +17,6 @@ import {
   type FilenamePrefillSeed,
   type MetadataDraft
 } from './metadataEditDraft'
-import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import showMusicBrainzDialog, { MusicBrainzDialogInitialQuery } from '../musicBrainzDialog'
@@ -124,14 +123,27 @@ export function useEditMetadataDialog(props: DialogProps) {
       !!metadataDetail.value
   )
 
+  const normalizeDraftNumber = (raw: string): number | null => {
+    const trimmed = raw.trim()
+    if (trimmed === '' || !/^\d+$/.test(trimmed)) return null
+    const parsed = Number(trimmed)
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+  }
+
   const hasUserDraftEdits = computed(() => {
     if (!metadataDetail.value || !initialDraft.value) return false
     if (appliedMusicBrainzData.value) return true
-    if (fileName.value !== originalFileName.value) return true
+    if (fileName.value.trim() !== originalFileName.value.trim()) return true
     if (!isWavFile.value && coverDataUrl.value !== originalCoverDataUrl.value) return true
-    return (Object.keys(initialDraft.value) as Array<keyof MetadataDraft>).some(
-      (key) => form[key] !== initialDraft.value?.[key]
-    )
+    if (numberFields.some(invalidNumber)) return true
+    return (Object.keys(initialDraft.value) as Array<keyof MetadataDraft>).some((key) => {
+      const current = form[key]
+      const initial = initialDraft.value?.[key] ?? ''
+      if ((numberFields as readonly string[]).includes(key)) {
+        return normalizeDraftNumber(current) !== normalizeDraftNumber(initial)
+      }
+      return current.trim() !== initial.trim()
+    })
   })
 
   const changes = computed(() => {
@@ -557,13 +569,11 @@ export function useEditMetadataDialog(props: DialogProps) {
   onMounted(() => {
     updateFileNameState(props.filePath)
     void loadMetadata()
-    utils.setHotkeysScpoe(uuid)
   })
 
   onUnmounted(() => {
     active = false
     cancelCoverRead()
-    utils.delHotkeysScope(uuid)
   })
 
   return {

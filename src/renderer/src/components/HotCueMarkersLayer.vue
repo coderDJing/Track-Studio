@@ -204,7 +204,7 @@ const handleLabelClick = (event: MouseEvent, marker: { slot: number; sec: number
 }
 
 .hotcue-marker__label:focus-visible {
-  outline: 1px solid #ffffff;
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 

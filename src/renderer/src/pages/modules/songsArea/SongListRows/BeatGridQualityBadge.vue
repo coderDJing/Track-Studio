@@ -8,13 +8,13 @@ import { confirmGridReview } from '@renderer/utils/beatGridReview'
 import { t } from '@renderer/utils/translate'
 
 const props = defineProps<{ song: ISongInfo }>()
-const emit = defineEmits<{ confirmed: [undo: () => void] }>()
+const emit = defineEmits<{ confirmed: [undo: () => void, focusUndo: boolean] }>()
 const badge = computed(() => resolveBeatGridQualityBadge(props.song))
 const anchor = ref<HTMLButtonElement>()
 
-function confirm() {
+function confirm(event: MouseEvent) {
   const quality = normalizeSongBeatGridQuality(props.song.beatGridQuality)
-  if (quality) emit('confirmed', confirmGridReview(props.song, quality))
+  if (quality) emit('confirmed', confirmGridReview(props.song, quality), event.detail === 0)
 }
 </script>
 
@@ -30,7 +30,7 @@ function confirm() {
       @touchstart.stop
       @keydown.stop
       @dblclick.stop
-      @click.stop="confirm"
+      @click.stop="confirm($event)"
     >
       <span class="beat-grid-quality-dot" />
     </button>

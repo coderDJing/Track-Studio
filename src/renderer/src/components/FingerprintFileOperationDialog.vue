@@ -4,6 +4,7 @@ import DialogActionFooter from './DialogActionFooter.vue'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { uniqueRendererFilePaths } from '@renderer/utils/filePathComparison'
@@ -22,6 +23,7 @@ const shell = useTemplateRef<HTMLElement>('shell')
 const resultHeading = useTemplateRef<HTMLElement>('resultHeading')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => cancel())
+useConfirmDialogPresence()
 
 const paths = ref<string[]>([])
 const choosing = ref(false)
@@ -114,6 +116,7 @@ const handleConfirm = async () => {
   if (choosing.value || submitting.value || dismissed || blockedHint.value || !file.value) return
   submitting.value = true
   errorText.value = ''
+  shell.value?.focus({ preventScroll: true })
   const ipc = window.electron.ipcRenderer
   try {
     if (props.operation === 'scan') {
@@ -131,6 +134,7 @@ const handleConfirm = async () => {
         'importSongFingerprint',
         file.value
       )
+      if (dismissed) return
       if (result === 'error') {
         paths.value = []
         throw new Error('FINGERPRINT_INVALID_BACKUP')
@@ -138,6 +142,7 @@ const handleConfirm = async () => {
       receipt.value = result
     } else {
       const result: FingerprintExportReceipt = await ipc.invoke('exportSongFingerprint', file.value)
+      if (dismissed) return
       receipt.value = result
     }
   } catch (error) {
@@ -146,12 +151,12 @@ const handleConfirm = async () => {
       shell.value?.focus({ preventScroll: true })
     }
   } finally {
-    submitting.value = false
+    if (!dismissed) submitting.value = false
   }
 }
 
 const handleKeydown = (event: KeyboardEvent) => {
-  if (receipt.value || event.ctrlKey || event.metaKey || event.altKey) return
+  if (receipt.value || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
   if (event.key.toLowerCase() === 'e' || (event.key === 'Enter' && event.target === shell.value)) {
     runDialogShortcut(event, handleConfirm)
   }
@@ -164,7 +169,11 @@ const revealBackup = () => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       class="inner"
@@ -214,7 +223,7 @@ const revealBackup = () => {
           </template>
         </div>
         <p class="hint">{{ t('fingerprints.backupMode', { mode: displayedMode }) }}</p>
-        <p v-if="errorText" role="alert" class="file-error">{{ errorText }}</p>
+        <p v-if="errorText" role="alert" class="file-error selectable">{{ errorText }}</p>
         <p v-if="submitting" role="status" class="hint">
           {{ t('fingerprints.savingFingerprints') }}
         </p>

@@ -791,6 +791,7 @@ export const useHorizontalBrowseAudioEditController = (
     (editMode) => {
       if (!editMode) return
       gridDirty.value = false
+      session.syncFollowersFromSong()
     },
     { immediate: true }
   )

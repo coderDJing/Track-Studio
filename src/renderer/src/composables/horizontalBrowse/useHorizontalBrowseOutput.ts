@@ -131,6 +131,7 @@ export const useHorizontalBrowseOutput = ({
     faderDragging.value = true
     activePointerId = event.pointerId
     capturedTarget = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+    capturedTarget?.focus?.({ preventScroll: true })
     try {
       capturedTarget?.setPointerCapture?.(event.pointerId)
     } catch {}

@@ -142,9 +142,34 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
     return true
   }
 
+  let capturedWrapEl: HTMLElement | null = null
+
+  const handleLostPointerCapture = () => {
+    stopDragging(false)
+  }
+
+  watch(
+    () => options.hasSong(),
+    (active) => {
+      if (!active && options.dragging.value) {
+        stopDragging(false)
+      }
+    },
+    { flush: 'sync' }
+  )
+
   const handleDragPointerMove = (event: PointerEvent) => {
     if (!options.dragging.value) return
     if (activeDragPointerId !== null && event.pointerId !== activeDragPointerId) return
+    if (
+      event.type === 'pointermove' &&
+      event.pointerType === 'mouse' &&
+      typeof event.buttons === 'number' &&
+      (event.buttons & 1) === 0
+    ) {
+      stopDragging(true)
+      return
+    }
     if (event.pointerType === 'touch') {
       event.preventDefault()
     }
@@ -187,8 +212,21 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
       finalPreviewStartSec,
       committed && options.linkedDragActive?.() === true
     )
+    const prevPointerId = activeDragPointerId
+    const prevCapturedEl = capturedWrapEl
+    capturedWrapEl = null
     options.dragging.value = false
     activeDragPointerId = null
+    if (prevCapturedEl) {
+      prevCapturedEl.removeEventListener('lostpointercapture', handleLostPointerCapture)
+      if (prevPointerId !== null) {
+        try {
+          if (prevCapturedEl.hasPointerCapture?.(prevPointerId)) {
+            prevCapturedEl.releasePointerCapture(prevPointerId)
+          }
+        } catch {}
+      }
+    }
     options.scrubPreview.stop({
       flushPending: committed && refreshWaveform && !shouldBounceNegativeReleaseToStart
     })
@@ -227,6 +265,14 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
         : options.previewStartSec.value
     options.previewStartSec.value = dragStartSec
     options.scrubPreview.start(options.resolvePreviewAnchorSec())
+    const wrap = options.wrapRef.value
+    if (wrap) {
+      try {
+        wrap.setPointerCapture?.(event.pointerId)
+        wrap.addEventListener('lostpointercapture', handleLostPointerCapture)
+        capturedWrapEl = wrap
+      } catch {}
+    }
     window.addEventListener('pointermove', handleDragPointerMove, { passive: false })
     window.addEventListener('pointerup', handleWindowPointerUp, { passive: true })
     window.addEventListener('pointercancel', handleWindowPointerCancel, { passive: true })
@@ -248,7 +294,7 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
 
   const handlePointerDown = (event: PointerEvent) => {
     const durationSec = options.resolvePreviewDurationSec()
-    if (event.button !== 0 || options.dragging.value) return
+    if (event.isPrimary === false || event.button !== 0 || options.dragging.value) return
     if (!options.hasSong() || !durationSec) return
     if (options.handlePreviewMouseDownForGridTargetSelect(event)) {
       options.emitToolbarState()

@@ -31,6 +31,7 @@ import selectSongListDialog from '@renderer/components/selectSongListDialog.vue'
 import BpmTap from './BpmTap.vue'
 import PlaybackRangeHandles from './PlaybackRangeHandles.vue'
 import PlayerCoverSlot from './PlayerCoverSlot.vue'
+import PlayerSongInfoCard from './PlayerSongInfoCard.vue'
 import PlayerStructureRail from './PlayerStructureRail.vue'
 import { usePlayerHotkeys } from './usePlayerHotkeys'
 import { usePlayerControlsLogic } from './usePlayerControlsLogic'
@@ -72,7 +73,11 @@ import {
 } from '@renderer/utils/mainWindowPlaybackHandoff'
 import { normalizeSongStructureAnalysis } from '@shared/songStructure'
 import { projectSongBeatGridMapV2ToFixedGrid } from '@shared/songBeatGridMapV2'
-import { endPlayerSongDrag, startPlayerSongDrag } from '@renderer/utils/songCart/playerSongDrag'
+import {
+  endPlayerSongDrag,
+  endPlayerSongDragForOrigin,
+  startPlayerSongDrag
+} from '@renderer/utils/songCart/playerSongDrag'
 import { useMainPlayerSongDrop } from './useMainPlayerSongDrop'
 import { useMainPlayerMiniPlayer } from './useMainPlayerMiniPlayer'
 import { createMainPlayerGlobalShortcutHandler } from './createMainPlayerGlobalShortcutHandler'
@@ -650,6 +655,7 @@ const handleGlobalPlayerShortcut = createMainPlayerGlobalShortcutHandler({
 // 初始化与销毁
 
 onUnmounted(() => {
+  endPlayerSongDragForOrigin('browser')
   runtime.playerReady = false
   runtime.playingData.playing = false
   keyboardPercentSeek.clear('unmount')
@@ -695,6 +701,7 @@ watch(
     }
 
     if (newSong === null) {
+      endPlayerSongDragForOrigin('browser')
       if (audioPlayer.value) {
         ignoreNextEmptyError.value = true
         audioPlayer.value.empty()
@@ -722,7 +729,6 @@ watch(
         return
       }
       const newPath = newSong.filePath
-      setCoverByIPC(newPath)
       requestLoadSong(newPath)
     } else if (
       newSong &&
@@ -804,39 +810,19 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
         @cover-dragend="handlePlayerCoverDragEnd"
       />
       <transition name="fade">
-        <div
+        <PlayerSongInfoCard
           v-if="songInfoShow"
-          class="songInfo"
+          class="songInfoPopup"
+          :cover-url="coverBlobUrl"
+          :placeholder-src="placeholderLogo"
+          :title-text="runtime.playingData.playingSong?.title || ''"
+          :artist-text="runtime.playingData.playingSong?.artist || ''"
+          :album-text="runtime.playingData.playingSong?.album || ''"
+          :label-text="runtime.playingData.playingSong?.label || ''"
           @mouseenter="handleSongInfoMouseEnter"
           @mouseleave="handleSongInfoMouseLeave"
-        >
-          <div class="cover unselectable" @contextmenu.prevent="showCoverContextMenu">
-            <img
-              v-if="coverBlobUrl"
-              :src="coverBlobUrl"
-              style="width: 280px; height: 280px"
-              draggable="false"
-            />
-            <img
-              v-else
-              :src="placeholderLogo"
-              style="width: 48px; height: 48px"
-              draggable="false"
-            />
-          </div>
-          <div style="font-size: 14px" class="info">
-            {{ runtime.playingData.playingSong?.title }}
-          </div>
-          <div style="font-size: 12px" class="info">
-            {{ runtime.playingData.playingSong?.artist }}
-          </div>
-          <div style="font-size: 10px" class="info">
-            {{ runtime.playingData.playingSong?.album }}
-          </div>
-          <div style="font-size: 10px" class="info">
-            {{ runtime.playingData.playingSong?.label }}
-          </div>
-        </div>
+          @cover-contextmenu="showCoverContextMenu"
+        />
       </transition>
       <div
         class="controlsContainer"
@@ -880,6 +866,8 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
             :visible-duration-sec="playerWaveformDurationSec"
             anchor="top"
             size="compact"
+            clickable
+            @marker-click="playAtSeconds($event.sec)"
           />
           <HotCueMarkersLayer
             :hot-cues="runtime.playingData.playingSong?.hotCues || []"
@@ -931,36 +919,11 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
   background-color: color-mix(in srgb, var(--accent) 8%, var(--bg));
 }
 
-.songInfo {
-  width: 300px;
-  height: 370px;
-  background-color: var(--bg-elev);
+.songInfoPopup {
   position: absolute;
   bottom: 25px;
   left: 50px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  padding-top: 10px;
   z-index: var(--z-popover);
-  color: var(--text);
-
-  .cover {
-    width: 100%;
-    height: 280px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-  }
-
-  .info {
-    width: 100%;
-    padding: 5px 10px 0;
-    box-sizing: border-box;
-    white-space: nowrap;
-    text-align: center;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
 }
 
 .fade-enter-active,
@@ -968,7 +931,7 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
   transition: opacity 0.15s;
 }
 
-.fade-enter,
+.fade-enter-from,
 .fade-leave-to {
   opacity: 0;
 }

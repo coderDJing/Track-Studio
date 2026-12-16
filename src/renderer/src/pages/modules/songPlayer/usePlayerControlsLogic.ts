@@ -645,14 +645,19 @@ export function usePlayerControlsLogic({
       actionMode: LibraryTransferActionMode
     }
   ) => {
+    const capturedSongToMove = !remote ? songToMoveRef.value : null
+    if (!remote) {
+      selectSongListDialogShow.value = false
+      songToMoveRef.value = null
+    }
     if (isFileOperationInProgress.value) {
       return
     }
 
     // 使用存储的歌曲信息或当前播放的歌曲
     const moveContext =
-      !remote && songToMoveRef.value && songToMoveRef.value.song
-        ? songToMoveRef.value
+      !remote && capturedSongToMove && capturedSongToMove.song
+        ? capturedSongToMove
         : runtime.playingData.playingSong
           ? {
               song: runtime.playingData.playingSong,
@@ -690,26 +695,33 @@ export function usePlayerControlsLogic({
         sourceListUuid === NETEASE_DOWNLOADED_UUID ||
         isNeteasePreviewUrl(sourceSong.filePath))
     ) {
-      await appendNeteaseSongsToSet({
-        playlistUuid: targetListUuid,
-        songs: [sourceSong],
-        originPlaylistUuid: sourceListUuid,
-        originPathSnapshot: '网易云音乐'
-      })
-      selectSongListDialogShow.value = false
-      songToMoveRef.value = null
+      isFileOperationInProgress.value = true
+      try {
+        await appendNeteaseSongsToSet({
+          playlistUuid: targetListUuid,
+          songs: [sourceSong],
+          originPlaylistUuid: sourceListUuid,
+          originPathSnapshot: '网易云音乐'
+        })
+      } finally {
+        isFileOperationInProgress.value = false
+      }
       return
     }
     if (isNeteaseStreamSong(sourceSong)) {
-      const resolved = await withResolvedNeteasePath(sourceSong)
+      isFileOperationInProgress.value = true
+      let resolved: ISongInfo | null
+      try {
+        resolved = await withResolvedNeteasePath(sourceSong)
+      } finally {
+        isFileOperationInProgress.value = false
+      }
       if (!resolved) return
       sourceSong = resolved
       songToMove = toIpcCloneablePayload(sourceSong)
     }
 
     if (isMixtapeTarget && isNoBpmSong(songToMove)) {
-      selectSongListDialogShow.value = false
-      songToMoveRef.value = null
       emitter.emit('songsArea/clipboardHint', {
         message: t('mixtape.noBpmBlocked')
       })
@@ -717,9 +729,6 @@ export function usePlayerControlsLogic({
     }
 
     if (!readOnlySource && targetListUuid === moveContext.sourceListUuid && !isSetTarget) {
-      // 移动到当前列表，无需操作
-      // 重置存储的歌曲信息
-      songToMoveRef.value = null
       return
     }
 
@@ -727,9 +736,6 @@ export function usePlayerControlsLogic({
     const filePathToMove = songToMove.filePath
     const targetDirPath =
       isMixtapeTarget || isSetTarget ? '' : libraryUtils.findDirPathByUuid(targetListUuid)
-
-    // 重置存储的歌曲信息
-    songToMoveRef.value = null
 
     if (!isMixtapeTarget && !isSetTarget && !targetDirPath) {
       console.error(
@@ -740,8 +746,6 @@ export function usePlayerControlsLogic({
     }
 
     try {
-      selectSongListDialogShow.value = false // 关闭对话框
-
       if (isSetTarget) {
         if (sourceRequiresVaultCopy) {
           await appendExternalSongsToSet({

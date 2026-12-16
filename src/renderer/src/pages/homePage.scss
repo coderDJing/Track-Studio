@@ -162,8 +162,13 @@
   pointer-events: none;
 }
 
+.splitSongsAreaDivider:focus-visible {
+  outline: none;
+}
+
 .splitSongsAreaDivider.is-hovered::before,
-.splitSongsAreaDivider.is-resizing::before {
+.splitSongsAreaDivider.is-resizing::before,
+.splitSongsAreaDivider:focus-visible::before {
   opacity: 1;
 }
 

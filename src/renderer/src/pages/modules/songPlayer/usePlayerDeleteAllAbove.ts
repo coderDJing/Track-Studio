@@ -212,11 +212,17 @@ export const createDelAllAbove = (params: {
       return
     }
 
+    const originalPlayingSong = runtime.playingData.playingSong
     const currentSongListUUID = runtime.playingData.playingSongListUUID
+    const isSamePlaybackTarget = () =>
+      runtime.playingData.playingSongListUUID === currentSongListUUID &&
+      runtime.playingData.playingSong !== null &&
+      normalizePath(runtime.playingData.playingSong.filePath) ===
+        normalizePath(originalPlayingSong.filePath)
     const target = resolvePlaybackDeleteAllAboveTarget({
       listUuid: currentSongListUUID,
       listData: runtime.playingData.playingSongListData,
-      playingSong: runtime.playingData.playingSong,
+      playingSong: originalPlayingSong,
       libraryType: libraryUtils.getLibraryTreeByUUID(currentSongListUUID)?.type,
       caseInsensitiveFilePath
     })
@@ -238,59 +244,84 @@ export const createDelAllAbove = (params: {
       isNeteasePlaylistUuid(currentSongListUUID) ||
       currentSongListUUID === NETEASE_DOWNLOADED_UUID
     ) {
-      if (
-        isNeteasePlaylistUuid(currentSongListUUID) &&
-        canRemoveTracksFromNeteasePlaylist(runtime.libraryTree, currentSongListUUID)
-      ) {
-        const songIds = target.songs
+      isFileOperationInProgress.value = true
+      try {
+        if (
+          isNeteasePlaylistUuid(currentSongListUUID) &&
+          canRemoveTracksFromNeteasePlaylist(runtime.libraryTree, currentSongListUUID)
+        ) {
+          const songIds = target.songs
+            .map((item) => item.neteaseSongId)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+          if (songIds.length > 0) {
+            await removeNeteasePlaylistTracks({
+              playlistId: getNeteasePlaylistId(currentSongListUUID),
+              songIds
+            })
+          }
+          return
+        }
+        // 「查看已下载」或不能改的收藏歌单/专辑：只删已下载缓存，歌单本身不受影响。
+        const neteaseSongIds = target.songs
+          .filter((item) => item.neteaseDownloaded === true)
           .map((item) => item.neteaseSongId)
           .filter((id): id is string => typeof id === 'string' && id.length > 0)
-        if (songIds.length > 0) {
-          await removeNeteasePlaylistTracks({
-            playlistId: getNeteasePlaylistId(currentSongListUUID),
-            songIds
+        if (neteaseSongIds.length > 0) {
+          await deleteNeteaseLocalFiles(neteaseSongIds)
+        } else {
+          await confirm({
+            title: t('dialog.hint'),
+            content: [t('netease.nothingDownloadedToDelete')],
+            confirmShow: false
           })
         }
-        return
-      }
-      // 「查看已下载」或不能改的收藏歌单/专辑：只删已下载缓存，歌单本身不受影响。
-      const neteaseSongIds = target.songs
-        .filter((item) => item.neteaseDownloaded === true)
-        .map((item) => item.neteaseSongId)
-        .filter((id): id is string => typeof id === 'string' && id.length > 0)
-      if (neteaseSongIds.length > 0) {
-        await deleteNeteaseLocalFiles(neteaseSongIds)
-      } else {
-        await confirm({
-          title: t('dialog.hint'),
-          content: [t('netease.nothingDownloadedToDelete')],
-          confirmShow: false
-        })
+      } finally {
+        isFileOperationInProgress.value = false
       }
       return
     }
 
     const isInRecycleBin = currentSongListUUID === RECYCLE_BIN_UUID
+    isFileOperationInProgress.value = true
     if (!options?.confirmed) {
-      const content = [t('tracks.confirmDeleteAllAbovePlaying', { count: delPaths.length })]
-      if (isInRecycleBin) {
-        content.push(t('tracks.confirmDeleteAllAbove'), t('tracks.deleteHint'))
+      let res: Awaited<ReturnType<typeof confirm>>
+      try {
+        const content = [t('tracks.confirmDeleteAllAbovePlaying', { count: delPaths.length })]
+        if (isInRecycleBin) {
+          content.push(t('tracks.confirmDeleteAllAbove'), t('tracks.deleteHint'))
+        }
+        res = await confirm({
+          title: t('common.delete'),
+          confirmText: t(
+            isInRecycleBin ? 'recycleBin.permanentlyDelete' : 'recycleBin.moveToRecycleBin'
+          ),
+          content
+        })
+      } catch (error) {
+        isFileOperationInProgress.value = false
+        throw error
       }
-      const res = await confirm({
-        title: t('common.delete'),
-        confirmText: t(
-          isInRecycleBin ? 'recycleBin.permanentlyDelete' : 'recycleBin.moveToRecycleBin'
-        ),
-        content
-      })
-      if (res !== 'confirm') return
+      if (res !== 'confirm' || !isSamePlaybackTarget()) {
+        isFileOperationInProgress.value = false
+        return
+      }
     }
 
-    isFileOperationInProgress.value = true
     const operationStartedAt = performance.now()
     const setupStartedAt = performance.now()
     const currentPlayingListSnapshot = [...runtime.playingData.playingSongListData]
-    const remainingList = currentPlayingListSnapshot.slice(target.playingIndex)
+    const currentTarget = resolvePlaybackDeleteAllAboveTarget({
+      listUuid: currentSongListUUID,
+      listData: currentPlayingListSnapshot,
+      playingSong: originalPlayingSong,
+      libraryType: libraryUtils.getLibraryTreeByUUID(currentSongListUUID)?.type,
+      caseInsensitiveFilePath
+    })
+    if (!currentTarget) {
+      isFileOperationInProgress.value = false
+      return
+    }
+    const remainingList = currentPlayingListSnapshot.slice(currentTarget.playingIndex)
     const optimisticRestoreItems = buildSongsAreaOptimisticRestoreItems(
       currentSongListUUID,
       delPaths
@@ -304,7 +335,9 @@ export const createDelAllAbove = (params: {
 
     try {
       const optimisticApplyStartedAt = performance.now()
-      runtime.playingData.playingSongListData = remainingList
+      if (runtime.playingData.playingSongListUUID === currentSongListUUID) {
+        runtime.playingData.playingSongListData = remainingList
+      }
       emitter.emit('songsArea/optimistic-remove', {
         listUUID: currentSongListUUID,
         paths: delPaths
@@ -327,7 +360,7 @@ export const createDelAllAbove = (params: {
           pendingBackgroundDeletes.set(jobId, {
             listUUID: currentSongListUUID,
             restoreItems: optimisticRestoreItems,
-            removedFromPlayback: currentPlayingListSnapshot.slice(0, target.playingIndex)
+            removedFromPlayback: currentPlayingListSnapshot.slice(0, currentTarget.playingIndex)
           })
           const buffered = bufferedBackgroundCompletions.get(jobId)
           if (buffered !== undefined) {
@@ -366,9 +399,11 @@ export const createDelAllAbove = (params: {
               (item) => !removedNormalizedSet.has(normalizePath(item.song.filePath))
             )
           : []
-      runtime.playingData.playingSongListData = currentPlayingListSnapshot.filter(
-        (item) => !removedNormalizedSet.has(normalizePath(item.filePath))
-      )
+      if (runtime.playingData.playingSongListUUID === currentSongListUUID) {
+        runtime.playingData.playingSongListData = currentPlayingListSnapshot.filter(
+          (item) => !removedNormalizedSet.has(normalizePath(item.filePath))
+        )
+      }
       reconcileMs = performance.now() - reconcileStartedAt
       if (failedRestoreItems.length > 0) {
         emitter.emit('songsArea/optimistic-restore', {
@@ -418,7 +453,10 @@ export const createDelAllAbove = (params: {
         { restoredFailed: optimisticRestoreItems.length > 0 }
       )
     } finally {
-      if (shouldRestorePlaybackList) {
+      if (
+        shouldRestorePlaybackList &&
+        runtime.playingData.playingSongListUUID === currentSongListUUID
+      ) {
         runtime.playingData.playingSongListData = currentPlayingListSnapshot
       }
       isFileOperationInProgress.value = false

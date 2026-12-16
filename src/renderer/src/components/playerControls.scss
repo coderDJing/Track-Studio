@@ -69,7 +69,7 @@
   transition: opacity 0.15s;
 }
 
-.fade-enter,
+.fade-enter-from,
 .fade-leave-to {
   opacity: 0;
 }
@@ -159,13 +159,13 @@ img {
   .buttonIcon img {
     filter: grayscale(1) brightness(0.58);
   }
-  .buttonIcon:hover img {
+  .buttonIcon:not(:disabled):hover img {
     filter: grayscale(1) brightness(0);
   }
   .miniWindowIcon {
     background: #767676;
   }
-  .miniWindowButton:hover .miniWindowIcon {
+  .miniWindowButton:not(:disabled):hover .miniWindowIcon {
     background: #000000;
     filter: none;
   }

@@ -84,6 +84,7 @@ import { markGlobalSongSearchDirty } from './services/globalSongSearch'
 import { registerPlayHistoryHandlers } from './ipc/playHistoryHandlers'
 import { registerSongCartHandlers } from './ipc/songCartHandlers'
 import { registerPioneerDeviceLibraryHandlers } from './ipc/pioneerDeviceLibraryHandlers'
+import { registerDjFrkbAnalysisHandlers } from './ipc/djFrkbAnalysisHandlers'
 import { registerRekordboxDesktopLibraryHandlers } from './ipc/rekordboxDesktopLibraryHandlers'
 import { registerExternalLibraryHandlers } from './ipc/externalLibraryHandlers'
 import { registerIcloudLibraryHandlers } from './ipc/icloudLibraryHandlers'
@@ -386,6 +387,7 @@ registerSpotifySearchHandlers()
 registerPlayHistoryHandlers()
 registerSongCartHandlers()
 registerPioneerDeviceLibraryHandlers()
+registerDjFrkbAnalysisHandlers()
 registerRekordboxDesktopLibraryHandlers()
 registerExternalLibraryHandlers()
 registerIcloudLibraryHandlers()

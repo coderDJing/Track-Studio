@@ -184,9 +184,17 @@ export function useSongLoader(params: {
 
   const setLoadPlayIntent = (play: boolean) => {
     playOnReady = play
-    if (!play && audioPlayer.value?.isReady()) {
+    const player = audioPlayer.value
+    if (!player?.isReady()) return
+    if (!play) {
       runtime.playerReady = true
       runtime.isSwitchingSong = false
+      return
+    }
+    if (!isLoadingBlob.value) {
+      runtime.playerReady = true
+      runtime.isSwitchingSong = false
+      if (!player.isPlaying()) player.play()
     }
   }
   let failedRequest = -1
@@ -388,11 +396,16 @@ export function useSongLoader(params: {
   }
 
   const fetchWaveformCache = async (filePath: string, requestId: number) => {
+    const playingSong = runtime.playingData.playingSong
+    const playingListUUID = runtime.playingData.playingSongListUUID
+    const isExternalRekordbox = isRekordboxExternalPlaybackSource(playingListUUID, playingSong)
     if (
-      isRekordboxExternalPlaybackSource(
-        runtime.playingData.playingSongListUUID,
-        runtime.playingData.playingSong
-      )
+      isExternalRekordbox &&
+      (playingSong?.externalSourceKind === 'desktop' ||
+        String(playingListUUID || '')
+          .trim()
+          .toLowerCase()
+          .startsWith('desktop:'))
     ) {
       return false
     }
@@ -401,7 +414,8 @@ export function useSongLoader(params: {
     try {
       response = await window.electron.ipcRenderer.invoke('waveform-global-overview-cache:batch', {
         filePaths: [filePath],
-        queueIfMissing: false
+        queueIfMissing: false,
+        manualOnly: isExternalRekordbox
       })
     } catch {
       response = null
@@ -418,6 +432,7 @@ export function useSongLoader(params: {
       tracePlayerWaveform('loader', 'formal-cache:miss', filePath)
       return false
     }
+    playerInstance.setPioneerPreviewWaveformData(null)
     playerInstance.setCompactVisualWaveformData(compactVisualWaveformData)
     tracePlayerWaveform('loader', 'formal-cache:hit', filePath, {
       duration: Number(compactVisualWaveformData.duration || 0),
@@ -516,7 +531,10 @@ export function useSongLoader(params: {
         }
         playerInstance.play(currentSec)
       } catch (playError: unknown) {
-        if (!isAbortError(playError)) {
+        if (isAbortError(playError)) {
+          runtime.isSwitchingSong = false
+          runtime.playerReady = playerInstance.isReady()
+        } else {
           void handleSongLoadError(filePath, false)
         }
       } finally {
@@ -545,7 +563,7 @@ export function useSongLoader(params: {
     if (!playerInstance) return
 
     const cloudPlayback = isIcloudPlaybackUrl(filePath)
-    if (!cloudPlayback) setCoverByIPC(filePath)
+    setCoverByIPC(filePath)
     // Transport visibility is independent from optional analyzed waveform data.
     waveformShow.value = true
     resolveBpmValue()
@@ -594,13 +612,21 @@ export function useSongLoader(params: {
         }
 
         if (externalWaveformSource) {
-          void fetchPioneerPreviewWaveform(
-            filePath,
-            externalWaveformSource.sourceKind,
-            externalWaveformSource.rootPath,
-            externalWaveformSource.analyzePath,
-            requestId
-          )
+          void (async () => {
+            if (externalWaveformSource.sourceKind === 'usb') {
+              const hasManual = await fetchWaveformCache(filePath, requestId)
+              if (hasManual) return
+            }
+            if (requestId !== currentLoadRequestId.value) return
+            if (!sameRendererFilePath(runtime.playingData.playingSong?.filePath, filePath)) return
+            await fetchPioneerPreviewWaveform(
+              filePath,
+              externalWaveformSource.sourceKind,
+              externalWaveformSource.rootPath,
+              externalWaveformSource.analyzePath,
+              requestId
+            )
+          })()
         } else {
           void (async () => {
             const hasCachedWaveform = await fetchWaveformCache(filePath, requestId)

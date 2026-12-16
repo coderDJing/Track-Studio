@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { t, tLabel } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
 
@@ -26,11 +25,14 @@ const emit = defineEmits<{
   (event: 'cancel'): void
 }>()
 
-const uuid = uuidV4()
 useConfirmDialogPresence()
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, () => cancel(), { focusShell: false })
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 const target = ref<'overwrite' | 'new-version'>('new-version')
 const format = ref<'original' | 'wav'>('original')
 const footer = ref<InstanceType<typeof DialogActionFooter> | null>(null)
@@ -74,65 +76,86 @@ watch(dialogVisible, (visible) => {
 const willOverwrite = computed(() => effectiveCanOverwrite.value && target.value === 'overwrite')
 
 const confirm = () => {
+  if (closing.value) return
   const nextTarget = willOverwrite.value ? 'overwrite' : 'new-version'
+  const nextFormat = format.value
   closeWithAnimation(() => {
-    emit('confirm', { target: nextTarget, format: format.value })
+    emit('confirm', { target: nextTarget, format: nextFormat })
   })
 }
 
 const cancel = () => {
+  if (closing.value) return
   closeWithAnimation(() => emit('cancel'))
 }
 
 const isInteractiveShortcutTarget = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
+  target instanceof Element &&
   Boolean(
     target.closest(
       'button, a, input, textarea, select, [role="button"], [role="checkbox"], [role="radio"], [contenteditable]:not([contenteditable="false"])'
     )
   )
 
-onMounted(() => {
-  hotkeys('E,Enter', uuid, (event) => {
-    if (willOverwrite.value || event.isComposing || event.keyCode === 229) return
-    if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
-    event.preventDefault()
-    confirm()
-  })
-  hotkeys('Esc', uuid, (event) => {
-    if (event.isComposing || event.keyCode === 229) return
-    event.preventDefault()
-    cancel()
-  })
-  utils.setHotkeysScpoe(uuid)
-})
-onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
-})
+const isTextEntryTarget = (target: EventTarget | null) =>
+  target instanceof Element &&
+  Boolean(
+    target.closest(
+      'input:not([type="checkbox"]):not([type="radio"]), textarea, select, [role="combobox"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
+
+const handleDialogKeydown = (event: KeyboardEvent) => {
+  if (
+    closing.value ||
+    willOverwrite.value ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return
+  const key = event.key.toLowerCase()
+  if (key === 'e' && !isTextEntryTarget(event.target)) {
+    runDialogShortcut(event, confirm)
+  } else if (event.key === 'Enter' && !isInteractiveShortcutTarget(event.target)) {
+    runDialogShortcut(event, confirm)
+  }
+}
 </script>
 
 <template>
   <div
     class="dialog unselectable"
     :class="{ 'dialog-visible': dialogVisible }"
-    role="dialog"
-    aria-modal="true"
-    :aria-labelledby="`${uuid}-title`"
     style="font-size: 14px"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
       class="inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="`${uuid}-title`"
       tabindex="-1"
       style="display: flex; flex-direction: column; width: 460px; height: auto"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc.stop="handleEscape"
+      @keydown="handleDialogKeydown"
     >
       <div class="dialog-title dialog-header">
         <span :id="`${uuid}-title`">{{ t('audioEdit.saveTitle') }}</span>
       </div>
-      <div class="audio-edit-save">
-        <div class="audio-edit-save__song">{{ originalTitle }}</div>
+      <div class="audio-edit-save" :inert="closing">
+        <bubbleBoxTrigger
+          tag="div"
+          class="audio-edit-save__song"
+          :title="originalTitle"
+          only-when-overflow
+        >
+          {{ originalTitle }}
+        </bubbleBoxTrigger>
         <p v-if="pitchSummary" class="audio-edit-save__pitch">{{ pitchSummary }}</p>
         <div class="audio-edit-save__label">{{ tLabel('audioEdit.saveTarget') }}</div>
         <singleRadioGroup
@@ -180,6 +203,9 @@ onUnmounted(() => {
       </div>
       <DialogActionFooter
         ref="footer"
+        :inert="closing"
+        :action-disabled="closing"
+        :cancel-disabled="closing"
         :action-label="
           t(willOverwrite ? 'audioEdit.confirmOverwrite' : 'audioEdit.confirmNewVersion')
         "

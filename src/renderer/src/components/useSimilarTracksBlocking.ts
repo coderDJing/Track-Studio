@@ -146,6 +146,8 @@ export function useSimilarTracksBlocking(options: {
       }
       blockedRecommendationKeys.value = nextKeys
       lastBlockedUndo.value = null
+      await nextTick()
+      options.shell.value?.focus({ preventScroll: true })
     } catch {
       blockListError.value = t('similarTracks.undoBlockFailed')
     } finally {
@@ -155,6 +157,7 @@ export function useSimilarTracksBlocking(options: {
 
   const dismissUndoBanner = () => {
     lastBlockedUndo.value = null
+    void nextTick(() => options.shell.value?.focus({ preventScroll: true }))
   }
 
   return {

@@ -24,6 +24,7 @@ export const useAcoustIdKey = (
   const isDirty = computed(() => draft.value.trim() !== (runtime.setting.acoustIdUserKey || ''))
   let inFlight: Promise<boolean> | null = null
   let savedTimer: ReturnType<typeof setTimeout> | null = null
+  let unmounted = false
 
   const clearSavedNotice = () => {
     savedNotice.value = false
@@ -33,17 +34,28 @@ export const useAcoustIdKey = (
     }
   }
 
-  if (getCurrentInstance()) onBeforeUnmount(clearSavedNotice)
+  if (getCurrentInstance()) {
+    onBeforeUnmount(() => {
+      unmounted = true
+      clearSavedNotice()
+    })
+  }
 
   void window.electron.ipcRenderer
     .invoke('acoustid:getClientKeyStatus')
     .then((status: { hasAppKey?: boolean } | null) => {
-      if (typeof status?.hasAppKey === 'boolean') hasAppKey.value = status.hasAppKey
+      if (!unmounted && typeof status?.hasAppKey === 'boolean') hasAppKey.value = status.hasAppKey
     })
     .catch(() => {})
 
   const openApplicationPage = () => {
     window.electron.ipcRenderer.send('openLocalBrowser', ACOUSTID_USER_KEY_LOGIN_URL)
+  }
+
+  const revertDraft = () => {
+    draft.value = runtime.setting.acoustIdUserKey || ''
+    errorText.value = ''
+    clearSavedNotice()
   }
 
   const handleBlur = async (): Promise<boolean> => {
@@ -60,22 +72,24 @@ export const useAcoustIdKey = (
           try {
             await window.electron.ipcRenderer.invoke('acoustid:validateClientKey', value)
           } catch (error) {
-            errorText.value = mapAcoustIdClientError(getErrorMessage(error))
+            if (!unmounted) errorText.value = mapAcoustIdClientError(getErrorMessage(error))
             return false
           }
         }
+        if (unmounted) return false
         await persist('acoustIdUserKey', { acoustIdUserKey: value })
+        if (unmounted) return true
         savedNotice.value = true
         savedTimer = setTimeout(() => {
           savedTimer = null
-          savedNotice.value = false
+          if (!unmounted) savedNotice.value = false
         }, 2500)
         return true
       } catch {
-        errorText.value = t('metadata.acoustidKeySaveFailed')
+        if (!unmounted) errorText.value = t('metadata.acoustidKeySaveFailed')
         return false
       } finally {
-        validating.value = false
+        if (!unmounted) validating.value = false
         inFlight = null
       }
     })()
@@ -91,6 +105,7 @@ export const useAcoustIdKey = (
     acoustIdKeyDirty: isDirty,
     acoustIdHasAppKey: hasAppKey,
     openAcoustIdSite: openApplicationPage,
-    handleAcoustIdKeyBlur: handleBlur
+    handleAcoustIdKeyBlur: handleBlur,
+    revertAcoustIdKeyDraft: revertDraft
   }
 }

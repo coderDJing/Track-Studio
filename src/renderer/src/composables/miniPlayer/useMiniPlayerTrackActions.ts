@@ -102,6 +102,8 @@ export function useMiniPlayerTrackActions({
         content: [t('tracks.confirmDeletePlaying'), t('tracks.deleteHint')],
         confirmShow: true,
         confirmText: t('recycleBin.permanentlyDelete'),
+        destructive: true,
+        confirmOnEnter: false,
         innerWidth: 400
       })
       if (result.type !== 'confirm' || !result.ok) return
@@ -133,6 +135,8 @@ export function useMiniPlayerTrackActions({
       content,
       confirmShow: true,
       confirmText: t(isRecycle ? 'recycleBin.permanentlyDelete' : 'tracks.deleteAllAbove'),
+      destructive: true,
+      confirmOnEnter: false,
       innerWidth: 400
     })
     if (result.type !== 'confirm' || !result.ok) return

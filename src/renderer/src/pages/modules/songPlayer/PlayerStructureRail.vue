@@ -109,7 +109,7 @@ const activeSection = computed(() => {
   flex: 0 0 8px;
   width: 100%;
   height: 8px;
-  overflow: hidden;
+  overflow: visible;
   border-radius: 0;
   background: color-mix(in srgb, var(--structure-rail-bg, var(--waveform-bg)) 86%, var(--border));
   pointer-events: auto;
@@ -121,6 +121,7 @@ const activeSection = computed(() => {
 }
 
 .player-structure-rail__segment {
+  --structure-segment-bg: var(--structure-groove);
   position: absolute;
   top: 0;
   display: flex;
@@ -134,8 +135,7 @@ const activeSection = computed(() => {
   border-radius: 0;
   padding: 0;
   appearance: none;
-  opacity: var(--structure-strength, 0.62);
-  background: var(--structure-groove);
+  background: transparent;
   cursor: pointer;
   box-shadow:
     inset 1px 0 0 rgba(255, 255, 255, 0.34),
@@ -143,15 +143,26 @@ const activeSection = computed(() => {
     0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
+.player-structure-rail__segment::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--structure-segment-bg);
+  opacity: max(0.68, var(--structure-strength, 0.72));
+  pointer-events: none;
+}
+
 .player-structure-rail__segment:focus-visible {
-  outline: none;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.72),
-    0 0 0 1px rgba(0, 0, 0, 0.34);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  z-index: 2;
+}
+
+.player-structure-rail__segment--active::before {
+  opacity: min(1, calc(var(--structure-strength, 0.68) + 0.28));
 }
 
 .player-structure-rail__segment--active {
-  opacity: min(1, calc(var(--structure-strength, 0.62) + 0.24));
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.44),
     0 0 0 1px rgba(255, 255, 255, 0.16),
@@ -212,30 +223,30 @@ const activeSection = computed(() => {
   pointer-events: none;
 }
 .player-structure-rail__segment--intro {
-  background: var(--structure-intro);
+  --structure-segment-bg: var(--structure-intro);
 }
 
 .player-structure-rail__segment--body,
 .player-structure-rail__segment--groove {
-  background: var(--structure-groove);
+  --structure-segment-bg: var(--structure-groove);
 }
 
 .player-structure-rail__segment--bridge,
 .player-structure-rail__segment--breakdown {
-  background: var(--structure-breakdown);
+  --structure-segment-bg: var(--structure-breakdown);
 }
 
 .player-structure-rail__segment--build {
-  background: var(--structure-build);
+  --structure-segment-bg: var(--structure-build);
 }
 
 .player-structure-rail__segment--lift,
 .player-structure-rail__segment--drop {
-  background: var(--structure-drop);
+  --structure-segment-bg: var(--structure-drop);
 }
 
 .player-structure-rail__segment--outro {
-  background: var(--structure-outro);
+  --structure-segment-bg: var(--structure-outro);
 }
 
 :global(.theme-light .player-structure-rail) {
@@ -243,7 +254,7 @@ const activeSection = computed(() => {
 }
 
 :global(.theme-light .player-structure-rail__label) {
-  color: rgba(255, 255, 255, 0.96);
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.24);
+  color: rgba(12, 18, 28, 0.92);
+  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.36);
 }
 </style>

@@ -4,6 +4,7 @@ import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import { useI18n } from '@renderer/composables/useI18n'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import type { CloudSyncResult } from 'src/types/cloudSync'
 
@@ -12,6 +13,7 @@ const runtime = useRuntimeStore()
 const { t } = useI18n()
 const shell = useTemplateRef<HTMLElement>('shell')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => closeDialog())
 const configured = ref<boolean | null>(null)
 const message = ref('')
@@ -45,6 +47,7 @@ const startSync = async () => {
   message.value = ''
   alreadyLatest.value = false
   starting.value = true
+  shell.value?.focus({ preventScroll: true })
   try {
     const result: CloudSyncResult = await window.electron.ipcRenderer.invoke('cloudSync/start')
     if (disposed) return
@@ -71,10 +74,13 @@ const cancelSync = async () => {
   }
 }
 watch(
-  syncing,
-  (active) => {
+  [syncing, () => runtime.cloudSync.cancelable, starting],
+  ([active]) => {
     if (!active) cancelRequested.value = false
-    if (!shell.value?.contains(document.activeElement)) shell.value?.focus({ preventScroll: true })
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+    if (!activeEl || !shell.value?.contains(activeEl)) {
+      shell.value?.focus({ preventScroll: true })
+    }
   },
   { flush: 'post' }
 )
@@ -97,7 +103,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -151,7 +161,7 @@ onUnmounted(() => {
             </template>
           </div>
         </div>
-        <p v-if="message" class="error" role="alert">{{ message }}</p>
+        <p v-if="message" class="error selectable" role="alert">{{ message }}</p>
       </div>
       <div v-if="syncing" class="dialog-footer">
         <button
@@ -173,6 +183,10 @@ onUnmounted(() => {
         action-shortcut=""
         :cancel-label="t('common.close')"
         :action-disabled="starting || configured === null"
+        :action-disabled-hint="
+          configured === null ? t('common.loading') : starting ? t('cloudSync.waiting') : ''
+        "
+        :aria-busy="starting || configured === null"
         @confirm="configured === false ? openSettings() : startSync()"
         @cancel="closeDialog"
       />

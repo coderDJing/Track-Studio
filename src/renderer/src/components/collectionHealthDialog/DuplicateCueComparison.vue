@@ -196,6 +196,11 @@ nav button:hover:enabled {
 nav button:disabled {
   opacity: 0.4;
   cursor: default;
+  pointer-events: none;
+}
+nav button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .arrow {
   width: 6px;

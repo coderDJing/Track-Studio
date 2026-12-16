@@ -172,8 +172,10 @@ const normalizeKey = (event: KeyboardEvent): string | null => {
 }
 
 let beforeShift: string | null = null
+let shiftPendingAlone = false
 const clearModifierCaptureState = () => {
   beforeShift = null
+  shiftPendingAlone = false
   transientError.value = ''
 }
 
@@ -184,17 +186,23 @@ const handleModifierKeyDown = (event: KeyboardEvent) => {
     shortcutValue.value = ''
     return
   }
-  if (!['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return
+  if (!['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) {
+    shiftPendingAlone = false
+    transientError.value = ''
+    return
+  }
   event.preventDefault()
   if (event.key === 'Meta' || event.metaKey) {
+    shiftPendingAlone = false
     transientError.value = t('shortcuts.seekPercentModifierInvalid')
     return
   }
   if (event.key === 'Shift' && !event.ctrlKey && !event.altKey) {
     if (beforeShift === null) beforeShift = shortcutValue.value
-    transientError.value = t('shortcuts.seekPercentModifierInvalid')
+    shiftPendingAlone = true
     return
   }
+  shiftPendingAlone = false
   const modifiers = shortcutModifiers(event, runtime.setting.platform)
   if (modifiers.length === 0) return
   const raw = modifiers.join('+')
@@ -208,17 +216,13 @@ const handleModifierKeyDown = (event: KeyboardEvent) => {
 }
 
 function clearReleasedShift(event: KeyboardEvent) {
-  if (event.key === 'Shift') beforeShift = null
-}
-
-function resetToDefault() {
-  clearModifierCaptureState()
-  shortcutValue.value = defaultShortcutValue.value
-}
-
-function clearSeekPercentModifier() {
-  clearModifierCaptureState()
-  shortcutValue.value = ''
+  if (event.key === 'Shift') {
+    if (shiftPendingAlone) {
+      transientError.value = t('shortcuts.seekPercentModifierInvalid')
+    }
+    shiftPendingAlone = false
+    beforeShift = null
+  }
 }
 
 function captureShortcut(event: KeyboardEvent) {
@@ -248,19 +252,23 @@ function captureShortcut(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('blur', clearModifierCaptureState)
+  window.addEventListener('keyup', clearReleasedShift)
 })
 
 onUnmounted(() => {
   window.removeEventListener('blur', clearModifierCaptureState)
+  window.removeEventListener('keyup', clearReleasedShift)
 })
 
 const {
   dialog: shortcutDialog,
   dialogVisible,
+  errorDialogOpen,
   locked,
   saving,
   confirm,
   cancel,
+  focusDialog,
   handleKeyDown
 } = useShortcutDialogControls({
   scope: uuid,
@@ -281,14 +289,31 @@ const {
     ) {
       shortcutValue.value = beforeShift
       beforeShift = null
+      shiftPendingAlone = false
       transientError.value = ''
     }
   }
 })
+
+function resetToDefault() {
+  clearModifierCaptureState()
+  shortcutValue.value = defaultShortcutValue.value
+  focusDialog()
+}
+
+function clearSeekPercentModifier() {
+  clearModifierCaptureState()
+  shortcutValue.value = ''
+  focusDialog()
+}
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="focusDialog"
+  >
     <div
       v-dialog-drag="'.dialog-title'"
       :style="{
@@ -301,12 +326,11 @@ const {
       class="inner"
       role="dialog"
       aria-modal="true"
-      :inert="runtime.confirmShow"
+      :inert="errorDialogOpen"
       :aria-labelledby="uuid"
       tabindex="-1"
       :aria-busy="saving"
       @keydown="handleKeyDown"
-      @keyup="clearReleasedShift"
     >
       <div :id="uuid" class="dialog-title dialog-header">
         <span>
@@ -314,7 +338,7 @@ const {
         </span>
       </div>
       <div class="shortcut-preview">
-        <div class="shortcut-preview-main" :class="{ 'is-invalid': !!validationError }">
+        <div class="shortcut-preview-main" :class="{ 'is-invalid': !!displayError }">
           {{ previewMainText }}
         </div>
         <div v-if="previewExampleText" class="shortcut-preview-example">

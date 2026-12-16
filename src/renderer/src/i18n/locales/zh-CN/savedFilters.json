@@ -62,6 +62,10 @@
     "removeGroup": "去掉",
     "exportToFolder": "导出到文件夹",
     "exportEmpty": "这张智能歌单当前没有可导出的曲目。",
-    "exportFailed": "暂时无法导出智能歌单。"
+    "exportFailed": "暂时无法导出智能歌单。",
+    "discardTitle": "放弃未保存的修改",
+    "discardContent": "当前智能歌单有尚未保存的更改，关闭后会丢失这些修改。",
+    "discardConfirm": "放弃更改",
+    "keepEditing": "继续编辑"
   }
 }

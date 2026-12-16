@@ -22,7 +22,7 @@ interface PlayerActions {
   fastBackward: () => void
   nextSong: () => void
   previousSong: () => void
-  delSong: () => void // 改回同步，因为 KeyHandler 不支持 async
+  delSong: () => void | Promise<unknown> // 支持返回 Promise 以精确维持删除防重入锁
   moveToListLibrary: () => void
   moveToLikeLibrary: () => void
   seekToPercent: (percent: number) => void
@@ -132,15 +132,22 @@ export function usePlayerHotkeys(
 
   const setupHotkeys = () => {
     const scope = 'windowGlobal' // 定义快捷键作用域
+    const isImeKeyEvent = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229
 
     const spaceHandler: KeyHandler = (event) => {
       if (
         event.defaultPrevented ||
+        isImeKeyEvent(event) ||
         (event.target instanceof Element && event.target.closest('button'))
       )
         return
       event.preventDefault()
-      if (!areHotkeysEnabled() || !state.waveformShow.value || isPreviewMoveActive()) {
+      if (
+        event.repeat ||
+        !areHotkeysEnabled() ||
+        !state.waveformShow.value ||
+        isPreviewMoveActive()
+      ) {
         return
       }
       if (actions.togglePlayPause) {
@@ -161,6 +168,7 @@ export function usePlayerHotkeys(
     hotkeys('space', scope, spaceHandler)
 
     hotkeys('d,right', scope, (event) => {
+      if (event.defaultPrevented || isImeKeyEvent(event)) return
       event.preventDefault()
       if (!areHotkeysEnabled() || !state.waveformShow.value || isPreviewMoveActive()) {
         return
@@ -171,6 +179,7 @@ export function usePlayerHotkeys(
     // 移除对快进抑制状态的依赖（改由 playerReady 门槛控制）
 
     hotkeys('a,left', scope, (event) => {
+      if (event.defaultPrevented || isImeKeyEvent(event)) return
       event.preventDefault()
       if (!areHotkeysEnabled() || !state.waveformShow.value || isPreviewMoveActive()) {
         return
@@ -179,8 +188,10 @@ export function usePlayerHotkeys(
     })
 
     hotkeys('s,down', scope, (event) => {
+      if (event.defaultPrevented || isImeKeyEvent(event)) return
       event.preventDefault()
       if (
+        event.repeat ||
         !areHotkeysEnabled() ||
         !state.waveformShow.value ||
         isPreviewMoveActive() ||
@@ -192,8 +203,10 @@ export function usePlayerHotkeys(
     })
 
     hotkeys('w,up', scope, (event) => {
+      if (event.defaultPrevented || isImeKeyEvent(event)) return
       event.preventDefault()
       if (
+        event.repeat ||
         !areHotkeysEnabled() ||
         !state.waveformShow.value ||
         isPreviewMoveActive() ||
@@ -205,9 +218,11 @@ export function usePlayerHotkeys(
     })
 
     hotkeys('r', scope, (event) => {
+      if (event.defaultPrevented || isImeKeyEvent(event)) return
       if (!areHotkeysEnabled() || runtime.mainWindowBrowseMode !== 'browser') return
       event.preventDefault()
       if (
+        event.repeat ||
         !state.waveformShow.value ||
         isPreviewMoveActive() ||
         isAnySelectSongListDialogVisible()
@@ -223,12 +238,18 @@ export function usePlayerHotkeys(
     })
 
     const deleteHandler: KeyHandler = (event, handler) => {
+      if (event.defaultPrevented || isImeKeyEvent(event)) return
       if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) {
         event.preventDefault()
         return
       }
       event.preventDefault()
-      if (!areHotkeysEnabled() || !state.waveformShow.value || isPreviewMoveActive()) {
+      if (
+        event.repeat ||
+        !areHotkeysEnabled() ||
+        !state.waveformShow.value ||
+        isPreviewMoveActive()
+      ) {
         return
       }
       // 检查是否是 Delete 键触发，并且歌曲列表区有选中的歌曲
@@ -260,25 +281,23 @@ export function usePlayerHotkeys(
       state.activeMenuUUID.value = ''
 
       internalShowDelConfirm.value = true // 标记开始处理
-      // 调用 delSong，它是异步的，但我们在这里不 await 它
-      // 注意：这意味着 internalShowDelConfirm 可能在 delSong 完成前就变回 false
-      // 如果需要精确控制，delSong 需要提供回调或返回 Promise 让这里能处理
-      actions.delSong()
-      // 兜底：触发一次歌单内容变更事件，确保徽标数量刷新
-      try {
-        const uid = runtime.playingData?.playingSongListUUID
-        if (uid) {
-          emitter.emit('playlistContentChanged', { uuids: [uid] })
-        }
-      } catch {}
-      // 立即或稍后重置标记，取决于 delSong 的行为
-      // 简单的处理是假设 delSong 会处理后续状态
-      internalShowDelConfirm.value = false // 暂时立即重置
+      void Promise.resolve(actions.delSong()).finally(() => {
+        // 兜底：触发一次歌单内容变更事件，确保徽标数量刷新
+        try {
+          const uid = runtime.playingData?.playingSongListUUID
+          if (uid) {
+            emitter.emit('playlistContentChanged', { uuids: [uid] })
+          }
+        } catch {}
+        internalShowDelConfirm.value = false
+      })
     }
     hotkeys('f,delete', scope, deleteHandler)
 
     hotkeys('q', scope, (event) => {
+      if (event.defaultPrevented || isImeKeyEvent(event)) return
       event.preventDefault()
+      if (event.repeat) return
       if (isCloudListActive()) {
         if (areHotkeysEnabled() && !isAnySelectSongListDialogVisible()) actions.moveToListLibrary()
         return
@@ -298,7 +317,9 @@ export function usePlayerHotkeys(
     })
 
     hotkeys('e', scope, (event) => {
+      if (event.defaultPrevented || isImeKeyEvent(event)) return
       event.preventDefault()
+      if (event.repeat) return
       if (isCloudListActive()) {
         if (areHotkeysEnabled() && !isAnySelectSongListDialogVisible()) actions.moveToLikeLibrary()
         return
@@ -318,6 +339,7 @@ export function usePlayerHotkeys(
     })
 
     const seekToHotkeyPercent = (event: KeyboardEvent, handlerKey?: string) => {
+      if (event.defaultPrevented || isImeKeyEvent(event)) return
       event.preventDefault()
       if (
         !areHotkeysEnabled() ||

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import setListIcon from '@renderer/assets/setList.svg?asset'
 import { t } from '@renderer/utils/translate'
@@ -6,10 +7,16 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import type { PioneerUsbHistorySource } from '@renderer/utils/pioneerUsbHistory'
 import { usePioneerHistoryImport } from './usePioneerHistoryImport'
 
-defineProps<{ source: PioneerUsbHistorySource; disabled: boolean }>()
+const props = defineProps<{ source: PioneerUsbHistorySource; disabled: boolean }>()
 const runtime = useRuntimeStore()
 const { busy, message, addHistoryToSet } = usePioneerHistoryImport(runtime)
 const iconStyle = { maskImage: `url("${setListIcon}")` }
+const buttonTooltip = computed(() => {
+  if (busy.value && !runtime.isProgressing) return t('pioneer.historyImportPreparing')
+  if (busy.value || runtime.isProgressing) return t('pioneer.historyImportBusy')
+  if (props.disabled) return t('pioneer.historyNoneAvailable')
+  return t('library.addToSet')
+})
 </script>
 
 <template>
@@ -19,11 +26,11 @@ const iconStyle = { maskImage: `url("${setListIcon}")` }
       type="button"
       class="songs-pane-header__button songs-pane-header__button--text history-set-button"
       wrapper-tag="span"
-      :disabled="disabled || busy || runtime.isProgressing"
-      :aria-busy="busy && runtime.isProgressing"
+      :disabled="props.disabled || busy || runtime.isProgressing"
+      :aria-busy="busy"
       :aria-label="t('library.addToSet')"
-      :title="t(busy && runtime.isProgressing ? 'pioneer.historyImportBusy' : 'library.addToSet')"
-      @click.stop="addHistoryToSet(source)"
+      :title="buttonTooltip"
+      @click.stop="addHistoryToSet(props.source)"
     >
       <span class="history-set-icon" :style="iconStyle" aria-hidden="true"></span>
       <span>{{ t('library.addToSet') }}</span>

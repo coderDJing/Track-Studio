@@ -27,7 +27,20 @@ vi.mock('@renderer/utils/musicSearch', () => ({
   openMusicSearch: vi.fn()
 }))
 vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
-vi.mock('@renderer/utils/trackReanalysis', () => ({ promptAndStartTrackReanalysis: vi.fn() }))
+vi.mock('@renderer/utils/djFrkbAnalysis', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@renderer/utils/djFrkbAnalysis')>()
+  return {
+    ...actual,
+    startTrackReanalysisWithDjSources: vi.fn()
+  }
+})
+vi.mock('@renderer/utils/djFrkbAnalysisWriteBack', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@renderer/utils/djFrkbAnalysisWriteBack')>()
+  return {
+    ...actual,
+    writeFrkbAnalysisToUsb: vi.fn()
+  }
+})
 
 const song = { filePath: 'D:\\Contents\\7.mp3', mixtapeItemId: 'usb:11:7' } as ISongInfo
 const fixture = () => {
@@ -81,6 +94,66 @@ describe('USB song context menu keeps its originating library and playlist', () 
     menu.mockResolvedValue({ menuName: 'common.delete' })
     await state.handleSongContextMenu({} as MouseEvent, song)
     expect(openEditor).toHaveBeenCalledExactlyOnceWith([song])
+  })
+
+  it.each([
+    ['usb', true],
+    ['desktop', false],
+    [undefined, true]
+  ] as const)('reanalysis entry for externalSourceKind=%s is shown: %s', async (kind, shown) => {
+    const state = fixture()
+    resolveSelection.mockReturnValue([{ ...song, externalSourceKind: kind }])
+    menu.mockResolvedValue('cancel')
+    await state.handleSongContextMenu({} as MouseEvent, song)
+    const names = (menu.mock.calls[0][0].menuArr as Array<Array<{ menuName: string }>>)
+      .flat()
+      .map((item) => item.menuName)
+    expect(names.includes('tracks.clearTrackCache')).toBe(shown)
+    expect(names.includes('tracks.lockAnalysis')).toBe(shown)
+  })
+
+  it('shows USB-native write-back and restore menu items for CDJ vs Denon USB tracks', async () => {
+    const state = fixture()
+    const pioneerSong: ISongInfo = {
+      ...song,
+      externalSourceKind: 'usb',
+      key: 'Am',
+      pioneerUsbSource: { rootPath: 'D:\\', libraryType: 'oneLibrary', trackId: 7 },
+      frkbAnalysis: { fields: ['key'] }
+    }
+    resolveSelection.mockReturnValue([pioneerSong])
+    menu.mockResolvedValue('cancel')
+    await state.handleSongContextMenu({} as MouseEvent, pioneerSong)
+    const pioneerItems = (
+      menu.mock.calls[0][0].menuArr as Array<Array<{ menuName: string; labelKey?: string }>>
+    ).flat()
+    expect(
+      pioneerItems.find((item) => item.menuName === 'tracks.writeFrkbAnalysisToDevice')?.labelKey
+    ).toBe('tracks.writeFrkbToCdjUsb')
+    expect(pioneerItems.some((item) => item.menuName === 'tracks.restoreUsbNativeAnalysis')).toBe(
+      true
+    )
+
+    menu.mockClear()
+    const engineSong: ISongInfo = {
+      ...song,
+      externalSourceKind: 'usb',
+      energyScore: 82,
+      pioneerUsbSource: { rootPath: 'E:\\', libraryType: 'engineLibrary', trackId: 9 },
+      frkbAnalysis: { fields: ['energy'] }
+    }
+    resolveSelection.mockReturnValue([engineSong])
+    menu.mockResolvedValue('cancel')
+    await state.handleSongContextMenu({} as MouseEvent, engineSong)
+    const engineItems = (
+      menu.mock.calls[0][0].menuArr as Array<Array<{ menuName: string; labelKey?: string }>>
+    ).flat()
+    expect(
+      engineItems.find((item) => item.menuName === 'tracks.writeFrkbAnalysisToDevice')?.labelKey
+    ).toBe('tracks.writeFrkbToEngineUsb')
+    expect(engineItems.some((item) => item.menuName === 'tracks.restoreUsbNativeAnalysis')).toBe(
+      true
+    )
   })
 
   it.each(['source', 'playlist'] as const)(

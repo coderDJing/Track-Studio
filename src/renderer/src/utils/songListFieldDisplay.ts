@@ -1,4 +1,5 @@
 import { formatTransitionTime } from '@shared/playerTime'
+import { hasDjFrkbAnalysisField } from '@shared/djFrkbAnalysis'
 import type { ISongInfo } from 'src/types/globals'
 import { getKeyDisplayText as formatKeyDisplayText } from '@shared/keyDisplay'
 import { summarizeSongBeatGridV2Bpm } from '@shared/songBeatGridMapV2'
@@ -102,16 +103,43 @@ export const getSongListFieldDisplayValue = (
   return String(raw)
 }
 
+export const formatUsbNativeOriginalHint = (
+  song: ISongInfo,
+  colKey: string,
+  options: SongListFieldDisplayOptions
+): string => {
+  if (song.externalSourceKind !== 'usb') return ''
+  if (colKey === 'bpm' && hasDjFrkbAnalysisField(song, 'grid')) {
+    const raw = song.frkbAnalysis?.deviceBpm
+    const text =
+      typeof raw === 'number' && Number.isFinite(raw) && raw > 0
+        ? raw.toFixed(2).replace(/\.?0+$/, '')
+        : t('tracks.usbOriginalEmpty')
+    return t('tracks.usbOriginalValueHint', { value: text })
+  }
+  if (colKey === 'key' && hasDjFrkbAnalysisField(song, 'key')) {
+    const raw = String(song.frkbAnalysis?.deviceKey || '').trim()
+    const text = raw ? formatKeyText(raw, options.keyDisplayStyle) : t('tracks.usbOriginalEmpty')
+    return t('tracks.usbOriginalValueHint', { value: text })
+  }
+  return ''
+}
+
 export const getSongListFieldDisplayTitle = (
   song: ISongInfo,
   colKey: string,
   options: SongListFieldDisplayOptions
 ): string => {
+  let baseTitle = ''
   if (colKey === 'bpm') {
     const bpmSummary = summarizeSongBeatGridV2Bpm(song.beatGridMap, song.bpm)
-    if (bpmSummary.titleText) return bpmSummary.titleText
+    baseTitle = bpmSummary.titleText || String(getSongListFieldDisplayValue(song, colKey, options))
+  } else {
+    baseTitle = String(getSongListFieldDisplayValue(song, colKey, options))
   }
-  return String(getSongListFieldDisplayValue(song, colKey, options))
+  const usbOriginalHint = formatUsbNativeOriginalHint(song, colKey, options)
+  if (!usbOriginalHint) return baseTitle
+  return baseTitle ? `${baseTitle} · ${usbOriginalHint}` : usbOriginalHint
 }
 
 export const formatSongListFieldOrDash = (value: string | number): string => {

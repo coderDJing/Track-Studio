@@ -90,7 +90,7 @@ export const isIcloudInteractiveKeyTarget = (target: EventTarget | null): boolea
     if (typeof target.closest === 'function') {
       return Boolean(
         target.closest(
-          'button, summary, input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+          'button, summary, [role="columnheader"], input, textarea, select, [contenteditable]:not([contenteditable="false"])'
         )
       )
     }

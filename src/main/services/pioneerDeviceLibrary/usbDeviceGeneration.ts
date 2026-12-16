@@ -28,9 +28,15 @@ function align(parts: Buffer[], trailing = 0) {
   return Buffer.concat(parts, Math.ceil(size / 4) * 4)
 }
 export function deviceText(value: string) {
-  if (value.includes('\0')) throw new Error('设备名称包含无效字符')
+  if (
+    value.includes('\0') ||
+    /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(value)
+  ) {
+    throw new Error('设备名称包含无效字符')
+  }
   const ascii = /^[\x00-\x7f]*$/.test(value)
   const text = Buffer.from(value, ascii ? 'ascii' : 'utf16le')
+  if (text.length + 4 > 0xffff) throw new Error('设备文本超出 DeviceSQL 长度上限')
   if (ascii && text.length <= 126) return Buffer.concat([bytesOf(text.length * 2 + 3), text])
   return Buffer.concat([bytesOf(ascii ? 0x40 : 0x90), short(text.length + 4), bytesOf(0), text])
 }

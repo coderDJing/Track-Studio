@@ -19,6 +19,8 @@ const { runtime, setSetting, closeImmediately } = ctx
 
 const {
   curatedArtistFavoritesCount,
+  clearingCuratedArtists,
+  openingCuratedArtistsManager,
   clearCuratedArtistFavorites,
   openCuratedArtistFavoritesDialog
 } = useCuratedArtists(runtime)
@@ -111,6 +113,8 @@ const songListBubbleMode = computed<'overflowOnly' | 'always'>({
             <button
               type="button"
               class="settings-inline-button"
+              :disabled="openingCuratedArtistsManager"
+              :aria-busy="openingCuratedArtistsManager"
               @click="openCuratedArtistFavoritesDialog()"
             >
               {{ t('settings.curatedArtistTracking.managerButton') }}
@@ -118,6 +122,8 @@ const songListBubbleMode = computed<'overflowOnly' | 'always'>({
             <button
               type="button"
               class="settings-inline-button settings-inline-button--danger"
+              :disabled="clearingCuratedArtists"
+              :aria-busy="clearingCuratedArtists"
               @click="clearCuratedArtistFavorites()"
             >
               {{ t('settings.curatedArtistTracking.clearButton') }}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import type { IcloudFolderNode } from '@renderer/utils/icloudFolderTree'
 import {
   icloudDirectory,
@@ -28,9 +28,26 @@ const emit = defineEmits<{
 }>()
 const runtime = useRuntimeStore()
 const anchor = ref<HTMLElement>(),
+  rowEl = ref<HTMLElement | null>(null),
+  expanderEl = ref<HTMLButtonElement | null>(null),
   dropHover = ref(false),
   menuOpen = ref(false),
   menuError = ref('')
+watch(
+  () => props.node.hasChildren,
+  (hasChildren, previous) => {
+    if (previous !== false && hasChildren === false && typeof document !== 'undefined') {
+      const active = document.activeElement
+      if (active === expanderEl.value || active === document.body) {
+        void nextTick(() => {
+          if (document.activeElement === document.body) {
+            rowEl.value?.focus?.({ preventScroll: true })
+          }
+        })
+      }
+    }
+  }
+)
 async function context(event: MouseEvent) {
   const relative = props.node.relativePath,
     token = icloudState.value?.rootToken
@@ -141,6 +158,7 @@ function keydown(event: KeyboardEvent) {
       ? event.currentTarget
       : null
   if (event.key === 'ArrowRight') {
+    event.stopPropagation()
     if (props.node.hasChildren !== false && !props.node.expanded) {
       event.preventDefault()
       emit('toggle', props.node)
@@ -151,6 +169,7 @@ function keydown(event: KeyboardEvent) {
     return
   }
   if (event.key === 'ArrowLeft') {
+    event.stopPropagation()
     if (props.node.expanded) {
       event.preventDefault()
       emit('toggle', props.node)
@@ -162,27 +181,32 @@ function keydown(event: KeyboardEvent) {
   }
   if (event.key === 'ArrowDown' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentRow(currentRow, 'next')
     return
   }
   if (event.key === 'ArrowUp' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentRow(currentRow, 'prev')
     return
   }
   if (event.key === 'Home' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentRow(currentRow, 'first')
     return
   }
   if (event.key === 'End' && currentRow) {
     event.preventDefault()
+    event.stopPropagation()
     focusAdjacentRow(currentRow, 'last')
     return
   }
   if (event.key === 'Enter' || event.key === ' ') {
     if (event.target !== event.currentTarget) return
     event.preventDefault()
+    event.stopPropagation()
     selectIcloudDirectory(props.node.relativePath)
   }
 }
@@ -197,6 +221,7 @@ function keydown(event: KeyboardEvent) {
     :data-cloud-folder="node.relativePath"
   >
     <div
+      ref="rowEl"
       class="cloud-folder-row"
       :class="{
         selected: icloudDirectorySelected && icloudDirectory === node.relativePath,
@@ -209,7 +234,7 @@ function keydown(event: KeyboardEvent) {
       }"
       tabindex="0"
       @click.stop="selectIcloudDirectory(node.relativePath)"
-      @keydown.stop="keydown"
+      @keydown="keydown"
       @contextmenu.stop.prevent="context"
       @dragover="dragover"
       @dragleave="dragleave"
@@ -217,8 +242,10 @@ function keydown(event: KeyboardEvent) {
     >
       <button
         v-if="node.hasChildren !== false"
+        ref="expanderEl"
         type="button"
         class="expander"
+        tabindex="-1"
         :aria-label="t(node.expanded ? 'icloud.collapseFolder' : 'icloud.expandFolder')"
         :aria-expanded="node.expanded"
         @click.stop="emit('toggle', node)"

@@ -311,7 +311,8 @@ it('mounts real main transport for a cloud song without analysis, and routes its
       .split(' ')
       .includes('buttonIcon')
   )
-  expect(buttons).toHaveLength(7) // Six transport controls plus mini-player; no unsafe local More menu.
+  expect(buttons).toHaveLength(6) // Five transport controls (unified play/pause) plus mini-player; no unsafe local More menu.
+  expect(buttons.some((node) => String(node.props.class || '').includes('moreButton'))).toBe(false)
   const playControl = buttons[2]
   expect(playControl.style.display).not.toBe('none')
   ;(playControl.props.onClick as () => void)()

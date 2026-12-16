@@ -1,4 +1,4 @@
-import { ref, shallowRef, watch, type Ref } from 'vue'
+import { nextTick, onUnmounted, ref, shallowRef, watch, type Ref } from 'vue'
 import type {
   CollectionHealthActionResponse,
   CollectionHealthDuplicateGroup,
@@ -31,9 +31,36 @@ export function useDuplicateCueReview(
   const review = shallowRef<DuplicateReview | null>(null)
   const progress = ref('')
   const heldGroups = ref<string[]>([])
+  let disposed = false
+  let opener: HTMLElement | null = null
+
+  onUnmounted(() => {
+    disposed = true
+    opener = null
+  })
+
+  const captureOpener = () => {
+    if (typeof document === 'undefined' || typeof HTMLElement === 'undefined') return null
+    return document.activeElement instanceof HTMLElement ? document.activeElement : null
+  }
+
+  const restoreOpenerFocus = async (target: HTMLElement | null) => {
+    if (disposed || !target || typeof document === 'undefined') return
+    await nextTick()
+    if (
+      !disposed &&
+      document.activeElement === document.body &&
+      target.isConnected &&
+      !target.matches(':disabled')
+    ) {
+      target.focus({ preventScroll: true })
+    }
+  }
+
   watch(requestId, () => {
     review.value = null
     heldGroups.value = []
+    opener = null
   })
   const showFailures = (paths: string[]) =>
     confirm({
@@ -44,14 +71,16 @@ export function useDuplicateCueReview(
       canCopyText: true
     })
   async function open(jobs: Job[], batch: boolean) {
-    if (busy.value || !requestId.value) return
+    if (disposed || busy.value || !requestId.value) return
     const id = requestId.value
+    const nextOpener = captureOpener()
     const groups: CuePreview[] = []
     const unavailable: string[] = []
+    let failurePaths: string[] | null = null
     busy.value = true
     try {
       for (const [i, job] of jobs.entries()) {
-        if (requestId.value !== id) return
+        if (disposed || requestId.value !== id) return
         progress.value = t('collectionHealth.cues.checking', { now: i + 1, total: jobs.length })
         try {
           const item: CuePreview | null = await window.electron.ipcRenderer.invoke(
@@ -68,18 +97,27 @@ export function useDuplicateCueReview(
           unavailable.push(job.keepFilePath)
         }
       }
-      if (requestId.value !== id) return
-      if (!batch && !groups.length) await showFailures(unavailable)
-      else review.value = { groups, batch, unavailable, requestId: id }
+      if (disposed || requestId.value !== id) return
+      if (!batch && !groups.length) {
+        failurePaths = unavailable
+      } else {
+        opener = nextOpener
+        review.value = { groups, batch, unavailable, requestId: id }
+      }
     } finally {
       busy.value = false
       progress.value = ''
+    }
+    if (failurePaths && !disposed && requestId.value === id) {
+      await showFailures(failurePaths)
+      await restoreOpenerFocus(nextOpener)
     }
   }
 
   async function apply(choices: CueChoices, discard: boolean) {
     const pending = review.value
-    if (!pending || busy.value || requestId.value !== pending.requestId) return
+    if (disposed || !pending || busy.value || requestId.value !== pending.requestId) return
+    const returnFocusTarget = opener
     busy.value = true
     const failed: string[] = []
     const held = new Set(pending.unavailable)
@@ -91,7 +129,7 @@ export function useDuplicateCueReview(
         }
       }
       for (const [i, job] of jobs.entries()) {
-        if (requestId.value !== pending.requestId) return
+        if (disposed || requestId.value !== pending.requestId) return
         progress.value = t('collectionHealth.cues.applying', { now: i + 1, total: jobs.length })
         const keepFilePath = job.members[0].filePath
         try {
@@ -124,13 +162,17 @@ export function useDuplicateCueReview(
           failed.push(keepFilePath)
         }
       }
-      if (requestId.value !== pending.requestId) return
+      if (disposed || requestId.value !== pending.requestId) return
       if (pending.batch) heldGroups.value = [...held]
       review.value = null
-      if (failed.length) await showFailures(failed)
+      opener = null
     } finally {
       busy.value = false
       progress.value = ''
+    }
+    if (!disposed && requestId.value === pending.requestId) {
+      if (failed.length) await showFailures(failed)
+      await restoreOpenerFocus(returnFocusTarget)
     }
   }
   return {
@@ -139,7 +181,11 @@ export function useDuplicateCueReview(
     progress,
     apply,
     cancel: () => {
-      if (!busy.value) review.value = null
+      if (busy.value) return
+      const returnFocusTarget = opener
+      opener = null
+      review.value = null
+      void restoreOpenerFocus(returnFocusTarget)
     },
     removeDuplicates: (group: CollectionHealthDuplicateGroup, keepFilePath: string) =>
       open([{ group, keepFilePath }], false),

@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { inject, ref, computed, watch, shallowRef, onUnmounted } from 'vue'
+import {
+  inject,
+  nextTick,
+  ref,
+  computed,
+  watch,
+  shallowRef,
+  onUnmounted,
+  useTemplateRef
+} from 'vue'
 import { virtualLibraryTreeKey } from './virtualLibraryTree'
 import libraryItem from '@renderer/components/libraryItem/index.vue'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
@@ -111,6 +120,8 @@ const isMixtapeList = computed(() => dirData.value?.type === 'mixtapeList')
 const isSetList = computed(() => dirData.value?.type === 'setList')
 const isPlaylist = computed(() => isSongList.value || isMixtapeList.value || isSetList.value)
 
+const rowEl = useTemplateRef<HTMLElement>('rowEl')
+
 const {
   operationInputValue,
   inputHintText,
@@ -130,7 +141,18 @@ const {
   renameInputKeyDownEsc,
   renameMyInputHandleInput,
   startRename
-} = useLibraryItemEditing({ dirDataRef, fatherDirDataRef, runtime, props, emitter })
+} = useLibraryItemEditing({
+  dirDataRef,
+  fatherDirDataRef,
+  runtime,
+  props,
+  emitter,
+  onRenameCancelFocus: () => {
+    void nextTick(() => {
+      rowEl.value?.focus({ preventScroll: true })
+    })
+  }
+})
 
 // trackCount 直接读写共享的曲目数缓存，无需再单独同步一次
 const { trackCount } = useLibraryTrackCount({ runtime, dirDataRef, props })
@@ -182,7 +204,7 @@ const { shouldShow } = useLibraryFilter({
   dirChildShow
 })
 
-const dirHandleClick = async (event: MouseEvent) => {
+const dirHandleClick = async (event: Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>) => {
   const currentDirData = dirDataRef.value
   if (!currentDirData) return
   if (runtime.songDragSuppressClickUntilMs > Date.now()) return
@@ -273,6 +295,104 @@ const dirHandleClick = async (event: MouseEvent) => {
   } else {
     dirChildRendered.value = true
     dirChildShow.value = !dirChildShow.value
+  }
+}
+
+const getVisibleTreeItems = (): HTMLElement[] => {
+  const tree = rowEl.value?.closest('[role="tree"]')
+  if (!tree) return []
+  return Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"]')).filter(
+    (el) => el.offsetParent !== null
+  )
+}
+
+const canKeyboardRename = computed(
+  () =>
+    !virtualTree &&
+    runtime.libraryAreaSelected !== 'RecycleBin' &&
+    props.libraryName !== 'QqMusicLibrary' &&
+    props.libraryName !== 'NeteaseLibrary' &&
+    Boolean(dirData.value?.dirName) &&
+    !renameDivShow.value
+)
+
+const handleRowKeydown = (event: KeyboardEvent) => {
+  if (event.target !== event.currentTarget) return
+  if (event.isComposing || event.keyCode === 229) return
+  const currentDirData = dirDataRef.value
+  if (!currentDirData) return
+
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    void dirHandleClick(event)
+    return
+  }
+
+  if (event.key === 'F2') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!canKeyboardRename.value) return
+    void startRename()
+    return
+  }
+
+  if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (currentDirData.type !== 'dir') return
+    if (!dirChildShow.value) {
+      dirChildRendered.value = true
+      dirChildShow.value = true
+      return
+    }
+    if (!displayedFolderChildren.value.length) return
+    const items = getVisibleTreeItems()
+    const index = rowEl.value ? items.indexOf(rowEl.value) : -1
+    const nextItem = index >= 0 ? items[index + 1] : undefined
+    if (nextItem && rowEl.value?.nextElementSibling?.contains(nextItem)) {
+      nextItem.focus()
+    }
+    return
+  }
+
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (currentDirData.type === 'dir' && dirChildShow.value) {
+      dirChildShow.value = false
+      return
+    }
+    const parentRow = rowEl.value?.parentElement?.previousElementSibling
+    if (
+      typeof HTMLElement !== 'undefined' &&
+      parentRow instanceof HTMLElement &&
+      parentRow.getAttribute('role') === 'treeitem'
+    ) {
+      parentRow.focus()
+    }
+    return
+  }
+
+  if (
+    event.key === 'ArrowDown' ||
+    event.key === 'ArrowUp' ||
+    event.key === 'Home' ||
+    event.key === 'End'
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    const items = getVisibleTreeItems()
+    const index = rowEl.value ? items.indexOf(rowEl.value) : -1
+    if (!items.length || index < 0) return
+    let nextIndex = index
+    if (event.key === 'ArrowDown') nextIndex = Math.min(items.length - 1, index + 1)
+    else if (event.key === 'ArrowUp') nextIndex = Math.max(0, index - 1)
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = items.length - 1
+    if (nextIndex !== index) {
+      items[nextIndex]?.focus()
+    }
   }
 }
 
@@ -435,7 +555,12 @@ onUnmounted(() => {
   <div
     v-if="dirData"
     v-show="shouldShow"
+    ref="rowEl"
     class="mainBody"
+    role="treeitem"
+    tabindex="0"
+    :aria-expanded="dirData.type === 'dir' ? dirChildShow : undefined"
+    :aria-selected="isOpenedInSongsArea || runtime.selectedPlaylistIds.includes(props.uuid)"
     style="display: flex; box-sizing: border-box"
     :style="{ paddingLeft: indentWidth + 'px', '--tree-drag-indent': indentWidth + 'px' }"
     :draggable="canStartLibraryItemDrag"
@@ -453,6 +578,7 @@ onUnmounted(() => {
       virtualTree ? virtualTree.menu($event, props.uuid) : contextmenuEvent($event)
     "
     @click.stop="dirHandleClick($event)"
+    @keydown="handleRowKeydown"
     @touchstart="!virtualTree && handleTouchStart($event)"
     @dragover.stop.prevent="!virtualTree && dragover($event)"
     @dragstart.stop="handleDragStartGuard"
@@ -802,6 +928,11 @@ onUnmounted(() => {
 
   &:hover {
     background-color: var(--hover);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
   }
 }
 

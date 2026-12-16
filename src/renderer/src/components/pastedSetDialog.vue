@@ -28,6 +28,7 @@ const props = defineProps<{
 useConfirmDialogPresence()
 const scope = uuidV4()
 const shell = useTemplateRef<HTMLElement>('shell')
+const footer = ref<InstanceType<typeof DialogActionFooter> | null>(null)
 const doneCloseButton = useTemplateRef<HTMLButtonElement>('doneCloseButton')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const input = ref<HTMLTextAreaElement>()
@@ -39,9 +40,11 @@ const choices = ref<Record<number, string>>({})
 const expanded = ref(false)
 const busy = ref(false)
 const saving = ref(false)
+const closing = ref(false)
 const done = ref(false)
 const copied = ref(false)
-const error = ref('')
+const loadError = ref('')
+const actionError = ref('')
 const ready = ref(false)
 let worker: Worker | undefined
 let timer: ReturnType<typeof setTimeout>
@@ -92,19 +95,31 @@ function schedule() {
   rows.value = []
   choices.value = {}
   copied.value = false
-  busy.value = !!text.value.trim()
-  if (!ready.value && busy.value && !loadingCatalog && !error.value) {
-    timer = setTimeout(() => void load(), 150)
-  } else if (ready.value && busy.value) {
-    timer = setTimeout(() => worker?.postMessage({ id, text: text.value }), 150)
+  actionError.value = ''
+  const hasInput = !!text.value.trim()
+  if (!hasInput) {
+    busy.value = false
+    return
   }
+  if (!ready.value) {
+    if (!loadingCatalog && !loadError.value) {
+      busy.value = true
+      timer = setTimeout(() => void load(), 150)
+    } else {
+      busy.value = loadingCatalog
+    }
+    return
+  }
+  busy.value = true
+  timer = setTimeout(() => worker?.postMessage({ id, text: text.value }), 150)
 }
 watch(text, schedule, { flush: 'sync' })
 async function load() {
   if (loadingCatalog) return
   loadingCatalog = true
   busy.value = !!text.value.trim()
-  error.value = ''
+  loadError.value = ''
+  actionError.value = ''
   ready.value = false
   worker?.terminate()
   try {
@@ -114,7 +129,7 @@ async function load() {
     worker.onerror = () => {
       ready.value = false
       busy.value = false
-      error.value = t('library.pasteSetReadError')
+      loadError.value = t('library.pasteSetReadError')
     }
     worker.onmessage = (event: MessageEvent<{ id: number; rows: SetMatchRow[] }>) => {
       if (event.data.id !== revision) return
@@ -131,20 +146,22 @@ async function load() {
     schedule()
   } catch {
     busy.value = false
-    error.value = t('library.pasteSetReadError')
+    loadError.value = t('library.pasteSetReadError')
   } finally {
     loadingCatalog = false
   }
 }
 const actionDisabledHint = computed(() => {
-  if (saving.value) return t('common.loading')
+  if (saving.value || closing.value) return t('common.loading')
   if (busy.value) return t('library.pasteSetMatching')
   if (!text.value.trim()) return t('library.pasteSetInput')
   if (!ready.value || !selected.value.length) return t('library.pasteSetChoose')
   return ''
 })
 function close() {
-  if (!saving.value) closeWithAnimation(props.close)
+  if (saving.value || closing.value) return
+  closing.value = true
+  closeWithAnimation(props.close)
 }
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close, {
   focusShell: false
@@ -163,29 +180,51 @@ async function submit() {
     close()
     return
   }
-  if (saving.value || busy.value || !ready.value || !selected.value.length) return
+  if (saving.value || closing.value || busy.value || !ready.value || !selected.value.length) return
   saving.value = true
-  error.value = ''
+  actionError.value = ''
+  let failed = false
   try {
     await props.save(
       name.value.trim() || defaultName,
       selected.value.map((c) => ({ ...toRaw(c) }))
     )
-    done.value = true
-    if (!unresolved.value.length) closeWithAnimation(props.close)
+    if (disposed) return
+    if (!unresolved.value.length) {
+      closing.value = true
+      closeWithAnimation(props.close)
+    } else {
+      done.value = true
+    }
   } catch (e) {
-    error.value =
-      t('library.pasteSetSaveError') + ' ' + (e instanceof Error ? e.message : String(e))
+    failed = true
+    if (!disposed) {
+      actionError.value =
+        t('library.pasteSetSaveError') + ' ' + (e instanceof Error ? e.message : String(e))
+    }
   } finally {
     saving.value = false
   }
+  if (failed && !disposed) {
+    await nextTick()
+    if (
+      typeof document !== 'undefined' &&
+      (document.activeElement === document.body || document.activeElement === null)
+    ) {
+      footer.value?.focusAction()
+      if (document.activeElement === document.body) {
+        shell.value?.focus({ preventScroll: true })
+      }
+    }
+  }
 }
 async function copyRest() {
+  actionError.value = ''
   try {
     await navigator.clipboard.writeText(unresolved.value.map((r) => r.line).join('\n'))
     copied.value = true
   } catch {
-    error.value = t('library.pasteSetCopyError')
+    actionError.value = t('library.pasteSetCopyError')
   }
 }
 onMounted(() => {
@@ -200,7 +239,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <section
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -222,14 +265,14 @@ onUnmounted(() => {
             id="paste-set-text"
             ref="input"
             v-model="text"
-            :disabled="saving"
+            :disabled="saving || closing"
             rows="4"
             placeholder="Daft Punk - One More Time&#10;Stardust - Music Sounds Better With You"
           ></textarea>
-          <div v-if="busy && !error" role="status">{{ t('library.pasteSetMatching') }}</div>
+          <div v-if="busy && !loadError" role="status">{{ t('library.pasteSetMatching') }}</div>
           <template v-if="rows.length">
             <label for="paste-set-name">{{ t('library.pasteSetName') }}</label>
-            <input id="paste-set-name" v-model="name" :disabled="saving" />
+            <input id="paste-set-name" v-model="name" :disabled="saving || closing" />
             <div class="summary" role="status">
               <strong>{{
                 t('library.pasteSetSummary', {
@@ -242,6 +285,7 @@ onUnmounted(() => {
                 v-if="rows.some((r) => r.reason === 'matched')"
                 type="button"
                 class="link"
+                :disabled="saving || closing"
                 @click="expanded = !expanded"
               >
                 {{ t(expanded ? 'library.pasteSetCollapse' : 'library.pasteSetExpand') }}
@@ -259,7 +303,7 @@ onUnmounted(() => {
                       :model-value="choices[row.position] ?? ''"
                       :options="rowCandidateOptions(row)"
                       :aria-label="row.line"
-                      :disabled="saving"
+                      :disabled="saving || closing"
                       width="100%"
                       @update:model-value="setRowChoice(row.position, $event)"
                     />
@@ -279,19 +323,23 @@ onUnmounted(() => {
             {{ t(copied ? 'library.pasteSetCopied' : 'library.pasteSetCopy') }}
           </button>
         </template>
-        <div v-if="error" role="alert">
-          {{ error }}
-          <button v-if="!done && !saving" type="button" class="link" @click="load">
+        <div v-if="loadError" class="paste-set__error selectable" role="alert">
+          {{ loadError }}
+          <button v-if="!done && !saving && !closing" type="button" class="link" @click="load">
             {{ t('library.pasteSetRetry') }}
           </button>
+        </div>
+        <div v-if="actionError" class="paste-set__error selectable" role="alert">
+          {{ actionError }}
         </div>
       </div>
       <DialogActionFooter
         v-if="!done"
+        ref="footer"
         :action-label="t('library.pasteSetCreate', { count: selected.length })"
-        :action-disabled="!selected.length || busy || saving || !ready"
+        :action-disabled="!selected.length || busy || saving || closing || !ready"
         :action-disabled-hint="actionDisabledHint"
-        :cancel-disabled="saving"
+        :cancel-disabled="saving || closing"
         hide-shortcuts
         @cancel="close"
         @confirm="submit"
@@ -343,9 +391,17 @@ textarea {
   max-height: 25vh;
 }
 textarea:focus-visible,
-input:focus-visible {
+input:focus-visible,
+.link:focus-visible,
+.rows:focus-visible,
+.body .button:focus-visible,
+.finished .button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+.paste-set__error {
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
 }
 .summary,
 .row {

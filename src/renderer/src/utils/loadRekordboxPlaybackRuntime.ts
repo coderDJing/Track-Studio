@@ -57,8 +57,12 @@ export const loadRekordboxPlaybackRuntime = async (song: ISongInfo): Promise<ISo
     inflight.set(key, operation)
   }
   const native = await operation
+  // 主进程已把本机 FRKB 网格平移到设备时间轴后叠加在 runtime 结果上，直接采用，
+  // 不能再按旧的 'frkb-manual' 规则合并未平移的 FRKB 网格。
+  const nativeFrkbGrid = Boolean(native?.frkbAnalysis?.fields.includes('grid'))
   const keepFrkbGrid =
-    song.externalBeatGridPreference === 'frkb-manual' || song.beatGridMap?.source === 'manual'
+    !nativeFrkbGrid &&
+    (song.externalBeatGridPreference === 'frkb-manual' || song.beatGridMap?.source === 'manual')
   const resolved = native
     ? {
         ...song,
@@ -74,9 +78,22 @@ export const loadRekordboxPlaybackRuntime = async (song: ISongInfo): Promise<ISo
         ...(source.sourceKind === 'usb' ? { rekordboxPhrase: native.rekordboxPhrase } : {}),
         hotCues: native.hotCues ?? song.hotCues,
         memoryCues: native.memoryCues ?? song.memoryCues,
-        fileMissing: native.fileMissing === true
+        fileMissing: native.fileMissing === true,
+        ...(native.frkbAnalysis || song.frkbAnalysis
+          ? {
+              key: native.key ?? song.key,
+              frkbAnalysis: native.frkbAnalysis,
+              energyScore: native.energyScore,
+              energyAlgorithmVersion: native.energyAlgorithmVersion,
+              energyAnalysis: native.energyAnalysis,
+              energySourceGridSignature: native.energySourceGridSignature,
+              songStructure: native.songStructure,
+              structureAttempt: native.structureAttempt
+            }
+          : {})
       }
     : { ...song }
+  if (nativeFrkbGrid) return resolved
   const manual = (await window.electron.ipcRenderer.invoke('song:get-shared-grid-definition', {
     filePath: song.filePath
   })) as Pick<ISongInfo, 'beatGridMap' | 'timeBasisOffsetMs' | 'externalBeatGridPreference'> | null

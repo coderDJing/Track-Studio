@@ -41,6 +41,34 @@ const wheel = useTemplateRef<SVGSVGElement>('wheel')
 const activeKey = ref(
   wheelOptions.find((option) => selection.value.has(option.camelot))?.camelot ?? '1A'
 )
+const hoveredKey = ref<string | null>(null)
+const focusVisibleKey = ref<string | null>(null)
+const optionByCamelot = new Map(wheelOptions.map((option) => [option.camelot, option]))
+const hoveredOption = computed(() =>
+  hoveredKey.value ? (optionByCamelot.get(hoveredKey.value) ?? null) : null
+)
+const selectedOptions = computed(() =>
+  wheelOptions.filter((option) => selection.value.has(option.camelot))
+)
+const focusVisibleOption = computed(() =>
+  focusVisibleKey.value ? (optionByCamelot.get(focusVisibleKey.value) ?? null) : null
+)
+
+function onSectorFocus(event: FocusEvent, key: string) {
+  activeKey.value = key
+  const target = event.currentTarget as Element | null
+  let isFocusVisible: boolean
+  try {
+    isFocusVisible = Boolean(target?.matches(':focus-visible'))
+  } catch {
+    isFocusVisible = true
+  }
+  focusVisibleKey.value = isFocusVisible ? key : null
+}
+
+function onSectorBlur(key: string) {
+  if (focusVisibleKey.value === key) focusVisibleKey.value = null
+}
 
 function navigate(event: KeyboardEvent, key: string) {
   const number = Number.parseInt(key)
@@ -65,6 +93,7 @@ function navigate(event: KeyboardEvent, key: string) {
   event.preventDefault()
   event.stopPropagation()
   wheel.value?.querySelector<SVGGElement>(`[data-key="${next}"]`)?.focus()
+  focusVisibleKey.value = next
 }
 function toggle(key: string) {
   const next = new Set(selected.value)
@@ -95,10 +124,13 @@ function toggle(key: string) {
           role="button"
           :data-key="option.camelot"
           :tabindex="activeKey === option.camelot ? 0 : -1"
-          @focus="activeKey = option.camelot"
-          @keydown="navigate($event, option.camelot)"
           :aria-label="`${option.camelot} ${option.classic}`"
           :aria-pressed="selection.has(option.camelot)"
+          @focus="onSectorFocus($event, option.camelot)"
+          @blur="onSectorBlur(option.camelot)"
+          @mouseenter="hoveredKey = option.camelot"
+          @mouseleave="hoveredKey === option.camelot && (hoveredKey = null)"
+          @keydown="navigate($event, option.camelot)"
           @click="toggle(option.camelot)"
           @keydown.enter.stop.prevent="!$event.repeat && toggle(option.camelot)"
           @keydown.space.stop.prevent="!$event.repeat && toggle(option.camelot)"
@@ -118,6 +150,24 @@ function toggle(key: string) {
             r="3"
           />
         </g>
+        <g class="wheel-outline-layer" aria-hidden="true">
+          <path
+            v-if="hoveredOption && !selection.has(hoveredOption.camelot)"
+            class="sector-outline sector-outline--hover"
+            :d="hoveredOption.path"
+          />
+          <path
+            v-for="option in selectedOptions"
+            :key="`selected-${option.camelot}`"
+            class="sector-outline sector-outline--selected"
+            :d="option.path"
+          />
+          <path
+            v-if="focusVisibleOption"
+            class="sector-outline sector-outline--focus"
+            :d="focusVisibleOption.path"
+          />
+        </g>
         <circle class="wheel-center" cx="250" cy="250" r="96" />
         <text class="center-label" x="250" y="243">{{ t('filters.selectedKeys') }}</text>
         <text class="center-count" x="250" y="275">{{ selection.size }}</text>
@@ -128,8 +178,10 @@ function toggle(key: string) {
 
 <style scoped lang="scss">
 .key-wheel-fields {
-  --key-tint: 22%;
-  --key-hover-tint: 36%;
+  --key-sat: 62%;
+  --key-lightness: 38%;
+  --key-tint: 24%;
+  --key-hover-tint: 38%;
   --key-selected-tint: 48%;
 }
 .key-wheel-fields--compact .wheel-hint {
@@ -149,9 +201,11 @@ function toggle(key: string) {
   letter-spacing: 0.04em;
 }
 :global(.theme-light) .key-wheel-fields {
-  --key-tint: 18%;
-  --key-hover-tint: 30%;
-  --key-selected-tint: 40%;
+  --key-sat: 68%;
+  --key-lightness: 56%;
+  --key-tint: 16%;
+  --key-hover-tint: 26%;
+  --key-selected-tint: 34%;
 }
 .wheel-hint {
   padding: 16px 20px 0;
@@ -171,7 +225,7 @@ function toggle(key: string) {
   overflow: visible;
 }
 .key-sector {
-  --key-color: hsl(var(--key-hue) 68% 58%);
+  --key-color: hsl(var(--key-hue) var(--key-sat) var(--key-lightness));
   cursor: pointer;
   outline: none;
 }
@@ -180,28 +234,39 @@ function toggle(key: string) {
   stroke: var(--bg-elev);
   stroke-width: 2;
   stroke-linejoin: round;
-  transition:
-    fill 120ms ease,
-    stroke 120ms ease;
+  transition: fill 120ms ease;
 }
 .key-sector:hover path,
 .key-sector:focus-visible path {
   fill: color-mix(in srgb, var(--key-color) var(--key-hover-tint), var(--bg-elev));
-  stroke: var(--text-weak);
 }
 .key-sector.selected path {
   fill: color-mix(in srgb, var(--key-color) var(--key-selected-tint), var(--bg-elev));
+}
+.wheel-outline-layer {
+  pointer-events: none;
+}
+.sector-outline {
+  fill: none;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.sector-outline--hover {
+  stroke: var(--text-weak);
+  stroke-width: 2;
+}
+.sector-outline--selected {
   stroke: var(--text);
   stroke-width: 2.5;
+}
+.sector-outline--focus {
+  stroke: var(--text);
+  stroke-width: 4;
+  stroke-dasharray: 6 3;
 }
 .selection-marker {
   fill: var(--text);
   pointer-events: none;
-}
-.key-sector:focus-visible path {
-  stroke: var(--text);
-  stroke-width: 4;
-  stroke-dasharray: 6 3;
 }
 .key-sector text,
 .wheel-center,
@@ -221,7 +286,10 @@ function toggle(key: string) {
 }
 .key-secondary {
   font-size: 11px;
-  opacity: 0.7;
+  opacity: 0.86;
+}
+.key-sector.selected .key-secondary {
+  opacity: 0.94;
 }
 .wheel-center {
   fill: var(--bg);

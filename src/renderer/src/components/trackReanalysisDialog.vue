@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -145,10 +145,22 @@ const confirm = async () => {
   )
   if (!hasAnyTrackReanalysisUserSelection(next)) return
   gateBusy.value = true
+  if (typeof shell.value?.focus === 'function') {
+    shell.value.focus({ preventScroll: true })
+  }
   try {
     // 需要分析运行时却没就绪时，在这里就地给出下载中 / 下载确认 / 失败提示，本次不提交。
     const runtimeReady = await ensureAnalysisRuntimeForTrackReanalysis(next)
-    if (!runtimeReady || dismissed) return
+    if (!runtimeReady || dismissed) {
+      if (!dismissed) {
+        void nextTick(() => {
+          if (typeof shell.value?.focus === 'function') {
+            shell.value.focus({ preventScroll: true })
+          }
+        })
+      }
+      return
+    }
   } finally {
     gateBusy.value = false
   }
@@ -193,7 +205,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -221,7 +237,7 @@ onUnmounted(() => {
               <singleCheckbox
                 id="reanalysis-option-beat-grid"
                 v-model="selection.beatGrid"
-                :disabled="beatGridLocked"
+                :disabled="beatGridLocked || gateBusy"
               >
                 {{ t('tracks.reanalysisOptionBeatGrid') }}
               </singleCheckbox>
@@ -234,7 +250,7 @@ onUnmounted(() => {
                     v-model="selectedBpmRangeId"
                     :aria-label="t('tracks.analysisRangeLabel')"
                     :options="bpmRangeOptions"
-                    :disabled="!selection.beatGrid"
+                    :disabled="!selection.beatGrid || gateBusy"
                     :show-bubble="false"
                     width="100%"
                     :max-height="280"
@@ -248,7 +264,7 @@ onUnmounted(() => {
                     v-model="selectedGridMode"
                     :aria-label="t('tracks.analysisModeLabel')"
                     :options="gridModeOptions"
-                    :disabled="!selection.beatGrid"
+                    :disabled="!selection.beatGrid || gateBusy"
                     :show-bubble="false"
                     width="100%"
                     :max-height="200"
@@ -259,7 +275,7 @@ onUnmounted(() => {
             <span v-if="gridLockedHint" class="analysis-dependency">{{ gridLockedHint }}</span>
           </div>
           <div class="analysis-option">
-            <singleCheckbox id="reanalysis-option-key" v-model="selection.key">
+            <singleCheckbox id="reanalysis-option-key" v-model="selection.key" :disabled="gateBusy">
               {{ t('tracks.reanalysisOptionKey') }}
             </singleCheckbox>
             <div class="analysis-field">
@@ -269,7 +285,7 @@ onUnmounted(() => {
                   v-model="selectedKeyDetectorMode"
                   :aria-label="t('tracks.analysisAlgorithmLabel')"
                   :options="keyDetectorModeOptions"
-                  :disabled="!selection.key"
+                  :disabled="!selection.key || gateBusy"
                   :show-bubble="false"
                   width="100%"
                   :max-height="200"
@@ -277,14 +293,26 @@ onUnmounted(() => {
               </bubbleBoxTrigger>
             </div>
           </div>
-          <singleCheckbox id="reanalysis-option-waveform" v-model="selection.waveform">
+          <singleCheckbox
+            id="reanalysis-option-waveform"
+            v-model="selection.waveform"
+            :disabled="gateBusy"
+          >
             {{ t('tracks.reanalysisOptionWaveform') }}
           </singleCheckbox>
-          <singleCheckbox id="reanalysis-option-energy" v-model="selection.energy">
+          <singleCheckbox
+            id="reanalysis-option-energy"
+            v-model="selection.energy"
+            :disabled="gateBusy"
+          >
             {{ t('tracks.reanalysisOptionEnergy') }}
           </singleCheckbox>
           <bubbleBoxTrigger tag="div" class="option-checkbox" :title="structureOptionHint">
-            <singleCheckbox id="reanalysis-option-structure" v-model="selection.structure">
+            <singleCheckbox
+              id="reanalysis-option-structure"
+              v-model="selection.structure"
+              :disabled="gateBusy"
+            >
               {{ t('tracks.reanalysisOptionStructure') }}
             </singleCheckbox>
           </bubbleBoxTrigger>

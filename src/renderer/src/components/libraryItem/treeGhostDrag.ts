@@ -25,12 +25,24 @@ function onGlobalTreeDragFinish() {
   clearTreeGhostDrag()
 }
 
+function onGlobalTreeDragKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') clearTreeGhostDrag()
+}
+
+function onGlobalTreeDragPointerMove(event: PointerEvent) {
+  if (typeof event.buttons === 'number' && (event.buttons & 1) === 0) {
+    clearTreeGhostDrag()
+  }
+}
+
 function attachGlobalTreeCleanup() {
   if (cleanupAttached || typeof window === 'undefined') return
   cleanupAttached = true
   window.addEventListener('dragend', onGlobalTreeDragFinish, true)
   window.addEventListener('drop', onGlobalTreeDragFinish, true)
   window.addEventListener('blur', onGlobalTreeDragFinish)
+  window.addEventListener('keydown', onGlobalTreeDragKeydown, true)
+  window.addEventListener('pointermove', onGlobalTreeDragPointerMove, true)
 }
 
 function detachGlobalTreeCleanup() {
@@ -39,6 +51,8 @@ function detachGlobalTreeCleanup() {
   window.removeEventListener('dragend', onGlobalTreeDragFinish, true)
   window.removeEventListener('drop', onGlobalTreeDragFinish, true)
   window.removeEventListener('blur', onGlobalTreeDragFinish)
+  window.removeEventListener('keydown', onGlobalTreeDragKeydown, true)
+  window.removeEventListener('pointermove', onGlobalTreeDragPointerMove, true)
 }
 
 function resolveKindFromType(nodeType?: string, isFolder?: boolean): TreeGhostKind {

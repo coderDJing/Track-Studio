@@ -156,9 +156,15 @@ const totalHits = computed(() => props.groups.length)
                     >
                       {{ displayName(hit) }}
                     </bubbleBoxTrigger>
-                    <span class="variant-track-sub">
+                    <bubbleBoxTrigger
+                      tag="span"
+                      class="variant-track-sub"
+                      :title="hit.artist || t('collectionHealth.unknownArtist')"
+                      :max-width="320"
+                      only-when-overflow
+                    >
                       {{ hit.artist || t('collectionHealth.unknownArtist') }}
-                    </span>
+                    </bubbleBoxTrigger>
                   </div>
                   <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
                   <HealthTrackActions
@@ -191,7 +197,15 @@ const totalHits = computed(() => props.groups.length)
                 >
                   {{ displayName(hit) }}
                 </bubbleBoxTrigger>
-                <span class="variant-track-sub">{{ displayAlbum(hit.album ?? '') }}</span>
+                <bubbleBoxTrigger
+                  tag="span"
+                  class="variant-track-sub"
+                  :title="displayAlbum(hit.album ?? '')"
+                  :max-width="320"
+                  only-when-overflow
+                >
+                  {{ displayAlbum(hit.album ?? '') }}
+                </bubbleBoxTrigger>
               </div>
               <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
               <button
@@ -345,20 +359,26 @@ const totalHits = computed(() => props.groups.length)
   border-radius: 4px;
   padding: 3px 8px;
   cursor: pointer;
-  &:hover {
+  &:hover:not(:disabled) {
     color: #ffffff;
     border-color: var(--accent);
     background-color: var(--accent);
   }
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
   &.primary {
     border-color: var(--accent);
     color: var(--accent);
-    &:hover {
+    &:hover:not(:disabled) {
       color: #ffffff;
     }
   }
   &.muted {
     color: var(--text-secondary);
+    border-color: transparent;
+    background: transparent;
   }
 }
 .variant-tracks {
@@ -432,10 +452,6 @@ const totalHits = computed(() => props.groups.length)
   margin: 0 14px 10px 24px;
   border-inline-start: 2px solid var(--divider);
   background: var(--bg);
-}
-.variant-actions .mini-button.muted {
-  border-color: transparent;
-  background: transparent;
 }
 .variant-track-row .playlist-cell {
   max-width: 38%;

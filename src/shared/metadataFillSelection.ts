@@ -67,7 +67,11 @@ export function moveMetadataFillSelection(
       activeId
     }
   }
-  return { selectedIds: [activeId], anchorId: activeId, activeId }
+  return {
+    selectedIds: state.selectedIds.filter((id) => ids.includes(id)),
+    anchorId: activeId,
+    activeId
+  }
 }
 
 export function toggleMetadataFillActive(

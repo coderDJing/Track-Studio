@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import type { LibrarySchemaV36MigrationProgress } from 'src/main/librarySchemaV36Migration'
 import { t } from '@renderer/utils/translate'
 import { formatWindowTitle } from '@renderer/utils/windowTitle'
@@ -9,6 +9,7 @@ const databaseInitWindowTitle = computed(() =>
   formatWindowTitle(t('database.schemaMigrationTitle'))
 )
 const failed = computed(() => props.progress?.phase === 'failed')
+const closeButtonRef = useTemplateRef<HTMLButtonElement>('closeButtonRef')
 const schemaMigrationStatus = computed(() => {
   switch (props.progress?.phase) {
     case 'checking-version':
@@ -94,6 +95,41 @@ watch(
 const closeSchemaMigrationWindow = () => {
   if (failed.value) window.electron.ipcRenderer.send('databaseSchemaMigrationWindow-close')
 }
+
+const handleKeydown = (event: KeyboardEvent) => {
+  if (
+    !failed.value ||
+    event.key !== 'Escape' ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.repeat
+  ) {
+    return
+  }
+  event.preventDefault()
+  closeSchemaMigrationWindow()
+}
+
+watch(
+  failed,
+  (isFailed) => {
+    if (isFailed) closeButtonRef.value?.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
+
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('keydown', handleKeydown)
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', handleKeydown)
+})
 </script>
 
 <template>
@@ -131,7 +167,7 @@ const closeSchemaMigrationWindow = () => {
           {{ schemaMigrationUnitProgress }}
         </div>
       </template>
-      <div v-if="failed" class="schema-migration-error">
+      <div v-if="failed" class="schema-migration-error" role="alert">
         <div>{{ t('database.schemaMigrationFailedHint') }}</div>
         <div v-if="progress?.message">{{ progress.message }}</div>
         <div v-if="progress?.backupPath">
@@ -146,7 +182,7 @@ const closeSchemaMigrationWindow = () => {
       </div>
     </main>
     <footer v-if="failed" class="schema-migration-footer">
-      <button type="button" class="button" @click="closeSchemaMigrationWindow">
+      <button ref="closeButtonRef" type="button" class="button" @click="closeSchemaMigrationWindow">
         {{ t('common.close') }}
       </button>
     </footer>
@@ -199,7 +235,7 @@ body {
 }
 
 .schema-migration-status {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .schema-migration-status--failed,

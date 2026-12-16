@@ -13,8 +13,10 @@ const runtime = useRuntimeStore()
   <bubbleBox
     v-for="target in targets"
     :key="target.id"
-    :dom="target.input.disabled ? target.input.parentElement || target.input : target.input"
+    :dom="target.input"
     :title="t('search.focusSearch')"
     :shortcut="runtime.platform === 'Mac' ? 'Cmd+F' : 'Ctrl+F'"
+    :show-on-focus="false"
+    skip-when-disabled
   />
 </template>

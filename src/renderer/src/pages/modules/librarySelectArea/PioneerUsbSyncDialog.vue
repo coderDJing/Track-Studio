@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch
+} from 'vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
@@ -22,8 +31,9 @@ const props = defineProps<{ drive: PioneerDriveIcon }>()
 const emit = defineEmits<{ close: [changed: boolean] }>()
 useConfirmDialogPresence()
 const shell = useTemplateRef<HTMLElement>('shell')
+const closeButtonRef = useTemplateRef<HTMLButtonElement>('closeButtonRef')
 const conflictsRef = useTemplateRef<InstanceType<typeof PioneerUsbConflicts>>('conflictsRef')
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 const report = shallowRef<UsbSyncReport>()
 const title = computed(() => t(usbSyncTitleKey(report.value?.state ?? props.drive.syncState)))
 const review = ref(false)
@@ -72,16 +82,16 @@ const cancelInspection = () => {
   ipc.send('pioneer-device-library:cancel-inspect-sync', inspectionId)
   inspectionId = ''
 }
-let confirmCloseOpen = false
+const confirmCloseOpen = ref(false)
 const close = () => {
-  if (busy.value && report.value) return
+  if (closing.value || (busy.value && report.value)) return
   cancelInspection()
   closeWithAnimation(() => emit('close', !!success.value))
 }
 const requestClose = async () => {
-  if ((busy.value && report.value) || confirmCloseOpen) return
+  if (closing.value || (busy.value && report.value) || confirmCloseOpen.value) return
   if (hasModifiedChoices.value && !success.value && !busy.value) {
-    confirmCloseOpen = true
+    confirmCloseOpen.value = true
     try {
       const result = await confirm({
         title: tr('compare.discardChoicesTitle'),
@@ -92,13 +102,13 @@ const requestClose = async () => {
       })
       if (result !== 'confirm') return
     } finally {
-      confirmCloseOpen = false
+      confirmCloseOpen.value = false
     }
   }
   close()
 }
 const handleEscapeClose = () => {
-  if (busy.value && report.value) return
+  if (closing.value || (busy.value && report.value)) return
   if (conflictsRef.value?.dismissOverlay()) return
   if (review.value) {
     review.value = false
@@ -132,6 +142,7 @@ async function run(source: 'inspect' | 'execute', task: () => Promise<void>) {
   }
 }
 async function load() {
+  if (closing.value) return
   review.value = false
   report.value = undefined
   success.value = ''
@@ -157,7 +168,8 @@ async function load() {
 }
 async function execute(action: UsbSyncAction) {
   const current = report.value
-  if (busy.value || !current || !ready.value || (comparing.value && !review.value)) return
+  if (closing.value || busy.value || !current || !ready.value || (comparing.value && !review.value))
+    return
   await run('execute', async () => {
     writeId = crypto.randomUUID()
     progress.value = { stage: 'saving' }
@@ -202,18 +214,54 @@ async function execute(action: UsbSyncAction) {
 function dismissExecuteError() {
   error.value = ''
   errorSource.value = ''
+  shell.value?.focus({ preventScroll: true })
 }
+watch(
+  [review, busy, success, comparing],
+  async ([isReview, isBusy, hasSuccess, isComparing]) => {
+    if (closing.value || typeof document === 'undefined' || !shell.value) return
+    await nextTick()
+    if (closing.value || !shell.value) return
+    const active = document.activeElement
+    if (active && shell.value.contains(active)) return
+    if (hasSuccess) {
+      closeButtonRef.value?.focus({ preventScroll: true })
+      return
+    }
+    if (isBusy) {
+      shell.value.focus({ preventScroll: true })
+      return
+    }
+    if (isComparing && isReview) {
+      const firstReviewRow = shell.value.querySelector<HTMLElement>('.review-row')
+      ;(firstReviewRow ?? shell.value).focus({ preventScroll: true })
+      return
+    }
+    if (isComparing && !isReview) {
+      const activeEntry = shell.value.querySelector<HTMLElement>('.entry.active')
+      ;(activeEntry ?? shell.value).focus({ preventScroll: true })
+      return
+    }
+    shell.value.focus({ preventScroll: true })
+  },
+  { flush: 'post' }
+)
 onMounted(() => {
   void load()
 })
 </script>
 <template>
-  <div class="dialog" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <section
       ref="shell"
       v-dialog-drag="'.dialog-title'"
       class="inner usb-sync"
       :class="{ comparing }"
+      :inert="closing || confirmCloseOpen"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="titleId"
@@ -327,10 +375,11 @@ onMounted(() => {
           </button>
         </template>
         <button
+          ref="closeButtonRef"
           type="button"
           class="button"
           :class="{ 'button--primary': !!success }"
-          :disabled="busy && !!report"
+          :disabled="closing || (busy && !!report)"
           @click="requestClose"
         >
           {{

@@ -3,7 +3,7 @@ import type {
   HorizontalBrowseDeckKey,
   HorizontalBrowseTransportDeckSnapshot
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
-import type { Ref } from 'vue'
+import { reactive, type Ref } from 'vue'
 import { resolveHorizontalBrowseCuePointSec } from './horizontalBrowseDetailMath'
 import { resolveSongCueTimelineDefinition } from '@shared/songCueTimeBasis'
 import {
@@ -98,10 +98,10 @@ export const useHorizontalBrowseDeckLoopController = (
     top: createDeckBeatGridLookup('top'),
     bottom: createDeckBeatGridLookup('bottom')
   }
-  const dynamicLoopBeatValueOverride: Record<DeckKey, number | null> = {
+  const dynamicLoopBeatValueOverride = reactive<Record<DeckKey, number | null>>({
     top: null,
     bottom: null
-  }
+  })
   const preserveLoopRange: Record<DeckKey, boolean> = { top: false, bottom: false }
 
   const resolveLoopBeatValueIndex = (value: number) => {
@@ -229,7 +229,6 @@ export const useHorizontalBrowseDeckLoopController = (
         : resolveDynamicLoopRange(deck, beatValue, anchorSec)
       preserveLoopRange[deck] = preserveExactRange
       if (dynamicRange) {
-        dynamicLoopBeatValueOverride[deck] = beatValue
         await params.nativeTransport.setLoopFromRange(
           deck,
           dynamicRange.startSec,
@@ -237,6 +236,7 @@ export const useHorizontalBrowseDeckLoopController = (
           preserveExactRange
         )
         if (isCurrent && !isCurrent()) return { active: false, shouldStartPlayback: false }
+        dynamicLoopBeatValueOverride[deck] = beatValue
         const nextRange = resolveDeckLoopRange(deck)
         if (nextRange) {
           params.resolveDeckCuePointRef(deck).value = nextRange.startSec
@@ -275,11 +275,11 @@ export const useHorizontalBrowseDeckLoopController = (
     const loopRange = resolveDeckLoopRange(deck)
     if (loopRange && (preserveLoopRange[deck] || params.resolveDeckSong(deck)?.beatGridMap)) {
       const nextBeatValue = resolveNextLoopBeatValue(loopRange.beatValue, direction)
+      if (Math.abs(nextBeatValue - loopRange.beatValue) <= 1e-9) return
       const dynamicRange = preserveLoopRange[deck]
         ? resolveExactLoopRange(deck, nextBeatValue, loopRange.startSec)
         : resolveDynamicLoopRange(deck, nextBeatValue, loopRange.startSec)
       if (dynamicRange) {
-        dynamicLoopBeatValueOverride[deck] = nextBeatValue
         await params.nativeTransport.setLoopFromRange(
           deck,
           dynamicRange.startSec,
@@ -287,6 +287,7 @@ export const useHorizontalBrowseDeckLoopController = (
           preserveLoopRange[deck]
         )
         if (isCurrent && !isCurrent()) return
+        dynamicLoopBeatValueOverride[deck] = nextBeatValue
         params.resolveDeckCuePointRef(deck).value = dynamicRange.startSec
         return
       }
@@ -351,6 +352,7 @@ export const useHorizontalBrowseDeckLoopController = (
     isCurrent?: () => boolean
   ) => {
     preserveLoopRange[deck] = false
+    dynamicLoopBeatValueOverride[deck] = null
     const timelineCue = resolveSongCueTimelineDefinition(
       cue,
       params.resolveDeckSong(deck)?.timeBasisOffsetMs
@@ -361,7 +363,6 @@ export const useHorizontalBrowseDeckLoopController = (
     const isLoop =
       Boolean(timelineCue?.isLoop) && Number.isFinite(loopEndSec) && loopEndSec > cueSec
     if (!isLoop) {
-      dynamicLoopBeatValueOverride[deck] = null
       await params.nativeTransport.clearLoop(deck)
       return null
     }

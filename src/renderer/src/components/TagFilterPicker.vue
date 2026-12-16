@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { t } from '@renderer/utils/translate'
 import SingleCheckbox from './singleCheckbox.vue'
-import { playerTagCatalog, readPlayerTags } from '@renderer/composables/playerTags'
+import { formatTagError, playerTagCatalog, readPlayerTags } from '@renderer/composables/playerTags'
 import type { FilterTag } from '@renderer/utils/tagFilter'
 
-const props = defineProps<{ selected: FilterTag[] }>()
+const props = defineProps<{ selected: FilterTag[]; negated?: boolean }>()
 const emit = defineEmits<{ change: [FilterTag[]] }>()
+const root = useTemplateRef<HTMLElement>('root')
+const retryButton = useTemplateRef<HTMLButtonElement>('retryButton')
 const loading = ref(true)
 const error = ref('')
+let disposed = false
+let loadSeq = 0
 const selectedIds = computed(() => new Set(props.selected.map((tag) => tag.id)))
 const options = computed(() => {
   const catalog = playerTagCatalog.value
@@ -36,23 +40,41 @@ function toggle(tag: FilterTag) {
       : [...props.selected, { id: tag.id, name: tag.name }]
   )
 }
-async function loadCatalog() {
+async function loadCatalog(fromUser = false) {
+  const seq = ++loadSeq
   loading.value = true
   error.value = ''
   try {
     await readPlayerTags()
   } catch (e) {
-    error.value =
-      e instanceof Error ? e.message || t('myTags.loadFailed') : String(e) || t('myTags.loadFailed')
+    if (disposed || seq !== loadSeq) return
+    error.value = formatTagError(e) || t('myTags.loadFailed')
   } finally {
-    loading.value = false
+    if (!disposed && seq === loadSeq) {
+      loading.value = false
+    }
+  }
+  if (!fromUser || disposed || seq !== loadSeq) return
+  await nextTick()
+  if (disposed || seq !== loadSeq) return
+  if (typeof document !== 'undefined' && document.activeElement === document.body) {
+    if (error.value && typeof retryButton.value?.focus === 'function') {
+      retryButton.value.focus({ preventScroll: true })
+    } else if (typeof root.value?.querySelector === 'function') {
+      root.value
+        .querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')
+        ?.focus({ preventScroll: true })
+    }
   }
 }
-onMounted(loadCatalog)
+onMounted(() => void loadCatalog(false))
+onBeforeUnmount(() => {
+  disposed = true
+})
 </script>
 <template>
-  <div class="tag-filter">
-    <span>{{ t('myTags.matchAll') }}</span>
+  <div ref="root" class="tag-filter">
+    <span>{{ t(negated ? 'myTags.excludeAll' : 'myTags.matchAll') }}</span>
     <SingleCheckbox
       v-for="tag in options"
       :key="tag.id"
@@ -64,7 +86,13 @@ onMounted(loadCatalog)
     <small v-if="loading" role="status">{{ t('common.loading') }}</small>
     <div v-else-if="error" class="load-error">
       <small role="alert">{{ error }}</small>
-      <button type="button" class="button button--compact" @keydown.enter.stop @click="loadCatalog">
+      <button
+        ref="retryButton"
+        type="button"
+        class="button button--compact"
+        @keydown.enter.stop
+        @click="loadCatalog(true)"
+      >
         {{ t('common.retry') }}
       </button>
     </div>
@@ -94,6 +122,7 @@ small {
 .load-error small {
   color: var(--danger-text);
   overflow-wrap: anywhere;
+  user-select: text;
 }
 .load-error button:focus-visible {
   outline: 2px solid var(--accent);

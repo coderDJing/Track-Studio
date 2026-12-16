@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, useTemplateRef } from 'vue'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useTemplateRef, watch } from 'vue'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t, tLabel } from '@renderer/utils/translate'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
@@ -17,8 +18,7 @@ const props = withDefaults(defineProps<MusicBrainzDialogProps>(), {
 })
 
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
-onMounted(() => shell.value?.focus({ preventScroll: true }))
+const acoustIdKeyField = useTemplateRef<HTMLInputElement>('acoustIdKeyField')
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
@@ -50,6 +50,7 @@ const {
   fieldSelections,
   canConfirm,
   searchMusicBrainz,
+  triggerFingerprintMatch,
   openAcoustIdPanelManually,
   saveAcoustIdKey,
   cancelAcoustIdSetup,
@@ -68,6 +69,7 @@ const {
   formatSeconds,
   handleConfirm,
   handleCancel,
+  handleEscape,
   onTabClick
 } = useMusicBrainzDialog({
   ...props,
@@ -78,10 +80,57 @@ const {
     closeWithAnimation(() => props.cancelCallback())
   }
 })
+
+const { keepTabInDialog, handleEscape: scopedHandleEscape } = useScopedDialogFocus(
+  shell,
+  handleEscape
+)
+
+function handleDialogKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return
+  if (showAcoustIdPanel.value || savingAcoustIdKey.value) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('textarea, input, button, a, select, [role="button"], [role="checkbox"]'))
+    return
+  runDialogShortcut(event, () => void handleConfirm())
+}
+
+watch(
+  showAcoustIdPanel,
+  (visible) => {
+    if (visible) {
+      acoustIdKeyField.value?.focus({ preventScroll: true })
+    } else if (typeof document !== 'undefined' && document.activeElement === document.body) {
+      shell.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
+
+watch(
+  [() => state.searching, () => state.fingerprintMatching, savingAcoustIdKey],
+  ([searching, matching, saving]) => {
+    if (
+      !searching &&
+      !matching &&
+      !saving &&
+      typeof document !== 'undefined' &&
+      document.activeElement === document.body
+    ) {
+      shell.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
 </script>
 
 <template>
-  <div class="dialog musicbrainz-dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog musicbrainz-dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -91,7 +140,8 @@ const {
       :aria-labelledby="`${queryId}-title`"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
-      @keydown.esc.stop="runDialogShortcut($event, handleCancel)"
+      @keydown.esc="scopedHandleEscape"
+      @keydown="handleDialogKeydown"
     >
       <div :id="`${queryId}-title`" class="dialog-title dialog-header">
         {{ t('metadata.musicbrainzDialogTitle') }}
@@ -149,19 +199,29 @@ const {
                 </div>
               </div>
               <div class="musicbrainz-panel-actions">
-                <button
-                  type="button"
-                  class="button"
-                  :disabled="state.searching || !hasQueryTextInput || state.fingerprintMatching"
-                  @keydown.enter.stop="runDialogShortcut($event, searchMusicBrainz)"
-                  @click="searchMusicBrainz"
+                <bubbleBoxTrigger
+                  tag="span"
+                  class="action-anchor"
+                  :title="
+                    !hasQueryTextInput && !state.searching
+                      ? t('metadata.musicbrainzNeedKeyword')
+                      : ''
+                  "
                 >
-                  {{
-                    state.searching
-                      ? t('metadata.musicbrainzSearching')
-                      : t('metadata.musicbrainzSearch')
-                  }}
-                </button>
+                  <button
+                    type="button"
+                    class="button"
+                    :disabled="state.searching || !hasQueryTextInput"
+                    @keydown.enter.stop="runDialogShortcut($event, searchMusicBrainz)"
+                    @click="searchMusicBrainz"
+                  >
+                    {{
+                      state.searching
+                        ? t('metadata.musicbrainzSearching')
+                        : t('metadata.musicbrainzSearch')
+                    }}
+                  </button>
+                </bubbleBoxTrigger>
               </div>
             </div>
 
@@ -179,6 +239,7 @@ const {
                 <p>{{ t('metadata.acoustidSettingDesc3') }}</p>
                 <div class="acoustid-input-row">
                   <input
+                    ref="acoustIdKeyField"
                     v-model="acoustIdKeyInput"
                     :aria-label="t('metadata.acoustidKeyPlaceholder')"
                     :aria-describedby="acoustIdKeyError ? `${queryId}-key-error` : undefined"
@@ -238,6 +299,23 @@ const {
               </div>
               <div v-else class="hint-text acoustid-inline-hint">
                 {{ t('metadata.acoustidSetupDesc3') }}
+              </div>
+              <div v-if="!showAcoustIdPanel" class="musicbrainz-panel-actions">
+                <button
+                  type="button"
+                  class="button"
+                  :disabled="state.fingerprintMatching"
+                  @keydown.enter.stop="runDialogShortcut($event, triggerFingerprintMatch)"
+                  @click="triggerFingerprintMatch"
+                >
+                  {{
+                    state.fingerprintMatching
+                      ? t('metadata.musicbrainzFingerprintMatching')
+                      : state.fingerprintHasSearched || state.fingerprintError
+                        ? t('metadata.musicbrainzFingerprintRetry')
+                        : t('metadata.musicbrainzFingerprintMatch')
+                  }}
+                </button>
               </div>
               <div v-if="fingerprintStatusText" class="musicbrainz-fingerprint-status">
                 {{ fingerprintStatusText }}
@@ -379,6 +457,8 @@ const {
         :action-label="t('metadata.musicbrainzApplySelection')"
         hide-shortcuts
         :action-disabled="!canConfirm"
+        :action-disabled-hint="!canConfirm ? t('metadata.musicbrainzApplyDisabledHint') : ''"
+        :cancel-disabled="savingAcoustIdKey"
         @confirm="handleConfirm"
         @cancel="handleCancel"
       />
@@ -485,6 +565,11 @@ const {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.action-anchor {
+  display: inline-flex;
+  align-items: center;
 }
 
 .content button:focus-visible {
@@ -797,5 +882,6 @@ const {
   color: var(--danger-text);
   font-size: 12px;
   margin-top: 6px;
+  user-select: text;
 }
 </style>

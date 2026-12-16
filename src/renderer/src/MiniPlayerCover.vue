@@ -24,8 +24,10 @@ const payload = ref<MiniPlayerCoverPopupPayload | null>(null)
 const coverUrl = ref('')
 const coverFormat = ref('image/jpeg')
 const cardRef = useTemplateRef<ComponentPublicInstance>('cardRef')
-const isShowingContextMenu = ref(false)
+let openContextMenuCount = 0
 let pointerInsideWindow = false
+let disposed = false
+let coverLoadSeq = 0
 let resizeObserver: ResizeObserver | null = null
 
 const reportSize = async () => {
@@ -76,14 +78,22 @@ const resolveCoverFormat = (thumb: { format?: unknown; dataUrl?: unknown }) => {
 
 const loadCover = async (next: MiniPlayerCoverPopupPayload) => {
   const filePath = next.filePath
+  const seq = ++coverLoadSeq
+  const isStale = () =>
+    disposed || seq !== coverLoadSeq || !sameRendererFilePath(payload.value?.filePath, filePath)
   const trySize = async (size: number) => {
-    const thumb = await window.electron.ipcRenderer.invoke(
-      'getSongCoverThumb',
-      filePath,
-      size,
-      next.rootDir || ''
-    )
-    if (!thumb || !sameRendererFilePath(payload.value?.filePath, filePath)) return false
+    let thumb: { data?: unknown; dataUrl?: unknown; format?: unknown } | null
+    try {
+      thumb = await window.electron.ipcRenderer.invoke(
+        'getSongCoverThumb',
+        filePath,
+        size,
+        next.rootDir || ''
+      )
+    } catch {
+      return false
+    }
+    if (isStale() || !thumb) return false
     if (thumb.data) {
       const bytes = toUint8Array(thumb.data)
       if (bytes && bytes.length > 0) {
@@ -105,13 +115,18 @@ const loadCover = async (next: MiniPlayerCoverPopupPayload) => {
     return false
   }
   if (await trySize(512)) return
+  if (isStale()) return
   if (await trySize(256)) return
-  if (sameRendererFilePath(payload.value?.filePath, filePath)) disposeCoverUrl()
+  if (!isStale()) disposeCoverUrl()
 }
 
 const handleState = (_event: unknown, next: MiniPlayerCoverPopupPayload) => {
   const sameFile = sameRendererFilePath(payload.value?.filePath, next.filePath)
   payload.value = next
+  if (!sameFile) {
+    coverLoadSeq += 1
+    disposeCoverUrl()
+  }
   if (!sameFile || !coverUrl.value) void loadCover(next)
   void reportSize()
 }
@@ -122,7 +137,7 @@ const sendPointer = (inside: boolean) => {
 
 const setPointerInsideWindow = (inside: boolean) => {
   pointerInsideWindow = inside
-  if (!inside && isShowingContextMenu.value) return
+  if (!inside && openContextMenuCount > 0) return
   sendPointer(inside)
 }
 
@@ -142,12 +157,16 @@ const buildCoverSnapshot = (): CoverSaveSnapshot | null => {
 
 const runWhileMenuOpen = (task: () => Promise<void>) => {
   focusPopup()
-  isShowingContextMenu.value = true
+  openContextMenuCount += 1
   sendPointer(true)
   window.setTimeout(() => {
+    if (disposed) {
+      openContextMenuCount = Math.max(0, openContextMenuCount - 1)
+      return
+    }
     void task().finally(() => {
-      isShowingContextMenu.value = false
-      if (!pointerInsideWindow) sendPointer(false)
+      openContextMenuCount = Math.max(0, openContextMenuCount - 1)
+      if (!disposed && openContextMenuCount === 0 && !pointerInsideWindow) sendPointer(false)
     })
   }, 0)
 }
@@ -208,6 +227,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
   sendPointer(false)
   resizeObserver?.disconnect()
   resizeObserver = null

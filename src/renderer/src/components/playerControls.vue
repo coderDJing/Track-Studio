@@ -41,7 +41,10 @@ import { openRekordboxDesktopPlaylistForSelectedTracks } from '@renderer/utils/r
 import { openExternalLibraryPlaylistForSelectedTracks } from '@renderer/utils/externalLibraryPlaylist'
 import { openRekordboxXmlExportForSelectedTracks } from '@renderer/utils/rekordboxXmlExport'
 import { startAudioConvertFromFiles } from '@renderer/utils/audioConvertActions'
-import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
+import {
+  isReadOnlyRekordboxDesktopSource,
+  startTrackReanalysisWithDjSources
+} from '@renderer/utils/djFrkbAnalysis'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
 import { useStreamingPlayerMenu } from './useStreamingPlayerMenu'
@@ -83,6 +86,12 @@ const isReadOnlyPlaybackSource = computed(() =>
   isExternalDjPlaybackSource(
     runtime.playingData.playingSongListUUID,
     runtime.playingData.playingSong
+  )
+)
+const isReadOnlyDesktopAnalysisSource = computed(() =>
+  isReadOnlyRekordboxDesktopSource(
+    runtime.playingData.playingSong,
+    runtime.playingData.playingSongListUUID
   )
 )
 const moreMenuShow = ref(false)
@@ -168,13 +177,24 @@ const handelMoreClick = () => {
 
 const previousSongRef = useTemplateRef('previousSongRef')
 const fastBackwardRef = useTemplateRef('fastBackwardRef')
-const playRef = useTemplateRef('playRef')
-const pauseRef = useTemplateRef('pauseRef')
+const playPauseRef = useTemplateRef('playPauseRef')
 const fastForwardRef = useTemplateRef('fastForwardRef')
 const nextSongRef = useTemplateRef('nextSongRef')
 const moreButtonRef = useTemplateRef<HTMLButtonElement>('moreButtonRef')
 const moreMenuRef = useTemplateRef<HTMLDivElement>('moreMenuRef')
 const miniWindowRef = useTemplateRef<HTMLButtonElement>('miniWindowRef')
+
+const handleTransportButtonKeydown = (
+  action: 'fastBackward' | 'fastForward',
+  event: KeyboardEvent
+) => {
+  if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey)
+    return
+  event.preventDefault()
+  if (event.repeat) return
+  if (action === 'fastBackward') handleFastBackward()
+  else handleFastForward()
+}
 
 const { popoverStyle: moreMenuPopoverStyle, handleMenuKeydown: handleMoreMenuKeydown } =
   useAnchoredMenuPopover({
@@ -208,16 +228,19 @@ const handleMoreButtonClick = () => {
 
 const delSong = () => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
+  closeMoreMenu()
   emits('delSong')
 }
 
 const moveToLikeLibrary = (actionMode: LibraryTransferActionMode = 'move') => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
+  closeMoreMenu()
   emits('moveToLikeLibrary', runtime.playingData.playingSong, actionMode)
 }
 
 const moveToListLibrary = (actionMode: LibraryTransferActionMode = 'move') => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
+  closeMoreMenu()
   emits('moveToListLibrary', runtime.playingData.playingSong, actionMode)
 }
 const copyToLikeLibrary = () => {
@@ -228,14 +251,17 @@ const copyToListLibrary = () => {
 }
 const moveToSetLibrary = () => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
+  closeMoreMenu()
   emits('moveToSetLibrary', runtime.playingData.playingSong)
 }
 const moveToMixtapeLibrary = () => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
+  closeMoreMenu()
   emits('moveToMixtapeLibrary', runtime.playingData.playingSong)
 }
 const exportTrack = () => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
+  closeMoreMenu()
   emits('exportTrack')
 }
 const showInFileExplorer = () => {
@@ -348,10 +374,10 @@ const handleAnalyzeCurrentSongFingerprint = async () => {
 const handleSimilarTracks = async () => {
   const song = runtime.playingData.playingSong
   if (!song) return
+  closeMoreMenu()
   const { default: openBatchSimilarTracksDialog } =
     await import('@renderer/components/batchSimilarTracksDialog')
   await openBatchSimilarTracksDialog([song])
-  closeMoreMenu()
 }
 
 const handleAutoFillMetadata = async () => {
@@ -503,7 +529,7 @@ const handleClearTrackCache = async () => {
     : song
   const filePath = String(targetSong?.filePath || '').trim()
   if (!filePath || !targetSong) return
-  await promptAndStartTrackReanalysis([filePath], [targetSong])
+  await startTrackReanalysisWithDjSources([targetSong])
 }
 
 const handleDesktopPlaylist = async (kind: 'rekordbox' | 'serato' | 'traktor' | 'engineDj') => {
@@ -633,6 +659,10 @@ const canDeleteAllAbove = computed(() => {
   })
 })
 
+onUnmounted(() => {
+  if (runtime.activeMenuUUID === uuid) runtime.activeMenuUUID = ''
+})
+
 const { hasPrev, hasNext } = usePlayerMediaSession({
   runtime,
   isPlaying,
@@ -672,6 +702,11 @@ const { hasPrev, hasNext } = usePlayerMediaSession({
           :aria-label="t('player.fastBackward')"
           @pointerdown="handleFastBackward($event)"
           @lostpointercapture="stopTransportRepeat()"
+          @keydown.enter="handleTransportButtonKeydown('fastBackward', $event)"
+          @keydown.space="handleTransportButtonKeydown('fastBackward', $event)"
+          @keyup.enter="stopTransportRepeat()"
+          @keyup.space="stopTransportRepeat()"
+          @blur="stopTransportRepeat()"
         >
           <img :src="fastBackward" draggable="false" />
         </button>
@@ -681,27 +716,20 @@ const { hasPrev, hasNext } = usePlayerMediaSession({
           shortcut="A / ←"
         />
         <button
-          v-show="!isPlaying"
-          ref="playRef"
+          ref="playPauseRef"
           type="button"
           class="buttonIcon"
-          :aria-label="t('player.play')"
-          @click="handlePlay()"
+          :aria-label="t(isPlaying ? 'player.pause' : 'player.play')"
+          :aria-pressed="isPlaying"
+          @click="isPlaying ? handlePause() : handlePlay()"
         >
-          <img :src="play" draggable="false" />
+          <img :src="isPlaying ? pause : play" draggable="false" />
         </button>
-        <bubbleBox :dom="playRef || undefined" :title="t('player.play')" shortcut="Space" />
-        <button
-          v-show="isPlaying"
-          ref="pauseRef"
-          type="button"
-          class="buttonIcon"
-          :aria-label="t('player.pause')"
-          @click="handlePause()"
-        >
-          <img :src="pause" draggable="false" />
-        </button>
-        <bubbleBox :dom="pauseRef || undefined" :title="t('player.pause')" shortcut="Space" />
+        <bubbleBox
+          :dom="playPauseRef || undefined"
+          :title="t(isPlaying ? 'player.pause' : 'player.play')"
+          shortcut="Space"
+        />
         <button
           ref="fastForwardRef"
           type="button"
@@ -709,6 +737,11 @@ const { hasPrev, hasNext } = usePlayerMediaSession({
           :aria-label="t('player.fastForward')"
           @pointerdown="handleFastForward($event)"
           @lostpointercapture="stopTransportRepeat()"
+          @keydown.enter="handleTransportButtonKeydown('fastForward', $event)"
+          @keydown.space="handleTransportButtonKeydown('fastForward', $event)"
+          @keyup.enter="stopTransportRepeat()"
+          @keyup.space="stopTransportRepeat()"
+          @blur="stopTransportRepeat()"
         >
           <img :src="fastForward" draggable="false" />
         </button>
@@ -1035,7 +1068,7 @@ const { hasPrev, hasNext } = usePlayerMediaSession({
           </div>
           <div style="padding: 5px 5px">
             <button
-              v-if="!isStreamOnlySong || streamOnlyDownloaded"
+              v-if="(!isStreamOnlySong || streamOnlyDownloaded) && !isReadOnlyDesktopAnalysisSource"
               type="button"
               role="menuitem"
               class="menuButton"

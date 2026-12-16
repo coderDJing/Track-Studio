@@ -88,3 +88,10 @@
   height: 14px;
   display: block;
 }
+.transfer-failures summary {
+  cursor: pointer;
+}
+.transfer-failures summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

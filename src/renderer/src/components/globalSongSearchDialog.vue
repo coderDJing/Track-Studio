@@ -6,7 +6,8 @@ import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import utils from '@renderer/utils/utils'
 import { formatBpmDisplay } from '@renderer/utils/bpm'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import BubbleBoxTrigger from './bubbleBoxTrigger.vue'
@@ -44,7 +45,6 @@ const emits = defineEmits<{
   (e: 'play', payload: GlobalSongSearchDialogItem): void
 }>()
 
-const scope = uuidV4()
 const playShortcut = window.electron.process.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter'
 const keyword = ref('')
 const loading = ref(false)
@@ -60,18 +60,32 @@ const selectedIndex = ref(0)
 let selectionSource: 'keyboard' | 'pointer' = 'keyboard'
 let lastPointerPos: { x: number; y: number } | null = null
 const inputRef = ref<HTMLInputElement | null>(null)
+const resultRows = ref<HTMLElement | null>(null)
+const resultListRef = ref<InstanceType<typeof OverlayScrollbarsComponent> | null>(null)
+const shell = ref<HTMLElement | null>(null)
+
+const { dialogVisible, closeWithAnimation } = useDialogTransition()
+
+const closeDialog = () => {
+  if (closing.value) return
+  closing.value = true
+  actionSequence++
+  closeWithAnimation(() => emits('cancel'))
+}
+
+if (!props.embedded) {
+  useConfirmDialogPresence()
+}
+const focusTrap = props.embedded
+  ? undefined
+  : useScopedDialogFocus(shell, closeDialog, { focusShell: false })
+const scope = focusTrap?.titleId ?? uuidV4()
 useSearchFocusTarget({
   getInput: () => inputRef.value,
   scope,
   priority: SEARCH_FOCUS_PRIORITY.dialog
 })
-const resultRows = ref<HTMLElement | null>(null)
-const resultListRef = ref<InstanceType<typeof OverlayScrollbarsComponent> | null>(null)
-const shell = ref<HTMLElement | null>(null)
-const focusTrap = props.embedded ? undefined : useDialogFocus(shell)
 const resultHeadingId = `${scope}-results`
-
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const selectedItem = computed(() => {
   const index = selectedIndex.value
@@ -130,15 +144,8 @@ const queryTokens = computed(() => {
   return tokens
 })
 
-const closeDialog = () => {
-  if (closing.value) return
-  closing.value = true
-  actionSequence++
-  closeWithAnimation(() => emits('cancel'))
-}
-
 const handleDialogEscape = (event: KeyboardEvent) => {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return
   event.preventDefault()
   event.stopPropagation()
   closeDialog()
@@ -160,7 +167,8 @@ const clearKeyword = () => {
 const keepFocusInDialog = () => {
   if (props.embedded) return
   nextTick(() => {
-    if (!shell.value?.contains(document.activeElement)) {
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    if (!active || !shell.value?.contains(active)) {
       ;(inputRef.value ?? shell.value)?.focus({ preventScroll: true })
     }
   })
@@ -267,6 +275,9 @@ const activateResult = async (
   const attempt = ++actionSequence
   checkingTarget.value = true
   resultNotice.value = ''
+  if (!props.embedded) {
+    shell.value?.focus({ preventScroll: true })
+  }
   try {
     const exists = await window.electron.ipcRenderer.invoke('song-search:validate-target', {
       songListUUID: item.songListUUID,
@@ -295,7 +306,10 @@ const activateResult = async (
       inputRef.value?.focus()
     }
   } finally {
-    if (attempt === actionSequence && !closing.value) checkingTarget.value = false
+    if (attempt === actionSequence && !closing.value) {
+      checkingTarget.value = false
+      keepFocusInDialog()
+    }
   }
 }
 
@@ -373,8 +387,9 @@ const handleShellKeydown = (event: KeyboardEvent) => {
 }
 
 onMounted(() => {
-  utils.setHotkeysScpoe(scope)
-  if (!props.embedded) {
+  if (props.embedded) {
+    utils.setHotkeysScpoe(scope)
+  } else {
     hotkeys('esc', scope, (event) => {
       if (event.isComposing || event.keyCode === 229 || event.repeat) return false
       event.preventDefault()
@@ -388,7 +403,9 @@ onMounted(() => {
 
 onUnmounted(() => {
   actionSequence++
-  utils.delHotkeysScope(scope)
+  if (props.embedded) {
+    utils.delHotkeysScope(scope)
+  }
 })
 </script>
 
@@ -396,7 +413,7 @@ onUnmounted(() => {
   <div
     class="dialog unselectable"
     :class="{ 'dialog-visible': dialogVisible }"
-    @mousedown.self="keepFocusInDialog"
+    @pointerdown.self.prevent="keepFocusInDialog"
   >
     <div
       ref="shell"

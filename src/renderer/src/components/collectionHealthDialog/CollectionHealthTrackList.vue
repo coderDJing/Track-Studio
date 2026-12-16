@@ -148,7 +148,12 @@ const reasonText = (hit: CollectionHealthTrackHit) => {
               </bubbleBoxTrigger>
             </div>
             <CollectionHealthPlaylistCell :name="hit.songListName" :path="hit.songListPath" />
-            <button type="button" class="mini-button" @click="emits('restore', hit)">
+            <button
+              type="button"
+              class="mini-button"
+              :disabled="busy"
+              @click="emits('restore', hit)"
+            >
               {{ t('collectionHealth.restoreIgnore') }}
             </button>
           </div>
@@ -310,10 +315,14 @@ const reasonText = (hit: CollectionHealthTrackHit) => {
   border-radius: 4px;
   padding: 3px 8px;
   cursor: pointer;
-  &:hover {
+  &:hover:not(:disabled) {
     color: #ffffff;
     border-color: var(--accent);
     background-color: var(--accent);
+  }
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
   &.muted {
     color: var(--text-secondary);

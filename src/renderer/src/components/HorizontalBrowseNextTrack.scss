@@ -58,7 +58,7 @@
   cursor: pointer;
 }
 
-.next-track-panel button:not([aria-disabled='true']):hover {
+.next-track-panel button:not([aria-disabled='true']):not([aria-pressed='true']):hover {
   border-color: var(--accent);
   background: var(--hover);
 }
@@ -67,6 +67,10 @@
   border-color: var(--accent);
   background: var(--accent);
   color: #ffffff;
+}
+
+.next-track-modes button[aria-pressed='true']:hover {
+  filter: brightness(1.06);
 }
 
 .next-track-panel button:focus-visible {

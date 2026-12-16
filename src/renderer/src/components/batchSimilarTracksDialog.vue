@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { OverlayScrollbars } from 'overlayscrollbars'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -26,6 +27,7 @@ const emits = defineEmits(['close', 'retry'])
 
 const shell = useTemplateRef<HTMLElement>('shell')
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => closeDialog())
+useConfirmDialogPresence()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
 const errorText = props.initialErrorText || ''
@@ -86,6 +88,16 @@ const bindViewport = (instance: OverlayScrollbars) => {
 const setPage = (next: number) => {
   page.value = Math.min(pageCount.value, Math.max(1, next))
   if (viewport?.isConnected) viewport.scrollTop = 0
+  void nextTick(() => {
+    if (
+      shell.value &&
+      (!document.activeElement ||
+        document.activeElement === document.body ||
+        !shell.value.contains(document.activeElement))
+    ) {
+      shell.value.focus({ preventScroll: true })
+    }
+  })
 }
 watch(activeFilter, () => setPage(1))
 watch(pageCount, (count) => {
@@ -144,7 +156,11 @@ onMounted(() => void loadBlockedRecommendationKeys())
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -586,6 +602,7 @@ onMounted(() => void loadBlockedRecommendationKeys())
 
 .error-text {
   color: var(--danger-text);
+  user-select: text;
 }
 
 .result-scroll {
@@ -817,6 +834,7 @@ onMounted(() => void loadBlockedRecommendationKeys())
 .block-error {
   color: var(--danger-text);
   margin: 0;
+  user-select: text;
 }
 .undo-block-banner {
   display: flex;

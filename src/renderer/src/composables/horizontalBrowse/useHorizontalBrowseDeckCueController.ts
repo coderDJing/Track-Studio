@@ -216,10 +216,47 @@ export const useHorizontalBrowseDeckCueController = (
     })()
   }
 
+  const capturedCueTargets: Record<
+    DeckKey,
+    { el: HTMLElement; pointerId: number; handler: () => void } | null
+  > = { top: null, bottom: null }
+
+  const releaseCuePointerCapture = (deck: DeckKey) => {
+    const captured = capturedCueTargets[deck]
+    if (!captured) return
+    capturedCueTargets[deck] = null
+    captured.el.removeEventListener('lostpointercapture', captured.handler)
+    try {
+      if (captured.el.hasPointerCapture?.(captured.pointerId)) {
+        captured.el.releasePointerCapture(captured.pointerId)
+      }
+    } catch {}
+  }
+
+  const captureCuePointer = (deck: DeckKey, event: PointerEvent) => {
+    releaseCuePointerCapture(deck)
+    if (typeof HTMLElement === 'undefined' || !(event.currentTarget instanceof HTMLElement)) return
+    const el = event.currentTarget
+    const pointerId = event.pointerId
+    const handler = () => {
+      stopDeckCuePreview(deck, pointerId)
+      clearDeckCueClickSuppressSoon()
+    }
+    try {
+      el.setPointerCapture?.(pointerId)
+      el.addEventListener('lostpointercapture', handler)
+      capturedCueTargets[deck] = { el, pointerId, handler }
+    } catch {}
+  }
+
   const stopDeckCuePreview = (deck: DeckKey, pointerId?: number) => {
     const cuePreviewState = deckCuePreviewState[deck]
-    if (!cuePreviewState.active) return
+    if (!cuePreviewState.active) {
+      releaseCuePointerCapture(deck)
+      return
+    }
     if (typeof pointerId === 'number' && cuePreviewState.pointerId !== pointerId) return
+    releaseCuePointerCapture(deck)
     params.touchDeckInteraction(deck)
 
     const cueSeconds = cuePreviewState.cueSeconds
@@ -289,13 +326,14 @@ export const useHorizontalBrowseDeckCueController = (
   }
 
   const handleDeckCuePointerDown = (deck: DeckKey, event: PointerEvent) => {
-    if (event.button !== 0) return
+    if (event.isPrimary === false || event.button !== 0) return
     params.touchDeckInteraction(deck)
     suppressDeckCueClick[deck] = true
     event.preventDefault()
 
     if (deckCuePreviewState[deck].active) return
     if (returningToCue[deck]) {
+      captureCuePointer(deck, event)
       startDeckCuePreview(deck, event.pointerId)
       return
     }
@@ -310,10 +348,12 @@ export const useHorizontalBrowseDeckCueController = (
     if (!params.resolveDeckLoaded(deck)) {
       if (!canDeckExecuteImmediateTransportAction(deck)) return
       deckPendingCuePreviewOnLoad[deck] = false
+      captureCuePointer(deck, event)
       startDeckCuePreview(deck, event.pointerId)
       return
     }
     if (isDeckStoppedAtCuePoint(deck)) {
+      captureCuePointer(deck, event)
       startDeckCuePreview(deck, event.pointerId)
       return
     }

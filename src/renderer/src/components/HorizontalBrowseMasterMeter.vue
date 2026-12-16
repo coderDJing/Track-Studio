@@ -19,17 +19,13 @@ const isVisible = computed(() =>
   props.preLimiterPeakLeftDb !== undefined ? true : horizontalBrowseMasterMeter.active
 )
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
+const clampPeakDb = (value: unknown) => {
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? Math.max(METER_FLOOR_DB, numeric) : METER_FLOOR_DB
+}
 const peakDb = computed<[number, number]>(() => [
-  Math.max(
-    METER_FLOOR_DB,
-    Number(props.preLimiterPeakLeftDb ?? horizontalBrowseMasterMeter.preLimiterPeakLeftDb) ||
-      METER_FLOOR_DB
-  ),
-  Math.max(
-    METER_FLOOR_DB,
-    Number(props.preLimiterPeakRightDb ?? horizontalBrowseMasterMeter.preLimiterPeakRightDb) ||
-      METER_FLOOR_DB
-  )
+  clampPeakDb(props.preLimiterPeakLeftDb ?? horizontalBrowseMasterMeter.preLimiterPeakLeftDb),
+  clampPeakDb(props.preLimiterPeakRightDb ?? horizontalBrowseMasterMeter.preLimiterPeakRightDb)
 ])
 const targetLevels = computed<[number, number]>(() => [
   clamp01((peakDb.value[0] - METER_FLOOR_DB) / -METER_FLOOR_DB),
@@ -157,9 +153,10 @@ onBeforeUnmount(() => {
   width: 54px;
   height: 5px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--shell-border) 62%, var(--text-muted) 24%);
+  border: 1px solid
+    color-mix(in srgb, var(--shell-border, var(--border)) 62%, var(--text-muted) 24%);
   border-radius: 1px;
-  background: color-mix(in srgb, var(--text-muted) 28%, var(--shell-panel));
+  background: color-mix(in srgb, var(--text-muted) 28%, var(--shell-panel, var(--bg)));
   box-shadow:
     inset 0 1px 1px color-mix(in srgb, var(--bg) 72%, transparent),
     inset 0 -1px 0 color-mix(in srgb, #fff 10%, transparent);
@@ -218,7 +215,7 @@ onBeforeUnmount(() => {
 
 .master-meter__reduction {
   min-width: 12px;
-  color: var(--danger, #d96a6a);
+  color: var(--danger-text);
   text-align: right;
 }
 </style>

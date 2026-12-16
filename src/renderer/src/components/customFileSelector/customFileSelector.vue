@@ -37,6 +37,9 @@ const {
   directoryLoadFailed,
   filteredTree,
   selectedCount,
+  willUseCurrentFolder,
+  canConfirm,
+  confirmDisabledHint,
   selectedFilesCount,
   selectedFoldersCount,
   scrollbarOptions,
@@ -161,7 +164,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="visible" class="dialog unselectable file-selector-dialog dialog-visible">
+  <div
+    v-if="visible"
+    class="dialog unselectable file-selector-dialog dialog-visible"
+    @pointerdown.self.prevent="modalRef?.focus({ preventScroll: true })"
+  >
     <div
       ref="modalRef"
       v-dialog-drag="'.dialog-title'"
@@ -398,8 +405,13 @@ onUnmounted(() => {
         </div>
 
         <DialogActionFooter
-          :action-label="t('fileSelector.useSelection')"
-          :action-disabled="isLoading"
+          :action-label="
+            willUseCurrentFolder
+              ? t('fileSelector.useCurrentFolder')
+              : t('fileSelector.useSelection')
+          "
+          :action-disabled="!canConfirm"
+          :action-disabled-hint="confirmDisabledHint"
           @confirm="confirm"
           @cancel="cancel"
         />
@@ -480,6 +492,11 @@ onUnmounted(() => {
         background: var(--bg);
         color: var(--text-weak);
         border-color: var(--border);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
       }
     }
 
@@ -610,6 +627,11 @@ onUnmounted(() => {
       border-radius: 4px;
       padding: 3px 8px;
       cursor: pointer;
+
+      &:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
     }
   }
 
@@ -674,7 +696,7 @@ onUnmounted(() => {
           height: 18px;
           object-fit: contain;
           display: block;
-          filter: brightness(0.85);
+          filter: var(--songlist-icon-filter);
         }
       }
 
@@ -762,6 +784,11 @@ onUnmounted(() => {
         color: var(--text-weak);
         cursor: not-allowed;
       }
+
+      &:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
     }
   }
 
@@ -815,7 +842,7 @@ onUnmounted(() => {
           height: 16px;
           object-fit: contain;
           display: block;
-          filter: brightness(0.85);
+          filter: var(--songlist-icon-filter);
         }
       }
 
@@ -860,6 +887,11 @@ onUnmounted(() => {
         &:focus-visible {
           color: var(--text);
           background: var(--hover);
+        }
+
+        &:focus-visible {
+          outline: 1px solid var(--accent);
+          outline-offset: 1px;
         }
       }
     }

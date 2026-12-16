@@ -141,9 +141,12 @@ async function showMenu(event: MouseEvent, entryId: string) {
   const decision = await confirm({
     confirmText: t('savedFilters.remove'),
     title: t('savedFilters.remove'),
-    content: [t('savedFilters.removeConfirm', { name: entry.name })]
+    content: [t('savedFilters.removeConfirm', { name: entry.name })],
+    confirmOnEnter: false,
+    destructive: true
   })
   if (decision !== 'confirm' || libraryUuid !== runtime.libraryTree.uuid) return
+  const removedIndex = entries.value.findIndex((item) => item.id === entry.id)
   try {
     saved.remove(libraryUuid, entry.id)
   } catch {
@@ -156,6 +159,14 @@ async function showMenu(event: MouseEvent, entryId: string) {
   }
   clearSongsAreaPaneBySongListUUID(runtime, entry.id)
   viewSettings.removePlaylists(libraryUuid, [entry.id], runtime.setting.persistSongFilters)
+  await nextTick()
+  const buttons = Array.from(
+    options.value?.querySelectorAll<HTMLElement>('.saved-filter-entry') ?? []
+  )
+  const focusTarget =
+    (removedIndex >= 0 ? (buttons[removedIndex] ?? buttons[removedIndex - 1]) : buttons[0]) ??
+    createButton.value
+  focusTarget?.focus({ preventScroll: true })
 }
 </script>
 
@@ -199,6 +210,7 @@ async function showMenu(event: MouseEvent, entryId: string) {
         <SavedFilterEntry
           v-for="entry in entries"
           :key="entry.id"
+          :entry-id="entry.id"
           :name="entry.name"
           :active="activeEntry?.id === entry.id"
           :missing-count="missingScopeCounts.get(entry.id) ?? 0"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 
@@ -16,8 +17,50 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'cue-pointer-down', pointerEvent: PointerEvent): void
   (event: 'cue-click'): void
+  (event: 'cue-hotkey', active: boolean): void
   (event: 'play-toggle'): void
 }>()
+
+let cueKeyHeld = false
+
+const handleCueKeyDown = (event: KeyboardEvent) => {
+  if (
+    props.disabled ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  )
+    return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.repeat || cueKeyHeld) return
+  cueKeyHeld = true
+  emit('cue-hotkey', true)
+}
+
+const handleCueKeyUp = () => {
+  if (!cueKeyHeld) return
+  cueKeyHeld = false
+  emit('cue-hotkey', false)
+}
+
+watch(
+  () => [props.disabled, props.showCue],
+  ([disabled, showCue]) => {
+    if (disabled || showCue === false) handleCueKeyUp()
+  }
+)
+
+onMounted(() => {
+  window.addEventListener('blur', handleCueKeyUp)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('blur', handleCueKeyUp)
+  handleCueKeyUp()
+})
 </script>
 
 <template>
@@ -30,6 +73,9 @@ const emit = defineEmits<{
       :shortcut="props.deck === 'bottom' ? 'Shift+C' : 'C'"
       type="button"
       class="deck-button deck-button--cue"
+      data-native-space-activation
+      :aria-label="t('shortcuts.horizontalCue')"
+      :aria-pressed="Boolean(props.cueActive)"
       :class="{
         'is-active': props.cueActive,
         'is-pending': props.pendingCue,
@@ -38,6 +84,11 @@ const emit = defineEmits<{
       :disabled="props.disabled"
       @pointerdown="emit('cue-pointer-down', $event)"
       @click="emit('cue-click')"
+      @keydown.enter="handleCueKeyDown"
+      @keydown.space="handleCueKeyDown"
+      @keyup.enter="handleCueKeyUp"
+      @keyup.space="handleCueKeyUp"
+      @blur="handleCueKeyUp"
     >
       CUE
     </bubbleBoxTrigger>
@@ -48,6 +99,8 @@ const emit = defineEmits<{
       :shortcut="props.deck === 'bottom' ? 'Shift+Space' : 'Space'"
       type="button"
       class="deck-button deck-button--play"
+      :aria-label="t(props.playing ? 'player.pause' : 'player.play')"
+      :aria-pressed="props.playing"
       :class="{
         'is-active': props.playing,
         'is-pending': props.pendingPlay,

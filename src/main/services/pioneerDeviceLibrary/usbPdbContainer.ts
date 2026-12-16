@@ -221,6 +221,29 @@ export class UsbPdbContainer {
     return this.bytes.toString(kind === 0x90 ? 'utf16le' : 'latin1', start + 4, start + length)
   }
 
+  rowBytes(row: UsbPdbRow, relativeOffset: number, length: number): Buffer {
+    const start = this.requireRowBytes(row, relativeOffset, length)
+    return Buffer.from(this.bytes.subarray(start, start + length))
+  }
+
+  rawStringBytes(row: UsbPdbRow, relativeOffset: number): Buffer {
+    const start = this.requireRowBytes(row, relativeOffset, 1)
+    const kind = this.bytes[start]
+    if (kind & 1) {
+      const length = (kind >>> 1) - 1
+      ensure(length >= 0, 'invalid short string length')
+      this.requireRowBytes(row, relativeOffset, 1 + length)
+      return Buffer.from(this.bytes.subarray(start, start + 1 + length))
+    }
+    ensure(kind === 0x40 || kind === 0x90, `unsupported DeviceSQL string kind ${kind}`)
+    this.requireRowBytes(row, relativeOffset, 4)
+    const length = this.bytes.readUInt16LE(start + 1)
+    ensure(length >= 4, 'invalid long string length')
+    this.requireRowBytes(row, relativeOffset, length)
+    ensure(kind !== 0x90 || (length - 4) % 2 === 0, 'odd UTF-16 string payload')
+    return Buffer.from(this.bytes.subarray(start, start + length))
+  }
+
   private touchTable(type: number): number {
     const existing = this.generations.get(type)
     if (existing !== undefined) return existing

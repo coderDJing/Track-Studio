@@ -25,20 +25,22 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <HorizontalBrowseAudioEditSaveDialog
-    v-if="saveOpen"
-    :pitch-summary="pitchSummary"
-    :original-title="originalTitle"
-    :original-format="originalFormat"
-    :version-preview-name="versionPreviewName"
-    :lossless-source="losslessSource"
-    @confirm="emit('confirm-save', $event)"
-    @cancel="emit('cancel-save')"
-  />
-  <HorizontalBrowseAudioEditLeaveDialog
-    v-if="leaveOpen"
-    @save="emit('leave-save')"
-    @discard="emit('leave-discard')"
-    @cancel="emit('leave-cancel')"
-  />
+  <Teleport to="body">
+    <HorizontalBrowseAudioEditSaveDialog
+      v-if="saveOpen"
+      :pitch-summary="pitchSummary"
+      :original-title="originalTitle"
+      :original-format="originalFormat"
+      :version-preview-name="versionPreviewName"
+      :lossless-source="losslessSource"
+      @confirm="emit('confirm-save', $event)"
+      @cancel="emit('cancel-save')"
+    />
+    <HorizontalBrowseAudioEditLeaveDialog
+      v-if="leaveOpen"
+      @save="emit('leave-save')"
+      @discard="emit('leave-discard')"
+      @cancel="emit('leave-cancel')"
+    />
+  </Teleport>
 </template>

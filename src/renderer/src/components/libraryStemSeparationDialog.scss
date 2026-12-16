@@ -1,0 +1,420 @@
+.library-stem-dialog__inner {
+  display: flex;
+  width: min(780px, calc(100vw - 32px));
+  max-height: min(600px, calc(100vh - 32px));
+  flex-direction: column;
+}
+
+.library-stem-dialog__body {
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 16px 20px 12px;
+  overflow: auto;
+}
+
+.library-stem-dialog__summary {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.library-stem-dialog__song-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-stem-dialog__profile-picker {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.library-stem-dialog__profile-option {
+  display: flex;
+  min-height: 26px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  appearance: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: center;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.library-stem-dialog__profile-option:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--waveform-bg-elev));
+  color: var(--text);
+}
+
+.library-stem-dialog__profile-option.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--waveform-bg-elev));
+  color: var(--text);
+}
+
+.library-stem-dialog__profile-option:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.library-stem-dialog__profile-option:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: 2px;
+}
+
+.library-stem-dialog__progress-card {
+  height: 66px;
+  box-sizing: border-box;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--waveform-bg-elev);
+  color: var(--text-secondary);
+}
+
+.library-stem-dialog__progress-card.is-ready {
+  border-color: color-mix(in srgb, var(--success-text) 42%, var(--border));
+  color: var(--success-text);
+}
+
+.library-stem-dialog__progress-card.is-failed {
+  border-color: color-mix(in srgb, var(--danger-text) 42%, var(--border));
+  color: var(--danger-text);
+}
+
+.library-stem-dialog__progress-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 16px;
+}
+
+.library-stem-dialog__progress-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.library-stem-dialog__progress-number,
+.status-device {
+  display: block;
+  min-height: 14px;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.status-device.is-hidden {
+  visibility: hidden;
+}
+
+.status-device {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-stem-dialog__progress-track {
+  height: 5px;
+  margin-top: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-elev);
+}
+
+.library-stem-dialog__progress-fill {
+  width: 0;
+  min-width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+.library-stem-dialog__progress-track.is-complete .library-stem-dialog__progress-fill {
+  background: var(--success-text);
+}
+
+.library-stem-dialog__progress-track.is-indeterminate .library-stem-dialog__progress-fill {
+  width: 34%;
+  min-width: 34%;
+  opacity: 0.7;
+  animation: library-stem-dialog-pending-pulse 1.65s ease-in-out infinite;
+}
+
+.library-stem-dialog__stems {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.library-stem-dialog__stem-row {
+  display: grid;
+  height: 70px;
+  box-sizing: border-box;
+  grid-template-columns: 104px minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--waveform-bg-elev);
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.library-stem-dialog__stem-row.is-processing {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
+}
+
+.library-stem-dialog__stem-row.is-ready {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+}
+
+.library-stem-dialog__stem-row.is-failed {
+  border-color: color-mix(in srgb, var(--danger-text) 52%, var(--border));
+}
+
+.library-stem-dialog__stem-name {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.library-stem-dialog__stem-state {
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.library-stem-dialog__preview-slot {
+  height: 36px;
+  min-width: 0;
+}
+
+.library-stem-dialog__waveform {
+  width: 100%;
+  min-width: 0;
+}
+
+.library-stem-dialog__preview-placeholder {
+  position: relative;
+  height: 36px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--waveform-bg);
+}
+
+.library-stem-dialog__preview-placeholder::before {
+  position: absolute;
+  inset: 7px 10px;
+  content: '';
+  background: repeating-linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--text-secondary) 34%, transparent) 0 1px,
+    transparent 1px 4px
+  );
+  mask-image: linear-gradient(90deg, transparent 0, #000 4%, #000 96%, transparent 100%);
+  opacity: 0.42;
+}
+
+.library-stem-dialog__preview-placeholder.is-processing::after {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: -32%;
+  width: 26%;
+  content: '';
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--accent) 34%, transparent),
+    transparent
+  );
+  opacity: 0.72;
+  pointer-events: none;
+  transform: translateX(0);
+  animation: library-stem-dialog-waveform-marquee 1.8s ease-in-out infinite;
+}
+
+.library-stem-dialog__button {
+  min-width: 72px;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  appearance: none;
+  background: var(--hover);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 30px;
+  text-align: center;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+}
+
+.library-stem-dialog__button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--hover));
+  color: var(--text);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 12%, transparent);
+  transform: translateY(-1px);
+}
+
+.library-stem-dialog__button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: 2px;
+}
+
+.library-stem-dialog__button:disabled,
+.library-stem-dialog__button.is-disabled {
+  opacity: 0.44;
+  cursor: default;
+}
+
+.library-stem-dialog__button:disabled:hover,
+.library-stem-dialog__button.is-disabled:hover {
+  border-color: var(--border);
+  background: var(--hover);
+  color: var(--text);
+}
+
+.library-stem-dialog__export-one {
+  min-width: 64px;
+}
+
+.library-stem-dialog__export-message {
+  height: 18px;
+  margin-top: 8px;
+  overflow: hidden;
+  color: var(--success-text);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  user-select: text;
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.library-stem-dialog__export-message.is-visible {
+  visibility: visible;
+}
+
+.library-stem-dialog__export-message.is-error {
+  color: var(--danger-text);
+}
+
+.library-stem-dialog__footer {
+  flex-shrink: 0;
+}
+
+.library-stem-dialog__footer-button {
+  min-width: 96px;
+  width: auto;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.library-stem-dialog__footer-primary {
+  min-width: 124px;
+  width: auto;
+}
+
+.library-stem-dialog__footer-button.disabled {
+  opacity: 0.44;
+  pointer-events: none;
+}
+
+@keyframes library-stem-dialog-pending-pulse {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(195%);
+  }
+}
+
+@keyframes library-stem-dialog-waveform-marquee {
+  to {
+    transform: translateX(510%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-stem-dialog__progress-track.is-indeterminate .library-stem-dialog__progress-fill,
+  .library-stem-dialog__preview-placeholder.is-processing::after {
+    animation: none;
+  }
+  .library-stem-dialog__button {
+    transition: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .library-stem-dialog__inner {
+    max-height: min(600px, calc(100vh - 24px));
+  }
+
+  .library-stem-dialog__body {
+    padding: 14px 12px 10px;
+  }
+
+  .library-stem-dialog__profile-picker {
+    gap: 1px;
+  }
+
+  .library-stem-dialog__profile-option {
+    min-height: 24px;
+    padding: 0 5px;
+    font-size: 10px;
+  }
+
+  .library-stem-dialog__stem-row {
+    grid-template-columns: 82px minmax(0, 1fr) 62px;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .library-stem-dialog__button {
+    min-width: 62px;
+    padding: 0 6px;
+  }
+}

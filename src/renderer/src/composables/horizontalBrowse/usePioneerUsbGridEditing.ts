@@ -111,7 +111,13 @@ export const usePioneerUsbGridEditing = (params: {
   }
   const shift = (deltaMs: number, options?: HorizontalBrowseGridShiftOptions) => {
     const song = params.song()
-    if (!isEditablePioneerUsbSong(song) || !song || !Number.isFinite(deltaMs)) return false
+    if (
+      !isEditablePioneerUsbSong(song) ||
+      !song ||
+      song.frkbAnalysis?.fields.includes('grid') ||
+      !Number.isFinite(deltaMs)
+    )
+      return false
     let session = sessions.get(key(song))
     if (!session) {
       if (!song.rekordboxGridEntries?.length) return false

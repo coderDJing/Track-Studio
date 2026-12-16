@@ -49,7 +49,7 @@ const valueTitle = computed(() => String(props.value))
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  text-overflow: clip;
+  text-overflow: ellipsis;
 }
 
 .curated-artist-count-badge {
@@ -59,10 +59,11 @@ const valueTitle = computed(() => String(props.value))
   min-width: 18px;
   max-width: 56px;
   height: 16px;
-  line-height: 16px;
+  line-height: 14px;
   padding: 0 4px;
   border-radius: 8px;
-  background: var(--hover);
+  border: 1px solid color-mix(in srgb, var(--border-strong, var(--border)) 70%, transparent);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
   color: var(--text-weak);
   font-size: 11px;
   font-weight: 500;

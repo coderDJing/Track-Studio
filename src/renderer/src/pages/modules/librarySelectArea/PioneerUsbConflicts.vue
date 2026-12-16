@@ -22,6 +22,7 @@ const options = computed<UsbSyncChoice[]>(() =>
 )
 const track = computed(() => current.value?.track)
 const nav = useTemplateRef<HTMLElement>('nav')
+const sidebarRef = useTemplateRef<HTMLElement>('sidebarRef')
 const compareListRef = useTemplateRef<InstanceType<typeof PioneerUsbCompareList>>('compareListRef')
 const pending = computed(() => props.report.conflicts.filter((c) => !props.choices[c.key]).length)
 const isSequence = (row: UsbSyncConflict) => ['playlist', 'members', 'order'].includes(row.field)
@@ -60,6 +61,34 @@ function outcome(row: UsbSyncConflict) {
 function select(i: number) {
   index.value = i
   if (props.review) emit('back')
+}
+function handleSidebarKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const entries = Array.from(sidebarRef.value?.querySelectorAll<HTMLElement>('.entry') ?? [])
+  if (!entries.length) return
+  const target =
+    event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('.entry') : null
+  const currentPos = target ? entries.indexOf(target) : -1
+  if (currentPos < 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  let nextPos = currentPos
+  if (event.key === 'ArrowDown') nextPos = (currentPos + 1) % entries.length
+  else if (event.key === 'ArrowUp') nextPos = (currentPos - 1 + entries.length) % entries.length
+  else if (event.key === 'Home') nextPos = 0
+  else if (event.key === 'End') nextPos = entries.length - 1
+  const nextEntry = entries[nextPos]
+  if (!nextEntry) return
+  const nextIndexAttr = nextEntry.dataset.entryIndex
+  if (nextIndexAttr !== undefined) {
+    select(Number(nextIndexAttr))
+  }
+  nextEntry.focus({ preventScroll: true })
+}
+function handleScalarClick(key: string, side: 'device' | 'one') {
+  if (typeof window !== 'undefined' && window.getSelection?.()?.toString().trim()) return
+  emit('choose', key, side)
 }
 function next() {
   const all = props.report.conflicts
@@ -103,7 +132,7 @@ defineExpose({
     <p v-if="report.state === 'separate'">{{ tr('safe') }}</p>
   </div>
   <div v-else class="workspace">
-    <div class="sidebar">
+    <div ref="sidebarRef" class="sidebar" @keydown="handleSidebarKeydown">
       <div class="section">
         <strong>{{ tr('conflicts', { n: report.conflicts.length }) }}</strong>
         <button v-if="pending" type="button" class="jump" @click="next">
@@ -118,6 +147,8 @@ defineExpose({
           type="button"
           class="entry"
           :class="{ active: index === i }"
+          :data-entry-index="i"
+          :tabindex="index === i ? 0 : -1"
           :aria-current="index === i"
           :title="[row.name, row.context, outcome(row)].filter(Boolean).join('\n')"
           @click="select(i)"
@@ -139,6 +170,9 @@ defineExpose({
         type="button"
         class="entry exclusive"
         :class="{ active: index === -1 }"
+        :data-entry-index="-1"
+        :tabindex="index === -1 ? 0 : -1"
+        :aria-current="index === -1"
         @click="select(-1)"
       >
         <span class="mark">＋</span>
@@ -171,16 +205,21 @@ defineExpose({
         <div v-if="current.baseline !== undefined" class="baseline">
           {{ tr('base') }} · {{ value(current, 'baseline') }}
         </div>
-        <button
+        <div
           v-for="side in sides"
           :key="side"
-          type="button"
+          role="button"
+          tabindex="0"
+          class="scalar-card"
           :class="{ selected: choices[current.key] === side }"
-          @click="emit('choose', current.key, side)"
+          :aria-pressed="choices[current.key] === side"
+          @click="handleScalarClick(current.key, side)"
+          @keydown.enter.prevent="emit('choose', current.key, side)"
+          @keydown.space.prevent="emit('choose', current.key, side)"
         >
           <span>{{ t('pioneerUsb.' + side) }}</span>
           <b :class="{ stars: current.field === 'rating' }">{{ value(current, side) }}</b>
-        </button>
+        </div>
       </div>
       <PioneerUsbTrackFacts
         v-if="current.versions"
@@ -382,13 +421,21 @@ p {
   grid-column: span 2;
   overflow-wrap: anywhere;
 }
-.scalars button {
+.scalars .scalar-card {
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   padding: 10px 12px;
   display: grid;
   gap: 8px;
   overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.scalars .scalar-card:hover {
+  background: var(--hover);
+}
+.scalars .scalar-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .scalars b {
   font-weight: 500;

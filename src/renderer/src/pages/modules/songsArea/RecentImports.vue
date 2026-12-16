@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watchEffect } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { v4 as uuidV4 } from 'uuid'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -52,8 +52,24 @@ onBeforeUnmount(() => {
 
 function handleDialogClick(event: MouseEvent) {
   if (event.target === dialog.value) {
-    props.model.picker.value = false
+    props.model.close()
   }
+}
+
+async function handleClear(event: Event) {
+  const button = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  const host = button?.closest('.songs-area-root') as HTMLElement | null
+  const wasFocused =
+    typeof document !== 'undefined' && button !== null && document.activeElement === button
+  props.model.clear()
+  if (!wasFocused) return
+  await nextTick()
+  if (document.activeElement && document.activeElement !== document.body) return
+  const target =
+    host?.querySelector<HTMLElement>(
+      '.songs-area-list-viewport [tabindex="0"], .songs-area-shell [tabindex="0"], button:not(:disabled), input:not(:disabled)'
+    ) ?? host
+  target?.focus?.({ preventScroll: true })
 }
 
 function formatTime(ms: number) {
@@ -82,7 +98,7 @@ function count(id: string, total: number) {
 }
 </script>
 <template>
-  <div v-if="model.active.value" class="import-batch-toolbar">
+  <div v-if="model.active.value" class="import-batch-toolbar" data-native-space-activation>
     <span
       >{{ t('playlist.batchTime', { time: formatTime(model.active.value.startedAt) }) }} ·
       {{ count(model.active.value.id, model.active.value.imported) }}</span
@@ -90,7 +106,7 @@ function count(id: string, total: number) {
     <button type="button" class="button" @click="model.open">
       {{ t('playlist.switchBatch') }}
     </button>
-    <button v-if="model.marked.value" type="button" class="button" @click="model.clear">
+    <button v-if="model.marked.value" type="button" class="button" @click="handleClear">
       {{ t('playlist.clearBatch') }}
     </button>
     <button v-else type="button" class="button" @click="model.showFull">
@@ -101,13 +117,13 @@ function count(id: string, total: number) {
     ref="dialog"
     class="import-batch-dialog"
     :aria-label="t('playlist.recentImports')"
-    @cancel.prevent="model.picker.value = false"
+    @cancel.prevent="model.close()"
     @click="handleDialogClick"
     @keydown.stop
   >
     <header>
       <h2>{{ t('playlist.recentImports') }}</h2>
-      <button type="button" class="button" @click="model.picker.value = false">
+      <button type="button" class="button" @click="model.close()">
         {{ t('common.close') }}
       </button>
     </header>
@@ -236,5 +252,10 @@ small {
   color: var(--text-weak);
   cursor: default;
   background: transparent;
+}
+.import-batch-toolbar .button:focus-visible,
+.import-batch-dialog .button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 </style>

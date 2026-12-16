@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDemucsUltraModel, type StemProfile } from '@renderer/composables/useDemucsUltraModel'
@@ -33,11 +34,15 @@ const emit = defineEmits<{
 }>()
 
 const shell = useTemplateRef<HTMLElement>('shell')
-const { dialogVisible, closeWithAnimation } = useDialogTransition(160)
+const { dialogVisible, closing: transitionClosing, closeWithAnimation } = useDialogTransition(160)
+useConfirmDialogPresence()
 const starting = ref(false)
 const closing = ref(false)
+const isClosing = computed(() => closing.value || transitionClosing.value)
+const confirmingClose = ref(false)
 const exportingStem = ref<'all' | StemId | ''>('')
 const exportMessage = ref('')
+const exportError = ref(false)
 type StemWaveformPreviewController = {
   pause: () => void
   togglePlayback?: () => void
@@ -136,7 +141,7 @@ const progressMetaText = computed(() => {
 const canStart = computed(
   () =>
     !starting.value &&
-    !closing.value &&
+    !isClosing.value &&
     !isSeparating.value &&
     !modelDownloadBusy.value &&
     ultraModelReady.value
@@ -183,7 +188,11 @@ const primaryActionLabel = computed(() => {
       ? t('stemSeparation.retryModelDownload')
       : t('stemSeparation.downloadUltraModel')
   }
-  if (isSeparating.value) return statusText.value
+  if (isSeparating.value) {
+    return snapshot.value.status === 'pending'
+      ? t('stemSeparation.pending')
+      : t('stemSeparation.running')
+  }
   if (hasReadyStems.value) return t('stemSeparation.exportAll')
   if (snapshot.value.status === 'failed') return t('stemSeparation.retry')
   return t('stemSeparation.start')
@@ -192,7 +201,7 @@ const primaryActionDisabled = computed(
   () =>
     isSeparating.value ||
     starting.value ||
-    closing.value ||
+    isClosing.value ||
     !!exportingStem.value ||
     modelDownloadBusy.value
 )
@@ -265,13 +274,16 @@ const startSeparation = async () => {
   if (!canStart.value) return
   starting.value = true
   exportMessage.value = ''
+  exportError.value = false
   try {
     const next = await window.electron.ipcRenderer.invoke('library-stem:start', {
       filePath: props.filePath,
       model: selectedModel.value
     })
+    if (disposed) return
     applySnapshot(next)
   } catch (error) {
+    if (disposed) return
     snapshot.value = {
       ...snapshot.value,
       status: 'failed',
@@ -302,22 +314,26 @@ const handlePreviewPlay = (stemId: StemId) => {
 }
 
 const exportStems = async (stem: 'all' | StemId) => {
-  if (!hasReadyStems.value || exportingStem.value || isSeparating.value) return
+  if (!hasReadyStems.value || exportingStem.value || isSeparating.value || isClosing.value) return
   exportingStem.value = stem
   exportMessage.value = ''
+  exportError.value = false
   try {
     const result = await window.electron.ipcRenderer.invoke('library-stem:export', {
       filePath: props.filePath,
       model: selectedModel.value,
       stem
     })
+    if (disposed) return
     const exportedPaths =
       isRecord(result) && Array.isArray(result.exportedPaths) ? result.exportedPaths : []
     if (exportedPaths.length > 0) {
       exportMessage.value = t('stemSeparation.exported', { count: exportedPaths.length })
     }
   } catch (error) {
+    if (disposed) return
     const message = error instanceof Error ? error.message : t('common.unknownError')
+    exportError.value = true
     exportMessage.value = t('stemSeparation.exportFailed', { message })
   } finally {
     exportingStem.value = ''
@@ -345,7 +361,9 @@ const openUltraModelDownloadDialog = async () => {
       await import('./demucsUltraModelDownloadDialog')
     await openDemucsUltraModelDownloadDialog({ initialInfo: ultraModelInfo.value })
   } finally {
-    await Promise.all([refreshUltraModelInfo(), refreshStatus()])
+    if (!disposed) {
+      await Promise.all([refreshUltraModelInfo(), refreshStatus()])
+    }
     starting.value = false
   }
 }
@@ -355,7 +373,7 @@ const selectProfile = async (profile: StemProfile) => {
     profile === selectedProfile.value ||
     isSeparating.value ||
     starting.value ||
-    closing.value ||
+    isClosing.value ||
     Boolean(exportingStem.value)
   )
     return
@@ -366,23 +384,41 @@ const selectProfile = async (profile: StemProfile) => {
   for (const preview of stemPreviewById.values()) preview.pause()
   snapshot.value = createIdleStemSnapshot(props.filePath, selectedModel.value)
   if (profile === 'ultra') {
-    void refreshStatus()
+    const statusTask = refreshStatus()
+    if (ultraModelInfo.value === null) {
+      starting.value = true
+      try {
+        await refreshUltraModelInfo()
+      } finally {
+        starting.value = false
+      }
+      if (disposed || selectedProfile.value !== 'ultra') return
+    }
     if (!ultraModelReady.value) await openUltraModelDownloadDialog()
+    await statusTask
     return
   }
   await Promise.all([refreshStatus(), refreshUltraModelInfo()])
 }
 
 const closeDialog = async () => {
-  if (closing.value || Boolean(exportingStem.value)) return
+  if (isClosing.value || confirmingClose.value || starting.value || Boolean(exportingStem.value))
+    return
   if (isSeparating.value) {
-    const result = await confirm({
-      title: t('stemSeparation.cancelConfirmTitle'),
-      content: [t('stemSeparation.cancelConfirmContent')],
-      confirmText: t('stemSeparation.cancelConfirmAction'),
-      cancelText: t('stemSeparation.cancelConfirmStay')
-    })
-    if (result !== 'confirm') return
+    confirmingClose.value = true
+    let result: string
+    try {
+      result = await confirm({
+        title: t('stemSeparation.cancelConfirmTitle'),
+        content: [t('stemSeparation.cancelConfirmContent')],
+        confirmText: t('stemSeparation.cancelConfirmAction'),
+        cancelText: t('stemSeparation.cancelConfirmStay'),
+        destructive: true
+      })
+    } finally {
+      confirmingClose.value = false
+    }
+    if (result !== 'confirm' || disposed) return
     closing.value = true
     try {
       await window.electron.ipcRenderer.invoke('library-stem:cancel', {
@@ -391,15 +427,17 @@ const closeDialog = async () => {
       })
     } catch (error) {
       closing.value = false
-      snapshot.value = {
-        ...snapshot.value,
-        status: 'failed',
-        errorMessage: error instanceof Error ? error.message : t('common.unknownError')
+      if (!disposed) {
+        snapshot.value = {
+          ...snapshot.value,
+          status: 'failed',
+          errorMessage: error instanceof Error ? error.message : t('common.unknownError')
+        }
       }
       return
     }
   }
-  closeWithAnimation(() => emit('close'))
+  if (!disposed) closeWithAnimation(() => emit('close'))
 }
 
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, () => {
@@ -407,7 +445,7 @@ const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, (
 })
 
 const minimizeDialog = () => {
-  if (!isSeparating.value || closing.value) return
+  if (!isSeparating.value || isClosing.value) return
   const minimizedSnapshot = { ...snapshot.value }
   closeWithAnimation(() => emit('minimize', minimizedSnapshot))
 }
@@ -507,7 +545,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -541,7 +583,7 @@ onUnmounted(() => {
               class="library-stem-dialog__profile-option"
               type="button"
               :class="{ 'is-selected': selectedProfile === 'quality' }"
-              :disabled="isSeparating || starting || closing || Boolean(exportingStem)"
+              :disabled="isSeparating || starting || isClosing || Boolean(exportingStem)"
               @click="selectProfile('quality')"
             >
               {{ t('stemSeparation.qualityProfile') }}
@@ -550,7 +592,7 @@ onUnmounted(() => {
               class="library-stem-dialog__profile-option"
               type="button"
               :class="{ 'is-selected': selectedProfile === 'ultra' }"
-              :disabled="isSeparating || starting || closing || Boolean(exportingStem)"
+              :disabled="isSeparating || starting || isClosing || Boolean(exportingStem)"
               @click="selectProfile('ultra')"
             >
               {{ t('stemSeparation.ultraProfile') }}
@@ -632,17 +674,24 @@ onUnmounted(() => {
             <button
               class="button library-stem-dialog__button library-stem-dialog__export-one"
               type="button"
-              :class="{ 'is-disabled': stem.state !== 'ready' || !!exportingStem }"
-              :disabled="stem.state !== 'ready' || !!exportingStem"
+              :class="{ 'is-disabled': stem.state !== 'ready' || !!exportingStem || isClosing }"
+              :disabled="stem.state !== 'ready' || !!exportingStem || isClosing"
               @click="exportStems(stem.id)"
             >
               {{ exportingStem === stem.id ? t('common.loading') : t('stemSeparation.exportOne') }}
             </button>
           </div>
         </section>
-        <div class="library-stem-dialog__export-message" :class="{ 'is-visible': exportMessage }">
+        <bubbleBoxTrigger
+          tag="div"
+          class="library-stem-dialog__export-message"
+          :class="{ 'is-visible': exportMessage, 'is-error': exportError }"
+          :role="exportError ? 'alert' : 'status'"
+          :title="exportMessage"
+          only-when-overflow
+        >
           {{ exportMessage }}
-        </div>
+        </bubbleBoxTrigger>
       </div>
       <div class="dialog-footer library-stem-dialog__footer">
         <button
@@ -655,7 +704,7 @@ onUnmounted(() => {
           {{ starting || exportingStem === 'all' ? t('common.loading') : primaryActionLabel }}
         </button>
         <button
-          v-if="isSeparating && !closing"
+          v-if="isSeparating && !isClosing"
           type="button"
           class="button library-stem-dialog__footer-button"
           @click="minimizeDialog"
@@ -665,8 +714,8 @@ onUnmounted(() => {
         <button
           type="button"
           class="button library-stem-dialog__footer-button"
-          :class="{ disabled: closing || Boolean(exportingStem) }"
-          :disabled="closing || Boolean(exportingStem)"
+          :class="{ disabled: isClosing || starting || Boolean(exportingStem) }"
+          :disabled="isClosing || starting || Boolean(exportingStem)"
           @click="closeDialog"
         >
           {{ closing ? t('common.loading') : t('common.close') }}
@@ -677,399 +726,4 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style scoped lang="scss">
-.library-stem-dialog__inner {
-  display: flex;
-  width: min(780px, calc(100vw - 32px));
-  max-height: min(600px, calc(100vh - 32px));
-  flex-direction: column;
-}
-
-.library-stem-dialog__body {
-  min-height: 0;
-  flex: 1 1 auto;
-  padding: 16px 20px 12px;
-  overflow: auto;
-}
-
-.library-stem-dialog__summary {
-  display: flex;
-  min-height: 28px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-}
-
-.library-stem-dialog__song-title {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.library-stem-dialog__profile-picker {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 2px;
-}
-
-.library-stem-dialog__profile-option {
-  display: flex;
-  min-height: 26px;
-  align-items: center;
-  justify-content: center;
-  padding: 0 7px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  appearance: none;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
-  text-align: center;
-  transition:
-    border-color 140ms ease,
-    background 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.library-stem-dialog__profile-option:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
-  background: color-mix(in srgb, var(--accent) 6%, var(--waveform-bg-elev));
-  color: var(--text);
-}
-
-.library-stem-dialog__profile-option.is-selected {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: color-mix(in srgb, var(--accent) 9%, var(--waveform-bg-elev));
-  color: var(--text);
-}
-
-.library-stem-dialog__profile-option:disabled {
-  cursor: default;
-}
-
-.library-stem-dialog__profile-option:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
-  outline-offset: 2px;
-}
-
-.library-stem-dialog__progress-card {
-  height: 66px;
-  box-sizing: border-box;
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--waveform-bg-elev);
-  color: var(--text-secondary);
-}
-
-.library-stem-dialog__progress-card.is-ready {
-  border-color: color-mix(in srgb, var(--success-text) 42%, var(--border));
-  color: var(--success-text);
-}
-
-.library-stem-dialog__progress-card.is-failed {
-  border-color: color-mix(in srgb, var(--danger-text) 42%, var(--border));
-  color: var(--danger-text);
-}
-
-.library-stem-dialog__progress-header {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-  font-weight: 650;
-  line-height: 16px;
-}
-
-.library-stem-dialog__progress-status {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.library-stem-dialog__progress-number,
-.status-device {
-  display: block;
-  min-height: 14px;
-  margin-top: 2px;
-  font-size: 11px;
-  line-height: 14px;
-}
-
-.status-device.is-hidden {
-  visibility: hidden;
-}
-
-.status-device {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.library-stem-dialog__progress-track {
-  height: 5px;
-  margin-top: 5px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--bg-elev);
-}
-
-.library-stem-dialog__progress-fill {
-  width: 0;
-  min-width: 0;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  transition: width 120ms linear;
-}
-
-.library-stem-dialog__progress-track.is-complete .library-stem-dialog__progress-fill {
-  background: var(--success-text);
-}
-
-.library-stem-dialog__progress-track.is-indeterminate .library-stem-dialog__progress-fill {
-  width: 34%;
-  min-width: 34%;
-  opacity: 0.7;
-  animation: library-stem-dialog-pending-pulse 1.65s ease-in-out infinite;
-}
-
-.library-stem-dialog__stems {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.library-stem-dialog__stem-row {
-  display: grid;
-  height: 70px;
-  box-sizing: border-box;
-  grid-template-columns: 104px minmax(0, 1fr) 72px;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--waveform-bg-elev);
-  transition:
-    border-color 160ms ease,
-    background 160ms ease,
-    box-shadow 160ms ease;
-}
-
-.library-stem-dialog__stem-row.is-processing {
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
-}
-
-.library-stem-dialog__stem-row.is-ready {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
-}
-
-.library-stem-dialog__stem-row.is-failed {
-  border-color: color-mix(in srgb, var(--danger-text) 52%, var(--border));
-}
-
-.library-stem-dialog__stem-name {
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.library-stem-dialog__stem-state {
-  margin-top: 3px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 14px;
-}
-
-.library-stem-dialog__preview-slot {
-  height: 36px;
-  min-width: 0;
-}
-
-.library-stem-dialog__waveform {
-  width: 100%;
-  min-width: 0;
-}
-
-.library-stem-dialog__preview-placeholder {
-  position: relative;
-  height: 36px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--waveform-bg);
-}
-
-.library-stem-dialog__preview-placeholder::before {
-  position: absolute;
-  inset: 7px 10px;
-  content: '';
-  background: repeating-linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--text-secondary) 34%, transparent) 0 1px,
-    transparent 1px 4px
-  );
-  mask-image: linear-gradient(90deg, transparent 0, #000 4%, #000 96%, transparent 100%);
-  opacity: 0.42;
-}
-.library-stem-dialog__preview-placeholder.is-processing::after {
-  position: absolute;
-  top: 5px;
-  bottom: 5px;
-  left: -32%;
-  width: 26%;
-  content: '';
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--accent) 34%, transparent),
-    transparent
-  );
-  opacity: 0.72;
-  pointer-events: none;
-  transform: translateX(0);
-  animation: library-stem-dialog-waveform-marquee 1.8s ease-in-out infinite;
-}
-
-.library-stem-dialog__button {
-  min-width: 72px;
-  height: 32px;
-  box-sizing: border-box;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  appearance: none;
-  background: var(--hover);
-  color: var(--text);
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  line-height: 30px;
-  text-align: center;
-  transition:
-    border-color 140ms ease,
-    background 140ms ease,
-    color 140ms ease,
-    opacity 140ms ease,
-    box-shadow 140ms ease,
-    transform 140ms ease;
-}
-
-.library-stem-dialog__button:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, var(--hover));
-  color: var(--text);
-  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 12%, transparent);
-  transform: translateY(-1px);
-}
-
-.library-stem-dialog__button:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
-  outline-offset: 2px;
-}
-
-.library-stem-dialog__button:disabled,
-.library-stem-dialog__button.is-disabled {
-  opacity: 0.44;
-  cursor: default;
-}
-
-.library-stem-dialog__button:disabled:hover,
-.library-stem-dialog__button.is-disabled:hover {
-  border-color: var(--border);
-  background: var(--hover);
-  color: var(--text);
-}
-
-.library-stem-dialog__export-one {
-  min-width: 64px;
-}
-
-.library-stem-dialog__export-message {
-  height: 18px;
-  margin-top: 8px;
-  overflow: hidden;
-  color: var(--success-text);
-  font-size: 12px;
-  line-height: 18px;
-  text-overflow: ellipsis;
-  visibility: hidden;
-  white-space: nowrap;
-}
-
-.library-stem-dialog__export-message.is-visible {
-  visibility: visible;
-}
-
-.library-stem-dialog__footer {
-  flex-shrink: 0;
-}
-.library-stem-dialog__footer-button {
-  width: 96px;
-  text-align: center;
-  white-space: nowrap;
-}
-.library-stem-dialog__footer-primary {
-  width: 124px;
-}
-.library-stem-dialog__footer-button.disabled {
-  opacity: 0.44;
-  pointer-events: none;
-}
-
-@keyframes library-stem-dialog-waveform-marquee {
-  to {
-    transform: translateX(510%);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .library-stem-dialog__preview-placeholder.is-processing::after {
-    animation: none;
-  }
-  .library-stem-dialog__button {
-    transition: none;
-  }
-}
-@media (max-width: 560px) {
-  .library-stem-dialog__inner {
-    max-height: min(600px, calc(100vh - 24px));
-  }
-
-  .library-stem-dialog__body {
-    padding: 14px 12px 10px;
-  }
-
-  .library-stem-dialog__profile-picker {
-    gap: 1px;
-  }
-
-  .library-stem-dialog__profile-option {
-    min-height: 24px;
-    padding: 0 5px;
-    font-size: 10px;
-  }
-
-  .library-stem-dialog__stem-row {
-    grid-template-columns: 82px minmax(0, 1fr) 62px;
-    gap: 8px;
-    padding: 8px;
-  }
-
-  .library-stem-dialog__button {
-    min-width: 62px;
-    padding: 0 6px;
-  }
-}
-</style>
+<style scoped lang="scss" src="./libraryStemSeparationDialog.scss"></style>

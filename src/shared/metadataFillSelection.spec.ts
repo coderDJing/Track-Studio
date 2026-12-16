@@ -24,11 +24,19 @@ describe('metadata fill confirmation selection', () => {
     expect(ranged.activeId).toBe('d')
   })
 
-  it('moves with the keyboard and can select every pending row', () => {
+  it('moves cursor without wiping multi-selection and supports space, shift, and select-all', () => {
     const moved = moveMetadataFillSelection(ids, emptyMetadataFillSelection(), 1, false)
-    expect(moved.selectedIds).toEqual(['a'])
-    const extended = moveMetadataFillSelection(ids, moved, 1, true)
-    expect(extended.selectedIds).toEqual(['a', 'b'])
+    expect(moved.activeId).toBe('a')
+    expect(moved.selectedIds).toEqual([])
+    const checkedFirst = toggleMetadataFillActive(ids, moved)
+    expect(checkedFirst.selectedIds).toEqual(['a'])
+    const movedDown = moveMetadataFillSelection(ids, checkedFirst, 1, false)
+    expect(movedDown.activeId).toBe('b')
+    expect(movedDown.selectedIds).toEqual(['a'])
+    const checkedSecond = toggleMetadataFillActive(ids, movedDown)
+    expect(checkedSecond.selectedIds).toEqual(['a', 'b'])
+    const extended = moveMetadataFillSelection(ids, checkedSecond, 1, true)
+    expect(extended.selectedIds).toEqual(['b', 'c'])
     const all = selectAllMetadataFillRows(ids, extended)
     expect(all.selectedIds).toEqual(ids)
     const toggled = toggleMetadataFillActive(ids, { ...all, activeId: 'c' })

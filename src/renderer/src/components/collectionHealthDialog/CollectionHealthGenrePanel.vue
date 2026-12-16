@@ -176,7 +176,11 @@ button {
   color: var(--text);
   border-radius: 4px;
 }
-.apply:hover {
+.apply:hover:not(:disabled) {
   background: var(--hover);
+}
+.apply:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 </style>

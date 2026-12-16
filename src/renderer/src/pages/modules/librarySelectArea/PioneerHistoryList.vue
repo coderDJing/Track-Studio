@@ -22,7 +22,11 @@ const visibleSessions = computed(() => {
 </script>
 
 <template>
-  <section class="historyList unselectable" :aria-label="t('pioneer.history')">
+  <section
+    class="historyList unselectable"
+    data-native-space-activation
+    :aria-label="t('pioneer.history')"
+  >
     <p v-if="!visibleSessions.length" role="status">{{ t('pioneer.noMatchingHistory') }}</p>
     <template v-for="session in visibleSessions" :key="session.id">
       <p v-if="session.isPlayHistoryNotice" role="status">
@@ -31,7 +35,9 @@ const visibleSessions = computed(() => {
       <button
         v-else
         type="button"
-        :aria-current="session.id === selectedId"
+        :aria-current="session.id === selectedId ? 'true' : undefined"
+        @keydown.space.stop
+        @keyup.space.stop
         @click="$emit('select', session)"
       >
         <bubbleBoxTrigger
@@ -55,6 +61,8 @@ const visibleSessions = computed(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
 
   p {
     margin: 12px 16px;

@@ -142,6 +142,7 @@ const handleBeatStepChange = (value: string | number | boolean | null | undefine
     <bubbleBoxTrigger
       tag="div"
       class="edit-deck-controls__select-wrap"
+      :show-on-focus="false"
       :title="
         disabled
           ? t('horizontalBrowse.saveBlockingAdjust')
@@ -209,6 +210,11 @@ const handleBeatStepChange = (value: string | number | boolean | null | undefine
   border-color: color-mix(in srgb, var(--accent) 56%, var(--border));
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
+}
+
+.edit-deck-controls__button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .edit-deck-controls__button:disabled {

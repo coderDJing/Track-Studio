@@ -65,6 +65,7 @@ export const useSongRowDisplay = (params: {
 
   const getCuratedArtistBadgeText = (song: ISongInfo, colKey: string) => {
     if (colKey !== 'artist') return ''
+    if (runtime.setting.enableCuratedArtistTracking === false) return ''
     const favorites = getCuratedArtistFavorites(song)
     if (favorites.length > 1) {
       return t('tracks.curatedArtistMultiCountBadge', { count: favorites.length })
@@ -76,6 +77,7 @@ export const useSongRowDisplay = (params: {
 
   const getCuratedArtistBadgeTitle = (song: ISongInfo, colKey: string) => {
     if (colKey !== 'artist') return ''
+    if (runtime.setting.enableCuratedArtistTracking === false) return ''
     const favorites = getCuratedArtistFavorites(song)
     if (favorites.length > 1) {
       return t('tracks.curatedArtistMultiCountBadgeTitle', {

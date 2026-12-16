@@ -22,6 +22,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'cue-pointer-down', pointerEvent: PointerEvent): void
   (event: 'cue-click'): void
+  (event: 'cue-hotkey', active: boolean): void
   (event: 'play-toggle'): void
   (
     event: 'toggle-band',
@@ -52,6 +53,7 @@ const handleToggleBand = (
       :show-cue="props.showCue"
       @cue-pointer-down="emit('cue-pointer-down', $event)"
       @cue-click="emit('cue-click')"
+      @cue-hotkey="emit('cue-hotkey', $event)"
       @play-toggle="emit('play-toggle')"
     />
     <HorizontalBrowseDeckBandControls

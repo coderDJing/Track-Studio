@@ -5,6 +5,7 @@ import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { t } from '@renderer/utils/translate'
 import type {
   IPioneerPreviewWaveformData,
   ISongHotCue,
@@ -243,7 +244,11 @@ const resolveSeekSecondsByClientX = (clientX: number) => {
 
 const handlePointerMove = (event: PointerEvent) => {
   if (event.pointerId !== activeScrubPointerId) return
-  if (!(event.buttons & 1)) {
+  if (
+    event.pointerType === 'mouse' &&
+    typeof event.buttons === 'number' &&
+    (event.buttons & 1) === 0
+  ) {
     cancelScrubbing()
     return
   }
@@ -253,8 +258,17 @@ const handlePointerMove = (event: PointerEvent) => {
 }
 
 const cancelScrubbing = () => {
+  const prevPointerId = activeScrubPointerId
   scrubbing.value = false
   activeScrubPointerId = null
+  const track = trackRef.value
+  if (track && prevPointerId !== null) {
+    try {
+      if (track.hasPointerCapture?.(prevPointerId)) {
+        track.releasePointerCapture(prevPointerId)
+      }
+    } catch {}
+  }
   window.removeEventListener('pointermove', handlePointerMove)
   window.removeEventListener('pointerup', handlePointerUp)
   window.removeEventListener('pointercancel', handlePointerCancel)
@@ -281,6 +295,9 @@ const beginScrubbing = (event: PointerEvent) => {
   scrubbing.value = true
   activeScrubPointerId = event.pointerId
   lastSeekEmitSeconds = null
+  try {
+    trackRef.value?.setPointerCapture?.(event.pointerId)
+  } catch {}
   scheduleSeek(seconds, true)
   window.addEventListener('pointermove', handlePointerMove, { passive: true })
   window.addEventListener('pointerup', handlePointerUp, { passive: true })
@@ -291,7 +308,7 @@ const beginScrubbing = (event: PointerEvent) => {
 const handlePointerDown = (event: PointerEvent) => {
   if (
     scrubbing.value ||
-    !event.isPrimary ||
+    event.isPrimary === false ||
     event.button !== 0 ||
     !props.song ||
     totalSeconds.value <= 0
@@ -299,6 +316,46 @@ const handlePointerDown = (event: PointerEvent) => {
     return
   beginScrubbing(event)
   event.preventDefault()
+}
+
+const handleTrackKeydown = (event: KeyboardEvent) => {
+  if (
+    !props.song ||
+    totalSeconds.value <= 0 ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  )
+    return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    trackRef.value?.blur()
+    return
+  }
+  const duration = totalSeconds.value
+  const current = Math.max(0, Math.min(duration, Number(props.currentSeconds) || 0))
+  const step = Math.max(1, duration * (event.shiftKey ? 0.05 : 0.02))
+  let nextSec: number | null = null
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+    nextSec = Math.max(0, current - step)
+  } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+    nextSec = Math.min(duration, current + step)
+  } else if (event.key === 'PageDown') {
+    nextSec = Math.max(0, current - duration * 0.1)
+  } else if (event.key === 'PageUp') {
+    nextSec = Math.min(duration, current + duration * 0.1)
+  } else if (event.key === 'Home') {
+    nextSec = 0
+  } else if (event.key === 'End') {
+    nextSec = duration
+  }
+  if (nextSec === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  scheduleSeek(nextSec, true)
 }
 
 const useHalfWaveform = () => (runtime.setting?.waveformMode ?? 'half') !== 'full'
@@ -402,7 +459,8 @@ const drawWaveform = () => {
       rangeDurationSec: Math.max(0.0001, Number(displayWaveformData.value.duration) || 0),
       showDetailHighlights: false,
       showCenterLine: false,
-      waveformLayout: useHalfWaveform() ? 'top-half' : 'full'
+      waveformLayout: useHalfWaveform() ? 'top-half' : 'full',
+      themeVariant: resolveWaveformTimelineTickThemeVariant(runtime.setting?.themeMode)
     })
     return
   }
@@ -574,10 +632,30 @@ onUnmounted(() => {
 <template>
   <div
     class="overview-waveform"
-    :class="{ 'is-scrubbing': scrubbing }"
+    :class="{
+      'is-scrubbing': scrubbing,
+      'is-interactive': Boolean(props.song) && totalSeconds > 0
+    }"
     @pointerdown.stop="handlePointerDown"
   >
-    <div ref="trackRef" class="overview-waveform__track">
+    <div
+      ref="trackRef"
+      class="overview-waveform__track"
+      role="slider"
+      :tabindex="props.song && totalSeconds > 0 ? 0 : -1"
+      :aria-label="
+        props.song
+          ? props.song.title || props.song.fileName || t('player.playbackProgress')
+          : t('player.playbackProgress')
+      "
+      :aria-valuemin="0"
+      :aria-valuemax="Math.round(totalSeconds)"
+      :aria-valuenow="
+        Math.round(Math.max(0, Math.min(totalSeconds, Number(props.currentSeconds) || 0)))
+      "
+      @keydown="handleTrackKeydown"
+      @lostpointercapture="cancelScrubbing"
+    >
       <canvas ref="canvasRef" class="overview-waveform__canvas"></canvas>
       <MemoryCueMarkersLayer
         :memory-cues="props.memoryCues || []"
@@ -686,6 +764,20 @@ onUnmounted(() => {
   min-height: 0;
 }
 
+.overview-waveform.is-interactive .overview-waveform__track {
+  cursor: pointer;
+}
+
+.overview-waveform.is-scrubbing .overview-waveform__track {
+  cursor: ew-resize;
+}
+
+.overview-waveform__track:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 2px;
+}
+
 .overview-waveform__canvas {
   display: block;
   width: 100%;
@@ -739,6 +831,10 @@ onUnmounted(() => {
 .overview-waveform__audio-edit-bound {
   z-index: 9;
   background: color-mix(in srgb, var(--accent) 80%, #fff);
+}
+
+:global(.theme-light) .overview-waveform__audio-edit-bound {
+  background: color-mix(in srgb, var(--accent) 88%, #0f172a);
 }
 
 .overview-waveform__cue {

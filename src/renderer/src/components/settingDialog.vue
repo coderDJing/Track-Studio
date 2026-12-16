@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, provide, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, useTemplateRef } from 'vue'
 import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import pkg from '../../../../package.json'
-import utils from '../utils/utils'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { ensureSettingDialogRuntimeDefaults } from './settingDialogRuntimeDefaults'
 import {
   settingDialogContextKey,
@@ -42,7 +42,20 @@ const props = defineProps<{
 
 const emits = defineEmits(['cancel'])
 const runtime = useRuntimeStore() as SettingDialogRuntimeStore
-const uuid = uuidV4()
+useConfirmDialogPresence()
+const shell = useTemplateRef<HTMLElement>('shell')
+const { titleId: uuid, keepTabInDialog } = useScopedDialogFocus(
+  shell,
+  () => {
+    if (searchQuery.value) {
+      searchQuery.value = ''
+      sidebarRef.value?.focusSearch()
+      return
+    }
+    cancel()
+  },
+  { focusShell: false }
+)
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
@@ -50,7 +63,6 @@ const activePage = ref<SettingsPageId>(props.initialPage || 'common')
 const searchQuery = ref('')
 const highlightedSettingId = ref<SettingId | ''>('')
 const { recentSettingIds, rememberRecentSetting } = useRecentSettings()
-const opener = document.activeElement
 const closeButton = ref<HTMLButtonElement | null>(null)
 const resultsRef = ref<InstanceType<typeof SettingsSearchResults> | null>(null)
 const sidebarRef = ref<InstanceType<typeof SettingsSidebar> | null>(null)
@@ -116,7 +128,7 @@ const registerBeforeLeaveGuard = (guard: () => Promise<boolean> | boolean) => {
   }
 }
 
-const flushActiveSettingPage = async () => {
+const flushActiveSettingPage = async (options?: { forceOnError?: boolean }) => {
   if (leavingTransition) return false
   leavingTransition = true
   try {
@@ -125,13 +137,16 @@ const flushActiveSettingPage = async () => {
       if (!ok) return false
     }
     return true
+  } catch (error) {
+    console.error('Failed to flush active setting page before leaving', error)
+    return options?.forceOnError === true
   } finally {
     leavingTransition = false
   }
 }
 
 const cancel = () => {
-  void flushActiveSettingPage().then((canLeave) => {
+  void flushActiveSettingPage({ forceOnError: true }).then((canLeave) => {
     if (!canLeave) return
     closeWithAnimation(() => {
       emits('cancel')
@@ -277,9 +292,19 @@ const navigateToSetting = (settingId: SettingId) => {
   const meta = SETTINGS_BY_ID[targetId]
   if (!meta) return
 
-  activePage.value = meta.page
-  searchQuery.value = ''
-  scheduleScrollToSetting(targetId)
+  const applyNavigation = () => {
+    activePage.value = meta.page
+    searchQuery.value = ''
+    scheduleScrollToSetting(targetId)
+  }
+  if (meta.page !== activePage.value) {
+    void flushActiveSettingPage().then((canLeave) => {
+      if (!canLeave) return
+      applyNavigation()
+    })
+    return
+  }
+  applyNavigation()
 }
 
 const pageComponents = {
@@ -302,8 +327,6 @@ onMounted(() => {
     sidebarRef.value?.focusSearch()
   })
 
-  utils.setHotkeysScpoe(uuid)
-
   sidebarRef.value?.focusSearch()
   if (props.initialSettingId) navigateToSetting(props.initialSettingId)
 })
@@ -313,8 +336,6 @@ onUnmounted(() => {
   if (highlightTimer !== null) {
     window.clearTimeout(highlightTimer)
   }
-  utils.delHotkeysScope(uuid)
-  if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
 })
 
 const settingDialogContext: SettingDialogContext = {
@@ -339,11 +360,18 @@ provide(settingDialogContextKey, settingDialogContext)
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
+      ref="shell"
       v-dialog-drag="'.dialog-title'"
       class="inner settings-shell"
+      tabindex="-1"
       @keydown="handleEditorShortcut"
+      @keydown.tab.capture="keepTabInDialog"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="uuid"
@@ -389,7 +417,7 @@ provide(settingDialogContextKey, settingDialogContext)
             :result-ids="searchResultIds"
             @focus-search="sidebarRef?.focusSearch()"
           />
-          <component :is="activePageComponent" v-else :key="activePage" />
+          <component :is="activePageComponent" :key="activePage" v-show="!searchActive" />
         </OverlayScrollbarsComponent>
       </div>
 

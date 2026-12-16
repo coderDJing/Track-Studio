@@ -3,9 +3,15 @@ import { t } from '@renderer/utils/translate'
 </script>
 
 <template>
-  <div class="writingMask">
+  <div
+    class="writingMask"
+    role="status"
+    aria-live="polite"
+    aria-busy="true"
+    @contextmenu.stop.prevent
+  >
     <div class="writingCard">
-      <span class="writingSpinner"></span>
+      <span class="writingSpinner" aria-hidden="true"></span>
       <span>{{ t('rekordboxDesktop.writingInProgress') }}</span>
     </div>
   </div>
@@ -15,7 +21,7 @@ import { t } from '@renderer/utils/translate'
 .writingMask {
   position: absolute;
   inset: 0;
-  z-index: 20;
+  z-index: calc(var(--z-content-overlay) + 1);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -53,6 +59,12 @@ import { t } from '@renderer/utils/translate'
   }
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .writingSpinner {
+    animation: none;
   }
 }
 </style>

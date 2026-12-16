@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import confirm from '@renderer/components/confirmDialog'
@@ -22,9 +22,17 @@ const savingSetting = ref(false)
 const clearingConflicts = ref(false)
 const clearingFailures = ref(false)
 const actionError = ref('')
+const overviewError = ref('')
+let mounted = false
+let overviewRevision = 0
 
 const persistSetting = async () => {
   if (savingSetting.value) return
+  const activeElement = typeof document !== 'undefined' ? document.activeElement : null
+  const keepCheckboxFocus =
+    typeof HTMLElement !== 'undefined' &&
+    activeElement instanceof HTMLElement &&
+    activeElement.id === 'setting-checkbox-curatedLibrarySync'
   const nextValue = runtime.setting.curatedLibrarySyncEnabled === true
   const previousValue = !nextValue
   savingSetting.value = true
@@ -36,9 +44,19 @@ const persistSetting = async () => {
     )
   } catch (error) {
     runtime.setting.curatedLibrarySyncEnabled = previousValue
-    actionError.value = error instanceof Error ? error.message : t('cloudSync.errors.syncFailed')
+    if (mounted) {
+      actionError.value = error instanceof Error ? error.message : t('cloudSync.errors.syncFailed')
+    }
   } finally {
     savingSetting.value = false
+    if (mounted && keepCheckboxFocus && typeof document !== 'undefined') {
+      await nextTick()
+      if (mounted && document.activeElement === document.body) {
+        document
+          .getElementById('setting-checkbox-curatedLibrarySync')
+          ?.focus({ preventScroll: true })
+      }
+    }
   }
 }
 
@@ -132,20 +150,20 @@ const showFirstSnapshotHint = computed(
 )
 
 const refreshOverview = async () => {
+  const revision = ++overviewRevision
   try {
-    const next = (await window.electron.ipcRenderer.invoke(
-      'curatedLibrarySync/getOverview'
-    )) as CuratedLibrarySyncOverview
+    const next = (await window.electron.ipcRenderer.invoke('curatedLibrarySync/getOverview')) as
+      CuratedLibrarySyncOverview | undefined
+    if (!mounted || revision !== overviewRevision || !next) return
+    overviewError.value = ''
     overview.value = {
       ...next,
       activity: next.activity || emptyActivity()
     }
-  } catch {
-    overview.value = {
-      ...emptyOverview(),
-      conflicts: overview.value.conflicts,
-      failures: overview.value.failures
-    }
+  } catch (error) {
+    if (!mounted || revision !== overviewRevision) return
+    overviewError.value =
+      error instanceof Error && error.message ? error.message : t('cloudSync.errors.cannotConnect')
   }
 }
 
@@ -172,10 +190,12 @@ const retryFailures = async () => {
   try {
     await runCuratedLibrarySyncUi({ trigger: 'manual' })
   } catch (error) {
-    actionError.value =
-      error instanceof Error ? error.message : t('cloudSync.curatedLibrary.syncFailed')
+    if (mounted) {
+      actionError.value =
+        error instanceof Error ? error.message : t('cloudSync.curatedLibrary.syncFailed')
+    }
   } finally {
-    await refreshOverview()
+    if (mounted) await refreshOverview()
   }
 }
 
@@ -208,9 +228,11 @@ const clearConflicts = async () => {
   actionError.value = ''
   try {
     await window.electron.ipcRenderer.invoke('curatedLibrarySync/clearConflicts')
-    await refreshOverview()
+    if (mounted) await refreshOverview()
   } catch (error) {
-    actionError.value = error instanceof Error ? error.message : t('cloudSync.errors.syncFailed')
+    if (mounted) {
+      actionError.value = error instanceof Error ? error.message : t('cloudSync.errors.syncFailed')
+    }
   } finally {
     clearingConflicts.value = false
   }
@@ -222,9 +244,11 @@ const clearFailures = async () => {
   actionError.value = ''
   try {
     await window.electron.ipcRenderer.invoke('curatedLibrarySync/clearFailures')
-    await refreshOverview()
+    if (mounted) await refreshOverview()
   } catch (error) {
-    actionError.value = error instanceof Error ? error.message : t('cloudSync.errors.syncFailed')
+    if (mounted) {
+      actionError.value = error instanceof Error ? error.message : t('cloudSync.errors.syncFailed')
+    }
   } finally {
     clearingFailures.value = false
   }
@@ -245,6 +269,7 @@ const handleNotice = () => {
 }
 
 onMounted(() => {
+  mounted = true
   window.electron.ipcRenderer.on('curatedLibrarySync/notice', handleNotice)
   void refreshOverview()
   liveTimer = setInterval(() => {
@@ -253,6 +278,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  mounted = false
+  overviewRevision += 1
   window.electron.ipcRenderer.removeListener('curatedLibrarySync/notice', handleNotice)
   if (liveTimer != null) {
     clearInterval(liveTimer)
@@ -277,7 +304,9 @@ onBeforeUnmount(() => {
         :disabled="savingSetting"
         @change="persistSetting()"
       />
-      <div v-if="actionError" class="status-value warn" role="alert">{{ actionError }}</div>
+      <div v-if="actionError || overviewError" class="status-value warn" role="alert">
+        {{ actionError || overviewError }}
+      </div>
       <div class="setting-hint">{{ t('cloudSync.curatedLibrary.enabledHint') }}</div>
       <div class="setting-hint">{{ t('cloudSync.curatedLibrary.scopeHint') }}</div>
     </div>
@@ -496,6 +525,10 @@ label.setting-block {
   color: var(--danger-text);
 }
 
+.status-value.warn {
+  user-select: text;
+}
+
 .quota-bar {
   margin-top: 8px;
   width: min(360px, 100%);
@@ -541,6 +574,7 @@ label.setting-block {
   white-space: nowrap;
   font-size: 12px;
   line-height: 1.5;
+  user-select: text;
 }
 
 .failure-name {

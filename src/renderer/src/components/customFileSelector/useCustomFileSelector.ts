@@ -4,6 +4,7 @@ import {
   sameRendererFilePath
 } from '@renderer/utils/filePathComparison'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
+import { keepTabInContainer } from '@renderer/composables/useDialogFocus'
 import { computed, nextTick, onUnmounted, reactive, ref, shallowRef, triggerRef, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
@@ -130,6 +131,7 @@ export function useCustomFileSelector(
   const directoryLoadFailed = ref(false)
   const attemptedPath = ref('')
   const selectionEdited = ref(false)
+  const hasPendingDirectorySelection = ref(false)
   const lastActiveIndex = ref<number | null>(null)
   const anchorIndex = ref<number | null>(null)
   const modalRef = ref<HTMLDivElement | null>(null)
@@ -165,6 +167,24 @@ export function useCustomFileSelector(
   })
 
   const selectedCount = computed(() => selectedItems.value.length)
+  const willUseCurrentFolder = computed(
+    () =>
+      selectedCount.value === 0 &&
+      !hasPendingDirectorySelection.value &&
+      !selectionEdited.value &&
+      !directoryLoadFailed.value &&
+      Boolean(currentPath.value)
+  )
+  const canConfirm = computed(
+    () =>
+      !isLoading.value &&
+      (selectedCount.value > 0 || hasPendingDirectorySelection.value || willUseCurrentFolder.value)
+  )
+  const confirmDisabledHint = computed(() => {
+    if (isLoading.value) return t('fileSelector.loading')
+    if (!canConfirm.value) return t('fileSelector.selectAtLeastOneHint')
+    return ''
+  })
   const canNavigateUp = computed(
     () =>
       !isLoading.value &&
@@ -286,6 +306,7 @@ export function useCustomFileSelector(
       directorySelectionTimer = null
     }
     pendingDirectorySelection = null
+    hasPendingDirectorySelection.value = false
   }
 
   const selectVisibleRange = (start: number, end: number) => {
@@ -334,6 +355,7 @@ export function useCustomFileSelector(
     if (item.type === 'directory') {
       clearPendingDirectorySelection()
       pendingDirectorySelection = { item, extendRange: event.shiftKey }
+      hasPendingDirectorySelection.value = true
       directorySelectionTimer = setTimeout(commitPendingDirectorySelection, DIRECTORY_CLICK_DELAY)
       return
     }
@@ -512,6 +534,7 @@ export function useCustomFileSelector(
       selectedPaths.push(currentPath.value)
       knownItemTypes.set(currentPath.value, 'directory')
     }
+    if (selectedPaths.length === 0) return
     emit('confirm', selectedPaths)
     visible.value = false
   }
@@ -519,6 +542,29 @@ export function useCustomFileSelector(
   const cancel = () => {
     emit('cancel')
     visible.value = false
+  }
+
+  const handleWindowFallbackKeydown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    if (runtime.hotkeysScopesHeap.at(-1) !== uuid) return
+    const dialog = modalRef.value
+    if (!dialog) return
+    const active = document.activeElement
+    if (active instanceof Node && dialog.contains(active)) return
+    if (
+      event.key === 'Escape' &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !event.repeat
+    ) {
+      runDialogShortcut(event, cancel)
+      return
+    }
+    if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      keepTabInContainer(dialog, event)
+    }
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -616,6 +662,7 @@ export function useCustomFileSelector(
     pendingFileSizePaths.clear()
     lastLocationRequest = null
     isLoading.value = false
+    window.removeEventListener('keydown', handleWindowFallbackKeydown, true)
     utils.delHotkeysScope(uuid)
     scopeActive = false
     const previousFocus = opener
@@ -636,7 +683,10 @@ export function useCustomFileSelector(
       }
 
       opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      if (!scopeActive) utils.setHotkeysScpoe(uuid)
+      if (!scopeActive) {
+        utils.setHotkeysScpoe(uuid)
+        window.addEventListener('keydown', handleWindowFallbackKeydown, true)
+      }
       scopeActive = true
       lastActiveIndex.value = null
       anchorIndex.value = null
@@ -676,6 +726,9 @@ export function useCustomFileSelector(
     directoryLoadFailed,
     filteredTree,
     selectedCount,
+    willUseCurrentFolder,
+    canConfirm,
+    confirmDisabledHint,
     selectedFilesCount,
     selectedFoldersCount,
     scrollbarOptions,

@@ -100,11 +100,16 @@ export const useHorizontalBrowseModePlaybackHandoff = (
     }, 5000)
   }
 
-  const enterEditMode = async () => {
+  let enterEditModeToken = 0
+  const enterEditMode = async (token: number) => {
+    const isCurrentEnter = () => token === enterEditModeToken && isEditMode.value
     beginPlaybackSelection('bottom')
     params.stopAllDeckCuePreview()
     params.faderPanelRef.value?.syncCrossfaderValue?.(0)
-    if (params.resolveDeckPlaying('top')) await params.nativeTransport.setPlaying('top', false)
+    if (params.resolveDeckPlaying('top')) {
+      await params.nativeTransport.setPlaying('top', false)
+      if (!isCurrentEnter()) return
+    }
     params.setDeckSong('bottom', null)
     await params.commitDeckStateToNative('bottom', {
       currentSec: 0,
@@ -112,8 +117,10 @@ export const useHorizontalBrowseModePlaybackHandoff = (
       playing: false,
       playbackRate: 1
     })
+    if (!isCurrentEnter()) return
     if (params.deckSyncState.leaderDeck === 'bottom') {
       await params.nativeTransport.setLeader(params.resolveDeckSong('top') ? 'top' : null)
+      if (!isCurrentEnter()) return
     }
     params.syncDeckRenderState({ force: 'all' })
   }
@@ -253,15 +260,21 @@ export const useHorizontalBrowseModePlaybackHandoff = (
   }
 
   watch(isEditMode, (editMode) => {
-    if (!editMode) return
+    const token = ++enterEditModeToken
+    if (!editMode) {
+      editModeTransitionPending.value = false
+      return
+    }
     params.clearAllDeckCueMonitor()
     editModeTransitionPending.value = true
-    void enterEditMode()
+    void enterEditMode(token)
       .catch((error) => {
         console.error('[horizontal-browse] enter edit mode failed', error)
       })
       .finally(() => {
-        editModeTransitionPending.value = false
+        if (token === enterEditModeToken) {
+          editModeTransitionPending.value = false
+        }
       })
   })
 
@@ -293,6 +306,8 @@ export const useHorizontalBrowseModePlaybackHandoff = (
   }
 
   const clearPlaybackHandoffRuntimeState = () => {
+    enterEditModeToken += 1
+    editModeTransitionPending.value = false
     clearEditWaveformLoadingPauseSuppression()
     playbackHandoffReady.value = false
   }

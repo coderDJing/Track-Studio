@@ -47,6 +47,16 @@ const inspectedSong = computed(() => {
     ? list.songs.find((song) => getSavedFilterTrackKey(song) === list.selected[0])
     : playerSong.value
 })
+const inspectedSongKey = computed(() =>
+  inspectedSong.value ? getSavedFilterTrackKey(inspectedSong.value) : ''
+)
+const infoViewport = ref<HTMLElement | null>(null)
+const energyViewport = ref<HTMLElement | null>(null)
+
+watch(inspectedSongKey, () => {
+  if (infoViewport.value) infoViewport.value.scrollTop = 0
+  if (energyViewport.value) energyViewport.value.scrollTop = 0
+})
 
 watch(tagsOpen, (open) => {
   if (open) activePanel.value = undefined
@@ -128,12 +138,24 @@ function focusTagsButton() {
         @reveal="focusTagsButton"
       />
       <div v-show="infoOpen" id="song-list-track-info" class="details-body">
-        <SongListViewport v-if="infoOpen" horizontal-overflow="hidden">
+        <SongListViewport
+          v-if="infoOpen"
+          horizontal-overflow="hidden"
+          keyboard-scrollable
+          :region-label="t('tracks.trackInfo')"
+          @viewport="(el) => (infoViewport = el)"
+        >
           <SongListTrackInfo :song="inspectedSong" :selection-count="selectionCount" />
         </SongListViewport>
       </div>
       <div v-show="energyOpen" id="song-list-energy" class="details-body">
-        <SongListViewport v-if="energyOpen" horizontal-overflow="hidden">
+        <SongListViewport
+          v-if="energyOpen"
+          horizontal-overflow="hidden"
+          keyboard-scrollable
+          :region-label="t('columns.columnMenuEnergy')"
+          @viewport="(el) => (energyViewport = el)"
+        >
           <SongListEnergyPanel :song="inspectedSong" :selection-count="selectionCount" />
         </SongListViewport>
       </div>

@@ -88,8 +88,9 @@ async function context(event: MouseEvent) {
     <button
       ref="anchor"
       type="button"
+      role="tab"
+      :aria-selected="icloudOpen"
       :aria-label="t('icloud.title')"
-      :aria-pressed="icloudOpen"
       @click="icloudOpen = true"
     >
       <span
@@ -168,5 +169,6 @@ button:focus-visible .sidebar-icon {
 }
 .icloud-entry .sidebar-icon.is-active {
   opacity: 1;
+  color: var(--text-bright, var(--text));
 }
 </style>

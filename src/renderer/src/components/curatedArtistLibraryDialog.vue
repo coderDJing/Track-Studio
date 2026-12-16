@@ -10,12 +10,13 @@ import {
   type ComponentPublicInstance
 } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import hotkeys from 'hotkeys-js'
 import { v4 as uuidV4 } from 'uuid'
-import utils from '@renderer/utils/utils'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
+import PlaylistSearchClearButton from '@renderer/components/PlaylistSearchClearButton.vue'
 import confirm from '@renderer/components/confirmDialog'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { SEARCH_FOCUS_PRIORITY, useSearchFocusTarget } from '@renderer/composables/useSearchFocus'
 import type { ICuratedArtistFavorite } from 'src/types/globals'
@@ -41,13 +42,9 @@ const props = defineProps<{
   cancelCallback: () => void
 }>()
 
-const uuid = uuidV4()
+const shell = useTemplateRef<HTMLElement>('shell')
 const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef')
-useSearchFocusTarget({
-  getInput: () => searchInputRef.value,
-  scope: uuid,
-  priority: SEARCH_FOCUS_PRIORITY.dialog
-})
+useConfirmDialogPresence()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const entries = ref<ArtistDraftEntry[]>(
   (props.artists || []).map((artist) => ({
@@ -134,6 +131,7 @@ const addEntry = (name = '', count = 1) => {
 
 const clearSearch = () => {
   searchKeyword.value = ''
+  searchInputRef.value?.focus({ preventScroll: true })
 }
 
 const compareArtistNames = (left: ArtistDraftEntry, right: ArtistDraftEntry) =>
@@ -170,11 +168,19 @@ const handleSortClick = (column: SortColumn) => {
 
 const removeEntry = async (id: string) => {
   if (isRemoving.value) return
+  const opener =
+    typeof document !== 'undefined' &&
+    typeof HTMLElement !== 'undefined' &&
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+  const index = displayedEntries.value.findIndex((item) => item.id === id)
   const entry = entries.value.find((item) => item.id === id)
   if (!entry) return
   const artistName =
     sanitizeArtistName(entry.name) || t('settings.curatedArtistTracking.managerUnnamedArtist')
   isRemoving.value = true
+  let removed = false
   try {
     const result = await confirm({
       confirmText: t('library.removeCuratedArtistFavoriteTitle'),
@@ -182,18 +188,41 @@ const removeEntry = async (id: string) => {
       content: [
         t('settings.curatedArtistTracking.managerDeleteConfirm', { artist: artistName }),
         t('settings.curatedArtistTracking.managerDeleteConfirmHint')
-      ]
+      ],
+      confirmOnEnter: false,
+      destructive: true
     })
-    if (result !== 'confirm') return
-    entries.value = entries.value.filter((item) => item.id !== id)
-    clearValidationState()
+    if (result === 'confirm') {
+      entries.value = entries.value.filter((item) => item.id !== id)
+      clearValidationState()
+      removed = true
+    }
   } finally {
     isRemoving.value = false
+  }
+  await nextTick()
+  if (removed) {
+    const remaining = displayedEntries.value
+    const nextEntry = remaining[Math.min(Math.max(0, index), remaining.length - 1)]
+    if (nextEntry) {
+      inputRefMap.get(nextEntry.id)?.focus({ preventScroll: true })
+    } else {
+      shell.value?.focus({ preventScroll: true })
+    }
+    return
+  }
+  if (opener?.isConnected && !opener.matches(':disabled')) {
+    opener.focus({ preventScroll: true })
+  } else {
+    const rowInput = inputRefMap.get(id)
+    if (rowInput) rowInput.focus({ preventScroll: true })
+    else shell.value?.focus({ preventScroll: true })
   }
 }
 
 const validateEntries = (): ICuratedArtistFavorite[] | null => {
   const invalidIds: string[] = []
+  let firstError = ''
   const normalizedMap = new Map<string, string>()
   const nextArtists: ICuratedArtistFavorite[] = []
 
@@ -202,12 +231,17 @@ const validateEntries = (): ICuratedArtistFavorite[] | null => {
     const normalized = normalizeArtistName(name)
     if (!normalized) {
       invalidIds.push(entry.id)
+      if (!firstError) {
+        firstError = t('settings.curatedArtistTracking.managerNameRequired')
+      }
       continue
     }
     const duplicated = normalizedMap.get(normalized)
     if (duplicated) {
       invalidIds.push(entry.id)
-      errorText.value = t('settings.curatedArtistTracking.managerDuplicate', { artist: name })
+      if (!firstError) {
+        firstError = t('settings.curatedArtistTracking.managerDuplicate', { artist: name })
+      }
       continue
     }
     normalizedMap.set(normalized, entry.id)
@@ -220,9 +254,7 @@ const validateEntries = (): ICuratedArtistFavorite[] | null => {
   if (invalidIds.length > 0) {
     searchKeyword.value = ''
     invalidEntryIds.value = invalidIds
-    if (!errorText.value) {
-      errorText.value = t('settings.curatedArtistTracking.managerNameRequired')
-    }
+    errorText.value = firstError || t('settings.curatedArtistTracking.managerNameRequired')
     focusEntryInput(invalidIds[0])
     return null
   }
@@ -232,34 +264,73 @@ const validateEntries = (): ICuratedArtistFavorite[] | null => {
 }
 
 const clickSave = () => {
+  if (isRemoving.value) return
   const nextArtists = validateEntries()
   if (!nextArtists) return
   closeWithAnimation(() => props.confirmCallback(nextArtists))
 }
 
 const clickCancel = () => {
+  if (isRemoving.value) return
   closeWithAnimation(() => props.cancelCallback())
 }
 
+const handleEscapeAction = () => {
+  if (isRemoving.value) return
+  if (
+    typeof document !== 'undefined' &&
+    document.activeElement === searchInputRef.value &&
+    searchKeyword.value
+  ) {
+    clearSearch()
+    return
+  }
+  clickCancel()
+}
+
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, handleEscapeAction, { focusShell: false })
+
+useSearchFocusTarget({
+  getInput: () => searchInputRef.value,
+  scope: uuid,
+  priority: SEARCH_FOCUS_PRIORITY.dialog
+})
+
 onMounted(() => {
   applySort()
-  hotkeys('Esc', uuid, () => {
-    clickCancel()
-    return false
+  nextTick(() => {
+    shell.value?.focus({ preventScroll: true })
   })
-  utils.setHotkeysScpoe(uuid)
 })
 
 onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
   inputRefMap.clear()
 })
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
-    <div v-dialog-drag="'.dialog-title'" class="inner">
-      <div class="dialog-title dialog-header">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    :inert="isRemoving"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
+    <div
+      ref="shell"
+      v-dialog-drag="'.dialog-title'"
+      class="inner"
+      role="dialog"
+      aria-modal="true"
+      :aria-labelledby="uuid"
+      tabindex="-1"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+    >
+      <div :id="uuid" class="dialog-title dialog-header">
         {{ t('settings.curatedArtistTracking.managerTitle') }}
       </div>
       <div class="body">
@@ -270,12 +341,21 @@ onUnmounted(() => {
             </div>
             <div class="toolbar-subtitle">{{ totalCountText }}</div>
           </div>
-          <div class="button toolbar-button" @click="addEntry()">
+          <button
+            type="button"
+            class="button toolbar-button"
+            :disabled="isRemoving"
+            @click="addEntry()"
+          >
             {{ t('settings.curatedArtistTracking.managerAddButton') }}
-          </div>
+          </button>
         </div>
         <div class="error-slot">
-          <div class="error-text" :class="{ 'error-text--hidden': !errorText }">
+          <div
+            class="error-text"
+            :class="{ 'error-text--hidden': !errorText }"
+            :role="errorText ? 'alert' : undefined"
+          >
             {{ errorText || t('settings.curatedArtistTracking.managerValidationPlaceholder') }}
           </div>
         </div>
@@ -288,24 +368,7 @@ onUnmounted(() => {
                 class="search-input"
                 :placeholder="t('settings.curatedArtistTracking.managerSearchPlaceholder')"
               />
-              <div v-show="searchKeyword.length > 0" class="search-clear" @click="clearSearch()">
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 12 12"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  shape-rendering="geometricPrecision"
-                >
-                  <path
-                    d="M3 3 L9 9 M9 3 L3 9"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                    vector-effect="non-scaling-stroke"
-                  />
-                </svg>
-              </div>
+              <PlaylistSearchClearButton v-if="searchKeyword" @clear="clearSearch" />
             </div>
           </div>
           <div v-if="entries.length > 0" class="artist-header artist-grid">
@@ -313,9 +376,13 @@ onUnmounted(() => {
               {{ t('settings.curatedArtistTracking.managerColumnIndex') }}
             </div>
             <bubbleBoxTrigger
-              tag="div"
+              tag="button"
+              type="button"
               class="artist-header-cell artist-header-cell--sortable"
               :class="{ 'artist-header-cell--active': sortColumn === 'name' }"
+              :aria-sort="
+                sortColumn === 'name' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'
+              "
               :title="t('settings.curatedArtistTracking.managerSortNameHint')"
               @click="handleSortClick('name')"
             >
@@ -328,9 +395,13 @@ onUnmounted(() => {
               ></span>
             </bubbleBoxTrigger>
             <bubbleBoxTrigger
-              tag="div"
+              tag="button"
+              type="button"
               class="artist-header-cell artist-header-cell--sortable artist-header-cell--count"
               :class="{ 'artist-header-cell--active': sortColumn === 'count' }"
+              :aria-sort="
+                sortColumn === 'count' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'
+              "
               :title="t('settings.curatedArtistTracking.managerSortCountHint')"
               @click="handleSortClick('count')"
             >
@@ -399,9 +470,14 @@ onUnmounted(() => {
                       t('settings.curatedArtistTracking.managerAddedCount', { count: entry.count })
                     }}
                   </bubbleBoxTrigger>
-                  <div class="dangerButton artist-delete" @click="removeEntry(entry.id)">
+                  <button
+                    type="button"
+                    class="dangerButton artist-delete"
+                    :disabled="isRemoving"
+                    @click="removeEntry(entry.id)"
+                  >
                     {{ t('common.delete') }}
-                  </div>
+                  </button>
                 </div>
               </div>
             </OverlayScrollbarsComponent>
@@ -469,7 +545,7 @@ onUnmounted(() => {
 }
 
 .error-text {
-  color: #e81123;
+  color: var(--danger-text);
   font-size: 12px;
   line-height: 18px;
 }
@@ -588,6 +664,10 @@ onUnmounted(() => {
 }
 
 .artist-header-cell--sortable {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
   cursor: pointer;
   border-radius: 6px;
   padding: 0 6px;
@@ -598,6 +678,11 @@ onUnmounted(() => {
   &:hover {
     color: var(--text);
     background: var(--hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 }
 
@@ -669,8 +754,8 @@ onUnmounted(() => {
 }
 
 .artist-input--invalid {
-  border-color: #e81123;
-  box-shadow: 0 0 0 2px rgba(232, 17, 35, 0.16);
+  border-color: var(--danger-text);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger-text) 16%, transparent);
 }
 
 .artist-count {
@@ -689,10 +774,17 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+.toolbar-button:focus-visible,
+.artist-delete:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .artist-delete {
   width: 100%;
   height: 30px;
-  line-height: 30px;
+  line-height: 28px;
+  padding: 0 8px;
   text-align: center;
   box-sizing: border-box;
   white-space: nowrap;
@@ -700,13 +792,19 @@ onUnmounted(() => {
   background: var(--hover);
   border: 1px solid var(--border);
   color: var(--text);
+  font-family: inherit;
   font-size: 13px;
   cursor: pointer;
 
-  &:hover {
+  &:hover:enabled {
     color: #ffffff;
-    background-color: #e81123;
-    border-color: #e81123;
+    background-color: var(--danger-text);
+    border-color: var(--danger-text);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
 }
 

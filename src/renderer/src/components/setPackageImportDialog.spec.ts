@@ -18,6 +18,7 @@ vi.mock('@renderer/utils/translate', () => ({
 vi.mock('@renderer/composables/useDialogTransition', () => ({
   useDialogTransition: () => ({
     dialogVisible: ref(true),
+    closing: ref(false),
     closeWithAnimation: (callback: () => void) => callback()
   })
 }))

@@ -8,6 +8,7 @@ import {
   type UsbGridCommand
 } from '@shared/pioneerUsbGrid'
 import { createSongBeatGridMapV2FromRekordboxEntries } from '@shared/songBeatGridMapV2'
+import { hasDjFrkbAnalysisField } from '@shared/djFrkbAnalysis'
 import { isEditablePioneerUsbSong, editPioneerUsbSong } from '@renderer/utils/pioneerUsbEditing'
 import { t } from '@renderer/utils/translate'
 import type { ISongInfo } from 'src/types/globals'
@@ -34,7 +35,11 @@ export function usePioneerUsbEditGrid(params: Params, saving: Ref<boolean>) {
   const key = computed(() => {
     const song = params.song.value,
       usb = song?.pioneerUsbSource
-    return song && isEditablePioneerUsbSong(song) && usb && usb.libraryType !== 'engineLibrary'
+    return song &&
+      isEditablePioneerUsbSong(song) &&
+      !hasDjFrkbAnalysisField(song, 'grid') &&
+      usb &&
+      usb.libraryType !== 'engineLibrary'
       ? JSON.stringify([usb.rootPath, usb.usbUuid, usb.libraryType, usb.trackId, song.filePath])
       : ''
   })

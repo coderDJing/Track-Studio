@@ -144,6 +144,11 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
   color: var(--text-bright, var(--text));
 }
 
+.deck-band-controls__button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .deck-band-controls__button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -176,7 +181,7 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
 }
 
 .deck-band-controls__button--auto-gain.is-active:not(.is-unavailable) {
-  --band-color: #cca700;
+  --band-color: var(--shell-cue-accent, #cca700);
 }
 
 .deck-band-controls__button--auto-gain.is-pending {
@@ -207,7 +212,20 @@ const { autoGainEnabled, autoGainStatus, autoGainTitle, toggleAutoGain } =
 }
 
 .deck-band-controls__button--low.is-active {
-  --band-color: #f14c4c;
+  --band-color: var(--danger-text, #f14c4c);
+}
+
+:global(.theme-light) .deck-band-controls__button--auto-gain.is-active:not(.is-unavailable),
+:global(.theme-light) .deck-band-controls__button--cue-monitor.is-active {
+  --band-color: #996600;
+}
+
+:global(.theme-light) .deck-band-controls__button--high.is-active {
+  --band-color: #0066b8;
+}
+
+:global(.theme-light) .deck-band-controls__button--mid.is-active {
+  --band-color: #0f7b6c;
 }
 
 .deck-band-controls__button--cue-monitor {

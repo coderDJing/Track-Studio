@@ -20,6 +20,9 @@
       "breakdownScore": "Filter by breakdown contrast",
       "peakScore": "Filter by peak energy",
       "rangeScore": "Filter by dynamic range",
+      "drivingScore": "Filter by driving score",
+      "mainSectionScore": "Filter by main section energy",
+      "highEnergyCoverageScore": "Filter by high energy coverage",
       "confidence": "Filter by energy confidence"
     },
     "equals": "Equals",
@@ -78,6 +81,9 @@
       "breakdownScore": "e.g. 50",
       "peakScore": "e.g. 85",
       "rangeScore": "e.g. 40",
+      "drivingScore": "e.g. 70",
+      "mainSectionScore": "e.g. 75",
+      "highEnergyCoverageScore": "e.g. 60",
       "confidence": "e.g. 70"
     },
     "noResults": "No results for current filters",

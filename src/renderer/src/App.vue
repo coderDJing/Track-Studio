@@ -88,7 +88,8 @@ const LIBRARY_SETUP_ALLOWED_DIALOGS = new Set([
   'menu.visitGithub',
   'menu.visitWebsite',
   'menu.checkUpdate',
-  'menu.whatsNew'
+  'menu.whatsNew',
+  'menu.exit'
 ])
 const runtime = useRuntimeStore()
 useSongMetadataBatch()
@@ -317,6 +318,7 @@ const requestMainWindowClose = async () => {
         content: [t('import.exitWhileTask'), t('import.exitWhileTaskDetail')],
         confirmText: t('import.exitAndAbandonTask'),
         cancelText: t('common.cancel'),
+        destructive: true,
         innerHeight: 240
       })
       if (result !== 'confirm') return
@@ -333,7 +335,8 @@ const requestMainWindowClose = async () => {
         title: t('common.exit'),
         content: [t('cloudSync.exitWhileCommitting')],
         confirmText: t('common.exit'),
-        cancelText: t('common.cancel')
+        cancelText: t('common.cancel'),
+        destructive: true
       })
     try {
       if (runtime.cloudSync.cancelable) {
@@ -342,6 +345,7 @@ const requestMainWindowClose = async () => {
           content: [t('cloudSync.exitWhileSyncing'), t('cloudSync.exitWhileSyncingDetail')],
           confirmText: t('cloudSync.exitAndCancelSync'),
           cancelText: t('common.cancel'),
+          destructive: true,
           innerHeight: 240
         })
         if (result !== 'confirm') return
@@ -371,6 +375,7 @@ const requestMainWindowClose = async () => {
         content: [t('cloudSync.exitWhileSyncing'), t('cloudSync.exitWhileSyncingDetail')],
         confirmText: t('cloudSync.exitAndCancelSync'),
         cancelText: t('common.cancel'),
+        destructive: true,
         innerHeight: 240
       })
       if (result !== 'confirm') return
@@ -749,6 +754,7 @@ onMounted(() => {
     })
   } else {
     hotkeys('f2', 'windowGlobal', (e) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return
       e.preventDefault()
       triggerRename()
       return false
@@ -909,6 +915,7 @@ onBeforeUnmount(() => {
             :class="{ 'is-open': mainWindowBrowseModeMenuOpen }"
             :title="mainWindowBrowseModeButtonLabel"
             :aria-expanded="mainWindowBrowseModeMenuOpen ? 'true' : 'false'"
+            :aria-busy="isCheckingBrowseMode ? 'true' : undefined"
             aria-haspopup="menu"
             type="button"
             @keydown.down.stop.prevent="openMainWindowBrowseModeMenu"

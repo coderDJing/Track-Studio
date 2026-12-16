@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import { useDjLibrarySongDrop } from './useDjLibrarySongDrop'
@@ -86,6 +86,18 @@ export function usePioneerDeviceTreeDrag(
   const resetDragState = () => {
     dragSourceId.value = null
     dragTarget.value = null
+  }
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('dragend', resetDragState, true)
+    window.addEventListener('drop', resetDragState)
+    window.addEventListener('blur', resetDragState)
+    onScopeDispose(() => {
+      window.removeEventListener('dragend', resetDragState, true)
+      window.removeEventListener('drop', resetDragState)
+      window.removeEventListener('blur', resetDragState)
+      resetDragState()
+    }, true)
   }
 
   const suppressClickAfterDrag = () => {
@@ -252,7 +264,6 @@ export function usePioneerDeviceTreeDrag(
   }
 
   const handleDragLeaveNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
-    if (dialogWriting.value) return
     if (
       event.currentTarget instanceof HTMLElement &&
       event.relatedTarget instanceof Node &&
@@ -266,7 +277,6 @@ export function usePioneerDeviceTreeDrag(
   }
 
   const handleDragEndNode = () => {
-    if (dialogWriting.value) return
     suppressClickAfterDrag()
     resetDragState()
   }
@@ -280,7 +290,6 @@ export function usePioneerDeviceTreeDrag(
   }
 
   const handleDragLeaveRootEnd = (event?: DragEvent) => {
-    if (dialogWriting.value) return
     if (
       event &&
       event.currentTarget instanceof HTMLElement &&

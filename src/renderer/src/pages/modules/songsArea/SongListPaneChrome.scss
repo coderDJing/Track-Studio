@@ -79,8 +79,19 @@
   cursor: pointer;
   flex-shrink: 0;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 1.5px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+    pointer-events: none;
   }
 }
 
@@ -100,7 +111,7 @@
   color: var(--text-weak);
   border: 1px solid var(--border);
 
-  &:hover {
+  &:hover:not(:disabled) {
     color: var(--text);
     border-color: var(--accent);
   }

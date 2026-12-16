@@ -33,6 +33,16 @@ const expanded = ref(false)
 const busy = ref(false)
 const error = ref('')
 const errorMessage = useTemplateRef<HTMLElement>('errorMessage')
+const scrollContainerRef = useTemplateRef<HTMLElement>('scrollContainerRef')
+const actionsRef = useTemplateRef<HTMLElement>('actionsRef')
+const togglePreview = (next: boolean) => {
+  preview.value = next
+  void nextTick(() => {
+    actionsRef.value
+      ?.querySelector<HTMLButtonElement>('button:enabled')
+      ?.focus({ preventScroll: true })
+  })
+}
 const changed = computed(() => changedReviewFields(props.review))
 const selected = ref<ReviewField[]>(
   changed.value.filter((key) => isEmptyTag(props.review.local[key]))
@@ -78,6 +88,7 @@ const durationDelta = computed(() => {
 })
 async function write() {
   if (busy.value || !selected.value.length) return
+  scrollContainerRef.value?.focus({ preventScroll: true })
   busy.value = true
   error.value = ''
   const payload: ITrackMetadataUpdatePayload = {
@@ -108,6 +119,15 @@ async function write() {
     if (error.value) {
       await nextTick()
       errorMessage.value?.scrollIntoView({ block: 'nearest' })
+      if (
+        typeof document !== 'undefined' &&
+        (document.activeElement === document.body ||
+          document.activeElement === scrollContainerRef.value)
+      ) {
+        actionsRef.value
+          ?.querySelector<HTMLButtonElement>('button:enabled')
+          ?.focus({ preventScroll: true })
+      }
     }
   }
 }
@@ -126,6 +146,7 @@ defineExpose({
       <span>{{ t('metadata.review.position', { current: position, total }) }}</span>
     </nav>
     <div
+      ref="scrollContainerRef"
       class="review-scroll"
       tabindex="0"
       role="region"
@@ -215,6 +236,7 @@ defineExpose({
         }}</span>
         <button
           v-if="extraFields.length"
+          type="button"
           :aria-expanded="expanded"
           class="button button--compact"
           @click="expanded = !expanded"
@@ -222,24 +244,31 @@ defineExpose({
           {{ t(expanded ? 'metadata.review.collapse' : 'metadata.review.expand') }}
         </button>
       </div>
-      <p v-if="error" ref="errorMessage" role="alert">{{ error }}</p>
+      <p v-if="error" ref="errorMessage" class="selectable" role="alert">{{ error }}</p>
     </div>
   </div>
-  <div class="dialog-footer actions">
+  <div ref="actionsRef" class="dialog-footer actions">
     <template v-if="preview">
-      <button class="button" :disabled="busy" @click="preview = false">
+      <button type="button" class="button" :disabled="busy" @click="togglePreview(false)">
         {{ t('metadata.review.compare') }}
       </button>
-      <button class="button button--primary" :disabled="busy || !selected.length" @click="write">
+      <button
+        type="button"
+        class="button button--primary"
+        :disabled="busy || !selected.length"
+        @click="write"
+      >
         {{ busy ? t('metadata.saving') : t('metadata.review.write', { count: selected.length }) }}
       </button>
     </template>
     <template v-else>
-      <button class="button" @click="emit('skip')">{{ t('metadata.review.defer') }}</button>
-      <button class="button button--primary" @click="emit('keep')">
+      <button type="button" class="button" @click="emit('skip')">
+        {{ t('metadata.review.defer') }}
+      </button>
+      <button type="button" class="button button--primary" @click="emit('keep')">
         {{ t('metadata.review.keep') }}
       </button>
-      <button class="button" :disabled="!changed.length" @click="preview = true">
+      <button type="button" class="button" :disabled="!changed.length" @click="togglePreview(true)">
         {{ t('metadata.review.adopt') }}
       </button>
     </template>
@@ -269,6 +298,7 @@ h3 {
   margin: 0 0 8px;
   font-size: 16px;
   overflow-wrap: anywhere;
+  user-select: text;
 }
 .confidence-line {
   margin: 0 0 12px;
@@ -332,6 +362,7 @@ img {
 [role='alert'] {
   color: var(--warning-text);
   overflow-wrap: anywhere;
+  user-select: text;
 }
 .review-scroll:focus-visible,
 .button:focus-visible,

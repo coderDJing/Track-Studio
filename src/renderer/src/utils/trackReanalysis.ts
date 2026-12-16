@@ -139,9 +139,27 @@ const normalizeTrackReanalysisStartResult = (value: unknown): TrackReanalysisSta
   }
 }
 
+const hasSkippedReason = (value: unknown, reason: string) => {
+  const items =
+    value && typeof value === 'object' ? (value as Record<string, unknown>).skippedItems : null
+  return (
+    Array.isArray(items) &&
+    items.some(
+      (item) =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        (item as Record<string, unknown>).reason === reason
+    )
+  )
+}
+
 export const promptAndStartTrackReanalysis = async (
   filePaths: string[],
-  songs: Array<TrackReanalysisSongHint | null | undefined> = []
+  songs: Array<TrackReanalysisSongHint | null | undefined> = [],
+  options?: {
+    /** 用户确认分析项之后、提交之前执行；返回 false 表示已自行提示并中止。 */
+    beforeStart?: (files: string[]) => Promise<boolean>
+  }
 ): Promise<TrackReanalysisStartResult> => {
   const prompted = await promptTrackAnalysisSelection({
     filePaths,
@@ -149,6 +167,8 @@ export const promptAndStartTrackReanalysis = async (
     purpose: 'reanalysis'
   })
   if (!prompted) return { canceled: true, queued: 0, cleared: 0, skipped: 0 }
+  if (options?.beforeStart && !(await options.beforeStart(prompted.files)))
+    return { canceled: true, queued: 0, cleared: 0, skipped: 0 }
 
   const runtime = useRuntimeStore()
   const shouldHoldProgress = !runtime.isProgressing
@@ -166,6 +186,17 @@ export const promptAndStartTrackReanalysis = async (
     // 避免出现“点了没有任何反应”。
     if (result.blocked) {
       await showTrackReanalysisRuntimeBlockedHint(result.reason || '')
+    } else if (
+      result.queued === 0 &&
+      result.cleared === 0 &&
+      hasSkippedReason(raw, 'unsupported-location')
+    ) {
+      // 所有曲目都因位置不支持被主进程跳过时必须明确告知，不能表现为“点了没反应”。
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('tracks.reanalysisUnsupportedLocation')],
+        confirmShow: false
+      })
     }
     return result
   } finally {

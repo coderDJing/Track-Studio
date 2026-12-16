@@ -19,7 +19,7 @@ import bubbleBox from '@renderer/components/bubbleBox.vue'
 import { useLibraryTreeSortUi } from '@renderer/composables/useLibraryTreeSortUi'
 import { canRevealLibraryRootInExplorer } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
 import { emptyRecycleBin } from '@renderer/utils/recycleBinActions'
-import { isLibraryTreeManualSort } from '@renderer/utils/libraryTreeSort'
+import { isLibraryTreeManualSort, setLibraryTreeTrackCount } from '@renderer/utils/libraryTreeSort'
 import { NETEASE_LIBRARY_NAME } from '@shared/netease'
 import {
   handleNeteaseLibraryContextMenu,
@@ -40,7 +40,8 @@ const props = defineProps({
   },
   virtualRoot: Object as PropType<IDir>,
   virtualEmptyHint: String,
-  virtualSyncing: Boolean
+  virtualSyncing: Boolean,
+  virtualShowHint: Boolean
 })
 const emit = defineEmits<{ 'virtual-menu': [event: MouseEvent] }>()
 const libraryData = computed(() => {
@@ -78,6 +79,11 @@ const {
 })
 
 const showHint = computed(() => {
+  if (props.virtualRoot) {
+    return Boolean(
+      props.virtualSyncing || props.virtualShowHint || !libraryData.value.children?.length
+    )
+  }
   const children = libraryData.value.children
   const hasSpecialChild = children?.some((child) =>
     ['filterLibrarySonglistDemo1', 'curatedLibrarySonglistDemo1'].includes(child.uuid)
@@ -99,6 +105,11 @@ const emptyHintText = computed(() => {
 
 // 将核心库名称映射为 i18n key，仅用于显示
 const libraryTitleText = computed(() => toLibraryDisplayName(libraryData.value.dirName))
+const libraryTitleRef = useTemplateRef<HTMLElement>('libraryTitleRef')
+const libraryTitleHovered = ref(false)
+const libraryTitleTooltip = computed(
+  () => libraryTitleRef.value?.textContent?.trim() || libraryTitleText.value
+)
 
 const emptyRecycleBinHandleClick = async () => {
   await emptyRecycleBin(runtime)
@@ -119,6 +130,9 @@ const markWelcomeCreatedPlaylist = (uuid: string) => {
 
 const handleWelcomeCreatePlaylist = (kind: unknown) => {
   if (runtime.libraryAreaSelected !== libraryName.value) return
+  if (runtime.layoutConfig.libraryAreaWidth <= 0) {
+    runtime.layoutConfig.libraryAreaWidth = 200
+  }
 
   if (
     kind === 'songList' &&
@@ -199,6 +213,26 @@ const allSongListArr = computed<IDir[]>(() => {
   traverse(libraryData.value as unknown as IDir)
   return result
 })
+const hasSearchKeyword = computed(() => String(playlistSearch.value || '').trim().length > 0)
+const hasSearchMatches = computed(() => {
+  const keyword = String(playlistSearch.value || '')
+    .trim()
+    .toLowerCase()
+  if (!keyword) return true
+  return allSongListArr.value.some((item) =>
+    String(item.dirName || '')
+      .toLowerCase()
+      .includes(keyword)
+  )
+})
+const showNoSearchMatches = computed(
+  () =>
+    hasSearchKeyword.value &&
+    !hasSearchMatches.value &&
+    !isAwaitingTrackCounts.value &&
+    !isNeteaseSyncing.value &&
+    !props.virtualSyncing
+)
 const exactMatchExists = computed(() => {
   const keyword = String(playlistSearch.value || '')
     .trim()
@@ -242,8 +276,9 @@ const createPendingMixtapeList = () => {
   } as IDir)
   return newUuid
 }
+const creatingPlaylist = ref(false)
 const createNow = async () => {
-  if (isReadOnlyLocalTree.value) return
+  if (creatingPlaylist.value || isReadOnlyLocalTree.value) return
   const name = String(playlistSearch.value || '').trim()
   if (!name) return
   const nameError = libraryNodeNameError(name, runtime.setting.platform || runtime.platform)
@@ -263,20 +298,41 @@ const createNow = async () => {
     })
     return
   }
-  for (let item of libraryData.value.children || []) {
-    if (item.order) item.order++
+  creatingPlaylist.value = true
+  const newUuid = uuidV4()
+  const nodeType = isMixtapeLibrary.value
+    ? 'mixtapeList'
+    : isSetLibrary.value
+      ? 'setList'
+      : 'songList'
+  if (nodeType === 'songList' || nodeType === 'setList') {
+    runtime.creatingSongListUUID = newUuid
   }
-  libraryData.value.children = libraryData.value.children || []
-  libraryData.value.children.unshift({
-    uuid: uuidV4(),
-    type: isMixtapeLibrary.value ? 'mixtapeList' : isSetLibrary.value ? 'setList' : 'songList',
-    dirName: name,
-    order: 1,
-    children: []
-  } as IDir)
-  await libraryUtils.diffLibraryTreeExecuteFileOperation()
-  // 创建完成后清空搜索
-  playlistSearch.value = ''
+  try {
+    for (const item of libraryData.value.children || []) {
+      if (item.order) item.order++
+    }
+    libraryData.value.children = libraryData.value.children || []
+    libraryData.value.children.unshift({
+      uuid: newUuid,
+      type: nodeType,
+      dirName: name,
+      order: 1,
+      children: []
+    } as IDir)
+    const success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
+    if (success) {
+      if (nodeType === 'songList') {
+        setLibraryTreeTrackCount(newUuid, 0)
+      }
+      playlistSearch.value = ''
+    }
+  } finally {
+    if (runtime.creatingSongListUUID === newUuid) {
+      runtime.creatingSongListUUID = ''
+    }
+    creatingPlaylist.value = false
+  }
 }
 
 const menuArr = ref<IMenu[][]>([
@@ -487,8 +543,18 @@ const handleContentClick = () => {
   <div class="content" @contextmenu.stop="contextmenuEvent" @click="handleContentClick">
     <div class="unselectable libraryTitle">
       <span
+        ref="libraryTitleRef"
+        class="libraryTitleText"
+        @mouseenter="libraryTitleHovered = true"
+        @mouseleave="libraryTitleHovered = false"
         ><slot name="title">{{ libraryTitleText }}</slot></span
       >
+      <bubbleBox
+        v-if="libraryTitleHovered && libraryTitleTooltip"
+        :dom="libraryTitleRef || undefined"
+        :title="libraryTitleTooltip"
+        only-when-overflow
+      />
       <div class="libraryTitleActions">
         <button
           type="button"
@@ -528,6 +594,7 @@ const handleContentClick = () => {
           type="button"
           v-if="showCreateNow"
           class="createNowBtn"
+          :disabled="creatingPlaylist"
           @keydown.enter.stop
           @click.stop="createNow"
         >
@@ -552,7 +619,7 @@ const handleContentClick = () => {
         style="height: 100%; width: 100%"
         defer
       >
-        <div class="libraryTreeDropSurface">
+        <div class="libraryTreeDropSurface" role="tree">
           <div v-if="isAwaitingTrackCounts" class="trackCountSortLoading" role="status">
             <span class="trackCountSortLoadingSpinner" aria-hidden="true"></span>
             <span>{{ t('common.loading') }}</span>
@@ -574,7 +641,13 @@ const handleContentClick = () => {
             @dragleave.stop="!virtualRoot && dragleave($event)"
           >
             <span
-              v-show="showHint && runtime.layoutConfig.libraryAreaWidth !== 0"
+              v-if="showNoSearchMatches && runtime.layoutConfig.libraryAreaWidth !== 0"
+              class="libraryStatusText"
+            >
+              {{ t('pioneer.noMatchingPlaylists') }}
+            </span>
+            <span
+              v-else-if="showHint && runtime.layoutConfig.libraryAreaWidth !== 0"
               class="libraryStatusText"
             >
               <span
@@ -678,9 +751,20 @@ const handleContentClick = () => {
     letter-spacing: 0.04em;
     color: var(--text-weak);
     display: flex;
+    align-items: center;
     justify-content: space-between;
+    gap: 6px;
+
+    .libraryTitleText {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
 
     .libraryTitleActions {
+      flex-shrink: 0;
       display: flex;
       justify-content: center;
       align-items: center;
@@ -805,9 +889,14 @@ const handleContentClick = () => {
   white-space: nowrap;
   flex-shrink: 0;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background-color: var(--hover);
     border-color: var(--accent);
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: default;
   }
 }
 

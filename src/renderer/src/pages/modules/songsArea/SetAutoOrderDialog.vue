@@ -5,6 +5,7 @@ import { useFixedVirtualList } from '@renderer/components/customFileSelector/use
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { keepTabInContainer } from '@renderer/composables/useDialogFocus'
 import utils from '@renderer/utils/utils'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
@@ -204,39 +205,48 @@ const displayKey = (song: SetAutoOrderSong) =>
     runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic'
   ) || '—'
 
-const { undo, loadPreview, close, locate, apply, restore, chooseMode, chooseHarmonyMode } =
-  useSetAutoOrderSession({
-    playlistUuid: props.playlistUuid,
-    libraryTreeUuid: runtime.libraryTree.uuid,
-    rowHeight,
-    dialogVisible,
-    closeWithAnimation,
-    onClose: () => emit('close'),
-    onLocate: (rowKey) => emit('locate', rowKey),
-    panel,
-    viewport,
-    syncViewportMetrics,
-    mode,
-    harmonyMode,
-    tracks,
-    blocks,
-    selectedIds,
-    selectionAnchor,
-    previewOrderIds,
-    draggingIds,
-    blocksDirty,
-    plans,
-    loading,
-    busy,
-    confirmingDiscard,
-    notice,
-    previewError,
-    virtual,
-    changed,
-    hasUnsavedManualEdits,
-    preview,
-    tableRows
-  })
+const {
+  undo,
+  loadPreview,
+  close,
+  locate,
+  apply,
+  restore,
+  chooseMode,
+  chooseHarmonyMode,
+  disposeSession
+} = useSetAutoOrderSession({
+  playlistUuid: props.playlistUuid,
+  libraryTreeUuid: runtime.libraryTree.uuid,
+  rowHeight,
+  dialogVisible,
+  closeWithAnimation,
+  onClose: () => emit('close'),
+  onLocate: (rowKey) => emit('locate', rowKey),
+  panel,
+  viewport,
+  syncViewportMetrics,
+  mode,
+  harmonyMode,
+  tracks,
+  blocks,
+  selectedIds,
+  selectionAnchor,
+  previewOrderIds,
+  draggingIds,
+  blocksDirty,
+  plans,
+  loading,
+  busy,
+  confirmingDiscard,
+  notice,
+  previewError,
+  virtual,
+  changed,
+  hasUnsavedManualEdits,
+  preview,
+  tableRows
+})
 
 const handleEscape = (event: KeyboardEvent) => {
   if (event.isComposing || event.keyCode === 229 || event.repeat) return
@@ -514,11 +524,9 @@ function applyPreviewBlockEdit(op: 'lock' | 'unlock', itemIds: readonly string[]
   blocks.value = next
   blocksDirty.value = true
   if (op === 'lock') selectedIds.value = [...itemIds]
-  emitter.emit('songsArea/clipboardHint', {
-    message: t(
-      op === 'lock' ? 'playlist.setAutoOrderBlockSaved' : 'playlist.setAutoOrderBlockRemoved'
-    )
-  })
+  notice.value = t(
+    op === 'lock' ? 'playlist.setAutoOrderBlockSaved' : 'playlist.setAutoOrderBlockRemoved'
+  )
 }
 
 async function onPreviewContextMenu(event: MouseEvent, position: number) {
@@ -594,21 +602,7 @@ function runRowLock(songId: string) {
 }
 
 function keepTabWithinDialog(event: KeyboardEvent) {
-  const container = panel.value
-  const ordered = container?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
-  if (!ordered?.length) {
-    event.preventDefault()
-    return
-  }
-  const first = ordered[0]
-  const last = ordered[ordered.length - 1]
-  if (event.shiftKey && [container, first].includes(document.activeElement as HTMLElement)) {
-    event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first.focus()
-  }
+  keepTabInContainer(panel.value, event)
 }
 
 onMounted(() => {
@@ -632,6 +626,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposeSession()
   utils.delHotkeysScope(scope)
 })
 </script>
@@ -640,7 +635,7 @@ onUnmounted(() => {
   <div
     class="dialog unselectable"
     :class="{ 'dialog-visible': dialogVisible }"
-    @mousedown.self="panel?.focus({ preventScroll: true })"
+    @pointerdown.self.prevent="panel?.focus({ preventScroll: true })"
   >
     <section
       ref="panel"

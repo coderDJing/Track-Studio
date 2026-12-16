@@ -58,27 +58,44 @@ const {
 })
 
 const handleFaderKeydown = (event: KeyboardEvent) => {
-  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
-  if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
+  if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey)
+    return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    faderRef.value?.blur()
+    return
+  }
+  const isUpKey = event.key === 'ArrowUp' || event.code === 'KeyW'
+  const isDownKey = event.key === 'ArrowDown' || event.code === 'KeyS'
+  if (isUpKey || isDownKey) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.shiftKey) {
+      if (!event.repeat) resetCrossfaderByKeyboard()
+      return
+    }
+    nudgeCrossfaderByKeyboard(isUpKey ? 1 : -1)
+  } else if (event.key === 'ArrowRight') {
     event.preventDefault()
     event.stopPropagation()
     nudgeCrossfaderByKeyboard(1)
-  } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
+  } else if (event.key === 'ArrowLeft') {
     event.preventDefault()
     event.stopPropagation()
     nudgeCrossfaderByKeyboard(-1)
   } else if (event.key === 'Home') {
     event.preventDefault()
     event.stopPropagation()
-    syncCrossfaderValue(1)
+    if (!event.repeat) syncCrossfaderValue(1)
   } else if (event.key === 'End') {
     event.preventDefault()
     event.stopPropagation()
-    syncCrossfaderValue(-1)
+    if (!event.repeat) syncCrossfaderValue(-1)
   } else if (event.key === '0' || event.code === 'Digit0' || event.code === 'Numpad0') {
     event.preventDefault()
     event.stopPropagation()
-    resetCrossfaderByKeyboard()
+    if (!event.repeat) resetCrossfaderByKeyboard()
   }
 }
 
@@ -158,6 +175,7 @@ defineExpose({
     <bubbleBoxTrigger
       tag="button"
       class="fader-panel__toggle"
+      data-user-guide-target="horizontal-fader-toggle"
       type="button"
       :title="
         t(

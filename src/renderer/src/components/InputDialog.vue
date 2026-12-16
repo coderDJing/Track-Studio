@@ -32,6 +32,7 @@ onMounted(() => inputRef.value?.select())
     :title="title"
     :confirm-text="confirmText || t('common.save')"
     :confirm-disabled="!!error"
+    :confirm-disabled-hint="error"
     :inner-width="420"
     @confirm="emits('confirm', inputValue)"
     @cancel="emits('cancel')"

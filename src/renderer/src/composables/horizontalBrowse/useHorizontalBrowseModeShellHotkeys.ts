@@ -13,6 +13,8 @@ type CrossfaderKeyboardTarget = {
 }
 type EditHotCueApi = {
   usbGrid?: { active: Readonly<Ref<boolean>> }
+  saving?: Readonly<Ref<boolean>>
+  writable?: Readonly<Ref<boolean>>
   session: { hotCues: Ref<ISongHotCue[]> }
   setHotCue: (slot: number) => unknown
   handleSeekAndPlay: (sec: number) => Promise<unknown>
@@ -64,9 +66,12 @@ export const useHorizontalBrowseModeShellHotkeys = (
   }
 
   const handleHotCueSlot = (deck: DeckKey, slot: number) => {
+    if (!params.resolveDeckSong(deck)) return
+    if (params.isEditMode.value && params.audioEdit.saving?.value) return
     if (params.isEditMode.value && !params.audioEdit.usbGrid?.active.value && deck === 'top') {
       const existingCue = params.audioEdit.session.hotCues.value.find((item) => item.slot === slot)
       if (!existingCue) {
+        if (params.audioEdit.writable?.value === false) return
         params.audioEdit.setHotCue(slot)
         return
       }
@@ -74,6 +79,11 @@ export const useHorizontalBrowseModeShellHotkeys = (
       return
     }
     void params.onDeckHotCuePress(deck, slot)
+  }
+
+  const handleJumpPhrase = (deck: DeckKey, direction: -1 | 1) => {
+    if (params.isEditMode.value && params.audioEdit.saving?.value) return
+    params.onJumpPhrase(deck, direction)
   }
 
   useHorizontalBrowseHotkeys({
@@ -85,7 +95,7 @@ export const useHorizontalBrowseModeShellHotkeys = (
     onCueKeyUp: params.onCueKeyUp,
     onHotCueSlot: handleHotCueSlot,
     onJumpBar: params.onJumpBar,
-    onJumpPhrase: params.onJumpPhrase,
+    onJumpPhrase: handleJumpPhrase,
     onJumpEditBeats: params.onJumpEditBeats,
     onMoveToFilter: (deck) => openMoveDialog(deck, 'FilterLibrary'),
     onMoveToCurated: (deck) => openMoveDialog(deck, 'CuratedLibrary'),

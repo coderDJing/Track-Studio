@@ -110,7 +110,16 @@ const handleState = (_event: unknown, next: MiniPlayerOverlayState | null) => {
 }
 
 const handleKeydown = (event: KeyboardEvent) => {
-  if (event.key !== 'Escape') return
+  if (
+    event.key !== 'Escape' ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.repeat
+  ) {
+    return
+  }
+  if (kind.value !== 'menu') return
   event.preventDefault()
   void complete({ type: 'dismiss' })
 }
@@ -159,6 +168,8 @@ onUnmounted(() => {
       :confirm-show="confirmPayload.confirmShow !== false"
       :confirm-text="confirmPayload.confirmText"
       :cancel-text="confirmPayload.cancelText"
+      :destructive="confirmPayload.destructive === true"
+      :confirm-on-enter="confirmPayload.confirmOnEnter"
       :inner-height="confirmPayload.innerHeight"
       :inner-width="confirmPayload.innerWidth || 400"
       :confirm-callback="() => complete({ type: 'confirm', ok: true })"

@@ -12,6 +12,7 @@ import {
   type SongsAreaPaneKey,
   useRuntimeStore
 } from '@renderer/stores/runtime'
+import { getSavedFilterTrackKey, isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import { activateSongsAreaPane } from '@renderer/utils/songsAreaSplit'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
@@ -187,14 +188,16 @@ const formatTotalDuration = (total: number) => {
 
 const selectedDuration = (songs: ISongInfo[], keys: string[], songListUUID: string) => {
   const selected = new Set(keys.filter(Boolean))
-  const listType = libraryUtils.getLibraryTreeByUUID(songListUUID)?.type
+  const savedFilter = isSavedSongFilterUuid(songListUUID)
+  const listType = savedFilter ? undefined : libraryUtils.getLibraryTreeByUUID(songListUUID)?.type
   return sumDurations(
     songs
       .filter((song) => {
-        const key =
-          (listType === 'mixtapeList' ||
-            /^(usb|desktop|serato|traktor|engineDj):/.test(songListUUID)) &&
-          song.mixtapeItemId
+        const key = savedFilter
+          ? getSavedFilterTrackKey(song)
+          : (listType === 'mixtapeList' ||
+                /^(usb|desktop|serato|traktor|engineDj):/.test(songListUUID)) &&
+              song.mixtapeItemId
             ? song.mixtapeItemId
             : listType === 'setList' && song.setItemId
               ? song.setItemId
@@ -253,49 +256,58 @@ const playlistTotalDaysHoursSeconds = computed(() =>
     <div v-else-if="selectedSongCount > 0" class="selected-count-text">{{ selectedSongsText }}</div>
     <template v-if="isSplitView && manualPendingAnalysisCount <= 0">
       <bubbleBoxTrigger
-        v-if="splitLeftPendingCount > 0"
+        v-if="splitLeftPendingCount > 0 && firstSplitLeftPendingFile"
         tag="button"
         type="button"
         class="selected-count-text pending-analysis-button"
         :title="t('bottomInfo.locatePendingAnalysis')"
-        :aria-label="t('bottomInfo.locatePendingAnalysis')"
+        :aria-label="`${t('bottomInfo.pendingAnalysisLeft', { count: splitLeftPendingCount })} · ${t('bottomInfo.locatePendingAnalysis')}`"
         @click="focusSplitPendingAnalysisSong('left')"
       >
         {{ t('bottomInfo.pendingAnalysisLeft', { count: splitLeftPendingCount }) }}
       </bubbleBoxTrigger>
+      <span v-else-if="splitLeftPendingCount > 0" class="selected-count-text">
+        {{ t('bottomInfo.pendingAnalysisLeft', { count: splitLeftPendingCount }) }}
+      </span>
       <bubbleBoxTrigger
-        v-if="splitRightPendingCount > 0"
+        v-if="splitRightPendingCount > 0 && firstSplitRightPendingFile"
         tag="button"
         type="button"
         class="selected-count-text pending-analysis-button"
         :title="t('bottomInfo.locatePendingAnalysis')"
-        :aria-label="t('bottomInfo.locatePendingAnalysis')"
+        :aria-label="`${t('bottomInfo.pendingAnalysisRight', { count: splitRightPendingCount })} · ${t('bottomInfo.locatePendingAnalysis')}`"
         @click="focusSplitPendingAnalysisSong('right')"
       >
         {{ t('bottomInfo.pendingAnalysisRight', { count: splitRightPendingCount }) }}
       </bubbleBoxTrigger>
+      <span v-else-if="splitRightPendingCount > 0" class="selected-count-text">
+        {{ t('bottomInfo.pendingAnalysisRight', { count: splitRightPendingCount }) }}
+      </span>
     </template>
     <template v-else-if="isPioneerView">
       <bubbleBoxTrigger
-        v-if="displayPioneerPendingAnalysisCount > 0"
+        v-if="displayPioneerPendingAnalysisCount > 0 && firstPioneerPendingAnalysisFile"
         tag="button"
         type="button"
         class="selected-count-text pending-analysis-button"
         :title="t('bottomInfo.locatePendingAnalysis')"
-        :aria-label="t('bottomInfo.locatePendingAnalysis')"
+        :aria-label="`${t('bottomInfo.pendingAnalysis', { count: displayPioneerPendingAnalysisCount })} · ${t('bottomInfo.locatePendingAnalysis')}`"
         @click="focusPendingAnalysisSong('pioneer', firstPioneerPendingAnalysisFile)"
       >
         {{ t('bottomInfo.pendingAnalysis', { count: displayPioneerPendingAnalysisCount }) }}
       </bubbleBoxTrigger>
+      <span v-else-if="displayPioneerPendingAnalysisCount > 0" class="selected-count-text">
+        {{ t('bottomInfo.pendingAnalysis', { count: displayPioneerPendingAnalysisCount }) }}
+      </span>
     </template>
     <template v-else>
       <bubbleBoxTrigger
-        v-if="displayPendingAnalysisCount > 0"
+        v-if="displayPendingAnalysisCount > 0 && firstPendingAnalysisFile"
         tag="button"
         type="button"
         class="selected-count-text pending-analysis-button"
         :title="t('bottomInfo.locatePendingAnalysis')"
-        :aria-label="t('bottomInfo.locatePendingAnalysis')"
+        :aria-label="`${t('bottomInfo.pendingAnalysis', { count: displayPendingAnalysisCount })} · ${t('bottomInfo.locatePendingAnalysis')}`"
         @click="
           focusPendingAnalysisSong(
             runtime.songsAreaPanels.splitEnabled ? runtime.songsAreaPanels.activePane : 'single',
@@ -306,8 +318,13 @@ const playlistTotalDaysHoursSeconds = computed(() =>
       >
         {{ t('bottomInfo.pendingAnalysis', { count: displayPendingAnalysisCount }) }}
       </bubbleBoxTrigger>
+      <span v-else-if="displayPendingAnalysisCount > 0" class="selected-count-text">
+        {{ t('bottomInfo.pendingAnalysis', { count: displayPendingAnalysisCount }) }}
+      </span>
     </template>
-    <div class="total-text">{{ totalDurationLabel }}{{ playlistTotalDaysHoursSeconds }}</div>
+    <div v-if="displaySongs.length > 0" class="total-text">
+      {{ totalDurationLabel }}{{ playlistTotalDaysHoursSeconds }}
+    </div>
   </div>
 </template>
 <style lang="scss" scoped src="./BottomInfoAreaTotalRow.scss"></style>

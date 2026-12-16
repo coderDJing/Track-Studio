@@ -483,6 +483,7 @@ const syncRailScrollViewport = async () => {
   await nextTick()
   const viewport = railIconsScrollRef.value?.osInstance()?.elements().viewport as
     HTMLElement | undefined
+  const viewportAttached = Boolean(viewport && railScrollViewportEl !== viewport)
   if (railScrollViewportEl !== viewport) {
     railScrollViewportEl?.removeEventListener('scroll', handleRailScroll)
     railScrollResizeObserver?.disconnect()
@@ -498,6 +499,9 @@ const syncRailScrollViewport = async () => {
     }
   }
   updateRailScrollState()
+  if (viewportAttached) {
+    void scrollSelectedRailIconIntoView()
+  }
 }
 onMounted(() => {
   void syncRailScrollViewport()
@@ -734,6 +738,8 @@ watch(
         }"
         element="div"
         defer
+        @os-initialized="syncRailScrollViewport"
+        @os-destroyed="syncRailScrollViewport"
       >
         <div class="librarySelectAreaCore">
           <template v-for="item of coreIconArr" :key="item.name">
@@ -741,7 +747,7 @@ watch(
               :ref="(el) => setEntryRef(item.name, el)"
               type="button"
               role="tab"
-              :aria-selected="item.name === selectedIcon.name"
+              :aria-selected="!icloudOpen && item.name === selectedIcon.name"
               :aria-label="getIconTooltipTitle(item)"
               class="iconBox"
               :class="{ 'iconBox--drop-hover': item.name === 'RecycleBin' && recycleBinDropHover }"
@@ -758,7 +764,10 @@ watch(
             >
               <span
                 class="iconBoxAccent"
-                :style="{ backgroundColor: item.name == selectedIcon.name ? 'var(--accent)' : '' }"
+                :style="{
+                  backgroundColor:
+                    !icloudOpen && item.name == selectedIcon.name ? 'var(--accent)' : ''
+                }"
               ></span>
               <span class="iconBoxContent">
                 <span
@@ -766,7 +775,7 @@ watch(
                   :class="[
                     'sidebar-icon',
                     {
-                      'is-active': item.name === selectedIcon.name,
+                      'is-active': !icloudOpen && item.name === selectedIcon.name,
                       'is-playing': isPlayingLibraryIcon(item)
                     }
                   ]"
@@ -792,7 +801,7 @@ watch(
               :ref="(el) => setEntryRef(item.name, el)"
               type="button"
               role="tab"
-              :aria-selected="item.name === selectedIcon.name"
+              :aria-selected="!icloudOpen && item.name === selectedIcon.name"
               :aria-label="getIconTooltipTitle(item)"
               class="iconBox"
               :class="{ 'iconBox--drop-hover': item.name === 'RecycleBin' && recycleBinDropHover }"
@@ -808,7 +817,10 @@ watch(
             >
               <span
                 class="iconBoxAccent"
-                :style="{ backgroundColor: item.name == selectedIcon.name ? 'var(--accent)' : '' }"
+                :style="{
+                  backgroundColor:
+                    !icloudOpen && item.name == selectedIcon.name ? 'var(--accent)' : ''
+                }"
               ></span>
               <span class="iconBoxContent">
                 <span
@@ -816,7 +828,7 @@ watch(
                   :class="[
                     'sidebar-icon',
                     {
-                      'is-active': item.name === selectedIcon.name,
+                      'is-active': !icloudOpen && item.name === selectedIcon.name,
                       'is-playing': isPlayingLibraryIcon(item)
                     }
                   ]"
@@ -833,8 +845,9 @@ watch(
             class="deviceGroup deviceGroup--desktop"
             :class="{
               'deviceGroup--selected':
-                isSelectedDesktopLibraryIcon ||
-                externalDjSourceIcons.some((item) => isSelectedExternalDjSourceIcon(item)),
+                !icloudOpen &&
+                (isSelectedDesktopLibraryIcon ||
+                  externalDjSourceIcons.some((item) => isSelectedExternalDjSourceIcon(item))),
               'deviceGroup--multi':
                 externalDjSourceIcons.length +
                   (desktopLibraryIcon || desktopRuntimeMissing ? 1 : 0) >
@@ -854,7 +867,7 @@ watch(
                   :ref="(el) => setEntryRef(desktopLibraryIcon?.key || '', el)"
                   type="button"
                   role="tab"
-                  :aria-selected="isSelectedDesktopLibraryIcon"
+                  :aria-selected="!icloudOpen && isSelectedDesktopLibraryIcon"
                   :aria-label="desktopLibraryIcon?.tooltip || ''"
                   class="iconBox iconBox--device iconBox--device-group"
                   data-user-guide-target="rekordbox-library"
@@ -867,7 +880,8 @@ watch(
                   <span
                     class="iconBoxAccent"
                     :style="{
-                      backgroundColor: isSelectedDesktopLibraryIcon ? 'var(--accent)' : ''
+                      backgroundColor:
+                        !icloudOpen && isSelectedDesktopLibraryIcon ? 'var(--accent)' : ''
                     }"
                   ></span>
                   <span class="iconBoxContent">
@@ -876,7 +890,7 @@ watch(
                       :class="[
                         'sidebar-icon',
                         {
-                          'is-active': isSelectedDesktopLibraryIcon,
+                          'is-active': !icloudOpen && isSelectedDesktopLibraryIcon,
                           'is-importing': isImportingDesktopLibraryIcon
                         }
                       ]"
@@ -898,7 +912,7 @@ watch(
                   :ref="(el) => setEntryRef(item.key, el)"
                   type="button"
                   role="tab"
-                  :aria-selected="isSelectedExternalDjSourceIcon(item)"
+                  :aria-selected="!icloudOpen && isSelectedExternalDjSourceIcon(item)"
                   :aria-label="item.tooltip"
                   class="iconBox iconBox--device iconBox--device-group"
                   :class="{ 'is-importing': isImportingExternalLibraryIcon(item) }"
@@ -910,7 +924,8 @@ watch(
                   <span
                     class="iconBoxAccent"
                     :style="{
-                      backgroundColor: isSelectedExternalDjSourceIcon(item) ? 'var(--accent)' : ''
+                      backgroundColor:
+                        !icloudOpen && isSelectedExternalDjSourceIcon(item) ? 'var(--accent)' : ''
                     }"
                   ></span>
                   <span class="iconBoxContent">
@@ -918,7 +933,7 @@ watch(
                       :style="getIconMaskStyle(item)"
                       class="sidebar-icon sidebar-icon--dj-brand"
                       :class="{
-                        'is-active': isSelectedExternalDjSourceIcon(item),
+                        'is-active': !icloudOpen && isSelectedExternalDjSourceIcon(item),
                         'is-importing': isImportingExternalLibraryIcon(item)
                       }"
                     ></span>
@@ -941,7 +956,8 @@ watch(
             :key="group.key"
             class="deviceGroup"
             :class="{
-              'deviceGroup--selected': group.icons.some((item) => isSelectedPioneerDriveIcon(item)),
+              'deviceGroup--selected':
+                !icloudOpen && group.icons.some((item) => isSelectedPioneerDriveIcon(item)),
               'deviceGroup--multi': group.icons.length > 1
             }"
           >
@@ -951,7 +967,7 @@ watch(
                   :ref="(el) => setEntryRef(item.key, el)"
                   type="button"
                   role="tab"
-                  :aria-selected="isSelectedPioneerDriveIcon(item)"
+                  :aria-selected="!icloudOpen && isSelectedPioneerDriveIcon(item)"
                   :aria-label="item.tooltip"
                   class="iconBox iconBox--device iconBox--device-group"
                   :data-user-guide-target="
@@ -969,7 +985,8 @@ watch(
                   <span
                     class="iconBoxAccent"
                     :style="{
-                      backgroundColor: isSelectedPioneerDriveIcon(item) ? 'var(--accent)' : ''
+                      backgroundColor:
+                        !icloudOpen && isSelectedPioneerDriveIcon(item) ? 'var(--accent)' : ''
                     }"
                   ></span>
                   <span class="iconBoxContent">
@@ -978,7 +995,7 @@ watch(
                       :class="[
                         'sidebar-icon',
                         {
-                          'is-active': isSelectedPioneerDriveIcon(item),
+                          'is-active': !icloudOpen && isSelectedPioneerDriveIcon(item),
                           'is-ejecting': isEjectingPioneerDriveIcon(item),
                           'is-importing': isImportingPioneerDriveIcon(item)
                         }

@@ -861,13 +861,26 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
     // loading 必须等超过延迟才亮：快照命中只需几十毫秒，立刻切到 loading
     // 会走外层 out-in 动画，整页闪一下。
 
-    if (requestUUID === EXTERNAL_PLAYLIST_UUID) {
-      const songs = runtime.externalPlaylist.songs || []
+    const applyStaticSongList = (
+      songs: ISongInfo[],
+      targetUUID: string,
+      options?: { applyFilters?: boolean; syncPlaying?: boolean }
+    ) => {
       songsAreaState.missingWaveformFilePaths = []
-      originalSongInfoArr.value = markRaw([...songs])
-      applyFiltersAndSorting()
-      syncSelectedKeysAfterReload(songsAreaState.songInfoArr, requestUUID)
-      markSongListApplied(requestUUID)
+      originalSongInfoArr.value = markRaw(songs)
+      if (options?.applyFilters === false) songsAreaState.songInfoArr = songs
+      else applyFiltersAndSorting()
+      syncSelectedKeysAfterReload(
+        options?.applyFilters === false ? songs : songsAreaState.songInfoArr,
+        targetUUID
+      )
+      if (options?.syncPlaying !== false) syncPlayingStateAfterReload(songs, targetUUID)
+      markSongListApplied(targetUUID)
+    }
+
+    if (requestUUID === EXTERNAL_PLAYLIST_UUID) {
+      const songs = [...(runtime.externalPlaylist.songs || [])]
+      applyStaticSongList(songs, requestUUID, { syncPlaying: false })
       settleSongListRequest(ticket)
       return
     }
@@ -886,25 +899,20 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
       if (isNeteasePlaylistUuid(requestUUID)) {
         // 网易云歌单：结构来自网络/本地表，没有磁盘扫描，也不做波形与文件校验。
         // 曲目的 filePath 是 frkb-preview 流地址，点击即播由主进程决定走本地还是流式。
-        songsAreaState.missingWaveformFilePaths = []
         const result = (await window.electron.ipcRenderer.invoke('netease:playlist-tracks', {
           playlistId: getNeteasePlaylistId(requestUUID)
         })) as { tracks?: NeteaseTrackPayload[] }
         if (!loadGenerationGuard.isCurrent(ticket)) return
         const tracks = Array.isArray(result?.tracks) ? result.tracks : []
-        const songs = tracks.map(mapNeteaseTrackToSongInfo)
-        originalSongInfoArr.value = markRaw(songs)
         // 歌单视图只按网易云原始顺序展示，不套用当前列表的搜索/排序（草案 15.3）。
-        songsAreaState.songInfoArr = songs
-        syncSelectedKeysAfterReload(songs, requestUUID)
-        syncPlayingStateAfterReload(songs, requestUUID)
-        markSongListApplied(requestUUID)
+        applyStaticSongList(tracks.map(mapNeteaseTrackToSongInfo), requestUUID, {
+          applyFilters: false
+        })
         return
       }
       if (requestUUID === NETEASE_DOWNLOADED_UUID) {
         // 「查看已下载」：只有本地文件，没有网络请求。filePath 是真实路径，
         // 所以播放/导出/复制到别的库都按普通本地文件走，不需要特殊处理。
-        songsAreaState.missingWaveformFilePaths = []
         const result = (await window.electron.ipcRenderer.invoke('netease:downloaded')) as {
           tracks?: NeteaseDownloadedRowPayload[]
         }
@@ -916,51 +924,30 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
           ...rows.filter((row) => row.inPlaylist),
           ...rows.filter((row) => !row.inPlaylist)
         ]
-        const songs = ordered.map(mapNeteaseDownloadedRowToSongInfo)
-        originalSongInfoArr.value = markRaw(songs)
-        applyFiltersAndSorting()
-        syncSelectedKeysAfterReload(songs, requestUUID)
-        syncPlayingStateAfterReload(songs, requestUUID)
-        markSongListApplied(requestUUID)
+        applyStaticSongList(ordered.map(mapNeteaseDownloadedRowToSongInfo), requestUUID)
         return
       }
       if (requestUUID === RECYCLE_BIN_UUID) {
-        songsAreaState.missingWaveformFilePaths = []
         const { scanData, songListUUID } =
           await window.electron.ipcRenderer.invoke('recycleBin:list')
         if (!loadGenerationGuard.isCurrent(ticket) || songListUUID !== requestUUID) return
-        originalSongInfoArr.value = markRaw(scanData)
-        applyFiltersAndSorting()
-        syncSelectedKeysAfterReload(scanData, songListUUID)
-        syncPlayingStateAfterReload(scanData, songListUUID)
-        markSongListApplied(songListUUID)
+        applyStaticSongList(scanData, songListUUID)
         return
       }
       if (requestUUID === RECORDING_LIBRARY_UUID) {
-        songsAreaState.missingWaveformFilePaths = []
         const { scanData, songListUUID } =
           await window.electron.ipcRenderer.invoke('recordingLibrary:list')
         if (!loadGenerationGuard.isCurrent(ticket) || songListUUID !== requestUUID) return
-        originalSongInfoArr.value = markRaw(scanData)
-        applyFiltersAndSorting()
-        syncSelectedKeysAfterReload(scanData, songListUUID)
-        syncPlayingStateAfterReload(scanData, songListUUID)
-        markSongListApplied(songListUUID)
+        applyStaticSongList(scanData, songListUUID)
         return
       }
 
       if (isMixtapeListUUID(requestUUID)) {
-        songsAreaState.missingWaveformFilePaths = []
         const result = await window.electron.ipcRenderer.invoke('mixtape:list', {
           playlistId: requestUUID
         })
         if (!loadGenerationGuard.isCurrent(ticket)) return
-        const songs = projectSongs(result?.items)
-        originalSongInfoArr.value = markRaw(songs)
-        applyFiltersAndSorting()
-        syncSelectedKeysAfterReload(songs, requestUUID)
-        syncPlayingStateAfterReload(songs, requestUUID)
-        markSongListApplied(requestUUID)
+        applyStaticSongList(projectSongs(result?.items), requestUUID)
         await hydrateRenderCount(ticket)
         // 首屏已经画出来了，立刻把待亮的转圈收掉，别等 finally：慢一步就会出现
         // "列表 → 转圈 → 列表" 两次整页切换。
@@ -969,24 +956,22 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
       }
 
       if (isSetListUUID(requestUUID)) {
-        songsAreaState.missingWaveformFilePaths = []
         const { scanData, songListUUID } = await window.electron.ipcRenderer.invoke(
           'setList:load-items',
           requestUUID
         )
         if (!loadGenerationGuard.isCurrent(ticket) || songListUUID !== requestUUID) return
-        const songs = Array.isArray(scanData) ? scanData : []
-        originalSongInfoArr.value = markRaw(songs)
-        applyFiltersAndSorting()
-        syncSelectedKeysAfterReload(songs, songListUUID)
-        syncPlayingStateAfterReload(songs, songListUUID)
-        markSongListApplied(songListUUID)
+        applyStaticSongList(Array.isArray(scanData) ? scanData : [], songListUUID)
         await hydrateRenderCount(ticket)
         cancelDelayedLoadingShow()
         return
       }
 
       const songListPath = libraryUtils.findDirPathByUuid(requestUUID)
+      if (!songListPath) {
+        if (!wasAlreadyApplied) applyStaticSongList([], requestUUID, { syncPlaying: false })
+        return
+      }
 
       // 第一优先：视图快照。主进程只查一行 + JSON.parse，零文件系统访问。
       // 正确性由它自己排的后台核对补：对得上就什么都不做，真变了才推 view-refreshed。
@@ -1070,6 +1055,11 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
         itemCount: originalSongInfoArr.value.length,
         songListUUID: requestUUID
       })
+    } catch (error) {
+      console.error('[songsArea] openSongList failed', { requestUUID, error })
+      if (loadGenerationGuard.isCurrent(ticket) && !wasAlreadyApplied) {
+        applyStaticSongList([], requestUUID, { syncPlaying: false })
+      }
     } finally {
       cancelDelayedLoadingShow()
       settleSongListRequest(ticket)

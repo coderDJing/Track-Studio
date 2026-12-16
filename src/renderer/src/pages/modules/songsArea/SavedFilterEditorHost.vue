@@ -31,9 +31,11 @@ const libraryUuid = runtime.libraryTree.uuid
 const entry = request.kind === 'edit' ? saved.get(libraryUuid, request.entryId) : undefined
 const sourceLibrary = request.kind === 'create' ? request.sourceLibrary : entry?.sourceLibrary
 const sourceKey = request.kind === 'create' ? request.sourceKey : entry?.sourceKey
-const target = shallowRef<SavedFilterScope>(
-  entry ? { scope: entry.scope, targets: entry.targets } : { scope: 'library', targets: [] }
-)
+const initialScope: SavedFilterScope = entry
+  ? { scope: entry.scope, targets: entry.targets }
+  : { scope: 'library', targets: [] }
+const initialScopeSnapshot = JSON.stringify(initialScope)
+const target = shallowRef<SavedFilterScope>(initialScope)
 const defaults = sourceLibrary ? buildSavedFilterConditionColumns(sourceLibrary) : []
 
 function columnsFromFilters(filters: ReturnType<typeof captureColumnFilters>): ISongsAreaColumn[] {
@@ -60,11 +62,13 @@ const groupsPayload = computed(() =>
 const scopeChanged = computed(
   () => !entry || target.value.scope !== entry.scope || target.value.targets !== entry.targets
 )
+const scopeEdited = computed(() => JSON.stringify(target.value) !== initialScopeSnapshot)
 const conditionsChanged = computed(
   () =>
     JSON.stringify(getSavedFilterGroups({ filters: [], groups: groupsPayload.value })) !==
     originalPayload
 )
+const hasRuleChanges = computed(() => scopeEdited.value || conditionsChanged.value)
 const scopeOnly = request.kind === 'edit' && request.revealMissing === true
 const validateScope = computed(() => scopeOnly || scopeChanged.value || conditionsChanged.value)
 
@@ -91,7 +95,23 @@ async function close(restoreFocus = true) {
   emit('close')
   if (!restoreFocus) return
   await nextTick()
-  request.anchor?.focus()
+  if (request.anchor?.isConnected) {
+    request.anchor.focus({ preventScroll: true })
+    return
+  }
+  if (typeof document === 'undefined') return
+  const byEntry =
+    request.kind === 'edit'
+      ? Array.from(document.querySelectorAll<HTMLElement>('.saved-filter-entry')).find(
+          (element) => element.dataset.entryId === request.entryId
+        )
+      : undefined
+  const fallback =
+    byEntry ??
+    document.querySelector<HTMLElement>(
+      '.saved-filter-entry[aria-current="true"], .saved-filter-toggle'
+    )
+  fallback?.focus({ preventScroll: true })
 }
 
 function saveEditor(name: string) {
@@ -171,6 +191,7 @@ onMounted(() => {
     :group-columns="groupColumns"
     :target="target"
     :validate-scope="validateScope"
+    :has-rule-changes="hasRuleChanges"
     :scope-options="scopeOptions"
     :source-library="sourceLibrary"
     :scope-only="scopeOnly"

@@ -42,6 +42,9 @@
     "enterKeywordToConfirm": "Enter {keyword} to enable confirmation",
     "keywordMismatch": "Text does not match. Enter {keyword}",
     "resetToDefault": "Reset to default",
-    "clear": "Clear"
+    "clear": "Clear",
+    "windowMinimize": "Minimize",
+    "windowMaximize": "Maximize",
+    "windowRestore": "Restore"
   }
 }

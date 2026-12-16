@@ -106,7 +106,8 @@
       "skip": "Skip",
       "preview": "Preview",
       "cardProgress": "{index} / {total}",
-      "reviewEmpty": "No unchecked covers"
+      "reviewEmpty": "No unchecked covers",
+      "applyDisabledEmpty": "Select at least one cover to write"
     },
     "album": {
       "hint": "\"Unify to this\" writes the album tag only; file names and audio stay unchanged",

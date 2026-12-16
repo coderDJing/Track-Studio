@@ -356,7 +356,11 @@ export function useMiniPlayerHost(params: {
             MINI_PLAYER_CHANNELS.showOverlay,
             {
               kind: 'confirm',
-              payload: prompt,
+              payload: {
+                ...prompt,
+                destructive: prompt.confirmShow !== false,
+                confirmOnEnter: prompt.confirmShow !== false ? false : undefined
+              },
               anchor: command.anchor
             }
           )

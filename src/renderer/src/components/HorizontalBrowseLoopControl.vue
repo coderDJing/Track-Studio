@@ -127,6 +127,12 @@ const emit = defineEmits<{
   box-shadow: none;
 }
 
+:global(.theme-light) .overview__loop-value.is-active {
+  color: #8a5a00;
+  border-color: color-mix(in srgb, #8a5a00 55%, var(--border));
+  background: color-mix(in srgb, #bf8803 16%, var(--bg-elev));
+}
+
 .overview__loop-arrow:disabled,
 .overview__loop-value:disabled {
   opacity: 0.6;

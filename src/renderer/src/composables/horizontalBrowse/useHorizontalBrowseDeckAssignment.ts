@@ -24,6 +24,8 @@ import type { HorizontalBrowseDeckSongSourceOptions } from './useHorizontalBrows
 interface AssignmentParams {
   confirmSongReplacement: () => boolean | Promise<boolean>
   isEditMode: Readonly<Ref<boolean>>
+  isEditAudioPlaybackActive?: () => boolean
+  restartEditPlayback?: () => void | Promise<void>
   resolveDeckSong: (deck: DeckKey) => ISongInfo | null
   resolveDeckPlaying: (deck: DeckKey) => boolean
   pauseDeck: (deck: DeckKey) => Promise<unknown>
@@ -38,6 +40,8 @@ interface AssignmentParams {
 
 export function useHorizontalBrowseDeckAssignment({
   isEditMode,
+  isEditAudioPlaybackActive,
+  restartEditPlayback,
   confirmSongReplacement,
   resolveDeckSong,
   resolveDeckPlaying,
@@ -95,6 +99,9 @@ export function useHorizontalBrowseDeckAssignment({
       pendingExternal.delete(deck)
       if (externalQueue) pendingExternal.set(deck, onRemoved)
       try {
+        if (userRequested && deck === 'top' && isEditMode.value) {
+          if (!(await confirmSongReplacement()) || !isCurrent()) return
+        }
         let nextSong: ISongInfo | undefined
         if (song.qqMusicOrigin) {
           const mid = song.qqMusicOrigin.mid
@@ -147,15 +154,20 @@ export function useHorizontalBrowseDeckAssignment({
           )
         }
         if (!isCurrent()) return
-        if (userRequested && deck === 'top' && isEditMode.value) {
-          if (!(await confirmSongReplacement()) || !isCurrent()) return
-        }
-        if (transportOptions?.autoplay) {
+        const isSameSong = sameRendererFilePath(resolveDeckSong(deck)?.filePath, nextSong.filePath)
+        const editAudioOwnsSameSongAutoplay = Boolean(
+          transportOptions?.autoplay &&
+          deck === 'top' &&
+          isEditMode.value &&
+          isSameSong &&
+          isEditAudioPlaybackActive?.()
+        )
+        const effectiveTransportOptions = editAudioOwnsSameSongAutoplay
+          ? { ...transportOptions, autoplay: false }
+          : transportOptions
+        if (effectiveTransportOptions?.autoplay) {
           if (deck === 'top' && isEditMode.value) suppressEditPause()
-          if (
-            sameRendererFilePath(resolveDeckSong(deck)?.filePath, nextSong.filePath) &&
-            resolveDeckPlaying(deck)
-          ) {
+          if (isSameSong && resolveDeckPlaying(deck)) {
             await pauseDeck(deck)
             if (!isCurrent()) return
           }
@@ -172,7 +184,10 @@ export function useHorizontalBrowseDeckAssignment({
         } else {
           updateSource(deck, source)
         }
-        await assignSongToDeckBase(deck, nextSong, transportOptions)
+        await assignSongToDeckBase(deck, nextSong, effectiveTransportOptions)
+        if (editAudioOwnsSameSongAutoplay && isCurrent()) {
+          await restartEditPlayback?.()
+        }
         return () =>
           isCurrent() && sameRendererFilePath(resolveDeckSong(deck)?.filePath, nextSong.filePath)
       } finally {

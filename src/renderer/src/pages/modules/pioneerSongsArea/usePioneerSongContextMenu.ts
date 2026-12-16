@@ -14,7 +14,17 @@ import {
   resolveMusicSearchMenuAction
 } from '@renderer/utils/musicSearch'
 import { t } from '@renderer/utils/translate'
-import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
+import {
+  hasAnyDjFrkbOverlay,
+  isReadOnlyRekordboxDesktopSource,
+  restoreUsbNativeAnalysisForSongs,
+  startTrackReanalysisWithDjSources
+} from '@renderer/utils/djFrkbAnalysis'
+import {
+  canWriteFrkbAnalysisToUsb,
+  resolveDjFrkbWriteBackMenuLabelKey,
+  writeFrkbAnalysisToUsb
+} from '@renderer/utils/djFrkbAnalysisWriteBack'
 import { detectAudioQualityForFile } from '@renderer/utils/audioQualityActions'
 import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
@@ -49,7 +59,10 @@ type UsePioneerSongContextMenuParams = {
 const buildPioneerSongMenuGroups = (
   canRemoveTracksFromDesktopPlaylist: boolean,
   canEditUsbPlaylist: boolean,
-  showCalculateSetDuration: boolean
+  showCalculateSetDuration: boolean,
+  canReanalyze: boolean,
+  writeFrkbAnalysisLabelKey: string,
+  canRestoreUsbNative: boolean
 ): IMenu[][] => {
   const groups: IMenu[][] = []
   if (canEditUsbPlaylist) {
@@ -77,7 +90,21 @@ const buildPioneerSongMenuGroups = (
   groups.push(createMusicSearchMenuItems())
   groups.push([{ menuName: 'similarTracks.menu' }])
   groups.push([{ menuName: 'fingerprints.analyzeAndAdd' }])
-  groups.push([{ menuName: 'tracks.clearTrackCache' }])
+  // U 盘曲目的 FRKB 分析随盘保存在 .frkb/analysis/，写回 U 盘演出库是独立操作；Rekordbox 本机库保持只读不分析。
+  if (canReanalyze) {
+    groups.push([
+      { menuName: 'tracks.clearTrackCache' },
+      ...(writeFrkbAnalysisLabelKey
+        ? [
+            {
+              menuName: 'tracks.writeFrkbAnalysisToDevice' as const,
+              labelKey: writeFrkbAnalysisLabelKey
+            }
+          ]
+        : []),
+      ...(canRestoreUsbNative ? [{ menuName: 'tracks.restoreUsbNativeAnalysis' as const }] : [])
+    ])
+  }
   groups.push([{ menuName: 'tracks.detectAudioQuality' }])
   groups.push([{ menuName: 'stemSeparation.menu' }])
   if (showCalculateSetDuration) {
@@ -113,7 +140,12 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
       : buildPioneerSongMenuGroups(
           params.canRemoveTracksFromDesktopPlaylist.value,
           params.canEditUsbPlaylist.value,
-          selectedTracksForSetDuration.length > 1
+          selectedTracksForSetDuration.length > 1,
+          !selectedTracksForSetDuration.some((item) => isReadOnlyRekordboxDesktopSource(item)),
+          selectedTracksForSetDuration.some(canWriteFrkbAnalysisToUsb)
+            ? resolveDjFrkbWriteBackMenuLabelKey(selectedTracksForSetDuration)
+            : '',
+          selectedTracksForSetDuration.some(hasAnyDjFrkbOverlay)
         )
     const handleLock = addAnalysisLockMenu(
       menuArr,
@@ -250,10 +282,17 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
           await showSelectedMissingHint()
           return
         }
-        await promptAndStartTrackReanalysis(
-          existingTracks.map((item) => item.filePath),
-          existingTracks
-        )
+        await startTrackReanalysisWithDjSources(existingTracks)
+        return
+      case 'tracks.writeFrkbAnalysisToDevice':
+        if (!existingTracks.length) {
+          await showSelectedMissingHint()
+          return
+        }
+        await writeFrkbAnalysisToUsb(existingTracks)
+        return
+      case 'tracks.restoreUsbNativeAnalysis':
+        await restoreUsbNativeAnalysisForSongs(selectedTracks)
         return
       case 'similarTracks.menu': {
         const { default: openBatchSimilarTracksDialog } =

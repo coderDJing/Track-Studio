@@ -39,11 +39,11 @@
 }
 
 .button--danger {
-  color: var(--danger-text);
+  color: color-mix(in srgb, var(--danger-text) 62%, var(--text-bright));
   background: color-mix(in srgb, var(--danger-text) 14%, var(--bg-elev));
 }
 
 .button--danger:hover {
-  color: var(--danger-text);
+  color: color-mix(in srgb, var(--danger-text) 62%, var(--text-bright));
   background: color-mix(in srgb, var(--danger-text) 24%, var(--bg-elev));
 }

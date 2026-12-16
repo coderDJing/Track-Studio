@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import type { OverlayScrollbars } from 'overlayscrollbars'
 import 'overlayscrollbars/overlayscrollbars.css'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import type { AppUpdateChannel } from '@shared/appUpdate'
 import type { ReleaseNotesRangePayload } from '@shared/releaseNotes'
@@ -26,11 +28,17 @@ const { dialogVisible, closeWithAnimation } = useDialogTransition()
 const html = ref('')
 const renderSeq = ref(0)
 const close = () => closeWithAnimation(() => emit('close'))
+useConfirmDialogPresence()
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close)
 
 const overlayOptions = {
   scrollbars: { autoHide: 'leave' as const, autoHideDelay: 50, clickScroll: true },
   overflow: { x: 'hidden' as const, y: 'scroll' as const }
+}
+
+const bindScrollViewport = (instance: OverlayScrollbars) => {
+  const { viewport } = instance.elements()
+  viewport.tabIndex = 0
 }
 
 const channelText = computed(() =>
@@ -75,7 +83,11 @@ watch(
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -102,6 +114,8 @@ watch(
         :options="overlayOptions"
         element="div"
         defer
+        @os-initialized="bindScrollViewport"
+        @os-updated="bindScrollViewport"
       >
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div class="markdown-body" v-html="html"></div>
@@ -144,7 +158,7 @@ watch(
   padding: 2px 8px;
   border-radius: 6px;
   background: var(--accent);
-  color: var(--bg);
+  color: #ffffff;
   font-size: 11px;
 }
 
@@ -161,6 +175,11 @@ watch(
   flex: 1;
   min-height: 0;
   padding: 14px 20px;
+}
+
+.release-notes-dialog__scroll:has([data-overlayscrollbars-viewport]:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .release-notes-dialog__close {
@@ -188,6 +207,7 @@ watch(
   line-height: 1.6;
   color: var(--text);
   word-break: break-word;
+  user-select: text;
 
   :deep(h1),
   :deep(h2),
@@ -226,6 +246,12 @@ watch(
 
   :deep(a) {
     color: var(--accent);
+  }
+
+  :deep(a:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 2px;
   }
 }
 </style>

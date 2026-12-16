@@ -103,6 +103,22 @@ export {
 } from './libraryCacheDb/pioneerPreviewWaveformCache'
 
 export {
+  USB_RESIDENT_SOURCE_KIND,
+  buildUsbResidentContext,
+  registerUsbResidentRoot,
+  flushUsbResidentRoot,
+  flushAndEvictUsbResidentRoot,
+  listUsbResidentEntries,
+  removeUsbResidentEntriesByKeys,
+  verifyUsbResidentRoot,
+  summarizeUsbResidentRoot,
+  clearUsbResidentRoot,
+  isSameUsbTrackStat,
+  normalizeUsbRelativeLookupKey,
+  type UsbResidentManifestEntry
+} from './libraryCacheDb/usbResidentAnalysisStore'
+
+export {
   registerExternalAnalysisContext,
   resolveExternalAnalysisContext,
   unregisterExternalAnalysisContexts,

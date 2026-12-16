@@ -214,7 +214,11 @@ const DEFAULT_ROW_HEIGHT = 30
 const draggingItemIds = vRef<string[]>([])
 const draggingSourceListUUID = vRef('')
 const touchSongDrag = createTouchLongPressDrag()
-const mouseSongDrag = createInternalMouseDrag()
+const mouseSongDrag = createInternalMouseDrag({
+  onDetachedEnd: (event) => {
+    if (canStartSongDrag.value) handleRowDragEnd(event)
+  }
+})
 const topPadVisible = vRef(false)
 const bottomPadVisible = vRef(false)
 const topPadStyle = vRef<Record<string, string>>({})
@@ -461,6 +465,7 @@ const {
   defaultRowHeight: DEFAULT_ROW_HEIGHT,
   getCoverUrl,
   fetchCoverUrl,
+  getRowKey,
   effectiveScrollTop,
   scrollLeft
 })
@@ -516,7 +521,7 @@ const handleWaveformStopClick = (event: MouseEvent) => {
 }
 
 const handleWaveformHotCueClick = (song: ISongInfo, sec: number) => {
-  if (!canPreviewWaveform.value) return
+  if (!canPreviewWaveform.value || song.fileMissing) return
   requestWaveformPreviewAtSeconds(song, sec)
 }
 
@@ -778,13 +783,16 @@ const handleRowTouchStart = (event: TouchEvent) => {
 
 const handleRowMouseDown = (event: MouseEvent) => {
   if (!props.internalMouseDrag || !canStartSongDrag.value) return
-  if (event.currentTarget instanceof HTMLElement) mouseSongDrag.start(event, event.currentTarget)
+  if (event.currentTarget instanceof HTMLElement) {
+    mouseSongDrag.start(event, event.currentTarget, rowsRoot.value)
+  }
 }
 
 const {
   onRowsMouseOver,
   onRowsMouseLeave,
   handleCoverDblclick,
+  handleCoverPreviewClick,
   handleCoverPreviewDblclick,
   handleCoverPreviewContextmenu
 } = useSongRowHoverInteractions({
@@ -792,6 +800,7 @@ const {
   songs: songsRef,
   coverPreviewState,
   closeCoverPreview,
+  emitSongClick: (event, song) => emit('song-click', event, song),
   emitSongContextmenu: (event, song) => emit('song-contextmenu', event, song),
   emitSongDblclick: (song, event) => emit('song-dblclick', song, event),
   shouldSuppressPointerAction
@@ -883,7 +892,7 @@ const importBadgeColumn = computed(() =>
                   :style="{ width: `var(--songs-col-${col.key}, ${col.width}px)` }"
                 >
                   <div
-                    :ref="(el) => setCoverCellRef(item.song.filePath, el)"
+                    :ref="(el) => setCoverCellRef(getRowKey(item.song), el)"
                     class="cover-wrapper"
                     @mouseenter="onCoverMouseEnter(item.idx, $event)"
                     @mouseleave="onCoverMouseLeave(item.idx, $event)"
@@ -1030,7 +1039,7 @@ const importBadgeColumn = computed(() =>
                       <BeatGridQualityBadge
                         v-if="col.key === 'bpm'"
                         :song="item.song"
-                        @confirmed="gridReviewNotice?.show($event)"
+                        @confirmed="(undo, focusUndo) => gridReviewNotice?.show(undo, focusUndo)"
                       />
                     </slot>
                   </template>
@@ -1068,6 +1077,7 @@ const importBadgeColumn = computed(() =>
       :width="coverPreviewState.overlayWidth"
       :size="coverPreviewSize"
       :image-url="previewedCoverUrl"
+      @click="handleCoverPreviewClick"
       @mousemove="handleCoverPreviewMouseMove"
       @mouseleave="() => closeCoverPreview()"
       @wheel="handleCoverPreviewWheel"

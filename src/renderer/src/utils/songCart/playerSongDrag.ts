@@ -39,6 +39,46 @@ type StartPlayerSongDragOptions = {
 
 let activeMixtapeSessionToken = ''
 let cleanupTimer: ReturnType<typeof setTimeout> | null = null
+let activeOriginDeck: PlayerDragOriginDeck | '' = ''
+let dragSessionToken = 0
+let windowListenersAttached = false
+
+const clearPlayerRuntimeDragState = (runtime: ReturnType<typeof useRuntimeStore>) => {
+  icloudSongDragging.value = false
+  qqDeckDrag.value = null
+  qqDropTarget.value = ''
+  runtime.externalLibraryDrag = null
+  runtime.songDragActive = false
+  runtime.songDragMode = ''
+  runtime.draggingSongFilePaths = []
+  runtime.draggingPrimarySong = null
+  runtime.dragSourceSongListUUID = ''
+  runtime.dragSourceMixtapeItemIds = []
+  runtime.songDragCartOnly = false
+  runtime.songDragOriginDeck = ''
+}
+
+const detachPlayerDragWindowListeners = () => {
+  if (!windowListenersAttached) return
+  windowListenersAttached = false
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('dragend', onWindowPlayerDragEnd, true)
+    window.removeEventListener('blur', onWindowPlayerDragEnd)
+  }
+}
+
+const onWindowPlayerDragEnd = () => {
+  endPlayerSongDrag()
+}
+
+const attachPlayerDragWindowListeners = () => {
+  if (windowListenersAttached) return
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    windowListenersAttached = true
+    window.addEventListener('dragend', onWindowPlayerDragEnd, true)
+    window.addEventListener('blur', onWindowPlayerDragEnd)
+  }
+}
 
 const cancelMixtapeSession = (delayMs = 0) => {
   if (!activeMixtapeSessionToken) return
@@ -91,6 +131,10 @@ export const startPlayerSongDrag = ({
     cleanupTimer = null
   }
   cancelMixtapeSession()
+  clearPlayerRuntimeDragState(runtime)
+  dragSessionToken += 1
+  activeOriginDeck = originDeck
+  attachPlayerDragWindowListeners()
 
   // iCloud 曲目
   if (song.icloudOrigin) {
@@ -223,6 +267,8 @@ export const startPlayerSongDrag = ({
 }
 
 export const endPlayerSongDrag = () => {
+  detachPlayerDragWindowListeners()
+  activeOriginDeck = ''
   const runtime = useRuntimeStore()
   icloudSongDragging.value = false
   qqDeckDrag.value = null
@@ -230,19 +276,16 @@ export const endPlayerSongDrag = () => {
   runtime.songDragSuppressClickUntilMs = Date.now() + 450
   cancelMixtapeSession(2000)
   clearFloatingGhost(true)
-  const paths = runtime.draggingSongFilePaths
+  const token = dragSessionToken
   if (cleanupTimer) clearTimeout(cleanupTimer)
   cleanupTimer = setTimeout(() => {
     cleanupTimer = null
-    if (runtime.draggingSongFilePaths !== paths) return
-    runtime.externalLibraryDrag = null
-    runtime.songDragActive = false
-    runtime.songDragMode = ''
-    runtime.draggingSongFilePaths = []
-    runtime.draggingPrimarySong = null
-    runtime.dragSourceSongListUUID = ''
-    runtime.dragSourceMixtapeItemIds = []
-    runtime.songDragCartOnly = false
-    runtime.songDragOriginDeck = ''
+    if (dragSessionToken !== token) return
+    clearPlayerRuntimeDragState(runtime)
   }, 800)
+}
+
+export const endPlayerSongDragForOrigin = (originDeck: PlayerDragOriginDeck) => {
+  if (activeOriginDeck !== originDeck) return
+  endPlayerSongDrag()
 }

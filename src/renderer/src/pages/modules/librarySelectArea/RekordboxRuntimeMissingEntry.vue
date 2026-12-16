@@ -28,17 +28,16 @@ const triggerDownload = () => {
 
 <template>
   <bubbleBoxTrigger
-    tag="div"
+    tag="button"
+    type="button"
     class="rkb-runtime-entry"
     :class="{ 'rkb-runtime-entry--busy': downloading }"
-    role="button"
-    tabindex="0"
+    role="tab"
+    aria-selected="false"
     :aria-label="accessibleLabel"
     :aria-busy="downloading"
     :title="accessibleLabel"
     @click="triggerDownload"
-    @keydown.enter.prevent="triggerDownload"
-    @keydown.space.prevent="triggerDownload"
     @contextmenu.prevent="triggerDownload"
   >
     <span class="rkb-runtime-entry__icon" :style="iconStyle" aria-hidden="true"></span>
@@ -55,6 +54,9 @@ const triggerDownload = () => {
   height: 36px;
   max-width: 100%;
   margin: 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -70,6 +72,11 @@ const triggerDownload = () => {
 .rkb-runtime-entry:hover {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.rkb-runtime-entry:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .rkb-runtime-entry--busy {
@@ -99,7 +106,7 @@ const triggerDownload = () => {
   height: 12px;
   border-radius: 50%;
   background: var(--accent);
-  color: var(--bg);
+  color: #ffffff;
   font-size: 9px;
   line-height: 12px;
   text-align: center;

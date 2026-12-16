@@ -12,6 +12,7 @@ interface UseCoverPreviewOptions {
   defaultRowHeight: number
   getCoverUrl: (filePath: string) => string | null | undefined
   fetchCoverUrl: (filePath: string) => Promise<string | null>
+  getRowKey?: (song: ISongInfo) => string
   effectiveScrollTop: Ref<number>
   scrollLeft: Ref<number>
 }
@@ -26,9 +27,11 @@ export function useCoverPreview({
   defaultRowHeight,
   getCoverUrl,
   fetchCoverUrl,
+  getRowKey,
   effectiveScrollTop,
   scrollLeft
 }: UseCoverPreviewOptions) {
+  const resolveRowKey = (song: ISongInfo) => (getRowKey ? getRowKey(song) : song.filePath)
   const songsComputed = computed(() => songs.value ?? [])
   const coverPreviewState = reactive({
     active: false,
@@ -139,11 +142,38 @@ export function useCoverPreview({
     const onGlobalScroll = () => {
       ensurePointerWithinAllowedArea()
     }
+    const onWindowBlur = () => {
+      closeCoverPreview()
+    }
+    const onWindowDragStart = () => {
+      closeCoverPreview()
+    }
+    const onWindowKeydown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+      closeCoverPreview()
+    }
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        closeCoverPreview()
+      }
+    }
     window.addEventListener('mousemove', onPointerMove, true)
     window.addEventListener('scroll', onGlobalScroll, true)
+    window.addEventListener('blur', onWindowBlur)
+    window.addEventListener('dragstart', onWindowDragStart, true)
+    window.addEventListener('keydown', onWindowKeydown, true)
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
     detachPreviewGuards = () => {
       window.removeEventListener('mousemove', onPointerMove, true)
       window.removeEventListener('scroll', onGlobalScroll, true)
+      window.removeEventListener('blur', onWindowBlur)
+      window.removeEventListener('dragstart', onWindowDragStart, true)
+      window.removeEventListener('keydown', onWindowKeydown, true)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
       detachPreviewGuards = null
     }
   }
@@ -174,9 +204,28 @@ export function useCoverPreview({
     if (lockHorizontal || !overlayLeftLock) {
       overlayLeftLock = rect.left
     }
-    coverPreviewState.overlayLeft = overlayLeftLock || rect.left
+    const rawLeft = overlayLeftLock || rect.left
+    const viewportW = typeof window !== 'undefined' ? window.innerWidth : Number.POSITIVE_INFINITY
+    const viewportH = typeof window !== 'undefined' ? window.innerHeight : Number.POSITIVE_INFINITY
+    const maxLeft = Math.max(4, viewportW - width - 4)
+    coverPreviewState.overlayLeft = Math.max(4, Math.min(rawLeft, maxLeft))
     const effectiveSize = width > 0 ? width : Math.max(fallbackSize, rect.height || 0)
-    coverPreviewState.overlayTop = rect.top + rect.height / 2 - effectiveSize / 2
+    const containerRect = getListContainerRect()
+    const stickyHeaderEl = rowsRoot.value?.parentElement?.querySelector?.(
+      '.songListHeader'
+    ) as HTMLElement | null
+    const headerBottom = stickyHeaderEl ? stickyHeaderEl.getBoundingClientRect().bottom : 0
+    const minTop = Math.max(
+      4,
+      containerRect ? Math.max(containerRect.top, headerBottom) : headerBottom
+    )
+    const maxBottom = Math.min(
+      viewportH - 4,
+      containerRect ? containerRect.bottom : Number.POSITIVE_INFINITY
+    )
+    const rawTop = rect.top + rect.height / 2 - effectiveSize / 2
+    const maxTop = Math.max(minTop, maxBottom - effectiveSize)
+    coverPreviewState.overlayTop = Math.max(minTop, Math.min(rawTop, maxTop))
     coverPreviewState.anchorRectLeft = rect.left
     coverPreviewState.anchorRectTop = rect.top
     coverPreviewState.anchorRectWidth = rect.width
@@ -187,10 +236,11 @@ export function useCoverPreview({
   function syncPreviewPositionByIndex(idx: number): boolean {
     const song = songsComputed.value[idx]
     if (!song) return false
-    const el = coverCellRefMap.get(song.filePath) || null
+    const rowKey = resolveRowKey(song)
+    const el = coverCellRefMap.get(rowKey) || null
     if (!el) return false
     coverPreviewState.anchorIndex = idx
-    coverPreviewState.anchorFilePath = song.filePath
+    coverPreviewState.anchorFilePath = rowKey
     return applyCoverPreviewRect(el.getBoundingClientRect())
   }
 
@@ -326,14 +376,13 @@ export function useCoverPreview({
         return
       }
       closeCoverPreview()
-      return
     }
     coverPreviewState.pointerClientX = event.clientX
     coverPreviewState.pointerClientY = event.clientY
     coverPreviewState.active = true
     coverPreviewState.anchorIndex = idx
     coverPreviewState.displayIndex = idx
-    coverPreviewState.anchorFilePath = filePath
+    coverPreviewState.anchorFilePath = resolveRowKey(song)
     applyCoverPreviewRect(rect, true)
     attachPreviewGuards()
     startRafMonitor()

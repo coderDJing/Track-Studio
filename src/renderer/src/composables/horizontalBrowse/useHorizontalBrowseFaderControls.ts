@@ -593,8 +593,28 @@ export const useHorizontalBrowseFaderControls = (
       () => rendererFilePathKey(params.topDeckSong.value?.filePath),
       () => rendererFilePathKey(params.bottomDeckSong.value?.filePath)
     ],
-    () => {
-      if (!canUseDualTransportSync.value || dualTransportSyncActivating.value) {
+    ([nextTop, nextBottom], [prevTop, prevBottom]) => {
+      const topChanged = nextTop !== prevTop
+      const bottomChanged = nextBottom !== prevBottom
+      if (preDualTransportSyncSnapshot) {
+        if (topChanged) {
+          preDualTransportSyncSnapshot.syncEnabled.top = false
+          if (preDualTransportSyncSnapshot.leaderDeck === 'top') {
+            preDualTransportSyncSnapshot.leaderDeck = null
+          }
+        }
+        if (bottomChanged) {
+          preDualTransportSyncSnapshot.syncEnabled.bottom = false
+          if (preDualTransportSyncSnapshot.leaderDeck === 'bottom') {
+            preDualTransportSyncSnapshot.leaderDeck = null
+          }
+        }
+      }
+      if (
+        !canUseDualTransportSync.value ||
+        dualTransportSyncActivating.value ||
+        (dualTransportSyncEnabled.value && (topChanged || bottomChanged))
+      ) {
         void deactivateDualTransportSync()
       }
     },

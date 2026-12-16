@@ -9,6 +9,8 @@ export type UsbGridCommand = {
   | { type: 'align' | 'double' | 'half' | 'range' }
   | { type: 'shift' | 'spacing'; deltaMs: number }
   | { type: 'bpm' | 'tap'; bpm: number }
+  /** 整份替换为给定的逐拍网格（把 FRKB 网格写回 U 盘）。 */
+  | { type: 'replace'; entries: Beat[] }
 )
 export type UsbGridPlan = { revision: string; commands: UsbGridCommand[] }
 const limit = 1000000
@@ -206,6 +208,20 @@ function tempo(
 
 export function editUsbGrid(source: UsbGrid, cmd: UsbGridCommand): UsbGrid {
   validateUsbGrid(source)
+  if (cmd.type === 'replace') {
+    if (cmd.rangeMs !== undefined || cmd.positionMs !== 0)
+      throw new Error('整份替换网格不能带局部范围')
+    if (!Array.isArray(cmd.entries) || !cmd.entries.length) throw new Error('替换网格为空')
+    const replaced: UsbGrid = {
+      ...source,
+      marker: 0,
+      entries: cmd.entries.map((e) => ({ timeMs: e.timeMs, bpm: e.bpm, beatNumber: e.beatNumber }))
+    }
+    validateUsbGrid(replaced)
+    if (replaced.entries.some((e) => e.timeMs > source.durationMs))
+      throw new Error('网格位置超出歌曲范围')
+    return replaced
+  }
   const { rangeMs, positionMs } = cmd
   for (const pos of [positionMs, rangeMs ?? 0])
     if (!Number.isInteger(pos) || pos < 0 || pos > source.durationMs)

@@ -139,24 +139,34 @@ export async function resolveQqDeckTrack(
   }
 }
 
+export type QqTrackImportOutcome = {
+  canceled: boolean
+  succeededMids: string[]
+  succeededCount: number
+}
+
 export async function importQqTracks(
   playlistId: string,
   mids: string[],
   target: LibraryTransferTarget,
   targetUuid?: string,
   editable = false
-) {
+): Promise<QqTrackImportOutcome> {
   const owner = qqLastView.owner
   const [{ default: chooseTarget }, { default: confirm }] = await Promise.all([
     import('@renderer/components/neteaseCopyToLibraryDialog'),
     import('@renderer/components/confirmDialog')
   ])
-  if (!mids.length || owner !== qqLastView.owner) return
+  if (!mids.length || owner !== qqLastView.owner) {
+    return { canceled: true, succeededMids: [], succeededCount: 0 }
+  }
   if (target === 'MixtapeLibrary' || target === 'SetLibrary') {
     const destination = targetUuid
       ? { uuid: targetUuid }
       : await selectSongList({ libraryName: target, actionMode: 'copy' })
-    if (destination === 'cancel' || owner !== qqLastView.owner) return
+    if (destination === 'cancel' || owner !== qqLastView.owner) {
+      return { canceled: true, succeededMids: [], succeededCount: 0 }
+    }
     if (target === 'SetLibrary') {
       const result: QqSetAppendResult = await window.electron.ipcRenderer.invoke(
         'qqmusic:append-set',
@@ -164,7 +174,9 @@ export async function importQqTracks(
         playlistId,
         mids
       )
-      if (owner !== qqLastView.owner) return
+      if (owner !== qqLastView.owner) {
+        return { canceled: true, succeededMids: [], succeededCount: 0 }
+      }
       if (result.missing) {
         await confirm({
           title: t('library.addToSet'),
@@ -176,9 +188,14 @@ export async function importQqTracks(
       } else if (result.added) {
         emitter.emit('songsArea/clipboardHint', { message: t('library.addToSet') })
       }
-      return
+      const addedCount = Math.max(0, Number(result.added || 0))
+      return {
+        canceled: false,
+        succeededMids: addedCount >= mids.length ? [...mids] : mids.slice(0, addedCount),
+        succeededCount: addedCount
+      }
     }
-    const { items, errors } = await localizeQqTracks(playlistId, mids)
+    const { items, errors, localizedMids } = await localizeQqTracks(playlistId, mids)
     if (items.length) {
       await appendDownloadedFilesToMixtape({
         playlistId: destination.uuid,
@@ -189,7 +206,11 @@ export async function importQqTracks(
     }
     if (errors.length)
       await confirm({ title: t('qqMusic.import'), content: errors.slice(0, 3), confirmShow: false })
-    return
+    return {
+      canceled: false,
+      succeededMids: localizedMids,
+      succeededCount: items.length
+    }
   }
   const result = targetUuid
     ? {
@@ -203,18 +224,36 @@ export async function importQqTracks(
         source: 'qqmusic',
         canRemoveFromPlaylist: editable
       })
-  if (!result?.songListPath || owner !== qqLastView.owner) return
-  await copyQqTracksToLibrary(playlistId, mids, { ...result, songListPath: result.songListPath })
+  if (!result?.songListPath || owner !== qqLastView.owner) {
+    return { canceled: true, succeededMids: [], succeededCount: 0 }
+  }
+  const summary = await copyQqTracksToLibrary(playlistId, mids, {
+    ...result,
+    songListPath: result.songListPath
+  })
+  if (!summary) return { canceled: true, succeededMids: [], succeededCount: 0 }
+  const succeededMids = [
+    ...new Set([...(summary.importedSongIds || []), ...(summary.skippedDuplicateSongIds || [])])
+  ]
+  const succeededCount = Math.max(
+    0,
+    Number(summary.imported || 0) + Number(summary.skippedDuplicate || 0)
+  )
+  return {
+    canceled: false,
+    succeededMids,
+    succeededCount
+  }
 }
 
 export async function copyQqTracksToLibrary(
   playlistId: string,
   mids: string[],
   result: PlaylistImportDestination & { removeFromPlaylist?: boolean }
-) {
+): Promise<NeteaseImportResult | null> {
   const owner = qqLastView.owner
   const { default: confirm } = await import('@renderer/components/confirmDialog')
-  if (owner !== qqLastView.owner) return
+  if (owner !== qqLastView.owner) return null
   const runtime = useRuntimeStore()
   runtime.isProgressing = true
   try {
@@ -237,7 +276,7 @@ export async function copyQqTracksToLibrary(
       ]
       if (imported.length) {
         const { editQqPlaylist, syncQqCatalog } = await import('./qqMusicCatalogView')
-        if (owner !== qqLastView.owner) return
+        if (owner !== qqLastView.owner) return summary
         try {
           await editQqPlaylist(playlistId, imported)
         } finally {
@@ -257,6 +296,7 @@ export async function copyQqTracksToLibrary(
         ...summary.errorSamples.slice(0, 3)
       ]
     })
+    return summary
   } finally {
     runtime.isProgressing = false
   }
@@ -275,7 +315,7 @@ export async function localizeQqTracks(
       errors: string[]
       failures: QqDownloadFailure[]
     } = await window.electron.ipcRenderer.invoke('qqmusic:localize', id, mids)
-    if (owner !== qqLastView.owner) return { items: [], errors: [] }
+    if (owner !== qqLastView.owner) return { items: [], errors: [], localizedMids: [] }
     for (const { track } of result.items) qqDownloadIssues.value.delete(track.mid)
     for (const failure of result.failures || [])
       qqDownloadIssues.value.set(failure.mid, failure.issue)
@@ -290,7 +330,8 @@ export async function localizeQqTracks(
           bitrate: localBitrate(track) ?? song.bitrate
         }
       }),
-      errors: result.errors
+      errors: result.errors,
+      localizedMids: result.items.map(({ track }) => String(track.mid || '').trim()).filter(Boolean)
     }
   } finally {
     endDownloads()

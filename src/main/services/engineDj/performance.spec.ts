@@ -1,7 +1,14 @@
 import { DatabaseSync } from 'node:sqlite'
 import { deflateSync } from 'node:zlib'
 import { describe, it, expect } from 'vitest'
-import { editPerformance, readPerformance, replacePerformanceCues, unpack } from './performance'
+import { createSongBeatGridMapV2FromClips } from '../../../shared/songBeatGridMapV2'
+import {
+  ENGINE_KEYS,
+  editPerformance,
+  readPerformance,
+  replacePerformanceCues,
+  unpack
+} from './performance'
 
 // Performance fields from a generated 24 s tone, round-tripped through Engine DJ Desktop 5.3.
 // The desktop UI showed Hot Cue D and the checked Active Loop in the first saved-loop slot.
@@ -107,6 +114,77 @@ describe('Engine performance format', () => {
       expect(initialized[16]).toBe(1)
       expect(initialized.subarray(17, defaultEnd)).toEqual(factoryOnly.subarray(17, defaultEnd))
       expect(initialized.subarray(-extension.length)).toEqual(extension)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('replaces adjusted grid from FRKB beatGridMap while preserving bank0 and trailing bytes, and writes key', () => {
+    const db = new DatabaseSync(':memory:')
+    try {
+      db.exec(
+        "CREATE TABLE Track(id INTEGER PRIMARY KEY,bpm INTEGER,bpmAnalyzed REAL,key INTEGER,comment TEXT,isBeatGridLocked INTEGER,isPerfomanceDataOfPackedTrackChanged INTEGER); INSERT INTO Track VALUES(1,120,120,0,'Peak vocal',0,0); CREATE TABLE PerformanceData(trackId INTEGER PRIMARY KEY,trackData,beatData,quickCues,loops,activeOnLoadLoops)"
+      )
+      const original = unpack(Buffer.from(fixture.beatData, 'base64'))
+      const defaultEnd = 25 + 24 * Number(original.readBigInt64BE(17))
+      const extension = Buffer.from([0xde, 0xad, 0xbe, 0xef])
+      const withExtension = Buffer.concat([original, extension])
+      const lenHeader = Buffer.alloc(4)
+      lenHeader.writeUInt32BE(withExtension.length)
+      db.prepare('INSERT INTO PerformanceData VALUES(1,?,?,?,?,1)').run(
+        Buffer.from(fixture.trackData, 'base64'),
+        Buffer.concat([lenHeader, deflateSync(withExtension)]),
+        Buffer.from(fixture.quickCues, 'base64'),
+        Buffer.from(fixture.loops, 'base64')
+      )
+
+      const newGrid = createSongBeatGridMapV2FromClips(
+        [{ startSec: 0, anchorSec: 0.25, bpm: 128, downbeatBeatOffset: 0 }],
+        'analysis',
+        { allowSingleClip: true }
+      )!
+      const replaced = editPerformance(db, 1, { kind: 'replace-grid', beatGridMap: newGrid })
+      expect(replaced.rekordboxGridEntries?.[0]?.timeMs).toBeCloseTo(250, 3)
+      expect(replaced.rekordboxGridEntries?.[0]?.bpm).toBeCloseTo(128, 3)
+      expect(replaced.rekordboxGridEntries?.[0]?.beatNumber).toBe(1)
+
+      const rawAfter = unpack(db.prepare('SELECT beatData FROM PerformanceData').get()?.beatData)
+      expect(rawAfter[16]).toBe(1)
+      expect(rawAfter.subarray(17, defaultEnd)).toEqual(original.subarray(17, defaultEnd))
+      expect(rawAfter.subarray(-extension.length)).toEqual(extension)
+
+      const trackAfterGrid = db
+        .prepare(
+          'SELECT bpm,bpmAnalyzed,isPerfomanceDataOfPackedTrackChanged AS changed FROM Track WHERE id=1'
+        )
+        .get()
+      expect(trackAfterGrid?.bpm).toBe(128)
+      expect(Number(trackAfterGrid?.bpmAnalyzed)).toBeCloseTo(128, 5)
+      expect(trackAfterGrid?.changed).toBe(1)
+
+      db.prepare('UPDATE Track SET isBeatGridLocked=1 WHERE id=1').run()
+      expect(() => editPerformance(db, 1, { kind: 'replace-grid', beatGridMap: newGrid })).toThrow(
+        '锁定'
+      )
+
+      editPerformance(db, 1, { kind: 'set-key', key: 'F#m' })
+      const expectedIndex = ENGINE_KEYS.indexOf('F#m')
+      expect(db.prepare('SELECT key FROM Track WHERE id=1').get()?.key).toBe(expectedIndex)
+      const trackDataBytes = unpack(
+        db.prepare('SELECT trackData FROM PerformanceData WHERE trackId=1').get()?.trackData
+      )
+      expect(trackDataBytes.readInt32BE(16)).toBe(expectedIndex)
+      expect(() => editPerformance(db, 1, { kind: 'set-key', key: 'invalid' })).toThrow('调性')
+
+      editPerformance(db, 1, { kind: 'set-energy-comment', commentTag: '[E82 D76]' })
+      expect(db.prepare('SELECT comment FROM Track WHERE id=1').get()?.comment).toBe(
+        '[E82 D76] Peak vocal'
+      )
+      // 再次写回只更新开头的标签，不重复叠加
+      editPerformance(db, 1, { kind: 'set-energy-comment', commentTag: '[E90 D85]' })
+      expect(db.prepare('SELECT comment FROM Track WHERE id=1').get()?.comment).toBe(
+        '[E90 D85] Peak vocal'
+      )
     } finally {
       db.close()
     }

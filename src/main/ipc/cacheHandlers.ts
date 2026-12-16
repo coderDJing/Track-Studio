@@ -610,6 +610,7 @@ export function registerCacheHandlers() {
     listRoot?: string
     filePaths?: string[]
     queueIfMissing?: boolean
+    manualOnly?: boolean
   }) => {
     const filePaths = Array.isArray(payload?.filePaths) ? payload.filePaths : []
     const normalizedPaths = filePaths.filter(
@@ -624,7 +625,8 @@ export function registerCacheHandlers() {
       items.push({
         filePath,
         data: await loadGlobalOverviewSurface(filePath, listRootRaw, 'low', {
-          queueIfMissing: payload?.queueIfMissing
+          queueIfMissing: payload?.queueIfMissing,
+          manualOnly: payload?.manualOnly
         })
       })
     }
@@ -685,7 +687,15 @@ export function registerCacheHandlers() {
 
   ipcMain.handle(
     'waveform-global-overview-cache:batch',
-    async (_e, payload: { listRoot?: string; filePaths?: string[]; queueIfMissing?: boolean }) => {
+    async (
+      _e,
+      payload: {
+        listRoot?: string
+        filePaths?: string[]
+        queueIfMissing?: boolean
+        manualOnly?: boolean
+      }
+    ) => {
       return await handleGlobalOverviewBatch(payload)
     }
   )

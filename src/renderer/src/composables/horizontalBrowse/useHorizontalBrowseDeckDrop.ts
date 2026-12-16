@@ -1,5 +1,5 @@
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
-import { reactive, ref } from 'vue'
+import { onScopeDispose, reactive, ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import { buildHorizontalBrowseSongSnapshot } from '@renderer/composables/horizontalBrowse/horizontalBrowseShellSongs'
 import type { HorizontalBrowseDeckKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
@@ -40,7 +40,17 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
     8: 0
   })
 
+  let dragLeaveRafId = 0
+
+  const cancelPendingDragLeave = () => {
+    if (dragLeaveRafId) {
+      cancelAnimationFrame(dragLeaveRafId)
+      dragLeaveRafId = 0
+    }
+  }
+
   const resetRegionDragState = () => {
+    cancelPendingDragLeave()
     hoveredDeckKey.value = null
     for (const key of Object.keys(regionDragDepth)) {
       regionDragDepth[Number(key)] = 0
@@ -106,12 +116,17 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
   const handleRegionDragEnter = (regionId: number, event: DragEvent) => {
     const deck = resolveDeckByRegion(regionId)
     if (isSongCartDrag()) {
+      event.stopPropagation?.()
+      cancelPendingDragLeave()
       const result = reportSongCartTarget(event, { kind: 'deck', deck })
       regionDragDepth[regionId] += 1
       hoveredDeckKey.value = result.accepted ? deck : null
       return
     }
     if (!isSongDrag(event) || isSameDeckOrigin(deck)) return
+    event.preventDefault?.()
+    event.stopPropagation?.()
+    cancelPendingDragLeave()
     regionDragDepth[regionId] += 1
     hoveredDeckKey.value = deck
   }
@@ -119,6 +134,7 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
   const handleRegionDragOver = (regionId: number, event: DragEvent) => {
     const deck = resolveDeckByRegion(regionId)
     if (isSongCartDrag()) {
+      event.stopPropagation?.()
       const result = reportSongCartTarget(event, { kind: 'deck', deck })
       hoveredDeckKey.value = result.accepted ? deck : null
       return
@@ -127,15 +143,22 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
       return
     }
+    event.preventDefault?.()
+    event.stopPropagation?.()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
     hoveredDeckKey.value = deck
   }
 
   const handleRegionDragLeave = (regionId: number, event: DragEvent) => {
-    if (!isSongDrag(event)) return
-    regionDragDepth[regionId] = Math.max(0, regionDragDepth[regionId] - 1)
     const deck = resolveDeckByRegion(regionId)
-    requestAnimationFrame(() => {
+    if (!isSongDrag(event) && regionDragDepth[regionId] === 0 && hoveredDeckKey.value !== deck) {
+      return
+    }
+    event.stopPropagation?.()
+    regionDragDepth[regionId] = Math.max(0, regionDragDepth[regionId] - 1)
+    cancelPendingDragLeave()
+    dragLeaveRafId = requestAnimationFrame(() => {
+      dragLeaveRafId = 0
       if (resolveDeckDragDepth(deck) === 0 && hoveredDeckKey.value === deck) {
         hoveredDeckKey.value = null
       }
@@ -145,11 +168,15 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
   const handleRegionDrop = (regionId: number, event: DragEvent) => {
     const deck = resolveDeckByRegion(regionId)
     if (isSongCartDrag()) {
+      event.preventDefault?.()
+      event.stopPropagation?.()
       resetRegionDragState()
       void performSongCartDrop({ kind: 'deck', deck })
       return
     }
     if (!isSongDrag(event) || isSameDeckOrigin(deck)) return
+    event.preventDefault?.()
+    event.stopPropagation?.()
     if (isQqDrag(event)) {
       const source = qqDeckDrag.value
       resetRegionDragState()
@@ -170,6 +197,18 @@ export const useHorizontalBrowseDeckDrop = (params: UseHorizontalBrowseDeckDropP
 
   const isDeckHovered = (deck: DeckKey) => hoveredDeckKey.value === deck
   const handleGlobalDragFinish = () => resetRegionDragState()
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('blur', handleGlobalDragFinish)
+    onScopeDispose(() => {
+      window.removeEventListener('blur', handleGlobalDragFinish)
+      resetRegionDragState()
+    }, true)
+  } else {
+    onScopeDispose(() => {
+      resetRegionDragState()
+    }, true)
+  }
 
   return {
     isDeckHovered,

@@ -5,35 +5,9 @@ import type { IPioneerPlaylistTrack, IPioneerPlaylistTreeNode } from '../../../t
 
 import { addPioneerHistoryToTree } from '../pioneerDeviceLibrary/historyTree'
 import { getPioneerHistoryId } from '../../../shared/pioneerUsbHistory'
-import { performanceTable, readPerformance } from './performance'
+import { ENGINE_KEYS, performanceTable, readPerformance } from './performance'
 
 const ALL_TRACKS = Number.MAX_SAFE_INTEGER
-const ENGINE_KEYS = [
-  'C',
-  'Am',
-  'G',
-  'Em',
-  'D',
-  'Bm',
-  'A',
-  'F#m',
-  'E',
-  'C#m',
-  'B',
-  'G#m',
-  'F#',
-  'Ebm',
-  'Db',
-  'Bbm',
-  'Ab',
-  'Fm',
-  'Eb',
-  'Cm',
-  'Bb',
-  'Gm',
-  'F',
-  'Dm'
-]
 const TRACK_COLUMNS =
   't.id AS trackId, t.title, t.filename, t.path, t.length, t.artist, t.album, t.label, t.genre, t.comment, t.bitrate, t.bpmAnalyzed, t.bpm, t.year, t.key'
 

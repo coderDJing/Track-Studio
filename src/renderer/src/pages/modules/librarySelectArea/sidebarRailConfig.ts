@@ -98,10 +98,13 @@ export const createBaseSidebarIcons = (): Icon[] => [
 
 export const handleSidebarRailKeydown = (event: KeyboardEvent) => {
   if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+  if (typeof HTMLElement === 'undefined' || typeof document === 'undefined') return
   const rail = event.currentTarget
   if (!(rail instanceof HTMLElement)) return
   const tabs = Array.from(
-    rail.querySelectorAll<HTMLElement>('[role="tab"]:not([disabled])')
+    rail.querySelectorAll<HTMLElement>(
+      '[role="tab"]:not([disabled]), [role="button"]:not([disabled])'
+    )
   ).filter((el) => el.offsetParent !== null)
   if (!tabs.length) return
   const currentIndex = tabs.indexOf(document.activeElement as HTMLElement)

@@ -38,7 +38,7 @@
           :class="{ 'base-select__floating--compact': size === 'compact' }"
           :style="panelStyle"
           @pointerdown.stop
-          @mousedown.stop
+          @mousedown.stop.prevent
           @keydown="handleKeydown"
         >
           <OverlayScrollbarsComponent
@@ -86,7 +86,7 @@
     </Teleport>
   </div>
   <bubbleBox
-    v-if="showBubble"
+    v-if="showBubble && !isOpen"
     :dom="triggerRef || undefined"
     :title="selectedLabel || placeholder"
   />
@@ -265,7 +265,7 @@ defineExpose({
     triggerRef.value?.focus({ preventScroll: true })
     openDropdown()
   },
-  focus(options?: FocusOptions) {
+  focus(options?: Parameters<HTMLElement['focus']>[0]) {
     triggerRef.value?.focus(options)
   }
 })
@@ -306,11 +306,12 @@ const toggleDropdown = () => {
 
 const selectOption = (option: SelectOption) => {
   if (option.disabled) {
+    triggerRef.value?.focus({ preventScroll: true })
     return
   }
   const changed = option.value !== props.modelValue
   closeDropdown()
-  triggerRef.value?.focus()
+  triggerRef.value?.focus({ preventScroll: true })
   emit('update:modelValue', option.value)
   if (changed) {
     emit('change', option.value)
@@ -357,11 +358,12 @@ const handleKeydown = (event: KeyboardEvent) => {
   }
   if (event.key === 'Escape' && !isOpen.value) return
   if (event.key === 'Escape') {
+    if (event.isComposing || event.keyCode === 229) return
     event.preventDefault()
     event.stopPropagation()
     clearTypeAhead()
     closeDropdown()
-    triggerRef.value?.focus()
+    triggerRef.value?.focus({ preventScroll: true })
     return
   }
   if (props.disabled || !normalizedOptions.value.length) {
@@ -429,6 +431,44 @@ const handleKeydown = (event: KeyboardEvent) => {
   if (isOpen.value) event.stopPropagation()
 }
 
+const handleOpenWindowKeydown = (event: KeyboardEvent) => {
+  if (!isOpen.value) return
+  const target = event.target
+  if (
+    target instanceof Node &&
+    (triggerRef.value?.contains(target) || panelRef.value?.contains(target))
+  ) {
+    return
+  }
+  if (
+    event.key === 'Escape' ||
+    event.key === 'ArrowDown' ||
+    event.key === 'ArrowUp' ||
+    event.key === 'Home' ||
+    event.key === 'End' ||
+    event.key === 'Enter' ||
+    event.key === ' ' ||
+    event.key === 'Tab' ||
+    (!event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.isComposing &&
+      event.key.length === 1 &&
+      event.key.trim().length === 1)
+  ) {
+    handleKeydown(event)
+  }
+}
+
+watch(isOpen, (open) => {
+  if (typeof window === 'undefined') return
+  if (open) {
+    window.addEventListener('keydown', handleOpenWindowKeydown, true)
+  } else {
+    window.removeEventListener('keydown', handleOpenWindowKeydown, true)
+  }
+})
+
 const handleInteractionOutside = (event: Event) => {
   if (!isOpen.value || !triggerRef.value) {
     return
@@ -450,6 +490,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearTypeAhead()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleOpenWindowKeydown, true)
+  }
   document.removeEventListener('pointerdown', handleInteractionOutside, true)
   document.removeEventListener('focusin', handleInteractionOutside)
 })

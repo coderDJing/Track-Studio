@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import type { OverlayScrollbars } from 'overlayscrollbars'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import chromeMinimizeAsset from '@renderer/assets/chrome-minimize.svg?asset'
 import logoAsset from '@renderer/assets/logo.png?asset'
 import { t } from '@renderer/utils/translate'
@@ -17,7 +19,24 @@ const release = computed(() => (props.state.status === 'ready' ? props.state.rel
 const runtime = useRuntimeStore()
 const loading = ref(true)
 const bodyHtml = ref('')
+const retryButtonRef = useTemplateRef<HTMLButtonElement>('retryButtonRef')
+const ackButtonRef = useTemplateRef<HTMLButtonElement>('ackButtonRef')
+const scrollViewport = ref<HTMLElement | null>(null)
 const whatsNewWindowTitle = computed(() => formatWindowTitle(t('whatsNew.title')))
+
+const updateScrollFocus = (instance: OverlayScrollbars) => {
+  const viewport = instance.elements().viewport
+  scrollViewport.value = viewport
+  const scrollable = instance.state().overflowAmount.y > 0
+  viewport.tabIndex = scrollable ? 0 : -1
+  if (scrollable) {
+    viewport.setAttribute('role', 'region')
+    viewport.setAttribute('aria-label', t('whatsNew.title'))
+  } else {
+    viewport.removeAttribute('role')
+    viewport.removeAttribute('aria-label')
+  }
+}
 const overlayOptions = {
   scrollbars: {
     autoHide: 'leave' as const,
@@ -46,9 +65,20 @@ const retry = () => {
   window.electron.ipcRenderer.send('whatsNew-retry')
 }
 
+const focusReadyTarget = () => {
+  if (typeof document === 'undefined' || document.activeElement !== document.body) return
+  const viewport = scrollViewport.value
+  const target = viewport && viewport.tabIndex === 0 ? viewport : ackButtonRef.value
+  target?.focus({ preventScroll: true })
+}
+
 const handleKeydown = (event: KeyboardEvent) => {
   if (
     event.key !== 'Escape' ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    event.shiftKey ||
     event.defaultPrevented ||
     event.isComposing ||
     event.keyCode === 229 ||
@@ -76,10 +106,15 @@ watch(
       current = false
     })
     loading.value = true
+    scrollViewport.value = null
     if (payload.status === 'loading') return
     if (payload.status === 'error') {
       bodyHtml.value = ''
       loading.value = false
+      await nextTick()
+      if (current && typeof document !== 'undefined' && document.activeElement === document.body) {
+        retryButtonRef.value?.focus({ preventScroll: true })
+      }
       return
     }
     const rawBody = payload.release.body
@@ -93,7 +128,9 @@ watch(
     bodyHtml.value = html
     loading.value = false
     await nextTick()
-    if (current) window.electron.ipcRenderer.send('whatsNew-rendered', payload.release.tagName)
+    if (!current) return
+    focusReadyTarget()
+    window.electron.ipcRenderer.send('whatsNew-rendered', payload.release.tagName)
   },
   { immediate: true }
 )
@@ -140,17 +177,21 @@ watch(
         </div>
         <div class="drag-zone canDrag"></div>
         <div v-if="runtime.setting.platform !== 'darwin'" class="toolbar-actions">
-          <button
+          <bubbleBoxTrigger
+            tag="button"
             type="button"
             class="toolbar-button canNotDrag"
+            :title="t('whatsNew.minimize')"
             :aria-label="t('whatsNew.minimize')"
             @click="toggleMinimize"
           >
             <img :src="chromeMinimize" alt="" :draggable="false" class="theme-icon" />
-          </button>
-          <button
+          </bubbleBoxTrigger>
+          <bubbleBoxTrigger
+            tag="button"
             type="button"
             class="toolbar-button close-button canNotDrag"
+            :title="t('common.close')"
             :aria-label="t('common.close')"
             @click="toggleClose"
           >
@@ -167,7 +208,7 @@ watch(
                 d="M7.116 8l-4.558 4.558.884.884L8 8.884l4.558 4.558.884-.884L8.884 8l4.558-4.558-.884-.884L8 7.116 3.442 2.558l-.884.884L7.116 8z"
               />
             </svg>
-          </button>
+          </bubbleBoxTrigger>
         </div>
       </div>
     </div>
@@ -181,7 +222,12 @@ watch(
       <template v-else-if="!release">
         <div class="content-empty">
           <div class="empty-text" role="status">{{ t('whatsNew.loadFailed') }}</div>
-          <button type="button" class="button button--primary action-button" @click="retry">
+          <button
+            ref="retryButtonRef"
+            type="button"
+            class="button button--primary action-button"
+            @click="retry"
+          >
             {{ t('common.retry') }}
           </button>
         </div>
@@ -191,9 +237,9 @@ watch(
           class="body-scroll"
           :options="overlayOptions"
           element="div"
-          tabindex="0"
-          :aria-label="t('whatsNew.title')"
           defer
+          @os-initialized="updateScrollFocus"
+          @os-updated="updateScrollFocus"
         >
           <div class="body-text">
             <div class="info-block">
@@ -210,7 +256,12 @@ watch(
       </template>
     </div>
     <div v-if="!loading && release" class="footer">
-      <button type="button" class="button button--primary action-button" @click="acknowledge">
+      <button
+        ref="ackButtonRef"
+        type="button"
+        class="button button--primary action-button"
+        @click="acknowledge"
+      >
         {{ t('whatsNew.ok') }}
       </button>
     </div>
@@ -305,6 +356,7 @@ watch(
   justify-content: center;
   align-items: center;
   height: 35px;
+  cursor: pointer;
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -462,6 +514,12 @@ watch(
     a:hover {
       text-decoration: underline;
     }
+
+    a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 2px;
+    }
   }
 }
 
@@ -479,7 +537,7 @@ watch(
   text-align: center;
 }
 
-.body-scroll:focus-visible,
+.body-scroll:has([data-overlayscrollbars-viewport]:focus-visible),
 .toolbar-button:focus-visible,
 .action-button:focus-visible {
   outline: 2px solid var(--accent);

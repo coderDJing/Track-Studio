@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
-import hotkeys from 'hotkeys-js'
-import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
-import { v4 as uuidV4 } from 'uuid'
+import { ref, useTemplateRef, watch } from 'vue'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 import singleCheckbox from './singleCheckbox.vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { getSetPackageFailureLines } from '@renderer/utils/setPackageMessages'
 import { t } from '@renderer/utils/translate'
-import utils from '@renderer/utils/utils'
 import type { SetPackageImportDialogResult, SetPackagePickResult } from '@shared/setPackage'
 
 const props = defineProps<{
@@ -18,17 +16,16 @@ const props = defineProps<{
   cancelCallback?: () => void
 }>()
 useConfirmDialogPresence()
-const uuid = uuidV4()
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const chooseButton = useTemplateRef<HTMLButtonElement>('chooseButton')
+const { dialogVisible, closing = ref(false), closeWithAnimation } = useDialogTransition()
 const picked = ref<SetPackageImportDialogResult['picked'] | null>(null)
 const deleteSourceAfterImport = ref(false)
 const isPicking = ref(false)
 const errorLines = ref<string[]>([])
 
 const pickFile = async () => {
-  if (isPicking.value) return
+  if (isPicking.value || closing.value) return
   isPicking.value = true
   errorLines.value = []
   try {
@@ -50,13 +47,15 @@ const pickFile = async () => {
   }
 }
 const confirm = () => {
-  if (!picked.value || isPicking.value) return
+  if (!picked.value || isPicking.value || closing.value) return
   const result = { picked: picked.value, deleteSourceAfterImport: deleteSourceAfterImport.value }
   closeWithAnimation(() => props.confirmCallback?.(result))
 }
 const cancel = () => {
-  if (!isPicking.value) closeWithAnimation(() => props.cancelCallback?.())
+  if (!isPicking.value && !closing.value) closeWithAnimation(() => props.cancelCallback?.())
 }
+const { titleId: uuid, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
+
 const isInteractiveShortcutTarget = (target: EventTarget | null) =>
   typeof HTMLElement !== 'undefined' &&
   target instanceof HTMLElement &&
@@ -65,30 +64,54 @@ const isInteractiveShortcutTarget = (target: EventTarget | null) =>
       'button, a, input, textarea, select, [role="button"], [role="checkbox"], [role="radio"], [contenteditable]:not([contenteditable="false"])'
     )
   )
-onMounted(() => {
-  if (typeof shell.value?.focus === 'function') {
-    shell.value.focus({ preventScroll: true })
-  }
-  hotkeys('E,Enter', uuid, (event) => {
-    if (deleteSourceAfterImport.value || event?.isComposing || event?.keyCode === 229) return
-    if (event?.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
-    event?.preventDefault?.()
-    confirm()
-  })
-  hotkeys('Esc', uuid, (event) => {
-    if (event?.isComposing || event?.keyCode === 229) return
-    event?.preventDefault?.()
-    cancel()
-  })
-  utils.setHotkeysScpoe(uuid)
-})
-onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
-})
+
+const isTextEntryTarget = (target: EventTarget | null) =>
+  typeof HTMLElement !== 'undefined' &&
+  target instanceof HTMLElement &&
+  Boolean(
+    target.closest(
+      'input:not([type="checkbox"]):not([type="radio"]), textarea, select, [role="combobox"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
+
+const handleConfirmShortcut = (event: KeyboardEvent) => {
+  if (
+    closing.value ||
+    deleteSourceAfterImport.value ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return
+  const key = event.key.toLowerCase()
+  if (key !== 'e' && event.key !== 'Enter') return
+  if (event.key === 'Enter' && isInteractiveShortcutTarget(event.target)) return
+  if (key === 'e' && isTextEntryTarget(event.target)) return
+  runDialogShortcut(event, confirm)
+}
+
+watch(
+  isPicking,
+  (picking) => {
+    if (!picking && typeof document !== 'undefined' && document.activeElement === document.body) {
+      if (typeof chooseButton.value?.focus === 'function') {
+        chooseButton.value.focus({ preventScroll: true })
+      } else if (typeof shell.value?.focus === 'function') {
+        shell.value.focus({ preventScroll: true })
+      }
+    }
+  },
+  { flush: 'post' }
+)
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus?.({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -98,6 +121,8 @@ onUnmounted(() => {
       aria-modal="true"
       :aria-labelledby="`${uuid}-title`"
       @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
+      @keydown="handleConfirmShortcut"
     >
       <div :id="`${uuid}-title`" class="dialog-title dialog-header">
         {{ t('library.importSetPackage') }}
@@ -106,12 +131,13 @@ onUnmounted(() => {
         <p class="set-package-import-dialog__intro">{{ t('library.setPackageImportHint') }}</p>
         <div class="set-package-import-dialog__file-row">
           <bubbleBoxTrigger
-            class="set-package-import-dialog__path"
+            class="set-package-import-dialog__path selectable"
             :title="picked?.manifestPath || ''"
           >
             {{ picked?.manifestPath || t('library.setPackageChoosePlaceholder') }}
           </bubbleBoxTrigger>
           <button
+            ref="chooseButton"
             type="button"
             class="button"
             :disabled="isPicking"
@@ -129,7 +155,11 @@ onUnmounted(() => {
             })
           }}
         </p>
-        <div v-if="errorLines.length" class="set-package-import-dialog__error" role="alert">
+        <div
+          v-if="errorLines.length"
+          class="set-package-import-dialog__error selectable"
+          role="alert"
+        >
           <div v-for="(line, index) in errorLines" :key="index">{{ line }}</div>
         </div>
         <div class="set-package-import-dialog__cleanup">
@@ -217,9 +247,6 @@ p {
   border: 0;
   font: inherit;
   color: var(--text);
-}
-.button:hover:not(:disabled) {
-  color: #fff;
 }
 .button:focus-visible {
   outline: 2px solid var(--accent);

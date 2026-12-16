@@ -308,6 +308,7 @@ function choose(id: string, value: string) {
 }
 .batch-roster > div {
   padding: 6px 10px;
+  user-select: text;
 }
 .merge-notice,
 .copy-notice {
@@ -366,6 +367,7 @@ function choose(id: string, value: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  user-select: text;
 }
 .decision {
   min-width: 0;
@@ -440,6 +442,9 @@ details p {
   margin: 4px 0 7px 14px;
   user-select: text;
 }
+details strong {
+  user-select: text;
+}
 footer {
   flex: none;
   display: flex;
@@ -480,6 +485,12 @@ footer button.apply:hover:enabled {
 footer button:disabled {
   opacity: 0.5;
   cursor: default;
+  pointer-events: none;
+}
+footer button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 @media (max-width: 550px) {
   .review-scroll {

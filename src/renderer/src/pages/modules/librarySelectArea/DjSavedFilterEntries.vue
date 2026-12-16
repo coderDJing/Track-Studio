@@ -31,6 +31,7 @@ const sourceKey = computed(() => getDjSavedFilterSourceKey(browser))
 
 function openFilter(entry: SavedSongFilter) {
   if (
+    browser.loading ||
     !sourceKey.value ||
     entry.sourceLibrary !== sourceLibrary.value ||
     entry.sourceKey !== sourceKey.value
@@ -57,11 +58,11 @@ function openFilter(entry: SavedSongFilter) {
 
 <template>
   <SavedFilterEntries
-    v-if="sourceLibrary && sourceKey && !browser.loading"
+    v-if="sourceLibrary && sourceKey"
     :key="`${sourceLibrary}:${sourceKey}`"
     :source-library="sourceLibrary"
     :source-key="sourceKey"
-    :external-scope-options="scopeOptions"
+    :external-scope-options="browser.loading ? undefined : scopeOptions"
     :open-external-entry="openFilter"
   />
 </template>

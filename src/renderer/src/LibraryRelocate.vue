@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { LibraryRelocateProgress } from 'src/main/services/libraryRelocate/types'
@@ -13,7 +13,10 @@ type ActionFailure = {
 const progress = ref<LibraryRelocateProgress | null>(null)
 const action = ref<RelocateAction | null>(null)
 const actionFailure = ref<ActionFailure | null>(null)
+const mainRef = useTemplateRef<HTMLElement>('mainRef')
+const actionsRef = useTemplateRef<HTMLElement>('actionsRef')
 let progressRevision = 0
+let disposed = false
 
 const phase = computed(() => progress.value?.phase || 'preparing')
 const percent = computed(() => {
@@ -93,19 +96,43 @@ const formatBytes = (value: number) => {
 const applyProgress = (payload: unknown) => {
   if (payload && typeof payload !== 'object') return
   const next = (payload || null) as LibraryRelocateProgress | null
-  if (progress.value?.phase !== next?.phase) actionFailure.value = null
+  const prevPhase = progress.value?.phase
+  const prevCanCancel = progress.value?.canCancel
+  if (prevPhase !== next?.phase) actionFailure.value = null
   progress.value = next
+  if ((prevPhase !== next?.phase || prevCanCancel !== next?.canCancel) && action.value === null) {
+    void nextTick(restoreActionFocus)
+  }
 }
 
 const loadState = async () => {
   const revision = progressRevision
   const state: { progress: LibraryRelocateProgress | null } =
     await window.electron.ipcRenderer.invoke('library-relocate:get-state')
+  if (disposed) return
   if (revision === progressRevision) applyProgress(state.progress)
 }
 
+const restoreActionFocus = () => {
+  if (disposed || typeof document === 'undefined') return
+  const active = document.activeElement
+  if (active && active !== document.body && active !== mainRef.value) return
+  const nextTarget =
+    actionsRef.value?.querySelector<HTMLButtonElement>('button.button--primary:not(:disabled)') ??
+    actionsRef.value?.querySelector<HTMLButtonElement>('button:not(:disabled)') ??
+    mainRef.value
+  nextTarget?.focus({ preventScroll: true })
+}
+
 const invokeAction = async (next: RelocateAction) => {
-  if (action.value) return
+  if (action.value || disposed) return
+  if (
+    typeof document !== 'undefined' &&
+    document.activeElement &&
+    actionsRef.value?.contains(document.activeElement)
+  ) {
+    mainRef.value?.focus({ preventScroll: true })
+  }
   action.value = next
   actionFailure.value = null
   try {
@@ -115,12 +142,16 @@ const invokeAction = async (next: RelocateAction) => {
     }
     const result: { success: boolean; code?: string; message?: string } =
       await window.electron.ipcRenderer.invoke(`library-relocate:${next}`)
+    if (disposed) return
     if (!result.success) actionFailure.value = result
   } catch (error) {
     console.error('[library-relocate] action failed', next, error)
-    if (next !== 'get-state' || !progress.value) actionFailure.value = {}
+    if (!disposed && (next !== 'get-state' || !progress.value)) actionFailure.value = {}
   } finally {
-    action.value = null
+    if (!disposed) {
+      action.value = null
+      void nextTick(restoreActionFocus)
+    }
   }
 }
 
@@ -135,6 +166,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.electron.ipcRenderer.removeListener('library-relocate:progress', handleProgress)
 })
 </script>
@@ -144,7 +176,12 @@ onBeforeUnmount(() => {
     <div class="relocate-titlebar canDrag">
       <span class="title unselectable">{{ t('migration.moveDialog.title') }}</span>
     </div>
-    <main class="relocate-body" tabindex="0" :aria-label="t('migration.moveDialog.title')">
+    <main
+      ref="mainRef"
+      class="relocate-body"
+      tabindex="0"
+      :aria-label="t('migration.moveDialog.title')"
+    >
       <div id="relocate-status" class="relocate-status" role="status">{{ phaseTitle }}</div>
 
       <div v-if="showPromptActions" class="relocate-hint">{{ t('migration.moveHint.prompt') }}</div>
@@ -208,6 +245,7 @@ onBeforeUnmount(() => {
       <div
         v-if="errorText && (showFailedActions || showAbortOnly || showEnterLibrary)"
         class="relocate-error"
+        role="alert"
       >
         {{ errorText }}
       </div>
@@ -228,7 +266,7 @@ onBeforeUnmount(() => {
       class="relocate-footer canNotDrag"
     >
       <div v-if="actionErrorText" class="relocate-error" role="alert">{{ actionErrorText }}</div>
-      <div class="relocate-actions" :aria-busy="action !== null">
+      <div ref="actionsRef" class="relocate-actions" :aria-busy="action !== null">
         <button
           v-if="showAbort"
           type="button"
@@ -350,7 +388,7 @@ body {
 }
 
 .relocate-status {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .relocate-hint,

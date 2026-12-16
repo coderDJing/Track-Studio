@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref, type CSSProperties } from 'vue'
+import { nextTick, onUnmounted, ref, watch, type CSSProperties } from 'vue'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import { OVERLAY_GAP, OVERLAY_TOP } from '@renderer/utils/overlayLayout'
@@ -16,6 +16,7 @@ const SUBMENU_WIDTH = 200
 const props = defineProps<{ song: ISongInfo | null }>()
 const emit = defineEmits<{ close: [] }>()
 const musicSearchSubmenu = ref<MusicSearchProvider | null>(null)
+const groupRef = ref<HTMLDivElement | null>(null)
 const submenuRef = ref<HTMLDivElement | null>(null)
 const submenuStyle = ref<CSSProperties>({ visibility: 'hidden' })
 const providerButtonRefs = new Map<MusicSearchProvider, HTMLButtonElement>()
@@ -100,6 +101,13 @@ const handleProviderKeydown = (provider: MusicSearchProvider, event: KeyboardEve
 
 const handleSubmenuKeydown = (event: KeyboardEvent) => {
   const buttons = Array.from(submenuRef.value?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+  if (event.key === 'Tab') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeSubmenu(false)
+    emit('close')
+    return
+  }
   if (event.key === 'ArrowLeft' || event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -140,6 +148,8 @@ const showMusicSearchHint = async (messageKey: string) => {
 const handleMusicSearch = async (provider: MusicSearchProvider, mode: MusicSearchMode) => {
   const song = props.song
   if (!song) return
+  closeSubmenu(false)
+  emit('close')
   const resolution = resolveMusicSearch(provider, mode, song)
   if (!resolution.query) {
     await showMusicSearchHint(resolution.emptyMessageKey)
@@ -148,14 +158,36 @@ const handleMusicSearch = async (provider: MusicSearchProvider, mode: MusicSearc
   if (!(await openMusicSearch(provider, resolution.query))) {
     await showMusicSearchHint(getMusicSearchOpenFailedMessageKey(provider))
   }
-  musicSearchSubmenu.value = null
-  emit('close')
 }
+
+const handleDocumentFocusIn = (event: FocusEvent) => {
+  const target = event.target
+  if (typeof Node === 'undefined' || !(target instanceof Node)) return
+  if (groupRef.value?.contains(target) || submenuRef.value?.contains(target)) return
+  closeSubmenu(false)
+}
+
+const handleViewportChange = () => {
+  closeSubmenu(false)
+}
+
+watch(musicSearchSubmenu, (provider, _, onCleanup) => {
+  if (!provider || typeof document === 'undefined' || typeof window === 'undefined') return
+  document.addEventListener('focusin', handleDocumentFocusIn, true)
+  window.addEventListener('scroll', handleViewportChange, true)
+  window.addEventListener('resize', handleViewportChange)
+  onCleanup(() => {
+    document.removeEventListener('focusin', handleDocumentFocusIn, true)
+    window.removeEventListener('scroll', handleViewportChange, true)
+    window.removeEventListener('resize', handleViewportChange)
+  })
+})
 
 onUnmounted(clearCloseTimer)
 </script>
 <template>
   <div
+    ref="groupRef"
     style="padding: 5px 5px; border-bottom: 1px solid var(--border)"
     @mouseleave="scheduleSubmenuClose"
   >

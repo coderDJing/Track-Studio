@@ -244,7 +244,11 @@ export function usePlaybackRangeController(options: PlaybackRangeControllerOptio
 
     options.setPreviousTime(targetRange.startSec)
     playerCurrentSeconds.value = targetRange.startSec
-    player.play(targetRange.startSec)
+    if (player.isPlaying()) {
+      player.play(targetRange.startSec)
+    } else {
+      player.seek(targetRange.startSec, false)
+    }
   }
 
   const queueCurrentSongSectionAnalysis = () => {
@@ -271,7 +275,11 @@ export function usePlaybackRangeController(options: PlaybackRangeControllerOptio
     if (currentTime >= targetRange.startSec - rangeStopTolerance) return
     options.setPreviousTime(targetRange.startSec)
     playerCurrentSeconds.value = targetRange.startSec
-    player.play(targetRange.startSec)
+    if (player.isPlaying()) {
+      player.play(targetRange.startSec)
+    } else {
+      player.seek(targetRange.startSec, false)
+    }
   }
 
   watch(

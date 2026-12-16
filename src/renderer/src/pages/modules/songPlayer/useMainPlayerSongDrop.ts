@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import { isNeteasePendingPath, isNeteasePreviewUrl } from '@shared/netease'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -83,6 +83,18 @@ export function useMainPlayerSongDrop() {
     enterDepth = 0
     dropHover.value = false
   }
+
+  onMounted(() => {
+    if (typeof window === 'undefined') return
+    window.addEventListener('dragend', resetHover, true)
+    window.addEventListener('drop', resetHover, true)
+  })
+
+  onUnmounted(() => {
+    if (typeof window === 'undefined') return
+    window.removeEventListener('dragend', resetHover, true)
+    window.removeEventListener('drop', resetHover, true)
+  })
 
   const handleDragEnter = (event: DragEvent) => {
     if (isSongCartDrag()) {

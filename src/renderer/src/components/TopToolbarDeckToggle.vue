@@ -8,6 +8,7 @@ const collapsed = defineModel<boolean>({ required: true })
   <button
     type="button"
     class="deck-toggle"
+    data-native-space-activation
     :aria-expanded="!collapsed"
     aria-controls="horizontal-deck-workspace"
     @click="collapsed = !collapsed"
@@ -38,16 +39,16 @@ const collapsed = defineModel<boolean>({ required: true })
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
+  &[aria-expanded='false'] {
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+    color: var(--text);
+  }
   &:hover {
     background: var(--hover);
     color: var(--text);
   }
   &:focus-visible {
     outline: 1px solid var(--accent);
-  }
-  &[aria-expanded='false'] {
-    background: color-mix(in srgb, var(--accent) 12%, var(--bg));
-    color: var(--text);
   }
   span {
     grid-area: 1 / 2;

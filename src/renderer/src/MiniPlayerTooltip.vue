@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { MINI_PLAYER_CHANNELS, type MiniPlayerTooltipPayload } from '@shared/miniPlayerWindow'
-import shortcutIconAsset from '@renderer/assets/shortcutIcon.svg?asset'
 
-const shortcutIcon = shortcutIconAsset
 const payload = ref<MiniPlayerTooltipPayload | null>(null)
 const rootRef = ref<HTMLElement | null>(null)
 let resizeObserver: ResizeObserver | null = null
@@ -64,7 +62,7 @@ onUnmounted(() => {
     <div class="frkb-bubble-row">
       <span>{{ payload.title }}</span>
       <div v-if="payload.shortcut" class="frkb-bubble-shortcut">
-        <img :src="shortcutIcon" draggable="false" alt="" />
+        <span class="frkb-bubble-shortcut-icon" aria-hidden="true"></span>
         <span>{{ payload.shortcut }}</span>
       </div>
     </div>
@@ -96,7 +94,7 @@ onUnmounted(() => {
 
 .frkb-bubble-row > span {
   flex: 0 1 auto;
-  white-space: normal;
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 
@@ -106,9 +104,14 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  img {
-    width: 16px;
-    height: 16px;
-  }
+}
+
+.frkb-bubble-shortcut-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  background-color: currentColor;
+  -webkit-mask: url('@renderer/assets/shortcutIcon.svg') center / contain no-repeat;
+  mask: url('@renderer/assets/shortcutIcon.svg') center / contain no-repeat;
 }
 </style>

@@ -174,9 +174,9 @@
 }
 
 .cell-title--curated-artist-hit {
-  color: #c8a23c;
+  color: var(--curated-artist-hit-color);
   font-weight: 600;
-  text-shadow: 0 0 10px rgba(200, 162, 60, 0.18);
+  text-shadow: var(--curated-artist-hit-shadow);
 }
 
 .qq-set-download-state {

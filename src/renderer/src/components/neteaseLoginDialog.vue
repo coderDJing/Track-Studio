@@ -1,17 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import hotkeys from 'hotkeys-js'
-import { v4 as uuidV4 } from 'uuid'
-import utils from '../utils/utils'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import BubbleBox from './bubbleBox.vue'
 import NeteaseCredentialForm from './NeteaseCredentialForm.vue'
-import {
-  isNeteaseSocialMethod,
-  neteaseLoginMethods,
-  type NeteaseLoginMethod
-} from '@shared/neteaseLogin'
+import { neteaseLoginMethods, type NeteaseLoginMethod } from '@shared/neteaseLogin'
 
 const props = defineProps<{
   provider?: 'netease' | 'qqmusic'
@@ -42,33 +37,13 @@ const scanApp = computed(() =>
 )
 const dialogElement = ref<HTMLElement | null>(null)
 const closeAnchor = ref<HTMLElement | null>(null)
-let previousFocus: HTMLElement | null = null
-
-function keepFocus(event: KeyboardEvent) {
-  const elements = dialogElement.value?.querySelectorAll<HTMLElement>(
-    'button:not(:disabled), input:not(:disabled):not([type=radio]), input[type=radio]:checked'
-  )
-  if (!elements?.length) return
-  const first = elements[0]
-  const last = elements[elements.length - 1]
-  if (
-    event.shiftKey &&
-    (document.activeElement === first || document.activeElement === dialogElement.value)
-  ) {
-    event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first.focus()
-  }
-}
 
 const prefix = isQq ? 'qqmusic' : 'netease'
 let generation = 0
 let disposed = false
 let polling = false
-const uuid = uuidV4()
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
 
 const qrDataUrl = ref('')
 const status = ref<'loading' | 'ready' | 'scanned' | 'expired' | 'failed'>('loading')
@@ -106,6 +81,7 @@ const close = (ok: boolean) => {
 const cancel = () => {
   close(false)
 }
+const { titleId: uuid, keepTabInDialog, handleEscape } = useScopedDialogFocus(dialogElement, cancel)
 
 const succeed = () => {
   close(true)
@@ -195,7 +171,6 @@ const startLogin = async () => {
     qrDataUrl.value = String(result?.qrDataUrl || '')
     status.value = ticket.value && (!qrMode.value || qrDataUrl.value) ? 'ready' : 'failed'
     if (status.value === 'ready' && qrMode.value) startPolling()
-    else if (ticket.value && isNeteaseSocialMethod(channel.value)) await openWeb()
   } catch (error) {
     if (request !== generation || disposed) return
     status.value = 'failed'
@@ -203,13 +178,17 @@ const startLogin = async () => {
   }
 }
 
+watch(
+  [status, webPending],
+  () => {
+    if (!disposed && typeof document !== 'undefined' && document.activeElement === document.body) {
+      dialogElement.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
+
 onMounted(() => {
-  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  dialogElement.value?.focus()
-  hotkeys('Esc', uuid, () => {
-    cancel()
-  })
-  utils.setHotkeysScpoe(uuid)
   void startLogin()
 })
 
@@ -217,13 +196,15 @@ onUnmounted(() => {
   disposed = true
   cancelTicket()
   clearTimer()
-  utils.delHotkeysScope(uuid)
-  if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
 })
 </script>
 
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="dialogElement?.focus({ preventScroll: true })"
+  >
     <section
       ref="dialogElement"
       v-dialog-drag="'.dialog-title'"
@@ -233,8 +214,8 @@ onUnmounted(() => {
       aria-modal="true"
       :aria-labelledby="uuid"
       tabindex="-1"
-      @keydown.tab="keepFocus"
-      @keydown.esc.stop.prevent="cancel"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
       <header class="dialog-title login-header">
         <span class="brand-mark" aria-hidden="true"></span>
@@ -665,6 +646,7 @@ onUnmounted(() => {
 }
 .web-pane .primary:disabled {
   opacity: 0.55;
+  cursor: default;
 }
 .feedback {
   align-self: stretch;

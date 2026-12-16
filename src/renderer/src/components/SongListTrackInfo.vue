@@ -1,10 +1,50 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
+import { useRuntimeStore } from '@renderer/stores/runtime'
 import { formatTimestampMs } from '@renderer/utils/recycleBinDisplay'
+import { resolveSongListKeyDisplayStyle } from '@renderer/utils/songListFieldDisplay'
 import { t } from '@renderer/utils/translate'
+import { hasDjFrkbAnalysisField, type DjFrkbAnalysisField } from '@shared/djFrkbAnalysis'
+import { getKeyDisplayText } from '@shared/keyDisplay'
+import { summarizeSongBeatGridV2Bpm } from '@shared/songBeatGridMapV2'
 
 const { song, selectionCount } = defineProps<{ song?: ISongInfo; selectionCount: number }>()
+const runtime = useRuntimeStore()
+
+const keyStyle = computed(() => resolveSongListKeyDisplayStyle(runtime.setting.keyDisplayStyle))
+const formatKeyValue = (raw: string | undefined) => {
+  const text = String(raw || '').trim()
+  if (!text) return t('tracks.usbOriginalEmpty')
+  const display = getKeyDisplayText(text, keyStyle.value)
+  return display.toLowerCase() === 'o' ? t('player.keyDisplayNone') : display
+}
+const formatBpmNumber = (raw: number | undefined) =>
+  typeof raw === 'number' && Number.isFinite(raw) && raw > 0
+    ? raw.toFixed(2).replace(/\.?0+$/, '')
+    : t('tracks.usbOriginalEmpty')
+
+const usbFrkbFields = computed<DjFrkbAnalysisField[]>(() =>
+  song?.externalSourceKind === 'usb' && Array.isArray(song.frkbAnalysis?.fields)
+    ? song.frkbAnalysis.fields
+    : []
+)
+const usbFieldLabelKeyMap: Record<DjFrkbAnalysisField, string> = {
+  grid: 'tracks.usbOverlayFieldGrid',
+  key: 'columns.key',
+  waveform: 'tracks.reanalysisOptionWaveform',
+  energy: 'columns.energy',
+  structure: 'tracks.reanalysisOptionStructure'
+}
+const currentBpmDisplay = computed(() =>
+  song
+    ? summarizeSongBeatGridV2Bpm(song.beatGridMap, song.bpm).displayText ||
+      formatBpmNumber(song.bpm)
+    : '—'
+)
+const originalUsbBpmDisplay = computed(() => formatBpmNumber(song?.frkbAnalysis?.deviceBpm))
+const currentKeyDisplay = computed(() => formatKeyValue(song?.key))
+const originalUsbKeyDisplay = computed(() => formatKeyValue(song?.frkbAnalysis?.deviceKey))
 
 const localPath = computed(() => {
   const path = song?.neteaseLocalPath || song?.filePath || ''
@@ -37,6 +77,37 @@ const bitrate = computed(() => {
         <h3>{{ song.title || fileName || '—' }}</h3>
         <p v-if="song.artist">{{ song.artist }}</p>
       </div>
+      <section v-if="usbFrkbFields.length">
+        <h4 class="section-title">{{ t('tracks.usbNativeComparisonTitle') }}</h4>
+        <dl class="usb-compare-card">
+          <div v-if="hasDjFrkbAnalysisField(song, 'grid')" class="usb-compare-row">
+            <dt>{{ t('columns.bpm') }}</dt>
+            <dd>
+              <span class="usb-compare-current">{{ currentBpmDisplay }}</span>
+              <span class="usb-compare-native">{{
+                t('tracks.usbOriginalValueParen', { value: originalUsbBpmDisplay })
+              }}</span>
+            </dd>
+          </div>
+          <div v-if="hasDjFrkbAnalysisField(song, 'key')" class="usb-compare-row">
+            <dt>{{ t('columns.key') }}</dt>
+            <dd>
+              <span class="usb-compare-current">{{ currentKeyDisplay }}</span>
+              <span class="usb-compare-native">{{
+                t('tracks.usbOriginalValueParen', { value: originalUsbKeyDisplay })
+              }}</span>
+            </dd>
+          </div>
+          <div class="usb-compare-tags-row">
+            <dt>{{ t('tracks.usbOverlayActiveLabel') }}</dt>
+            <dd class="usb-compare-tags">
+              <span v-for="field in usbFrkbFields" :key="field" class="usb-compare-chip">{{
+                t(usbFieldLabelKeyMap[field])
+              }}</span>
+            </dd>
+          </div>
+        </dl>
+      </section>
       <section>
         <h4 class="section-title">{{ t('tracks.trackFileDetails') }}</h4>
         <dl class="file-specs">
@@ -147,6 +218,62 @@ dt {
   margin: 0;
   font-size: 12px;
   font-weight: 500;
+}
+
+.usb-compare-card {
+  display: grid;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-elev);
+}
+
+.usb-compare-row,
+.usb-compare-tags-row {
+  display: grid;
+  gap: 3px;
+  padding: 7px 8px;
+}
+
+.usb-compare-row + .usb-compare-row,
+.usb-compare-row + .usb-compare-tags-row {
+  border-top: 1px solid var(--divider);
+}
+
+.usb-compare-row dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.usb-compare-current {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.usb-compare-native {
+  font-size: 11px;
+  color: var(--text-weak);
+}
+
+.usb-compare-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.usb-compare-chip {
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--divider);
+  background: var(--bg-chrome);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .file-location {

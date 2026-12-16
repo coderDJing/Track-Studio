@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { t } from '@renderer/utils/translate'
 import type { CuratedLibrarySyncJoinMode } from '../../../shared/curatedLibrarySync'
@@ -29,7 +30,8 @@ const props = defineProps<{
 }>()
 
 const shell = useTemplateRef<HTMLElement>('shell')
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const backButton = useTemplateRef<HTMLButtonElement>('backButton')
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 const pendingMode = ref<CuratedLibrarySyncJoinMode | null>(null)
 
 const options: Array<{
@@ -94,20 +96,24 @@ const confirmLines = computed(() => {
 })
 
 const requestChoose = (mode: CuratedLibrarySyncJoinMode) => {
+  if (closing.value) return
   pendingMode.value = mode
 }
 
 const backToChoose = () => {
+  if (closing.value) return
   pendingMode.value = null
 }
 
 const confirmPending = () => {
+  if (closing.value) return
   const mode = pendingMode.value
   if (!mode) return
   closeWithAnimation(() => emits('choose', mode))
 }
 
 const cancel = () => {
+  if (closing.value) return
   if (pendingMode.value) {
     pendingMode.value = null
     return
@@ -115,13 +121,27 @@ const cancel = () => {
   closeWithAnimation(() => emits('cancel'))
 }
 
+useConfirmDialogPresence()
 const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
+
+watch(
+  pendingMode,
+  (mode) => {
+    if (mode) {
+      backButton.value?.focus({ preventScroll: true })
+    } else if (typeof document !== 'undefined' && document.activeElement === document.body) {
+      shell.value?.focus({ preventScroll: true })
+    }
+  },
+  { flush: 'post' }
+)
 </script>
 <template>
   <div
     class="dialog unselectable"
     :class="{ 'dialog-visible': dialogVisible }"
     style="font-size: 14px; z-index: var(--z-dialog-raised)"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <div
       ref="shell"
@@ -129,6 +149,7 @@ const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, c
       class="inner join-dialog"
       role="dialog"
       aria-modal="true"
+      :inert="closing"
       tabindex="-1"
       :aria-labelledby="titleId"
       @keydown.tab.capture="keepTabInDialog"
@@ -198,7 +219,7 @@ const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, c
       </OverlayScrollbarsComponent>
       <div class="dialog-footer">
         <template v-if="pendingMode">
-          <button type="button" class="button" @click="backToChoose()">
+          <button ref="backButton" type="button" class="button" @click="backToChoose()">
             {{ t('cloudSync.curatedLibrary.joinConfirmBack') }} <kbd aria-hidden="true">Esc</kbd>
           </button>
           <button

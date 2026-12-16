@@ -1,17 +1,14 @@
 <script setup lang="ts">
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
-import { onMounted, onUnmounted, computed, useTemplateRef } from 'vue'
+import { onMounted, computed, useTemplateRef } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import type { OverlayScrollbars } from 'overlayscrollbars'
-import { getDialogTabStops, useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { getDialogTabStops, useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
-import utils from '../utils/utils'
-import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import bubbleBoxTrigger from './bubbleBoxTrigger.vue'
 
-const uuid = uuidV4()
 useConfirmDialogPresence()
 const props = defineProps({
   title: {
@@ -70,24 +67,31 @@ const props = defineProps({
   }
 })
 const emits = defineEmits(['confirm', 'cancel'])
-const { dialogVisible, closeWithAnimation } = useDialogTransition()
+const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
 const shell = useTemplateRef<HTMLElement>('shell')
 const cancelButton = useTemplateRef<HTMLButtonElement>('cancelButton')
-const { keepTabInDialog } = useDialogFocus(shell)
 
 const confirm = () => {
-  if (props.confirmDisabled) return
+  if (props.confirmDisabled || closing.value) return
+  shell.value?.focus({ preventScroll: true })
   closeWithAnimation(() => {
     emits('confirm')
     props.confirmCallback?.()
   })
 }
 const cancel = () => {
+  if (closing.value) return
+  shell.value?.focus({ preventScroll: true })
   closeWithAnimation(() => {
     emits('cancel')
     props.cancelCallback?.()
   })
 }
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, cancel, { focusShell: false })
 
 // 计算容器样式：
 // - 当传入 innerHeight 且 > 0 时，使用固定高度
@@ -162,15 +166,14 @@ onMounted(() => {
   const initial =
     field || (!allowQuickConfirm.value || props.confirmDisabled ? cancelButton.value : shell.value)
   initial?.focus({ preventScroll: true })
-  utils.setHotkeysScpoe(uuid)
 })
-onUnmounted(() => utils.delHotkeysScope(uuid))
 </script>
 <template>
   <div
     class="dialog unselectable"
     :class="{ 'dialog-visible': dialogVisible }"
     style="font-size: 14px"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <div
       v-dialog-drag="'.dialog-title'"
@@ -179,7 +182,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
       ref="shell"
       tabindex="-1"
       @keydown.tab.capture="keepTabInDialog"
-      @keydown.esc.stop="runDialogShortcut($event, cancel)"
+      @keydown.esc="handleEscape"
       @keydown="handleActionShortcut"
       role="dialog"
       aria-modal="true"
@@ -191,6 +194,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
       </div>
       <OverlayScrollbarsComponent
         class="confirm-dialog__scroll-shell"
+        :inert="closing"
         element="div"
         :options="confirmDialogScrollOptions"
         defer
@@ -209,7 +213,7 @@ onUnmounted(() => utils.delHotkeysScope(uuid))
           <slot :confirm="confirm" :cancel="cancel" />
         </div>
       </OverlayScrollbarsComponent>
-      <div class="dialog-footer">
+      <div class="dialog-footer" :inert="closing">
         <button
           type="button"
           class="button"

@@ -161,17 +161,31 @@ export const useHorizontalBrowsePlaybackToggle = ({
     trackPause(['bottom'], pauseDeck('bottom'))
   }
 
-  const startLinked = async ({ source, isCurrent }: PlayRequest) => {
+  const startLinked = async ({ source, decks, isCurrent }: PlayRequest) => {
     await params.commitDeckStatesToNative()
     if (!isCurrent()) return
     if ((await params.ensureDualTransportSync?.(source)) === false || !isCurrent()) return
     const { leader, follower } = resolveHorizontalBrowseLinkedDeckPlaybackOrder(source, params)
+    const leaderPath = fileKey(leader)
     for (const deck of [leader, follower]) {
       params.startDeckRenderPlaybackClock(deck, params.resolveDeckRenderCurrentSeconds(deck))
     }
     await params.nativeTransport.setPlaying(leader, true)
-    if (!isCurrent()) return
-    await params.nativeTransport.setPlaying(follower, true)
+    if (!isCurrent()) {
+      if (fileKey(leader) === leaderPath && !requests[leader]?.isCurrent()) {
+        await params.nativeTransport.setPlaying(leader, false).catch(() => undefined)
+        params.syncDeckRenderState({ force: 'all' })
+      }
+      return
+    }
+    try {
+      await params.nativeTransport.setPlaying(follower, true)
+    } catch (error) {
+      if (fileKey(leader) === leaderPath && decks.includes(leader)) {
+        await params.nativeTransport.setPlaying(leader, false).catch(() => undefined)
+      }
+      throw error
+    }
     if (isCurrent()) params.syncDeckRenderState({ force: 'all' })
   }
 
@@ -252,7 +266,10 @@ export const useHorizontalBrowsePlaybackToggle = ({
       if (linked) await startLinked(request)
       else await startSingle(request)
     } catch (error) {
-      if (isCurrent()) console.error('[horizontal-browse] play failed', error)
+      if (isCurrent()) {
+        console.error('[horizontal-browse] play failed', error)
+        params.syncDeckRenderState({ force: linked ? 'all' : source })
+      }
     } finally {
       if (!request.waiting || !isCurrent()) clearRequest(request)
       finishTiming()
@@ -275,7 +292,13 @@ export const useHorizontalBrowsePlaybackToggle = ({
       }
       return
     }
-    if (requests[source]?.isCurrent()) return
+    const existingRequest = requests[source]
+    if (existingRequest?.isCurrent()) {
+      if (existingRequest.waiting || deckPendingPlayOnLoad[source]) {
+        clearRequest(existingRequest)
+      }
+      return
+    }
     const mode = params.resolveBrowseViewMode?.()
     const paths = decks.map(fileKey)
     const request: PlayRequest = {

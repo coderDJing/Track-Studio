@@ -1,58 +1,101 @@
 <script setup lang="ts">
-import { useTemplateRef } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 import BubbleBox from '@renderer/components/bubbleBox.vue'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 
-defineProps<{ name: string; active: boolean; missingCount: number }>()
+const props = defineProps<{
+  entryId?: string
+  name: string
+  active: boolean
+  missingCount: number
+}>()
 const emit = defineEmits<{
   open: []
   menu: [event: MouseEvent]
   editScope: [anchor: HTMLButtonElement | null]
 }>()
 const entryButton = useTemplateRef<HTMLButtonElement>('entryButton')
-const missingBubble = useTemplateRef<InstanceType<typeof BubbleBox>>('missingBubble')
+const nameSpan = useTemplateRef<HTMLSpanElement>('nameSpan')
+const warnButton = useTemplateRef<HTMLButtonElement>('warnButton')
+const missingHint = computed(() =>
+  props.missingCount
+    ? `${t('savedFilters.unavailableTargets', { count: props.missingCount })} · ${t('savedFilters.editScope')}`
+    : ''
+)
 
 function editScope() {
-  missingBubble.value?.hide()
-  emit('editScope', entryButton.value)
+  emit('editScope', warnButton.value ?? entryButton.value)
 }
 </script>
 
 <template>
-  <button
-    ref="entryButton"
-    type="button"
-    class="saved-filter-entry"
-    :aria-current="active ? 'true' : undefined"
-    @click="emit('open')"
-    @contextmenu.stop.prevent="emit('menu', $event)"
+  <div
+    class="saved-filter-entry-row"
+    :class="{ 'is-active': active, 'has-missing': missingCount > 0 }"
   >
-    {{ name }}
-  </button>
-  <BubbleBox
-    v-if="missingCount"
-    ref="missingBubble"
-    :dom="entryButton"
-    :show-delay="300"
-    :hide-delay="320"
-    interactive
-  >
-    <button type="button" class="saved-filter-entry__repair" @click.stop="editScope">
-      <span>{{ t('savedFilters.unavailableTargets', { count: missingCount }) }}</span>
-      <span class="saved-filter-entry__repair-label">{{ t('savedFilters.editScope') }}</span>
+    <button
+      ref="entryButton"
+      type="button"
+      class="saved-filter-entry"
+      :data-entry-id="entryId"
+      :aria-current="active ? 'true' : undefined"
+      @click="emit('open')"
+      @contextmenu.stop.prevent="emit('menu', $event)"
+    >
+      <span ref="nameSpan" class="saved-filter-entry__name">{{ name }}</span>
     </button>
-  </BubbleBox>
-  <BubbleBox v-else :dom="entryButton" :title="name" only-when-overflow />
+    <bubbleBoxTrigger
+      v-if="missingCount"
+      tag="span"
+      class="saved-filter-entry__warn-anchor"
+      :title="missingHint"
+    >
+      <button
+        ref="warnButton"
+        type="button"
+        class="saved-filter-entry__warn"
+        :aria-label="`${name} — ${missingHint}`"
+        @click.stop="editScope"
+      >
+        !
+      </button>
+    </bubbleBoxTrigger>
+    <BubbleBox :dom="nameSpan" :title="name" only-when-overflow />
+  </div>
 </template>
 
 <style scoped>
-.saved-filter-entry {
+.saved-filter-entry-row {
   position: relative;
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
+  display: flex;
+  align-items: center;
   min-width: 0;
   height: 26px;
+  border-radius: 4px;
+}
+.saved-filter-entry-row:hover,
+.saved-filter-entry-row.is-active {
+  background-color: var(--hover);
+}
+.saved-filter-entry-row.is-active::before {
+  position: absolute;
+  inset-block: 5px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  content: '';
+  pointer-events: none;
+}
+.saved-filter-entry {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 100%;
   padding: 0 8px 0 23px;
   border: 0;
   border-radius: 4px;
@@ -62,48 +105,49 @@ function editScope() {
   font-size: 13px;
   line-height: 26px;
   text-align: start;
+  cursor: pointer;
+}
+.saved-filter-entry-row.has-missing .saved-filter-entry {
+  padding-right: 4px;
+}
+.saved-filter-entry__name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: default;
-}
-.saved-filter-entry:hover,
-.saved-filter-entry[aria-current='true'] {
-  background-color: var(--hover);
 }
 .saved-filter-entry:focus-visible {
   outline: 1px dashed var(--text);
   outline-offset: -3px;
 }
-.saved-filter-entry[aria-current='true']::before {
-  position: absolute;
-  inset-block: 5px;
-  inset-inline-start: 0;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--accent);
-  content: '';
+.saved-filter-entry__warn-anchor {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
 }
-.saved-filter-entry__repair {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px 9px;
-  align-items: baseline;
+.saved-filter-entry__warn {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
   padding: 0;
-  border: 0;
-  color: inherit;
-  background: transparent;
-  text-align: start;
+  border: 1px solid color-mix(in srgb, var(--warning-text) 55%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--warning-text) 14%, transparent);
+  color: var(--warning-text);
   font: inherit;
-  cursor: default;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
 }
-.saved-filter-entry__repair-label {
-  white-space: nowrap;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.saved-filter-entry__warn:hover {
+  background: color-mix(in srgb, var(--warning-text) 24%, transparent);
 }
-.saved-filter-entry__repair:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 2px;
+.saved-filter-entry__warn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 </style>

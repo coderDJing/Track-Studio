@@ -39,6 +39,8 @@ import {
   sortLibraryTreeChildren
 } from '@renderer/utils/libraryTreeSort'
 import { showNearMouseTip } from '@renderer/utils/nearMouseTip'
+import { buildPlaylistDeleteConfirmOptions } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
+import { clearSongsAreaPaneBySongListUUID } from '@renderer/utils/songsAreaSplit'
 import type { IDir, IMenu } from '../../../../types/globals'
 const listIcon = listIconAsset
 type PlaylistContentChangedPayload = {
@@ -93,67 +95,86 @@ const createFolderMenuKey = 'library.createFolder'
 const renameMenuKey = 'common.rename'
 const deleteMenuKey = 'common.delete'
 const deletePlaylistMenuKey = 'playlist.deletePlaylist'
-const myInputHandleInput = (event: Event) => {
-  if (event instanceof InputEvent && event.isComposing) return
-  const newName = operationInputValue.value
-  const nameError = libraryNodeNameError(newName, runtime.setting.platform || runtime.platform)
-  let hintShouldShow = false
-  let hintText = ''
 
-  if (!fatherDirData) return // Keep existing null check
+const getPlatform = () => runtime.setting.platform || runtime.platform
+const isCaseInsensitivePlatform = () => {
+  const p = String(getPlatform() || '').toLowerCase()
+  return p === 'win32' || p === 'darwin'
+}
 
+const validateNodeName = (
+  rawName: string,
+  options?: { ignoreUuid?: string }
+): { valid: boolean; normalizedName: string; hintText: string } => {
+  const trimmed = rawName.trim()
+  const nameError = libraryNodeNameError(trimmed, getPlatform())
   if (nameError) {
-    hintText = t(nameError)
-    hintShouldShow = true
-  } else {
-    const exists = fatherDirData.children?.some((obj) => obj.dirName === newName)
-    if (exists) {
-      hintText = t('library.nameAlreadyExists', { name: newName })
-      hintShouldShow = true
+    return { valid: false, normalizedName: trimmed, hintText: t(nameError) }
+  }
+  const caseInsensitive = isCaseInsensitivePlatform()
+  const targetCompare = caseInsensitive ? trimmed.toLocaleLowerCase() : trimmed
+  const exists = fatherDirData?.children?.some((obj) => {
+    if (options?.ignoreUuid && obj.uuid === options.ignoreUuid) return false
+    const siblingName = String(obj.dirName || '').trim()
+    if (!siblingName) return false
+    return (caseInsensitive ? siblingName.toLocaleLowerCase() : siblingName) === targetCompare
+  })
+  if (exists) {
+    return {
+      valid: false,
+      normalizedName: trimmed,
+      hintText: t('library.nameAlreadyExists', { name: trimmed })
     }
   }
+  return { valid: true, normalizedName: trimmed, hintText: '' }
+}
 
-  inputHintText.value = hintText
-  inputHintShow.value = hintShouldShow
+const syncCreateValidation = () => {
+  const result = validateNodeName(operationInputValue.value)
+  inputHintText.value = result.hintText
+  inputHintShow.value = !result.valid
+  return result
+}
+
+const myInputHandleInput = (event?: Event) => {
+  if (event instanceof InputEvent && event.isComposing) return
+  if (!fatherDirData) return
+  syncCreateValidation()
 }
 
 const inputKeyDownEnter = () => {
-  // Rely on inputHintShow which is now correctly updated
-  if (inputHintShow.value || operationInputValue.value === '') {
-    if (!inputHintShow.value) {
-      inputHintText.value = t('library.nameRequired')
-      inputHintShow.value = true
+  const result = syncCreateValidation()
+  if (!result.valid) return
+  myInput.value?.blur()
+}
+
+const resetDraftNode = () => {
+  if (dirData && dirData.dirName == '') {
+    const siblings = fatherDirData?.children
+    const index = siblings?.findIndex((item) => item.uuid === props.uuid) ?? -1
+    if (siblings && index >= 0) {
+      siblings.splice(index, 1)
     }
-    return
   }
-  myInput.value?.blur() // Proceed to blur if valid
+  operationInputValue.value = ''
+  inputHintShow.value = false
 }
 
 const inputKeyDownEsc = () => {
-  operationInputValue.value = '' // Clear value on Esc
-  inputHintShow.value = false // Hide hint
-  inputBlurHandle() // Trigger blur logic (which handles cleanup if needed)
+  resetDraftNode()
 }
 
 const inputHintText = ref('')
 let disposed = false
 const inputBlurHandle = async () => {
-  if (inputHintShow.value || operationInputValue.value == '') {
-    if (dirData && dirData.dirName == '') {
-      const siblings = fatherDirData?.children
-      const index = siblings?.findIndex((item) => item.uuid === props.uuid) ?? -1
-      if (siblings && index >= 0) {
-        siblings.splice(index, 1)
-      }
-    }
-    operationInputValue.value = ''
-    inputHintShow.value = false
-    return
-  }
-
   if (!fatherDirData) return
   if (fatherDirData.children === undefined) {
     throw new Error(`fatherDirData.children error: ${JSON.stringify(fatherDirData.children)}`)
+  }
+  const validation = syncCreateValidation()
+  if (!validation.valid) {
+    resetDraftNode()
+    return
   }
 
   if (dirData) {
@@ -162,7 +183,7 @@ const inputBlurHandle = async () => {
         item.order++
       }
     }
-    dirData.dirName = operationInputValue.value
+    dirData.dirName = validation.normalizedName
     dirData.order = 1
     dirData.children = []
     operationInputValue.value = ''
@@ -223,56 +244,62 @@ const menuArr = ref<IMenu[][]>(
     : [[{ menuName: renameMenuKey }, { menuName: deletePlaylistMenuKey }]]
 )
 const deleteDir = async () => {
+  if (runtime.isProgressing) return
   if (dirData?.type === 'mixtapeList') {
     const allowed = await libraryUtils.ensureMixtapeDeleteAllowed(props.uuid)
     if (!allowed) return
   }
-  let libraryTree = libraryUtils.getLibraryTreeByUUID(props.uuid)
+  const libraryTree = libraryUtils.getLibraryTreeByUUID(props.uuid)
   if (libraryTree === null) {
     throw new Error(`libraryTree error: ${JSON.stringify(libraryTree)}`)
   }
-
-  // --- Add logic to update songsArea and playingData ---
-  let uuids = libraryUtils.getAllUuids(libraryTree) // Get all UUIDs within the item being deleted
-
-  // If the deleted item or its children contain the currently viewed songlist
-  if (uuids.indexOf(runtime.songsArea.songListUUID) !== -1) {
-    runtime.songsArea.songListUUID = '' // Clear the currently viewed songlist
-    // Optionally clear other related states like selectedSongFilePath, songInfoArr if necessary
-    runtime.songsArea.selectedSongFilePath.length = 0
-    runtime.songsArea.songInfoArr = []
-    runtime.songsArea.totalSongCount = 0
-  }
-  // If the deleted item or its children contain the currently playing songlist
-  if (uuids.indexOf(runtime.playingData.playingSongListUUID) !== -1) {
-    runtime.playingData.playingSongListUUID = '' // Clear playing songlist UUID
-    runtime.playingData.playingSongListData = [] // Clear playing list data
-    runtime.playingData.playingSong = null // Clear the currently playing song
-  }
-  // --- End added logic ---
-
   if (!fatherDirData) return
-
-  let deleteIndex: number | undefined
   if (fatherDirData.children === undefined) {
     throw new Error(`fatherDirData.children error: ${JSON.stringify(fatherDirData.children)}`)
   }
-  for (let index in fatherDirData.children) {
-    if (fatherDirData.children[index]?.uuid === dirData.uuid) {
-      deleteIndex = Number(index)
-      continue
+
+  runtime.isProgressing = true
+  try {
+    const uuids = libraryUtils.getAllUuids(libraryTree)
+
+    for (const deletedUuid of uuids) {
+      clearSongsAreaPaneBySongListUUID(runtime, deletedUuid)
     }
-    if (fatherDirData.children[index].order && dirData.order) {
-      if (fatherDirData.children[index].order > dirData.order) {
-        fatherDirData.children[index].order--
+    if (uuids.includes(runtime.songsArea.songListUUID)) {
+      runtime.songsArea.songListUUID = ''
+      runtime.songsArea.selectedSongFilePath.length = 0
+      runtime.songsArea.songInfoArr = []
+      runtime.songsArea.totalSongCount = 0
+    }
+    if (uuids.includes(runtime.playingData.playingSongListUUID)) {
+      runtime.playingData.playingSongListUUID = ''
+      runtime.playingData.playingSongListData = []
+      runtime.playingData.playingSong = null
+    }
+    if (uuids.includes(runtime.dialogSelectedSongListUUID)) {
+      runtime.dialogSelectedSongListUUID = ''
+    }
+
+    let deleteIndex: number | undefined
+    for (const index in fatherDirData.children) {
+      if (fatherDirData.children[index]?.uuid === dirData.uuid) {
+        deleteIndex = Number(index)
+        continue
+      }
+      if (fatherDirData.children[index].order && dirData.order) {
+        if (fatherDirData.children[index].order > dirData.order) {
+          fatherDirData.children[index].order--
+        }
       }
     }
+    if (deleteIndex === undefined) {
+      return
+    }
+    fatherDirData.children.splice(deleteIndex, 1)
+    await libraryUtils.diffLibraryTreeExecuteFileOperation()
+  } finally {
+    runtime.isProgressing = false
   }
-  if (deleteIndex === undefined) {
-    return
-  }
-  fatherDirData.children.splice(deleteIndex, 1)
-  await libraryUtils.diffLibraryTreeExecuteFileOperation()
 }
 const contextmenuEvent = async (event: MouseEvent) => {
   if (!isNeteaseVirtualUuid(props.uuid)) {
@@ -334,8 +361,16 @@ const contextmenuEvent = async (event: MouseEvent) => {
       renameDivValue.value = dirData.dirName
       await nextTick()
       myRenameInput.value?.focus()
+      myRenameInput.value?.select()
     } else if (result.menuName === deleteMenuKey || result.menuName === deletePlaylistMenuKey) {
-      deleteDir()
+      if (runtime.isProgressing) return
+      if (dirData.type !== 'mixtapeList') {
+        const answer = await confirm(
+          buildPlaylistDeleteConfirmOptions([dirData], String(props.libraryName || ''))
+        )
+        if (answer !== 'confirm') return
+      }
+      await deleteDir()
     }
   }
 }
@@ -387,7 +422,7 @@ const dirHandleDblClick = () => {
 }
 
 const handleCollapseButtonClick = (libraryName: unknown) => {
-  if (String(libraryName || '') == props.libraryName) {
+  if (String(libraryName || '') === `${props.libraryName}Dialog`) {
     dirChildShow.value = false
   }
 }
@@ -398,95 +433,91 @@ const renameDivValue = ref('')
 const myRenameInput = useTemplateRef('myRenameInput')
 const renameInputHintShow = ref(false)
 const renameInputHintText = ref('')
+const replaceParentFolderSegment = (filePath: string, nextFolderName: string) => {
+  const separator = filePath.includes('\\') && !filePath.includes('/') ? '\\' : '/'
+  const parts = filePath.split(/[/\\]/)
+  if (parts.length < 2) return filePath
+  parts[parts.length - 2] = nextFolderName
+  return parts.join(separator)
+}
+
+const syncRenameValidation = () => {
+  const result = validateNodeName(renameDivValue.value, { ignoreUuid: props.uuid })
+  renameInputHintText.value = result.hintText
+  renameInputHintShow.value = !result.valid
+  return result
+}
+
+let restoreFocusAfterRename = false
+
+const finishRenameInput = (restoreFocus: boolean) => {
+  renameDivValue.value = ''
+  renameInputHintShow.value = false
+  renameDivShow.value = false
+  if (restoreFocus) {
+    void nextTick(() => {
+      rowEl.value?.focus({ preventScroll: true })
+    })
+  }
+}
+
 const renameInputBlurHandle = async () => {
-  if (
-    renameInputHintShow.value ||
-    renameDivValue.value == '' ||
-    renameDivValue.value == dirData.dirName
-  ) {
-    renameDivValue.value = ''
-    renameDivShow.value = false
+  if (!renameDivShow.value) {
+    restoreFocusAfterRename = false
+    return
+  }
+  const shouldRestoreFocus = restoreFocusAfterRename
+  restoreFocusAfterRename = false
+  const validation = syncRenameValidation()
+  if (!validation.valid || validation.normalizedName === dirData.dirName) {
+    finishRenameInput(shouldRestoreFocus)
     return
   }
 
-  // --- Add missing updates for songsArea and playingData paths ---
-  // If renaming the currently viewed songlist in songsArea (less likely in dialog, but for consistency)
+  const nextName = validation.normalizedName
   if (dirData.uuid === runtime.songsArea.songListUUID) {
-    for (let item of runtime.songsArea.songInfoArr) {
-      let arr = item.filePath.split(/[/\\]/)
-      arr[arr.length - 2] = renameDivValue.value
-      item.filePath = arr.join('\\')
+    for (const item of runtime.songsArea.songInfoArr) {
+      item.filePath = replaceParentFolderSegment(item.filePath, nextName)
     }
-    for (let index in runtime.songsArea.selectedSongFilePath) {
-      let arr = runtime.songsArea.selectedSongFilePath[index].split(/[/\\]/)
-      arr[arr.length - 2] = renameDivValue.value
-      runtime.songsArea.selectedSongFilePath[index] = arr.join('\\')
+    for (let index = 0; index < runtime.songsArea.selectedSongFilePath.length; index++) {
+      runtime.songsArea.selectedSongFilePath[index] = replaceParentFolderSegment(
+        runtime.songsArea.selectedSongFilePath[index],
+        nextName
+      )
     }
   }
-  // If renaming the currently playing songlist
   if (
     dirData.uuid === runtime.playingData.playingSongListUUID &&
     runtime.playingData.playingSong !== null
   ) {
-    let arr = runtime.playingData.playingSong.filePath.split(/[/\\]/)
-    arr[arr.length - 2] = renameDivValue.value
-    runtime.playingData.playingSong.filePath = arr.join('\\')
-    for (let item of runtime.playingData.playingSongListData) {
-      let arr = item.filePath.split(/[/\\]/)
-      arr[arr.length - 2] = renameDivValue.value
-      item.filePath = arr.join('\\')
+    runtime.playingData.playingSong.filePath = replaceParentFolderSegment(
+      runtime.playingData.playingSong.filePath,
+      nextName
+    )
+    for (const item of runtime.playingData.playingSongListData) {
+      item.filePath = replaceParentFolderSegment(item.filePath, nextName)
     }
   }
-  // --- End added updates ---
 
-  // Update name in memory first
-  dirData.dirName = renameDivValue.value
-  renameDivValue.value = ''
-  renameDivShow.value = false
+  dirData.dirName = nextName
+  finishRenameInput(shouldRestoreFocus)
 
   await libraryUtils.diffLibraryTreeExecuteFileOperation()
 }
 const renameInputKeyDownEnter = () => {
-  // Rely on renameInputHintShow which is now correctly updated
-  if (renameInputHintShow.value || renameDivValue.value === '') {
-    if (!renameInputHintShow.value) {
-      renameInputHintText.value = t('library.nameRequired')
-      renameInputHintShow.value = true
-    }
-    return
-  }
-  myRenameInput.value?.blur() // Proceed to blur if valid
+  const result = syncRenameValidation()
+  if (!result.valid) return
+  restoreFocusAfterRename = true
+  myRenameInput.value?.blur()
 }
 const renameInputKeyDownEsc = () => {
-  renameDivValue.value = '' // Clear value on Esc
-  renameInputHintShow.value = false // Hide hint
-  renameInputBlurHandle() // Trigger blur logic (which handles cleanup if needed)
+  restoreFocusAfterRename = false
+  finishRenameInput(true)
 }
-const renameMyInputHandleInput = (event: Event) => {
+const renameMyInputHandleInput = (event?: Event) => {
   if (event instanceof InputEvent && event.isComposing) return
-  const newName = renameDivValue.value
-  const nameError = libraryNodeNameError(newName, runtime.setting.platform || runtime.platform)
-  let hintShouldShow = false
-  let hintText = ''
-
-  if (!fatherDirData) return // Keep existing null check
-
-  if (nameError) {
-    hintText = t(nameError)
-    hintShouldShow = true
-  } else {
-    // Check if the new name exists AND it's not the original name of this item
-    const exists = fatherDirData.children?.some(
-      (obj) => obj.dirName === newName && obj.uuid !== props.uuid
-    )
-    if (exists) {
-      hintText = t('library.nameAlreadyExists', { name: newName })
-      hintShouldShow = true
-    }
-  }
-
-  renameInputHintText.value = hintText
-  renameInputHintShow.value = hintShouldShow
+  if (!fatherDirData) return
+  syncRenameValidation()
 }
 
 // 监听对话框重命名触发（无需先点击，直接对高亮项生效）
@@ -499,9 +530,117 @@ const handleDialogTriggerRename = async (targetUuid: unknown) => {
     renameDivValue.value = dirData.dirName
     await nextTick()
     myRenameInput.value?.focus()
+    myRenameInput.value?.select()
   } catch {}
 }
 emitter.on('dialog/trigger-rename', handleDialogTriggerRename)
+
+const showCountBadge = computed(
+  () =>
+    dirData?.type === 'songList' &&
+    runtime.setting.showPlaylistTrackCount &&
+    trackCount.value !== null
+)
+
+const getVisibleTreeItems = (): HTMLElement[] => {
+  const tree = rowEl.value?.closest('[role="tree"], .sectionBody')
+  if (!tree) return []
+  return Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"]')).filter(
+    (el) => el.offsetParent !== null
+  )
+}
+
+const handleRowKeydown = (event: KeyboardEvent) => {
+  if (event.target !== event.currentTarget) return
+  if (event.isComposing || event.keyCode === 229) return
+  if (!dirData) return
+
+  if (event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    void dirHandleClick()
+    return
+  }
+
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (isDialogListType(dirData)) {
+      if (!props.suppressHighlight && props.uuid === runtime.dialogSelectedSongListUUID) {
+        dirHandleDblClick()
+      } else {
+        void dirHandleClick()
+      }
+      return
+    }
+    void dirHandleClick()
+    return
+  }
+
+  if (event.key === 'F2') {
+    if (!dirData.dirName || renameDivShow.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    void handleDialogTriggerRename(props.uuid)
+    return
+  }
+
+  if (event.key === 'ArrowRight') {
+    if (dirData.type !== 'dir') return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!dirChildShow.value) {
+      dirChildRendered.value = true
+      dirChildShow.value = true
+      return
+    }
+    const items = getVisibleTreeItems()
+    const index = rowEl.value ? items.indexOf(rowEl.value) : -1
+    if (index >= 0 && index + 1 < items.length) {
+      items[index + 1]?.focus()
+    }
+    return
+  }
+
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (dirData.type === 'dir' && dirChildShow.value) {
+      dirChildShow.value = false
+      return
+    }
+    const parentRow = rowEl.value?.parentElement?.previousElementSibling
+    if (
+      typeof HTMLElement !== 'undefined' &&
+      parentRow instanceof HTMLElement &&
+      parentRow.getAttribute('role') === 'treeitem'
+    ) {
+      parentRow.focus()
+    }
+    return
+  }
+
+  if (
+    event.key === 'ArrowDown' ||
+    event.key === 'ArrowUp' ||
+    event.key === 'Home' ||
+    event.key === 'End'
+  ) {
+    const items = getVisibleTreeItems()
+    const index = rowEl.value ? items.indexOf(rowEl.value) : -1
+    if (!items.length || index < 0) return
+    let nextIndex = index
+    if (event.key === 'ArrowDown') nextIndex = Math.min(items.length - 1, index + 1)
+    else if (event.key === 'ArrowUp') nextIndex = Math.max(0, index - 1)
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = items.length - 1
+    if (nextIndex !== index) {
+      event.preventDefault()
+      event.stopPropagation()
+      items[nextIndex]?.focus()
+    }
+  }
+}
 //------------------------------------
 
 const dragState = reactive<DragState>({
@@ -733,6 +872,10 @@ watch(
     v-show="shouldShow"
     ref="rowEl"
     class="mainBody"
+    role="treeitem"
+    tabindex="0"
+    :aria-expanded="dirData.type === 'dir' ? dirChildShow : undefined"
+    :aria-selected="!props.suppressHighlight && props.uuid == runtime.dialogSelectedSongListUUID"
     style="display: flex; box-sizing: border-box"
     :style="{
       paddingLeft: (props.needPaddingLeft ? indentWidth : 0) + 'px',
@@ -750,6 +893,7 @@ watch(
     @contextmenu.stop="contextmenuEvent"
     @click.stop="dirHandleClick()"
     @dblclick="dirHandleDblClick()"
+    @keydown="handleRowKeydown"
     @dragover.stop.prevent="dragover"
     @dragstart.stop="dragstart"
     @dragenter.stop.prevent="dragenter"
@@ -803,23 +947,22 @@ watch(
         <span
           ref="nameTextRef"
           class="nameText"
-          :class="{ 'nameText--mixtape': dirData.type === 'mixtapeList' }"
-          @mouseenter="isDialogListType(dirData) && (nameTextHovered = true)"
+          :class="{
+            'nameText--with-count': showCountBadge,
+            'nameText--mixtape': dirData.type === 'mixtapeList'
+          }"
+          @mouseenter="nameTextHovered = true"
           @mouseleave="nameTextHovered = false"
           >{{ dirData.dirName }}</span
         >
         <bubbleBox
-          v-if="isDialogListType(dirData) && nameTextHovered && dirData.dirName"
+          v-if="nameTextHovered && dirData.dirName"
           :dom="nameTextRef || undefined"
           :title="dirData.dirName"
           :only-when-overflow="onlyShowBubbleWhenOverflow"
         />
         <bubbleBoxTrigger
-          v-if="
-            dirData.type === 'songList' &&
-            runtime.setting.showPlaylistTrackCount &&
-            trackCount !== null
-          "
+          v-if="showCountBadge"
           tag="span"
           class="countBadge"
           :title="t('tracks.title')"
@@ -838,6 +981,7 @@ watch(
           @click.stop="() => {}"
           @contextmenu.stop="() => {}"
           @input="myInputHandleInput"
+          @compositionend="myInputHandleInput"
         />
         <div v-show="inputHintShow" class="myInputHint">
           <div>{{ inputHintText }}</div>
@@ -854,6 +998,7 @@ watch(
           @click.stop="() => {}"
           @contextmenu.stop="() => {}"
           @input="renameMyInputHandleInput"
+          @compositionend="renameMyInputHandleInput"
         />
         <div v-show="renameInputHintShow" class="myInputHint">
           <div>{{ renameInputHintText }}</div>
@@ -879,123 +1024,4 @@ watch(
     </template>
   </div>
 </template>
-<style lang="scss" scoped>
-@use '../../pages/modules/songsArea/ghostDragCard';
-@use '../../styles/treeDropFeedback';
-
-.nameRow {
-  line-height: 23px;
-  font-size: 13px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-right: 8px;
-  position: relative;
-}
-
-.nameText {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding-right: 72px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nameText--mixtape {
-  padding-right: 0;
-}
-
-.countBadge {
-  min-width: 18px;
-  height: 16px;
-  padding: 0 6px;
-  border-radius: 8px;
-  font-size: 11px;
-  line-height: 16px;
-  text-align: center;
-  background-color: var(--hover);
-  color: var(--text-weak);
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-.selectedDir {
-  background-color: var(--hover);
-
-  &:hover {
-    background-color: var(--hover) !important;
-  }
-}
-
-.mainBody {
-  @include treeDropFeedback.tree-row-drag-feedback;
-
-  &:hover {
-    background-color: var(--hover);
-  }
-}
-
-.rightClickBorder {
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.myInput {
-  width: calc(100% - 6px);
-  height: 19px;
-  background-color: var(--bg-elev);
-  border: 1px solid var(--border);
-  outline: none;
-  color: var(--text);
-}
-
-.myInputRedBorder {
-  border: 1px solid #be1100;
-}
-
-.myInputHint {
-  div {
-    width: calc(100% - 7px);
-    min-height: 25px;
-    line-height: 25px;
-    background-color: #5a1d1d;
-    border-right: 1px solid #be1100;
-    border-left: 1px solid #be1100;
-    border-bottom: 1px solid #be1100;
-    font-size: 12px;
-    padding-left: 5px;
-    position: relative;
-    z-index: 2;
-  }
-}
-
-.prefixIcon {
-  color: var(--text);
-  width: 20px;
-  min-width: 20px;
-  height: 23px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-}
-
-.loading {
-  width: 8px;
-  height: 8px;
-  border: 2px solid var(--text);
-  border-top-color: transparent;
-  border-radius: 100%;
-  animation: circle infinite 0.75s linear;
-}
-
-@keyframes circle {
-  0% {
-    transform: rotate(0);
-  }
-
-  100% {
-    transform: rotate(360deg);
-  }
-}
-</style>
+<style lang="scss" scoped src="./dialogLibraryItem.scss"></style>

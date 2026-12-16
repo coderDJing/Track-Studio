@@ -36,19 +36,38 @@ export function useSidebarDragSwitch<T extends SidebarSwitchIcon>(params: {
   const handleGlobalDragEnd = () => {
     cancelPendingSwitch()
     params.recycleBinDropHover.value = false
+    if (qqDropTarget.value) qqDropTarget.value = ''
   }
 
-  window.addEventListener('dragend', handleGlobalDragEnd, true)
-  window.addEventListener('drop', handleGlobalDragEnd, true)
+  const handleGlobalDrop = () => {
+    cancelPendingSwitch()
+    params.recycleBinDropHover.value = false
+    if (qqDropTarget.value) {
+      queueMicrotask(() => {
+        qqDropTarget.value = ''
+      })
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('dragend', handleGlobalDragEnd, true)
+    window.addEventListener('drop', handleGlobalDrop)
+    window.addEventListener('blur', handleGlobalDragEnd)
+  }
 
   onUnmounted(() => {
     cancelPendingSwitch()
-    window.removeEventListener('dragend', handleGlobalDragEnd, true)
-    window.removeEventListener('drop', handleGlobalDragEnd, true)
+    params.recycleBinDropHover.value = false
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('dragend', handleGlobalDragEnd, true)
+      window.removeEventListener('drop', handleGlobalDrop)
+      window.removeEventListener('blur', handleGlobalDragEnd)
+    }
   })
 
   const iconDragEnter = (event: DragEvent, item: T) => {
     if (event.dataTransfer?.types.includes(qqDragMime)) {
+      cancelPendingSwitch()
       qqDropTarget.value = isQqTarget(item.name) ? item.name : ''
       return
     }
@@ -74,11 +93,13 @@ export function useSidebarDragSwitch<T extends SidebarSwitchIcon>(params: {
       dwellTimer = null
       if (generation !== switchGeneration || hoveredIconName !== item.name) return
       if (item.name === 'NeteaseLibrary') {
-        void getNeteaseStatus().then((status) => {
-          if (!status.loggedIn) return
-          if (generation !== switchGeneration || hoveredIconName !== item.name) return
-          params.selectLibraryIcon(item)
-        })
+        void getNeteaseStatus()
+          .then((status) => {
+            if (!status.loggedIn) return
+            if (generation !== switchGeneration || hoveredIconName !== item.name) return
+            params.selectLibraryIcon(item)
+          })
+          .catch(() => {})
         return
       }
       params.activateIcon(item)

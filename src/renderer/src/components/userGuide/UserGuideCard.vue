@@ -89,8 +89,23 @@ const setHtmlDragActive = (active: boolean) => {
 const handleHtmlDragStart = () => setHtmlDragActive(true)
 const handleHtmlDragFinish = () => setHtmlDragActive(false)
 const handleWindowKeydown = (event: KeyboardEvent) => {
-  if (!showSpotlight.value || event.isComposing || event.keyCode === 229 || event.repeat) return
+  if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return
   if (hotkeys.getScope() !== uuid) return
+  if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    const panel = panelEl.value
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    const inside =
+      panel !== null &&
+      active !== null &&
+      typeof Node !== 'undefined' &&
+      active instanceof Node &&
+      panel.contains(active)
+    if (panel && !inside) {
+      keepTabInDialog(event)
+    }
+    return
+  }
+  if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -116,13 +131,15 @@ watch(
 
 onMounted(() => {
   hotkeys('Enter,E', uuid, (event) => {
-    if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return false
-    if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) return false
+    if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) return
+    if (event.repeat) return false
     goNext()
     return false
   })
   hotkeys('Esc', uuid, (event) => {
-    if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return false
+    if (!showSpotlight.value || event.isComposing || event.keyCode === 229) return
+    if (event.repeat) return false
     skip()
     return false
   })

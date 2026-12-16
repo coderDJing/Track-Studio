@@ -182,7 +182,10 @@ provide(
     white-space: nowrap;
     line-height: 1;
   }
-  :deep(.deck-track-actions button:is(:hover, :focus-visible, .is-open, [aria-expanded='true'])) {
+  :deep(
+    .deck-track-actions
+      button:enabled:not(.is-active):is(:hover, :focus-visible, .is-open, [aria-expanded='true'])
+  ) {
     background: var(--hover);
     color: var(--text);
     border-color: var(--accent);
@@ -216,7 +219,7 @@ provide(
   }
   :deep(.deck-info-action:focus-visible) {
     outline: 2px solid var(--accent);
-    outline-offset: 1px;
+    outline-offset: -1px;
   }
   :deep(.deck-track-actions .overview__loop-control) {
     gap: 0;
@@ -225,8 +228,12 @@ provide(
   }
   :deep(.deck-track-actions .overview__loop-arrow),
   :deep(.deck-track-actions .overview__loop-value) {
+    position: relative;
     height: var(--deck-button-height);
     border-radius: 0;
+  }
+  :deep(.deck-track-actions .overview__loop-control button:is(:hover, :focus-visible, .is-active)) {
+    z-index: 1;
   }
   :deep(.deck-track-actions .overview__loop-arrow) {
     width: 19px;

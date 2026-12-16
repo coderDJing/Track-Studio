@@ -48,6 +48,7 @@ const fields = computed(() => {
     <div v-if="positions" class="fact-row pinned">
       <BubbleBoxTrigger
         tag="button"
+        type="button"
         :title="tr('close')"
         :aria-label="tr('close')"
         @click="$emit('close')"
@@ -116,5 +117,9 @@ const fields = computed(() => {
 }
 .pinned button:hover {
   color: var(--accent-text);
+}
+.pinned button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 </style>

@@ -54,7 +54,8 @@ export const showSaveCoverContextMenu = async (
 export function useCover(runtime: ReturnType<typeof useRuntimeStore>) {
   const coverBlobUrl = ref('')
   let cloudOwned = false,
-    coverPath = ''
+    coverPath = '',
+    coverRequestSeq = 0
   const cloudCovers = createIcloudCovers({
     resolve: (path) => {
       const song = runtime.playingData.playingSong,
@@ -124,6 +125,7 @@ export function useCover(runtime: ReturnType<typeof useRuntimeStore>) {
   }
 
   const setCoverByIPC = async (filePath: string) => {
+    const requestSeq = ++coverRequestSeq
     if (!sameRendererFilePath(coverPath, filePath)) {
       disposeCoverUrl()
       coverPath = filePath
@@ -134,6 +136,7 @@ export function useCover(runtime: ReturnType<typeof useRuntimeStore>) {
       cloudCovers.setVisibleSongs([song])
       const url = await cloudCovers.fetchCoverUrl(filePath)
       if (
+        requestSeq === coverRequestSeq &&
         sameRendererFilePath(coverPath, filePath) &&
         sameRendererFilePath(runtime.playingData.playingSong?.filePath, filePath)
       ) {
@@ -143,19 +146,23 @@ export function useCover(runtime: ReturnType<typeof useRuntimeStore>) {
       return
     }
 
-    const preferLargerThumb = await fetchCoverFromCache(filePath, 512)
-    if (preferLargerThumb) return
+    const preferLargerThumb = await fetchCoverFromCache(filePath, 512, requestSeq)
+    if (preferLargerThumb || requestSeq !== coverRequestSeq) return
 
-    const fallbackThumb = await fetchCoverFromCache(filePath, 256)
-    if (fallbackThumb) return
+    const fallbackThumb = await fetchCoverFromCache(filePath, 256, requestSeq)
+    if (fallbackThumb || requestSeq !== coverRequestSeq) return
 
     const stillCurrent = sameRendererFilePath(filePath, runtime.playingData.playingSong?.filePath)
-    if (stillCurrent) {
+    if (stillCurrent && requestSeq === coverRequestSeq) {
       disposeCoverUrl()
     }
   }
 
-  const fetchCoverFromCache = async (filePath: string, size: number = 256): Promise<boolean> => {
+  const fetchCoverFromCache = async (
+    filePath: string,
+    size: number = 256,
+    requestSeq = coverRequestSeq
+  ): Promise<boolean> => {
     try {
       const songListUUID = runtime.playingData.playingSongListUUID
       const rootDir = songListUUID ? libraryUtils.findDirPathByUuid(songListUUID) : undefined
@@ -165,7 +172,11 @@ export function useCover(runtime: ReturnType<typeof useRuntimeStore>) {
         size,
         rootDir || ''
       )
-      if (!thumb || !sameRendererFilePath(filePath, runtime.playingData.playingSong?.filePath)) {
+      if (
+        requestSeq !== coverRequestSeq ||
+        !thumb ||
+        !sameRendererFilePath(filePath, runtime.playingData.playingSong?.filePath)
+      ) {
         return false
       }
       if (thumb.data) {
@@ -180,11 +191,15 @@ export function useCover(runtime: ReturnType<typeof useRuntimeStore>) {
         coverBlobUrl.value = thumb.dataUrl
         return true
       }
-      disposeCoverUrl()
+      if (requestSeq === coverRequestSeq) disposeCoverUrl()
       return false
     } catch (cacheError) {
-      if (sameRendererFilePath(runtime.playingData.playingSong?.filePath, filePath))
+      if (
+        requestSeq === coverRequestSeq &&
+        sameRendererFilePath(runtime.playingData.playingSong?.filePath, filePath)
+      ) {
         disposeCoverUrl()
+      }
       return false
     }
   }
@@ -247,6 +262,7 @@ export function useCover(runtime: ReturnType<typeof useRuntimeStore>) {
   }
 
   onUnmounted(() => {
+    coverRequestSeq += 1
     clearSongInfoHideTimer()
     disposeCoverUrl()
     emitter.off('songMetadataUpdated', handleSongMetadataUpdated)

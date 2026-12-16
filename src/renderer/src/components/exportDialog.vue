@@ -2,14 +2,12 @@
 import singleCheckbox from './singleCheckbox.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
-import { v4 as uuidV4 } from 'uuid'
-import utils from '../utils/utils'
-import { computed, ref, onUnmounted, onMounted, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, onMounted, useTemplateRef } from 'vue'
 import { t, tLabel } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import { useDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
-const uuid = uuidV4()
 const props = defineProps({
   title: {
     type: String,
@@ -33,8 +31,18 @@ const props = defineProps({
   }
 })
 const shell = useTemplateRef<HTMLElement>('shell')
-const { keepTabInDialog } = useDialogFocus(shell)
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
+const cancel = () => {
+  closeWithAnimation(() => props.cancelCallback())
+}
+const {
+  titleId: uuid,
+  keepTabInDialog,
+  handleEscape
+} = useScopedDialogFocus(shell, cancel, {
+  focusShell: false
+})
 const folderPathVal = ref('')
 const error = ref('')
 const choosing = ref(false)
@@ -105,10 +113,14 @@ const confirm = async () => {
     if (!dialogVisible.value) return
     if (!exists) {
       error.value = t('tracks.exportPathNotDirectory')
+      await nextTick()
+      shell.value?.querySelector<HTMLButtonElement>('.chooseDirDiv')?.focus({ preventScroll: true })
       return
     }
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
+    await nextTick()
+    shell.value?.focus({ preventScroll: true })
     return
   } finally {
     checking.value = false
@@ -124,13 +136,9 @@ const confirm = async () => {
   })
 }
 
-const cancel = () => {
-  closeWithAnimation(() => props.cancelCallback())
-}
-
 const handleKeydown = (event: KeyboardEvent) => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-  if (event.key === 'Escape') runDialogShortcut(event, cancel)
+  if (event.key === 'Escape') handleEscape(event)
   else if (
     !willDeleteSource.value &&
     (event.key.toLowerCase() === 'e' || (event.key === 'Enter' && event.target === shell.value))
@@ -141,14 +149,14 @@ const handleKeydown = (event: KeyboardEvent) => {
 
 onMounted(() => {
   shell.value?.querySelector<HTMLButtonElement>('.chooseDirDiv')?.focus({ preventScroll: true })
-  utils.setHotkeysScpoe(uuid)
-})
-onUnmounted(() => {
-  utils.delHotkeysScope(uuid)
 })
 </script>
 <template>
-  <div class="dialog unselectable" :class="{ 'dialog-visible': dialogVisible }">
+  <div
+    class="dialog unselectable"
+    :class="{ 'dialog-visible': dialogVisible }"
+    @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
+  >
     <div
       ref="shell"
       v-dialog-drag="'.dialog-title'"
@@ -277,5 +285,6 @@ onUnmounted(() => {
   margin: 4px 0 0;
   overflow-wrap: anywhere;
   line-height: 1.4;
+  user-select: text;
 }
 </style>

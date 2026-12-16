@@ -102,7 +102,7 @@ const onMetronomeKeydown = (event: KeyboardEvent) => {
   }
 
   &:focus-visible {
-    outline: 1px solid var(--focus-border, var(--accent));
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
 }

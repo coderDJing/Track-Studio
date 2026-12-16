@@ -38,6 +38,7 @@ import {
 import {
   isSongCartDrag,
   loadSongCartItem,
+  reportSongCartSelfReorder,
   songCartDragSession,
   startSongCartDrag
 } from '@renderer/utils/songCart/songCartDragOut'
@@ -48,6 +49,7 @@ const runtime = useRuntimeStore()
 const cart = useSongCartStore()
 const listRef = ref<HTMLElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
+const bodyRef = ref<HTMLElement | null>(null)
 const ballDragOver = ref(false)
 const panelDragOver = ref(false)
 const panelGhosted = ref(false)
@@ -55,6 +57,7 @@ const insertIndex = ref<number | null>(null)
 const flashingIds = ref<Set<string>>(new Set())
 const visibleToast = ref<{ text: string; tone: 'ok' | 'warn' } | null>(null)
 const anchorId = ref('')
+const cursorId = ref('')
 let flashTimer: ReturnType<typeof setTimeout> | null = null
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -253,6 +256,9 @@ const handlePanelDragOver = (event: DragEvent) => {
   panelGhosted.value = false
   const idx = resolveInsertIndexFromEvent(event)
   insertIndex.value = idx
+  if (isSongCartDrag()) {
+    reportSongCartSelfReorder(idx)
+  }
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = isSongCartDrag() ? 'move' : 'copy'
   }
@@ -295,6 +301,7 @@ const selectRow = (item: SongCartItem, event: MouseEvent) => {
     if (from >= 0 && to >= 0) {
       const [start, end] = from <= to ? [from, to] : [to, from]
       cart.selectedIds = ids.slice(start, end + 1)
+      cursorId.value = id
       return
     }
   }
@@ -304,10 +311,12 @@ const selectRow = (item: SongCartItem, event: MouseEvent) => {
       ? cart.selectedIds.filter((entry) => entry !== id)
       : [...cart.selectedIds, id]
     anchorId.value = id
+    cursorId.value = id
     return
   }
   cart.selectedIds = [id]
   anchorId.value = id
+  cursorId.value = id
 }
 
 const loadCartItemToTarget = (
@@ -335,16 +344,39 @@ const handleRowDragStart = (item: SongCartItem, event: DragEvent) => {
   if (!cart.selectedIds.includes(item.id)) {
     cart.selectedIds = [item.id]
     anchorId.value = item.id
+    cursorId.value = item.id
   }
   const orderedIds = cart.items.map((entry) => entry.id).filter((id) => selected.includes(id))
   const rowEl = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   startSongCartDrag(event, orderedIds, item.id, rowEl)
 }
 
+const restoreBodyFocus = () => {
+  void nextTick(() => {
+    if (!expanded.value) return
+    const active = document.activeElement
+    if (active === document.body || !panelRef.value?.contains(active)) {
+      bodyRef.value?.focus({ preventScroll: true })
+    }
+  })
+}
+
 const collapseFromKeyboard = async () => {
   toggleExpanded(false)
   await nextTick()
   document.querySelector<HTMLButtonElement>('.song-cart-ball')?.focus({ preventScroll: true })
+}
+
+const handlePanelEscape = (event: KeyboardEvent) => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return
+  event.preventDefault()
+  event.stopPropagation()
+  void collapseFromKeyboard()
+}
+
+const handleRemoveRow = (id: string) => {
+  cart.removeItems([id])
+  restoreBodyFocus()
 }
 
 const handleClearCart = async () => {
@@ -357,30 +389,43 @@ const handleClearCart = async () => {
   })
   if (res !== 'confirm') return
   cart.clear()
+  anchorId.value = ''
+  cursorId.value = ''
+  restoreBodyFocus()
 }
 
 const handlePanelKeyDown = (event: KeyboardEvent) => {
-  if (event.isComposing) return
+  if (event.isComposing || event.keyCode === 229) return
+  const inInteractive =
+    event.target instanceof HTMLElement &&
+    Boolean(event.target.closest('button, input, textarea, select, [role="button"]'))
   if (event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    void collapseFromKeyboard()
+    handlePanelEscape(event)
     return
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
-    if (!cart.items.length) return
+    if (!cart.items.length || inInteractive) return
     event.preventDefault()
     event.stopPropagation()
     cart.selectedIds = cart.items.map((item) => item.id)
     anchorId.value = cart.items[0]?.id ?? ''
+    cursorId.value = cart.items[cart.items.length - 1]?.id ?? ''
     return
   }
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     if (!cart.items.length) return
+    if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select')) {
+      return
+    }
     event.preventDefault()
     event.stopPropagation()
     const direction = event.key === 'ArrowDown' ? 1 : -1
-    const activeId = cart.selectedIds[cart.selectedIds.length - 1] ?? anchorId.value
+    const activeId =
+      (cursorId.value && cart.items.some((item) => item.id === cursorId.value)
+        ? cursorId.value
+        : '') ||
+      cart.selectedIds[cart.selectedIds.length - 1] ||
+      anchorId.value
     const currentIndex = cart.items.findIndex((item) => item.id === activeId)
     const nextIndex =
       currentIndex < 0
@@ -390,6 +435,7 @@ const handlePanelKeyDown = (event: KeyboardEvent) => {
         : Math.max(0, Math.min(cart.items.length - 1, currentIndex + direction))
     const nextItem = cart.items[nextIndex]
     if (!nextItem) return
+    cursorId.value = nextItem.id
     if (event.shiftKey && anchorId.value) {
       const startIndex = cart.items.findIndex((item) => item.id === anchorId.value)
       if (startIndex >= 0) {
@@ -409,18 +455,26 @@ const handlePanelKeyDown = (event: KeyboardEvent) => {
     return
   }
   if (event.key === 'Enter') {
-    const activeId = cart.selectedIds[0]
+    if (inInteractive || event.repeat) return
+    const activeId =
+      (cursorId.value && cart.selectedIds.includes(cursorId.value) ? cursorId.value : '') ||
+      cart.selectedIds[0]
     const target = cart.items.find((item) => item.id === activeId)
     if (!target) return
     event.preventDefault()
     event.stopPropagation()
-    loadCartItemToTarget(target, { kind: 'player' })
+    if (runtime.mainWindowBrowseMode === 'horizontal' && event.shiftKey) {
+      loadCartItemToTarget(target, { kind: 'deck', deck: 'bottom' })
+    } else {
+      loadCartItemToTarget(target, { kind: 'player' })
+    }
     return
   }
   if (event.key !== 'Delete' && event.key !== 'Backspace') return
-  if (!cart.selectedIds.length) return
+  if (inInteractive || event.repeat || !cart.selectedIds.length) return
   event.preventDefault()
   cart.removeItems([...cart.selectedIds])
+  restoreBodyFocus()
 }
 
 const canLocateItem = (item: SongCartItem) => {
@@ -467,6 +521,7 @@ const handleRowContextMenu = async (item: SongCartItem, event: MouseEvent) => {
   if (!cart.selectedIds.includes(item.id)) {
     cart.selectedIds = [item.id]
     anchorId.value = item.id
+    cursorId.value = item.id
   }
   const canLoadItem = !cart.unavailable[item.id] && item.originKind !== 'icloud'
   const firstGroup: IMenu[] = []
@@ -503,6 +558,14 @@ const handleRowContextMenu = async (item: SongCartItem, event: MouseEvent) => {
   else if (picked.menuName === 'songCart.menu.remove') cart.removeItems([...cart.selectedIds])
   else if (picked.menuName === 'songCart.menu.removeUnavailable') cart.removeUnavailable()
 }
+
+watch(expanded, (next, prev) => {
+  if (next && !prev) {
+    void nextTick(() => {
+      bodyRef.value?.focus({ preventScroll: true })
+    })
+  }
+})
 
 watch(
   () => songCartDragSession.value,
@@ -626,6 +689,7 @@ onBeforeUnmount(() => {
     tag="button"
     type="button"
     class="song-cart-ball"
+    data-native-space-activation
     :class="{
       'is-moving': moving,
       'is-accepting': isIncomingSongDrag,
@@ -662,10 +726,11 @@ onBeforeUnmount(() => {
     v-else
     ref="panelRef"
     class="song-cart-panel"
+    data-native-space-activation
     :class="{ 'is-drag-over': panelDragOver, 'is-ghosted': panelGhosted }"
     :style="panelStyle"
     :aria-label="t('songCart.title')"
-    @keydown.esc.stop.prevent="collapseFromKeyboard"
+    @keydown.esc="handlePanelEscape"
     @dragover="handlePanelDragOver"
     @dragleave="handlePanelDragLeave"
     @drop="handlePanelDrop"
@@ -721,7 +786,7 @@ onBeforeUnmount(() => {
           class="song-cart-panel__icon-btn"
           :title="t('songCart.collapse')"
           :aria-label="t('songCart.collapse')"
-          @click="toggleExpanded(false)"
+          @click="void collapseFromKeyboard()"
         >
           <svg
             viewBox="0 0 16 16"
@@ -744,7 +809,15 @@ onBeforeUnmount(() => {
       <span>{{ t('columns.duration') }}</span>
     </div>
 
-    <div class="song-cart-panel__body" tabindex="0" @keydown="handlePanelKeyDown">
+    <div
+      ref="bodyRef"
+      class="song-cart-panel__body"
+      role="listbox"
+      :aria-label="t('songCart.title')"
+      aria-multiselectable="true"
+      tabindex="0"
+      @keydown="handlePanelKeyDown"
+    >
       <div v-if="!cart.items.length" class="song-cart-panel__empty">
         <svg
           viewBox="0 0 24 24"
@@ -772,6 +845,8 @@ onBeforeUnmount(() => {
           <div
             v-for="(item, index) in cart.items"
             :key="item.id"
+            role="option"
+            :aria-selected="cart.selectedIds.includes(item.id)"
             class="song-cart-row"
             :class="{
               'is-selected': cart.selectedIds.includes(item.id),
@@ -815,7 +890,7 @@ onBeforeUnmount(() => {
                 class="song-cart-row__remove"
                 :title="t('songCart.menu.remove')"
                 :aria-label="t('songCart.menu.remove')"
-                @click.stop="cart.removeItems([item.id])"
+                @click.stop="handleRemoveRow(item.id)"
                 @mousedown.stop
               >
                 <svg

@@ -7,13 +7,17 @@ const emit = defineEmits<{ clear: [] }>()
 </script>
 
 <template>
-  <bubbleBoxTrigger tag="span" class="clear-anchor" :title="t('settings.shell.clearSearch')">
+  <bubbleBoxTrigger
+    tag="span"
+    class="clear-anchor"
+    :title="disabled ? '' : t('settings.shell.clearSearch')"
+  >
     <button
       type="button"
       class="clear-button"
       :aria-label="t('settings.shell.clearSearch')"
       v-bind="disabled ? { disabled: true } : {}"
-      @keydown.enter.stop
+      @keydown.enter.exact.stop
       @click.stop="emit('clear')"
     >
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">

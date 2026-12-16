@@ -152,7 +152,7 @@ dd {
   background: linear-gradient(
     to right,
     var(--meter-fill) var(--score, 0%),
-    var(--hover) var(--score, 0%)
+    color-mix(in srgb, var(--text) 14%, transparent) var(--score, 0%)
   );
   mask-image: repeating-linear-gradient(to right, #000 0 calc(10% - 2px), transparent 0 10%);
 }
@@ -167,7 +167,7 @@ dd {
 
 .detail-score {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(28px, 21%, 46px) 3ch;
+  grid-template-columns: minmax(0, 1fr) clamp(28px, 21%, 46px) calc(3ch + 6px);
   align-items: center;
   gap: 6px;
   min-height: 21px;
@@ -188,6 +188,7 @@ dd {
   padding-inline-end: 4px;
   text-align: end;
   font-weight: 550;
+  white-space: nowrap;
 }
 
 .detail-score::after {
@@ -199,7 +200,7 @@ dd {
   background: linear-gradient(
     to right,
     color-mix(in srgb, var(--accent) 70%, var(--text-weak)) var(--score),
-    var(--hover) var(--score)
+    color-mix(in srgb, var(--text) 14%, transparent) var(--score)
   );
 }
 
