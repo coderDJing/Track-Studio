@@ -432,6 +432,50 @@ it('removes only the exported SET membership and preserves the referenced file',
   }
 })
 
+it('validates per-track setPlaylistUuid when moving tracks from a cross-SET smart playlist', async () => {
+  const root = await createTestRoot('frkb-xml-smart-set-move-')
+  const first = path.join(root, 'first.wav')
+  const second = path.join(root, 'second.wav')
+  const records = [
+    { id: 'set-item-a', playlistUuid: 'set-a', filePath: first, sortOrder: 1, createdAtMs: 0 },
+    { id: 'set-item-b', playlistUuid: 'set-b', filePath: second, sortOrder: 2, createdAtMs: 0 }
+  ]
+  try {
+    await Promise.all([writeFile(first, 'audio-a'), writeFile(second, 'audio-b')])
+    vi.mocked(listSetItemsByIds).mockReturnValue(records)
+    vi.mocked(removeSetItemsByIdsWithCustodyCleanup).mockResolvedValue(2)
+    const request: RekordboxXmlExportRequest = {
+      ...selectedRequest(root, first),
+      mode: 'move',
+      sourceLibraryName: 'SetLibrary',
+      source: {
+        kind: 'selected-tracks',
+        songListUUID: 'saved-filter:cross-set',
+        tracks: [
+          { filePath: first, setItemId: 'set-item-a', setPlaylistUuid: 'set-a' },
+          { filePath: second, setItemId: 'set-item-b', setPlaylistUuid: 'set-b' }
+        ]
+      }
+    }
+    const result = await runRekordboxXmlExportJob({ request, control: { cancelled: false } })
+    expect(result).toMatchObject({
+      ok: true,
+      summary: { removedSetItemIds: ['set-item-a', 'set-item-b'] }
+    })
+    expect(removeSetItemsByIdsWithCustodyCleanup).toHaveBeenCalledWith(['set-item-a', 'set-item-b'])
+
+    vi.mocked(listSetItemsByIds).mockReturnValue([
+      records[0],
+      { ...records[1], playlistUuid: 'wrong-set' }
+    ])
+    const mismatched = await runRekordboxXmlExportJob({ request, control: { cancelled: false } })
+    expect(mismatched).toMatchObject({ ok: false, summary: { libraryChanged: false } })
+    expect(removeSetItemsByIdsWithCustodyCleanup).toHaveBeenCalledTimes(1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('can cancel before file preparation starts', async () => {
   const root = await createTestRoot('frkb-xml-preparing-')
   try {

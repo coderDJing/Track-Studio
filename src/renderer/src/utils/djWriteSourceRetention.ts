@@ -1,11 +1,12 @@
 import choiceDialog from '@renderer/components/choiceDialog'
 import { t } from '@renderer/utils/translate'
 import { delSongsViaSend, type DeleteSummary } from '@renderer/utils/recycleBinActions'
-import { RendererFilePathSet } from './filePathComparison'
+import { RendererFilePathMap, RendererFilePathSet } from './filePathComparison'
 import type { DjSourceRecyclePlan, SetSourceRecycleRequest } from '@shared/djSourceRecycle'
 
 export type DjWriteSource = {
   songListPath?: string
+  songListPathByFilePath?: Record<string, string>
   sourceType?: string
 }
 
@@ -101,11 +102,41 @@ export const deleteSourceTracksAfterWrite = async (params: {
 
   const filePaths = [...sourcePaths].filter((file) => !setPaths.has(file))
   if (filePaths.length) {
-    const payload =
-      params.recyclePlan || params.deletePayload?.songListPath || params.deletePayload?.sourceType
-        ? { filePaths, ...params.deletePayload, recyclePlan: params.recyclePlan }
-        : filePaths
-    collect(await delSongsViaSend(payload), filePaths.length)
+    const pathMapEntries = Object.entries(params.deletePayload?.songListPathByFilePath || {})
+    if (pathMapEntries.length > 0) {
+      const pathMap = new RendererFilePathMap<string>(pathMapEntries)
+      const groups = new Map<string, { songListPath?: string; paths: string[] }>()
+      for (const file of filePaths) {
+        const songListPath = pathMap.get(file) || params.deletePayload?.songListPath
+        const key = songListPath || ''
+        let group = groups.get(key)
+        if (!group) {
+          group = { songListPath, paths: [] }
+          groups.set(key, group)
+        }
+        group.paths.push(file)
+      }
+      for (const group of groups.values()) {
+        const payload =
+          params.recyclePlan || group.songListPath || params.deletePayload?.sourceType
+            ? {
+                filePaths: group.paths,
+                ...(group.songListPath ? { songListPath: group.songListPath } : {}),
+                ...(params.deletePayload?.sourceType
+                  ? { sourceType: params.deletePayload.sourceType }
+                  : {}),
+                recyclePlan: params.recyclePlan
+              }
+            : group.paths
+        collect(await delSongsViaSend(payload), group.paths.length)
+      }
+    } else {
+      const payload =
+        params.recyclePlan || params.deletePayload?.songListPath || params.deletePayload?.sourceType
+          ? { filePaths, ...params.deletePayload, recyclePlan: params.recyclePlan }
+          : filePaths
+      collect(await delSongsViaSend(payload), filePaths.length)
+    }
   }
   return result
 }

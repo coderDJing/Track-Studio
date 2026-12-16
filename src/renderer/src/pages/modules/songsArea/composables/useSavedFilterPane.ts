@@ -1,17 +1,14 @@
-import { openMixtapeTrack } from '@renderer/utils/openMixtapeTrack'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import {
   applySavedColumnFilters,
   flattenSavedFilterFilters,
-  getSavedFilterTrackKey,
   getSavedFilterScopeOptions,
   isSavedSongFilterUuid,
   resolveSavedFilterTargets,
   useSavedSongFiltersStore
 } from '@renderer/stores/savedSongFilters'
-import rightClickMenu from '@renderer/components/rightClickMenu'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
@@ -120,43 +117,6 @@ export function useSavedFilterPane(
     }
   }
 
-  async function showTrackMenu(
-    event: MouseEvent,
-    song: ISongInfo,
-    addTo: (target: 'SetLibrary' | 'MixtapeLibrary') => void
-  ) {
-    if (sourceChanging.value) return
-    const rowKey = getSavedFilterTrackKey(song)
-    if (!pane.selectedSongFilePath.includes(rowKey)) {
-      pane.selectedSongFilePath = [rowKey]
-    }
-    const revisionAtOpen = sourceRevision.value
-    const isCurrent = () => sourceRevision.value === revisionAtOpen && !sourceChanging.value
-    const isMixtape = query.value?.sourceLibrary === 'MixtapeLibrary'
-    const addAction = isMixtape ? 'library.addToMixtape' : 'library.addToSet'
-    const result = await rightClickMenu({
-      menuArr: [
-        ...(isMixtape ? [[{ menuName: 'savedFilters.locateInMixtape' as const }]] : []),
-        [{ menuName: addAction }],
-        [{ menuName: 'library.viewSetLocations' }],
-        [{ menuName: 'tracks.showInFileExplorer' }]
-      ],
-      clickEvent: event
-    })
-    if (result === 'cancel' || !isCurrent()) return
-    if (result.menuName === 'library.viewSetLocations') {
-      const { default: showSetTrackLocations } =
-        await import('@renderer/components/setTrackLocationsDialog')
-      if (isCurrent()) showSetTrackLocations(song)
-    } else if (result.menuName === addAction) {
-      addTo(isMixtape ? 'MixtapeLibrary' : 'SetLibrary')
-    } else if (result.menuName === 'savedFilters.locateInMixtape') {
-      openMixtapeTrack(song.savedFilterSourceUuid, song.mixtapeItemId)
-    } else {
-      window.electron.ipcRenderer.send('show-item-in-folder', song.filePath)
-    }
-  }
-
   watch(
     identity,
     () => {
@@ -243,10 +203,11 @@ export function useSavedFilterPane(
     query,
     definitionColumns,
     sourceMissing,
+    sourceChanging,
+    sourceRevision,
     emptyState,
     loadError,
     load,
-    bindRefresh,
-    showTrackMenu
+    bindRefresh
   }
 }

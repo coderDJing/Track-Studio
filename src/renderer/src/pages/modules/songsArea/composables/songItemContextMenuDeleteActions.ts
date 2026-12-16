@@ -11,10 +11,17 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import {
   applyRecycleBinRemoval,
   delSongsViaSend,
-  permanentlyDelSongsViaSend
+  permanentlyDelSongsViaSend,
+  type DeleteSummary
 } from '@renderer/utils/recycleBinActions'
 import { showDeleteSummaryIfNeeded } from './songItemContextMenuSummaries'
 import { detectSongsAreaScrollCarrier } from './scrollCarrier'
+import {
+  collectSavedFilterSourceUuids,
+  groupSavedFilterPathsBySongListPath,
+  groupSavedFilterSongsBySourceUuid,
+  type LocalSavedFilterLibrary
+} from './savedFilterContextActions'
 
 /**
  * 曲目右键菜单里「删除 / 从 SET 移除 / 从 Mixtape 移除 / 回收站彻底删除」这一组动作。
@@ -43,9 +50,11 @@ export interface SongDeleteActionContext {
   isSetView: () => boolean
   isRecycleBinView: boolean
   isExternalView: boolean
+  savedFilterLibrary?: LocalSavedFilterLibrary | null
   normalizePath: (path: string | undefined | null) => string
   getRowKey: (song: ISongInfo) => string
   resolveSelectedKeys: () => string[]
+  resolveSelectedSongs: (keys?: string[]) => ISongInfo[]
   resolveSelectedFilePaths: (keys?: string[]) => string[]
   resolveSelectedItemIds: (keys?: string[]) => string[]
   resolveSelectedSetItemIds: (keys?: string[]) => string[]
@@ -268,6 +277,34 @@ const handleDeleteAllAbove = async (
   return { action: 'songsRemoved', paths: removedPathsForEvent }
 }
 
+const requestDeleteSongsBySourceGroups = async (
+  selectedSongs: ISongInfo[]
+): Promise<{ summary: DeleteSummary; affectedSourceUuids: string[] }> => {
+  const groups = groupSavedFilterPathsBySongListPath(selectedSongs)
+  const merged: DeleteSummary = {
+    total: 0,
+    success: 0,
+    failed: 0,
+    removedPaths: []
+  }
+  const affectedSourceUuids = new Set<string>()
+  for (const group of groups) {
+    if (!group.filePaths.length) continue
+    const payload = group.songListPath
+      ? { filePaths: group.filePaths, songListPath: group.songListPath }
+      : group.filePaths
+    const part = await delSongsViaSend(payload)
+    merged.total = (merged.total || 0) + Number(part.total || 0)
+    merged.success = (merged.success || 0) + Number(part.success || 0)
+    merged.failed = (merged.failed || 0) + Number(part.failed || 0)
+    if (Array.isArray(part.removedPaths) && part.removedPaths.length > 0) {
+      merged.removedPaths!.push(...part.removedPaths)
+      for (const uuid of group.sourceUuids) affectedSourceUuids.add(uuid)
+    }
+  }
+  return { summary: merged, affectedSourceUuids: [...affectedSourceUuids] }
+}
+
 /** 「删除曲目 / 从 SET 移除 / 回收站彻底删除」：当前选中的行 */
 const handleDeleteSelected = async (
   ctx: SongDeleteActionContext
@@ -278,6 +315,41 @@ const handleDeleteSelected = async (
   if (!currentSelectedKeys.length) return null
 
   if (ctx.isMixtapeView()) {
+    if (ctx.savedFilterLibrary === 'MixtapeLibrary') {
+      const selectedSongs = ctx.resolveSelectedSongs(currentSelectedKeys)
+      const groups = groupSavedFilterSongsBySourceUuid(selectedSongs)
+        .map(({ sourceUuid, songs }) => ({
+          sourceUuid,
+          itemIds: songs
+            .map((song) => song.mixtapeItemId)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        }))
+        .filter((group) => group.itemIds.length > 0)
+      if (!groups.length) return null
+      const removedIds: string[] = []
+      const affectedUuids: string[] = []
+      for (const group of groups) {
+        await window.electron.ipcRenderer.invoke('mixtape:remove', {
+          playlistId: group.sourceUuid,
+          itemIds: [...group.itemIds]
+        })
+        removedIds.push(...group.itemIds)
+        affectedUuids.push(group.sourceUuid)
+      }
+      songsAreaState.selectedSongFilePath.length = 0
+      emitter.emit('playlistContentChanged', { uuids: affectedUuids })
+      emitter.emit('songsRemoved', {
+        listUUID: songsAreaState.songListUUID,
+        itemIds: [...removedIds]
+      })
+      for (const group of groups) {
+        emitter.emit('songsRemoved', {
+          listUUID: group.sourceUuid,
+          itemIds: [...group.itemIds]
+        })
+      }
+      return { action: 'songsRemoved', itemIds: [...removedIds] }
+    }
     const itemIds = ctx.resolveSelectedItemIds(currentSelectedKeys)
     if (!itemIds.length) return null
     await window.electron.ipcRenderer.invoke('mixtape:remove', {
@@ -293,6 +365,8 @@ const handleDeleteSelected = async (
     return { action: 'songsRemoved', itemIds: [...itemIds] }
   }
   if (ctx.isSetView()) {
+    const selectedSongs =
+      ctx.savedFilterLibrary === 'SetLibrary' ? ctx.resolveSelectedSongs(currentSelectedKeys) : []
     const itemIds = ctx.resolveSelectedSetItemIds(currentSelectedKeys)
     if (!itemIds.length) return null
     await window.electron.ipcRenderer.invoke('setList:remove-items', itemIds)
@@ -306,6 +380,30 @@ const handleDeleteSelected = async (
       runtime.playingData.playingSongListData = []
       runtime.playingData.playingSong = null
     }
+    if (ctx.savedFilterLibrary === 'SetLibrary') {
+      const groups = groupSavedFilterSongsBySourceUuid(selectedSongs)
+      const affectedUuids = collectSavedFilterSourceUuids(selectedSongs)
+      if (affectedUuids.length) {
+        emitter.emit('playlistContentChanged', { uuids: affectedUuids })
+        emitter.emit('setList/itemsChanged', { uuids: affectedUuids })
+      }
+      emitter.emit('songsRemoved', {
+        listUUID: songsAreaState.songListUUID,
+        itemIds: [...itemIds]
+      })
+      for (const group of groups) {
+        const groupItemIds = group.songs
+          .map((song) => song.setItemId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        if (groupItemIds.length) {
+          emitter.emit('songsRemoved', {
+            listUUID: group.sourceUuid,
+            itemIds: groupItemIds
+          })
+        }
+      }
+      return { action: 'songsRemoved', itemIds: [...itemIds] }
+    }
     emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
     emitter.emit('songsRemoved', {
       listUUID: songsAreaState.songListUUID,
@@ -314,6 +412,9 @@ const handleDeleteSelected = async (
     return { action: 'songsRemoved', itemIds: [...itemIds] }
   }
 
+  const selectedSongsForSavedFilter = ctx.savedFilterLibrary
+    ? ctx.resolveSelectedSongs(currentSelectedKeys)
+    : []
   const resolvedSelectedPaths = resolveSelectedFilePaths(currentSelectedKeys)
   if (resolvedSelectedPaths.length === 0) return null
   if (ctx.isRecycleBinView) {
@@ -326,6 +427,7 @@ const handleDeleteSelected = async (
 
   const selectedSnapshot = [...songsAreaState.songInfoArr]
   let removedPathsForEvent: string[]
+  let affectedSavedFilterSourceUuids: string[] = []
   const selectedPathSet = new Set(resolvedSelectedPaths.map((item) => ctx.normalizePath(item)))
   const optimisticRestoreItems: OptimisticRestoreItem[] = selectedSnapshot
     .map((item, index) => ({ song: { ...item }, index }))
@@ -338,7 +440,14 @@ const handleDeleteSelected = async (
   })
 
   try {
-    const deleteSummary = await requestDeleteSongs(ctx, resolvedSelectedPaths)
+    let deleteSummary: DeleteSummary
+    if (ctx.savedFilterLibrary && selectedSongsForSavedFilter.length > 0) {
+      const groupedResult = await requestDeleteSongsBySourceGroups(selectedSongsForSavedFilter)
+      deleteSummary = groupedResult.summary
+      affectedSavedFilterSourceUuids = groupedResult.affectedSourceUuids
+    } else {
+      deleteSummary = await requestDeleteSongs(ctx, resolvedSelectedPaths)
+    }
     removedPathsForEvent = deleteSummary.removedPaths || []
     const removedNormalizedSet = new Set(
       removedPathsForEvent.map((item) => ctx.normalizePath(item))
@@ -384,7 +493,12 @@ const handleDeleteSelected = async (
       listUUID: songsAreaState.songListUUID,
       paths: removedPathsForEvent
     })
-    emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
+    const notifyUuids = ctx.savedFilterLibrary
+      ? affectedSavedFilterSourceUuids
+      : [songsAreaState.songListUUID]
+    if (notifyUuids.length > 0) {
+      emitter.emit('playlistContentChanged', { uuids: notifyUuids })
+    }
   }
   return { action: 'songsRemoved', paths: removedPathsForEvent }
 }

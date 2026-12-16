@@ -128,6 +128,139 @@ export async function copyIcloudSongs(
     icloudTransfer.busy = false
   }
 }
+export interface IcloudExportGroup {
+  localPlaylistUuid: string
+  paths: string[]
+}
+
+export async function copyIcloudSongGroupsToCloud(
+  groups: IcloudExportGroup[],
+  rootToken?: string,
+  cloudDirectory = '',
+  destinationToken?: string
+) {
+  if (icloudTransfer.busy) return []
+  const normalizedGroups = groups
+    .map((group) => ({
+      localPlaylistUuid: String(group.localPlaylistUuid || '').trim(),
+      paths: [...new Set(group.paths.filter((filePath) => Boolean(filePath)))]
+    }))
+    .filter((group) => group.localPlaylistUuid.length > 0 && group.paths.length > 0)
+  if (!normalizedGroups.length) return []
+
+  bindTransferEvents()
+  icloudTransfer.busy = true
+  icloudTransfer.error = ''
+  icloudTransfer.results = []
+  icloudTransfer.progress = null
+  transferCancelled = false
+  progressOffset = 0
+  progressTotal = normalizedGroups.reduce((sum, group) => sum + group.paths.length, 0)
+  const results: IcloudCopyItem[] = []
+  let completed = 0
+  let tokenForBatch = destinationToken
+  try {
+    for (const group of normalizedGroups) {
+      for (let start = 0; start < group.paths.length; start += 500) {
+        if (transferCancelled) throw new Error('cancelled')
+        const requestId = crypto.randomUUID()
+        icloudTransfer.requestId = requestId
+        progressOffset = completed
+        if (!tokenForBatch) {
+          const chosen = await icloudInvoke<{
+            token: string
+            rootToken: string
+            directory: string
+          }>('icloud:authorize-destination', cloudDirectory, rootToken)
+          if (chosen.directory !== cloudDirectory || chosen.rootToken !== rootToken)
+            throw new Error('boundary')
+          tokenForBatch = chosen.token
+        }
+        if (transferCancelled) throw new Error('cancelled')
+        const currentToken = tokenForBatch
+        tokenForBatch = undefined
+        const slice = group.paths.slice(start, start + 500)
+        const batch = await icloudInvoke<IcloudCopyItem[]>('icloud:copy', {
+          direction: 'to-cloud',
+          localPlaylistUuid: group.localPlaylistUuid,
+          paths: slice,
+          cloudDirectory,
+          destinationToken: currentToken,
+          rootToken,
+          requestId
+        })
+        completed += slice.length
+        results.push(...batch)
+        icloudTransfer.results = [...results]
+        icloudTransfer.progress = {
+          done: completed,
+          total: progressTotal,
+          current: batch.at(-1)?.source || ''
+        }
+      }
+    }
+    return results
+  } catch (error) {
+    icloudTransfer.error = error instanceof Error ? error.message : 'failed'
+    return results
+  } finally {
+    icloudTransfer.busy = false
+  }
+}
+
+export function openIcloudExportGroups(
+  groups: IcloudExportGroup[],
+  directory?: string,
+  token?: string
+) {
+  const normalizedGroups = groups.filter(
+    (group) => group.localPlaylistUuid && group.paths.length > 0
+  )
+  if (!normalizedGroups.length) return
+  if (normalizedGroups.length === 1) {
+    openIcloudExport(
+      normalizedGroups[0].localPlaylistUuid,
+      normalizedGroups[0].paths,
+      directory,
+      token
+    )
+    return
+  }
+  const explicit = directory !== undefined || (icloudOpen.value && icloudDirectorySelected.value)
+  const target = directory ?? icloudDirectory.value
+  const rootToken = token ?? icloudState.value?.rootToken
+  icloudOpen.value = true
+  if (!icloudTransfer.busy) {
+    icloudTransfer.error = ''
+    icloudTransfer.results = []
+    icloudTransfer.progress = null
+  }
+  void (async () => {
+    try {
+      const chosen = explicit
+        ? await icloudInvoke<{ directory: string; token: string; rootToken: string }>(
+            'icloud:authorize-destination',
+            target,
+            rootToken
+          )
+        : await icloudInvoke<{ directory: string; token: string; rootToken: string } | null>(
+            'icloud:choose-destination',
+            ''
+          )
+      if (!chosen) return
+      selectIcloudDirectory(chosen.directory)
+      await copyIcloudSongGroupsToCloud(
+        normalizedGroups,
+        chosen.rootToken,
+        chosen.directory,
+        chosen.token
+      )
+    } catch (reason) {
+      icloudTransfer.error = reason instanceof Error ? reason.message : 'failed'
+    }
+  })()
+}
+
 export function openIcloudExport(
   localPlaylistUuid: string,
   paths: string[],

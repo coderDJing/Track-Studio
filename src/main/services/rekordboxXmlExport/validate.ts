@@ -117,7 +117,8 @@ export const validateSelectedTrackInputs = (tracks: RekordboxXmlExportTrackInput
       duration: String(item.duration || '').trim(),
       hotCues: normalizeSongHotCues(item.hotCues),
       memoryCues: normalizeSongMemoryCues(item.memoryCues),
-      setItemId: String(item.setItemId || '').trim() || undefined
+      setItemId: String(item.setItemId || '').trim() || undefined,
+      setPlaylistUuid: String(item.setPlaylistUuid || '').trim() || undefined
     }))
   }
 }

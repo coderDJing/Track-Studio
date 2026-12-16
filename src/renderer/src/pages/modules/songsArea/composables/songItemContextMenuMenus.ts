@@ -43,7 +43,10 @@ export const buildSongItemMenuArr = (base: IMenu[][], matchedArtists: string[]) 
   return next
 }
 
-export const createDefaultMenuArr = (songListUUID: string): IMenu[][] => [
+export const createDefaultMenuArr = (
+  songListUUID: string,
+  actionMode?: LibraryTransferActionMode
+): IMenu[][] => [
   [{ menuName: 'tracks.exportTracks' }],
   [
     { menuName: 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks' },
@@ -53,7 +56,9 @@ export const createDefaultMenuArr = (songListUUID: string): IMenu[][] => [
     { menuName: 'library.writeToEngineDjPlaylist' }
   ],
   [
-    ...createFilterCuratedTransferMenus(resolveLibraryTransferActionModeForSongList(songListUUID)),
+    ...createFilterCuratedTransferMenus(
+      actionMode ?? resolveLibraryTransferActionModeForSongList(songListUUID)
+    ),
     { menuName: 'library.addToSet' },
     { menuName: 'library.addToMixtape' }
   ],
@@ -71,8 +76,11 @@ export const createDefaultMenuArr = (songListUUID: string): IMenu[][] => [
   [{ menuName: 'stemSeparation.menu' }, { menuName: 'bpmFix.menu' }]
 ]
 
-export const createSetMenuArr = (songListUUID: string): IMenu[][] =>
-  createDefaultMenuArr(songListUUID)
+export const createSetMenuArr = (
+  songListUUID: string,
+  actionMode?: LibraryTransferActionMode
+): IMenu[][] =>
+  createDefaultMenuArr(songListUUID, actionMode)
     .map((group) =>
       group
         .filter((item) => item.menuName !== 'tracks.deleteAllAbove')
@@ -119,6 +127,23 @@ export const createMixtapeMenuArr = (): IMenu[][] => [
   [{ menuName: 'tracks.clearTrackCache' }],
   [{ menuName: 'stemSeparation.menu' }, { menuName: 'bpmFix.menu' }]
 ]
+
+export const createSavedFilterMenuArr = (
+  sourceLibrary: 'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | 'MixtapeLibrary',
+  options?: { setHasNeteaseStream?: boolean }
+): IMenu[][] => {
+  if (sourceLibrary === 'MixtapeLibrary') {
+    return createMixtapeMenuArr()
+  }
+  if (sourceLibrary === 'SetLibrary') {
+    return options?.setHasNeteaseStream
+      ? createNeteaseSetStreamMenuArr()
+      : createSetMenuArr('', 'copy')
+  }
+  return createDefaultMenuArr('', 'move')
+    .map((group) => group.filter((item) => item.menuName !== 'tracks.deleteAllAbove'))
+    .filter((group) => group.length > 0)
+}
 
 export const withoutRecordingAnalysisMenus = (groups: IMenu[][]): IMenu[][] =>
   groups

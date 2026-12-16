@@ -324,10 +324,11 @@ const schedulePaneScrollRestore = () => {
 }
 
 // Initialize composables
-const { showAndHandleSongContextMenu } = useSongItemContextMenu(
+const { showAndHandleSongContextMenu, deleteSelectedSongs } = useSongItemContextMenu(
   songsAreaRef,
   songsAreaState,
-  syncParentScrollMetrics
+  syncParentScrollMetrics,
+  savedFilter
 )
 const {
   isDialogVisible: isSelectSongListDialogVisible,
@@ -457,6 +458,16 @@ const handleMetadataBatchUpdatedFromEvent = (
     songsAreaState.selectedSongFilePath = nextSelection
   }
   const original = originalSongInfoArr.value
+  const affectedSavedFilterUuids = savedFilterActive.value
+    ? Array.from(
+        new Set(
+          original
+            .filter((song) => batch.patchRow(song) !== song)
+            .map((song) => String(song.savedFilterSourceUuid || '').trim())
+            .filter(Boolean)
+        )
+      )
+    : []
   const next = batch.patchRows(original)
   if (next !== original) {
     originalSongInfoArr.value = next
@@ -469,7 +480,13 @@ const handleMetadataBatchUpdatedFromEvent = (
   }
   scheduleSweepCovers()
   if (songsAreaState.songListUUID) {
-    emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
+    if (savedFilterActive.value) {
+      if (affectedSavedFilterUuids.length) {
+        emitter.emit('playlistContentChanged', { uuids: affectedSavedFilterUuids })
+      }
+    } else {
+      emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
+    }
   }
 }
 emitter.on('songsArea/metadataBatch', handleMetadataBatchUpdatedFromEvent)
@@ -481,7 +498,8 @@ const { songClick, cancelPendingRepeatSingleClickDeselect, cancelPendingShiftSel
     songsAreaState,
     externalViewportHeight,
     scrollToIndex: (index) => scrollToIndexIfNeeded(index),
-    scheduleSweepCovers
+    scheduleSweepCovers,
+    onDeleteSavedFilterSelection: deleteSelectedSongs
   })
 
 // 自动滚动到当前播放项
@@ -637,10 +655,6 @@ onUnmounted(() => {
 })
 const handleSongContextMenuEvent = async (event: MouseEvent, song: ISongInfo) => {
   cancelPendingRepeatSingleClickDeselect()
-  if (savedFilterActive.value) {
-    await savedFilter.showTrackMenu(event, song, (target) => initiateMoveSongs(target, 'copy'))
-    return
-  }
   const result = await showAndHandleSongContextMenu(event, song)
   if (!result) return
 

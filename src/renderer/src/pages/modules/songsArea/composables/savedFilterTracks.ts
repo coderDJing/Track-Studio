@@ -144,7 +144,7 @@ export async function verifySavedMixtapeTracks(songs: ISongInfo[]): Promise<ISon
   return verified.every((song) => present.has(song.filePath)) ? verified : []
 }
 
-async function readPresentFilePaths(filePaths: string[]) {
+export async function readPresentFilePaths(filePaths: string[]) {
   const paths = [...new RendererFilePathSet(filePaths)]
   const present = new RendererFilePathSet()
   for (let start = 0; start < paths.length; start += 256) {
@@ -157,6 +157,15 @@ async function readPresentFilePaths(filePaths: string[]) {
     }
   }
   return present
+}
+
+export async function verifySavedLocalTracks(songs: ISongInfo[]): Promise<ISongInfo[]> {
+  if (!songs.length) return []
+  for (const song of songs) {
+    if (!song.savedFilterSourceUuid || !isReusableTrack(song)) return []
+  }
+  const present = await readPresentFilePaths(songs.map((song) => song.filePath))
+  return songs.filter((song) => present.has(song.filePath))
 }
 
 // The displayed result may have changed since selection. Verify each source on disk before SET writes.

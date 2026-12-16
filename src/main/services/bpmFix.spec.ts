@@ -58,6 +58,7 @@ import {
 } from './bpmFix'
 import { resolveBpmFixRuntime, runBpmFixPipeline } from './bpmFixProcess'
 import { publishBpmFixOutput } from './bpmFixFiles'
+import { assertBpmFixPlaylistTrack, resolveBpmFixPlaylist } from './bpmFixPlaylist'
 import { log } from '../log'
 
 const owner = Object.assign(new EventEmitter(), {
@@ -260,5 +261,53 @@ describe('BPM drift repair session', () => {
     expect(snapshot.tracks[0].status).toBe('completed')
     expect(snapshot.tracks[0].summary?.verification.passed).toBe(true)
     expect(publishBpmFixOutput).toHaveBeenCalledWith(expect.objectContaining({ overwrite: false }))
+  })
+
+  it('resolves and validates each track against its own playlist when trackSources are provided', async () => {
+    const trackA = path.resolve('music/a/one.wav')
+    const trackB = path.resolve('music/b/two.wav')
+    vi.mocked(resolveBpmFixPlaylist).mockImplementation(async (start) => ({
+      root: path.resolve(start.songListPath),
+      uuid: start.songListUUID,
+      kind: 'physical'
+    }))
+    vi.mocked(runBpmFixPipeline).mockResolvedValue({
+      public: {
+        sourceBpm: 128,
+        referenceBpm: 128,
+        confidence: 0.9,
+        agreement: 0.9,
+        regularity: 0.9,
+        driftMs: 20,
+        coverage: 1,
+        filledBeats: 0,
+        ignoredDetections: 0,
+        durationSec: 120,
+        tempoAmbiguous: false
+      },
+      analysis: { beats: [0, 0.5, 1] }
+    })
+    const snapshot = await prepareBpmFix(owner as unknown as WebContents, {
+      filePaths: [trackA, trackB],
+      songListUUID: 'list-a',
+      songListPath: path.resolve('music/a'),
+      trackSources: [
+        { filePath: trackA, songListUUID: 'list-a', songListPath: path.resolve('music/a') },
+        { filePath: trackB, songListUUID: 'list-b', songListPath: path.resolve('music/b') }
+      ]
+    })
+    startBpmFixAnalysis(owner.id, snapshot.id)
+    await vi.waitFor(() => expect(isBpmFixBusy()).toBe(false))
+    expect(snapshot.tracks.map((track) => track.status)).toEqual(['ready', 'ready'])
+    expect(assertBpmFixPlaylistTrack).toHaveBeenNthCalledWith(
+      1,
+      { root: path.resolve('music/a'), uuid: 'list-a', kind: 'physical' },
+      trackA
+    )
+    expect(assertBpmFixPlaylistTrack).toHaveBeenNthCalledWith(
+      2,
+      { root: path.resolve('music/b'), uuid: 'list-b', kind: 'physical' },
+      trackB
+    )
   })
 })

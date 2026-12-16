@@ -777,9 +777,17 @@ window.electron.ipcRenderer.on('noAudioFileWasScanned', handleNoAudioFileWasScan
 
 const handleAudioConvertDone = async (_event: unknown, payload: AudioConversionReceipt) => {
   scheduleRemoval(payload.jobId, 500)
-  if (payload.songListUUID && payload.convertedPaths.length) {
+  const affectedUuids = Array.from(
+    new Set(
+      [
+        payload.songListUUID,
+        ...(Array.isArray(payload.songListUUIDs) ? payload.songListUUIDs : [])
+      ].filter((uuid): uuid is string => typeof uuid === 'string' && uuid.trim().length > 0)
+    )
+  )
+  if (affectedUuids.length && payload.convertedPaths.length) {
     emitter.emit('playlistContentChanged', {
-      uuids: [payload.songListUUID],
+      uuids: affectedUuids,
       source: 'audio-conversion'
     })
   }

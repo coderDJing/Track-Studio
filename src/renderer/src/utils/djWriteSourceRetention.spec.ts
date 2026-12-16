@@ -63,3 +63,61 @@ it('handles both SET and ordinary files and counts custody separately from recyc
     'rekordboxDesktop.deleteSourceFailedCount=1'
   ])
 })
+
+it('groups cross-playlist smart filter files by their own songListPath when recycling after DJ write', async () => {
+  const trackA = '/library/a/one.wav'
+  const trackB = '/library/b/two.wav'
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce({
+      success: 1,
+      failed: 0,
+      recycledCount: 1,
+      removedPaths: [trackA]
+    })
+    .mockResolvedValueOnce({
+      success: 1,
+      failed: 0,
+      recycledCount: 1,
+      removedPaths: [trackB]
+    })
+  vi.stubGlobal('window', {
+    electron: { process: { platform: 'darwin' }, ipcRenderer: { invoke } }
+  })
+
+  const result = await deleteSourceTracksAfterWrite({
+    sourceFilePaths: [trackA, trackB],
+    deletePayload: {
+      songListPathByFilePath: {
+        [trackA]: 'library/FilterLibrary/PlaylistA',
+        [trackB]: 'library/FilterLibrary/PlaylistB'
+      }
+    }
+  })
+
+  expect(invoke.mock.calls).toEqual([
+    [
+      'delSongsAwaitable',
+      {
+        filePaths: [trackA],
+        songListPath: 'library/FilterLibrary/PlaylistA',
+        recyclePlan: undefined
+      }
+    ],
+    [
+      'delSongsAwaitable',
+      {
+        filePaths: [trackB],
+        songListPath: 'library/FilterLibrary/PlaylistB',
+        recyclePlan: undefined
+      }
+    ]
+  ])
+  expect(result).toEqual({
+    removedPaths: [trackA, trackB],
+    removedSetItemIds: [],
+    recycledCount: 2,
+    retained: 0,
+    failed: 0
+  })
+})

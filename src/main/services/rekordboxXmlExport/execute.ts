@@ -119,7 +119,8 @@ const resolveSelectedTracks = (request: RekordboxXmlExportRequest) => {
         duration: typeof track.duration === 'string' ? track.duration : '',
         hotCues: normalizeSongHotCues(track.hotCues),
         memoryCues: normalizeSongMemoryCues(track.memoryCues),
-        setItemId: track.setItemId
+        setItemId: track.setItemId,
+        setPlaylistUuid: track.setPlaylistUuid
       }
     }
   )
@@ -279,9 +280,10 @@ const findExportedSetItems = (tracks: RekordboxXmlExportResolvedTrack[], songLis
   const items = new Map(listSetItemsByIds([...ids]).map((item) => [item.id, item]))
   for (const track of tracks) {
     const item = items.get(track.setItemId || '')
+    const expectedPlaylistUuid = track.setPlaylistUuid || songListUUID
     if (
       !item ||
-      item.playlistUuid !== songListUUID ||
+      item.playlistUuid !== expectedPlaylistUuid ||
       normalizeSourcePathKey(resolveSetItemAbsPath(item.filePath)) !==
         normalizeSourcePathKey(track.sourcePath)
     ) {

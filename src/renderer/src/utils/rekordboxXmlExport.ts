@@ -61,7 +61,9 @@ const buildTrackInput = (song: ISongInfo): RekordboxXmlExportTrackInput => ({
   duration: typeof song.duration === 'string' ? song.duration : '',
   hotCues: Array.isArray(song.hotCues) ? song.hotCues.map((cue) => ({ ...cue })) : [],
   memoryCues: Array.isArray(song.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : [],
-  setItemId: typeof song.setItemId === 'string' ? song.setItemId : undefined
+  setItemId: typeof song.setItemId === 'string' ? song.setItemId : undefined,
+  setPlaylistUuid:
+    typeof song.savedFilterSourceUuid === 'string' ? song.savedFilterSourceUuid : undefined
 })
 
 const buildJobId = () =>

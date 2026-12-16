@@ -447,6 +447,15 @@ export async function startAudioConversion(
   const receipt: AudioConversionReceipt = {
     jobId,
     songListUUID: payload.songListUUID,
+    songListUUIDs: Array.isArray(payload.songListUUIDs)
+      ? Array.from(
+          new Set(
+            payload.songListUUIDs.filter(
+              (uuid): uuid is string => typeof uuid === 'string' && uuid.trim().length > 0
+            )
+          )
+        )
+      : undefined,
     summary: {
       total: files.length,
       success: 0,

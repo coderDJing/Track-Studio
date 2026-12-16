@@ -18,6 +18,7 @@ export type AudioConversionRequest = {
   files: string[]
   options: AudioConversionOptions
   songListUUID?: string
+  songListUUIDs?: string[]
 }
 
 export type AudioConversionIssue = {
@@ -46,6 +47,7 @@ export type AudioConversionSummary = {
 export type AudioConversionReceipt = {
   jobId: string
   songListUUID?: string
+  songListUUIDs?: string[]
   summary: AudioConversionSummary
   convertedPaths: string[]
   removedSourcePaths: string[]
