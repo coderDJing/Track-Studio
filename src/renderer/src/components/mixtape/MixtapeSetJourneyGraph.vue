@@ -65,6 +65,9 @@ function jumpToNextAlert() {
         #{{ hoveredNode.order }} {{ hoveredNode.title }} ·
         {{ Number(hoveredNode.bpm.toFixed(1)) }} BPM
         <template v-if="hoveredNode.key"> · {{ hoveredNode.key }}</template>
+        <template v-if="typeof hoveredNode.energy === 'number'">
+          · {{ t('mixtape.studio.setJourneyEnergy') }} {{ Math.round(hoveredNode.energy * 100) }}%
+        </template>
       </span>
       <div class="set-journey-legend">
         <BubbleBoxTrigger

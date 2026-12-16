@@ -630,6 +630,10 @@
     "bpmAsc": "按 BPM 从慢到快",
     "bpmDesc": "按 BPM 从快到慢",
     "keyAsc": "按调性顺时针（Camelot）",
+    "keyDesc": "按调性逆时针（Camelot）",
+    "energyAsc": "按能量递进升温",
+    "energyDesc": "按能量舒缓收尾",
+    "energyArc": "按能量峰形（起承转合）",
     "reverse": "倒序排列"
   },
   "quickSelectRange": "位置模式下按住 Shift 拖选波形区间",

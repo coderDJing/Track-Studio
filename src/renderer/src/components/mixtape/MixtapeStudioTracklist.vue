@@ -455,7 +455,8 @@ function applyQuickSort(event: Event) {
       id: row.track.id,
       group: row.group,
       bpm: row.track.originalBpm ?? row.track.bpm,
-      key: arrangementKey(row.track)
+      key: arrangementKey(row.track),
+      energy: row.track.energyScore
     })),
     mode
   )
@@ -618,6 +619,11 @@ async function step(event: KeyboardEvent, group: string, direction: number) {
     :all-selected="allSelected"
     :order-available="order.available.value"
     :group-count="groups.length"
+    :has-energy="
+      entries.some(
+        (row) => typeof row.track.energyScore === 'number' && Number.isFinite(row.track.energyScore)
+      )
+    "
     :can-bulk-lock="pairs.some((p) => !p.locked)"
     :can-bulk-unlock="pairs.some((p) => p.locked)"
     :harmony="order.harmony.value"

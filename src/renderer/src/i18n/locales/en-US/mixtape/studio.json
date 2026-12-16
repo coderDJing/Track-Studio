@@ -629,7 +629,11 @@
     "label": "Quick sort",
     "bpmAsc": "BPM low to high",
     "bpmDesc": "BPM high to low",
-    "keyAsc": "Key (Camelot wheel)",
+    "keyAsc": "Key clockwise (Camelot)",
+    "keyDesc": "Key counter-clockwise (Camelot)",
+    "energyAsc": "Energy build-up (low to high)",
+    "energyDesc": "Energy cool-down (high to low)",
+    "energyArc": "Energy peak arc (warm-up → peak → outro)",
     "reverse": "Reverse order"
   },
   "quickSelectRange": "Quick-select waveform range in Position mode",
