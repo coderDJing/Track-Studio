@@ -21,6 +21,7 @@ const props = defineProps<{
   showCountdown?: boolean
   hasCustomCover?: boolean
   customCoverMode?: MixtapeVideoCoverMode
+  posterDataUrl?: string
 }>()
 const emit = defineEmits<{
   cycleVisualizer: []
@@ -79,6 +80,13 @@ function onFrameKeydown(event: KeyboardEvent) {
       @wheel.prevent="emit('wheelTheme', $event)"
       @keydown="onFrameKeydown"
     >
+      <img
+        v-if="posterDataUrl"
+        :src="posterDataUrl"
+        alt=""
+        class="vp-backdrop"
+        aria-hidden="true"
+      />
       <div class="vp-top-bar" />
       <div class="vp-head">
         <span class="vp-mix">{{ mixTitle || 'Mixtape' }}</span>
@@ -86,7 +94,8 @@ function onFrameKeydown(event: KeyboardEvent) {
       </div>
       <div class="vp-body">
         <div class="vp-cover" :class="{ 'has-poster': hasCustomCover }" aria-hidden="true">
-          <svg viewBox="0 0 32 32">
+          <img v-if="posterDataUrl" :src="posterDataUrl" alt="" class="vp-cover-img" />
+          <svg v-else viewBox="0 0 32 32">
             <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="1.5" />
             <circle cx="16" cy="16" r="4" fill="currentColor" />
           </svg>
@@ -186,6 +195,26 @@ function onFrameKeydown(event: KeyboardEvent) {
   inset: 0 0 auto 0;
   height: 2px;
   background: var(--vp-accent);
+  z-index: 2;
+}
+.vp-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(13px) brightness(0.45) saturate(1.2);
+  transform: scale(1.14);
+  pointer-events: none;
+  z-index: 0;
+}
+.vp-head,
+.vp-body,
+.vp-vis,
+.vp-next,
+.vp-progress-track {
+  position: relative;
+  z-index: 1;
 }
 .vp-head {
   display: flex;
@@ -249,6 +278,12 @@ function onFrameKeydown(event: KeyboardEvent) {
 .vp-cover svg {
   width: 20px;
   height: 20px;
+}
+.vp-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 2px;
 }
 .vp-meta {
   display: flex;
@@ -321,6 +356,7 @@ function onFrameKeydown(event: KeyboardEvent) {
   inset: auto 0 0 0;
   height: 3px;
   background: rgba(30, 41, 59, 0.88);
+  z-index: 2;
 }
 .vp-progress-fill {
   width: 38%;

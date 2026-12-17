@@ -10,7 +10,10 @@ import { insertLibraryNode } from '../libraryTreeDb'
 import { listMixtapeItems } from '../mixtapeDb'
 import store from '../store'
 import {
+  decodePlaylistBuffer,
   importExternalPlaylistAsMixtapeProject,
+  inspectExternalPlaylistFile,
+  normalizeExternalMusicalKey,
   parseExternalPlaylistText
 } from './mixtapeExternalPlaylistImport'
 
@@ -225,5 +228,77 @@ describe('mixtapeExternalPlaylistImport', () => {
     await expect(
       importExternalPlaylistAsMixtapeProject({ playlistFilePath: emptyM3uPath })
     ).rejects.toThrow('MIXTAPE_EXTERNAL_PLAYLIST_NO_VALID_TRACKS')
+  })
+
+  it('supports UTF-16 BOM playlists, OpenKey / Traktor numeric keys, dynamic Rekordbox grids, and multi-playlist selection', async () => {
+    expect(normalizeExternalMusicalKey('1d')).toBe('8B')
+    expect(normalizeExternalMusicalKey('12m')).toBe('7A')
+    expect(normalizeExternalMusicalKey('', 21)).toBe('8A')
+    expect(normalizeExternalMusicalKey('', 0)).toBe('8B')
+
+    const utf16LeBody = Buffer.from('#EXTM3U\n#PLAYLIST:UTF16 Set\nTrack One.mp3\n', 'utf16le')
+    const utf16LeWithBom = Buffer.concat([Buffer.from([0xff, 0xfe]), utf16LeBody])
+    expect(decodePlaylistBuffer(utf16LeWithBom)).toContain('#PLAYLIST:UTF16 Set')
+
+    const songA = path.join(root, 'DynA.mp3')
+    const songB = path.join(root, 'DynB.flac')
+    await fs.writeFile(songA, Buffer.from('FAKE-A'))
+    await fs.writeFile(songB, Buffer.from('FAKE-B'))
+
+    const multiXml = `<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0">
+  <COLLECTION Entries="2">
+    <TRACK TrackID="10" Name="Live Tempo" Artist="Band" TotalTime="240" AverageBpm="122.00" Tonality="Am" Location="file://localhost/${songA.replace(/\\/g, '/')}">
+      <TEMPO Inizio="0.100" Bpm="120.00" Metro="4/4" Battito="1" />
+      <TEMPO Inizio="60.500" Bpm="128.00" Metro="4/4" Battito="1" />
+    </TRACK>
+    <TRACK TrackID="20" Name="Closer" Artist="Duo" TotalTime="200" AverageBpm="128.00" Tonality="6d" Location="file://localhost/${songB.replace(/\\/g, '/')}">
+      <TEMPO Inizio="0.000" Bpm="128.00" Metro="4/4" Battito="1" />
+    </TRACK>
+  </COLLECTION>
+  <PLAYLISTS>
+    <NODE Type="0" Name="ROOT" Count="1">
+      <NODE Type="0" Name="Club Sets" Count="2">
+        <NODE Name="Warmup" Type="1" KeyType="0" Entries="1">
+          <TRACK Key="20" />
+        </NODE>
+        <NODE Name="Headliner" Type="1" KeyType="0" Entries="2">
+          <TRACK Key="10" />
+          <TRACK Key="20" />
+        </NODE>
+      </NODE>
+    </NODE>
+  </PLAYLISTS>
+</DJ_PLAYLISTS>`
+    const xmlPath = path.join(root, 'collection.xml')
+    await fs.writeFile(xmlPath, multiXml, 'utf8')
+
+    const inspected = await inspectExternalPlaylistFile(xmlPath)
+    expect(inspected.playlists).toHaveLength(2)
+    expect(inspected.playlists[0]).toMatchObject({
+      index: 0,
+      name: 'Warmup',
+      folderPath: 'Club Sets',
+      trackCount: 1
+    })
+    expect(inspected.playlists[1]).toMatchObject({
+      index: 1,
+      name: 'Headliner',
+      folderPath: 'Club Sets',
+      trackCount: 2
+    })
+
+    const headliner = await importExternalPlaylistAsMixtapeProject({
+      playlistFilePath: xmlPath,
+      playlistIndex: 1
+    })
+    expect(headliner.playlistName).toBe('Headliner')
+    expect(headliner.trackCount).toBe(2)
+    const rows = listMixtapeItems(headliner.playlistId)
+    const firstInfo = JSON.parse(rows[0].infoJson!)
+    expect(firstInfo.key).toBe('8A')
+    expect(firstInfo.studioSourceGrid?.beatGridMap?.clips).toHaveLength(2)
+    const secondInfo = JSON.parse(rows[1].infoJson!)
+    expect(secondInfo.key).toBe('1B')
   })
 })

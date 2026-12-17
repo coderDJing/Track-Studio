@@ -4,9 +4,12 @@ import path from 'node:path'
 import { DOMParser } from '@xmldom/xmldom'
 import { parseFile } from 'music-metadata'
 import type { ISongHotCue, ISongMemoryCue } from '../../types/globals'
+import { normalizeCamelotKey } from '../../shared/keyDisplay'
 import { sanitizeSetExportNamePart } from '../../shared/setFolderExportName'
 import {
   createSongBeatGridMapV2FromFixedGrid,
+  createSongBeatGridMapV2FromRekordboxEntries,
+  type RekordboxBeatGridEntry,
   type SongBeatGridV2Source
 } from '../../shared/songBeatGridMapV2'
 import { readStudioSourceGrid, type StudioSourceGrid } from '../../shared/mixtapeStudioSourceGrid'
@@ -33,20 +36,103 @@ export type ParsedExternalPlaylistTrack = {
   durationSec?: number
   firstBeatMs?: number
   beatGridSource?: Extract<SongBeatGridV2Source, 'rekordbox' | 'traktor'>
+  rekordboxGridEntries?: RekordboxBeatGridEntry[]
   hotCues?: ISongHotCue[]
   memoryCues?: ISongMemoryCue[]
 }
 
 export type ParsedExternalPlaylist = {
   playlistName: string
+  folderPath?: string
   format: ExternalPlaylistFormat
   tracks: ParsedExternalPlaylistTrack[]
   skippedEntries?: number
 }
 
+export type ExternalPlaylistSummary = {
+  index: number
+  name: string
+  folderPath: string
+  trackCount: number
+  sampleTitles: string[]
+}
+
 type XmlElement = Element & { getAttribute(name: string): string | null }
 
 const AUDIO_EXT_RE = /\.(mp3|wav|flac|aiff?|m4a|aac|ogg|opus|wma|alac)$/i
+
+const TRAKTOR_NUMERIC_KEY_TO_CAMELOT: readonly string[] = [
+  '8B', // 0: C
+  '3B', // 1: Db
+  '10B', // 2: D
+  '5B', // 3: Eb
+  '12B', // 4: E
+  '7B', // 5: F
+  '2B', // 6: F#
+  '9B', // 7: G
+  '4B', // 8: Ab
+  '11B', // 9: A
+  '6B', // 10: Bb
+  '1B', // 11: B
+  '5A', // 12: Cm
+  '12A', // 13: C#m
+  '7A', // 14: Dm
+  '2A', // 15: Ebm
+  '9A', // 16: Em
+  '4A', // 17: Fm
+  '11A', // 18: F#m
+  '6A', // 19: Gm
+  '1A', // 20: G#m
+  '8A', // 21: Am
+  '3A', // 22: Bbm
+  '10A' // 23: Bm
+]
+
+export function decodePlaylistBuffer(buffer: Buffer): string {
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+    return buffer
+      .subarray(2)
+      .toString('utf16le')
+      .replace(/^\uFEFF/, '')
+  }
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    const body = buffer.subarray(2)
+    const swapped = Buffer.allocUnsafe(body.length - (body.length % 2))
+    for (let i = 0; i + 1 < body.length; i += 2) {
+      swapped[i] = body[i + 1]
+      swapped[i + 1] = body[i]
+    }
+    return swapped.toString('utf16le').replace(/^\uFEFF/, '')
+  }
+  return buffer.toString('utf8').replace(/^\uFEFF/, '')
+}
+
+export function normalizeExternalMusicalKey(
+  rawKey?: string,
+  traktorMusicalKeyValue?: number
+): string | undefined {
+  const trimmed = String(rawKey || '').trim()
+  if (trimmed) {
+    const openKeyMatch = /^0?([1-9]|1[0-2])\s*([dm])$/i.exec(trimmed)
+    if (openKeyMatch) {
+      const openNum = Number(openKeyMatch[1])
+      const camelotNum = ((openNum + 6) % 12) + 1
+      const letter = openKeyMatch[2].toLowerCase() === 'd' ? 'B' : 'A'
+      return `${camelotNum}${letter}`
+    }
+    const camelot = normalizeCamelotKey(trimmed)
+    return camelot || trimmed
+  }
+  if (
+    typeof traktorMusicalKeyValue === 'number' &&
+    Number.isInteger(traktorMusicalKeyValue) &&
+    traktorMusicalKeyValue >= 0 &&
+    traktorMusicalKeyValue < TRAKTOR_NUMERIC_KEY_TO_CAMELOT.length
+  ) {
+    return TRAKTOR_NUMERIC_KEY_TO_CAMELOT[traktorMusicalKeyValue]
+  }
+  return undefined
+}
 
 const asElement = (node: Node | null): XmlElement | null =>
   node && node.nodeType === 1 ? (node as XmlElement) : null
@@ -190,10 +276,10 @@ function formatRgbHex(r?: number, g?: number, b?: number): string | undefined {
   return `#${hex(r)}${hex(g)}${hex(b)}`
 }
 
-export function parseRekordboxXmlPlaylistText(
+export function parseRekordboxXmlPlaylistsText(
   content: string,
   sourceFilePath: string
-): ParsedExternalPlaylist {
+): ParsedExternalPlaylist[] {
   const baseDir = path.dirname(sourceFilePath)
   const fallbackName =
     path.basename(sourceFilePath, path.extname(sourceFilePath)) || 'Rekordbox Set'
@@ -220,6 +306,15 @@ export function parseRekordboxXmlPlaylistText(
       inizioSec !== undefined && inizioSec >= 0
         ? Math.round(inizioSec * 1000 * 1000) / 1000
         : undefined
+
+    const rekordboxGridEntries: RekordboxBeatGridEntry[] = tempos.flatMap((tempoEl) => {
+      const tSec = numAttr(tempoEl, 'Inizio')
+      const tBpm = numAttr(tempoEl, 'Bpm')
+      if (tSec === undefined || tSec < 0 || !tBpm || tBpm <= 0) return []
+      const rawBeat = numAttr(tempoEl, 'Battito') ?? 1
+      const beatNumber = rawBeat >= 1 && rawBeat <= 4 ? Math.round(rawBeat) : 1
+      return [{ timeMs: tSec * 1000, bpm: tBpm, beatNumber }]
+    })
 
     const hotCues: ISongHotCue[] = []
     const memoryCues: ISongMemoryCue[] = []
@@ -257,15 +352,17 @@ export function parseRekordboxXmlPlaylistText(
     }
 
     const totalTime = numAttr(trackEl, 'TotalTime')
+    const key = normalizeExternalMusicalKey(attr(trackEl, 'Tonality'))
     const parsedTrack: ParsedExternalPlaylistTrack = {
       filePath,
       ...(attr(trackEl, 'Name') ? { title: attr(trackEl, 'Name') } : {}),
       ...(attr(trackEl, 'Artist') ? { artist: attr(trackEl, 'Artist') } : {}),
       ...(attr(trackEl, 'Genre') ? { genre: attr(trackEl, 'Genre') } : {}),
       ...(bpm ? { bpm } : {}),
-      ...(attr(trackEl, 'Tonality') ? { key: attr(trackEl, 'Tonality') } : {}),
+      ...(key ? { key } : {}),
       ...(totalTime && totalTime > 0 ? { durationSec: totalTime } : {}),
       ...(firstBeatMs !== undefined ? { firstBeatMs, beatGridSource: 'rekordbox' } : {}),
+      ...(rekordboxGridEntries.length >= 2 ? { rekordboxGridEntries } : {}),
       ...(hotCues.length ? { hotCues: hotCues.sort((a, b) => a.slot - b.slot) } : {}),
       ...(memoryCues.length ? { memoryCues: memoryCues.sort((a, b) => a.sec - b.sec) } : {})
     }
@@ -277,11 +374,10 @@ export function parseRekordboxXmlPlaylistText(
   }
 
   const playlistsEl = directChildren(root, 'PLAYLISTS')[0]
-  let selectedName = ''
-  let selectedTracks: ParsedExternalPlaylistTrack[] = []
+  const found: ParsedExternalPlaylist[] = []
 
-  const visitNode = (node: XmlElement) => {
-    if (selectedTracks.length > 0) return
+  const visitNode = (node: XmlElement, folderChain: string[]) => {
+    const nodeName = attr(node, 'Name')
     if (attr(node, 'Type') === '1') {
       const refs = directChildren(node, 'TRACK')
         .map((refEl) => {
@@ -290,27 +386,43 @@ export function parseRekordboxXmlPlaylistText(
         })
         .filter((item): item is ParsedExternalPlaylistTrack => Boolean(item))
       if (refs.length > 0) {
-        selectedName = attr(node, 'Name')
-        selectedTracks = refs
-        return
+        found.push({
+          playlistName: nodeName || fallbackName,
+          ...(folderChain.length ? { folderPath: folderChain.join(' / ') } : {}),
+          format: 'rekordbox-xml',
+          tracks: refs
+        })
       }
+      return
     }
+    const nextChain =
+      nodeName && nodeName.toUpperCase() !== 'ROOT' ? [...folderChain, nodeName] : folderChain
     for (const child of directChildren(node, 'NODE')) {
-      visitNode(child)
-      if (selectedTracks.length > 0) return
+      visitNode(child, nextChain)
     }
   }
 
   for (const topNode of directChildren(playlistsEl, 'NODE')) {
-    visitNode(topNode)
-    if (selectedTracks.length > 0) break
+    visitNode(topNode, [])
   }
 
-  return {
-    playlistName: selectedName || fallbackName,
-    format: 'rekordbox-xml',
-    tracks: selectedTracks.length > 0 ? selectedTracks : collectionOrder
-  }
+  if (found.length > 0) return found
+  return [
+    {
+      playlistName: fallbackName,
+      format: 'rekordbox-xml',
+      tracks: collectionOrder
+    }
+  ]
+}
+
+export function parseRekordboxXmlPlaylistText(
+  content: string,
+  sourceFilePath: string,
+  playlistIndex = 0
+): ParsedExternalPlaylist {
+  const list = parseRekordboxXmlPlaylistsText(content, sourceFilePath)
+  return list[playlistIndex] ?? list[0]
 }
 
 function normalizeTraktorKey(value: string): string {
@@ -352,10 +464,10 @@ function decodeTraktorLocation(
   return { filePath: path.resolve(baseDir, volume, rel), primaryKey }
 }
 
-export function parseTraktorNmlPlaylistText(
+export function parseTraktorNmlPlaylistsText(
   content: string,
   sourceFilePath: string
-): ParsedExternalPlaylist {
+): ParsedExternalPlaylist[] {
   const baseDir = path.dirname(sourceFilePath)
   const fallbackName = path.basename(sourceFilePath, path.extname(sourceFilePath)) || 'Traktor Set'
   const doc = new DOMParser({ errorHandler: {} }).parseFromString(content, 'text/xml')
@@ -373,6 +485,7 @@ export function parseTraktorNmlPlaylistText(
 
     const info = directChildren(entry, 'INFO')[0]
     const tempo = directChildren(entry, 'TEMPO')[0]
+    const musicalKeyEl = directChildren(entry, 'MUSICAL_KEY')[0]
     let bpm = numAttr(tempo, 'BPM')
     let firstBeatMs: number | undefined
     const hotCues: ISongHotCue[] = []
@@ -418,13 +531,14 @@ export function parseTraktorNmlPlaylistText(
     }
 
     const durationSec = numAttr(info, 'PLAYTIME_FLOAT') ?? numAttr(info, 'PLAYTIME')
+    const key = normalizeExternalMusicalKey(attr(info, 'KEY'), numAttr(musicalKeyEl, 'VALUE'))
     const parsedTrack: ParsedExternalPlaylistTrack = {
       filePath,
       ...(attr(entry, 'TITLE') ? { title: attr(entry, 'TITLE') } : {}),
       ...(attr(entry, 'ARTIST') ? { artist: attr(entry, 'ARTIST') } : {}),
       ...(attr(info, 'GENRE') ? { genre: attr(info, 'GENRE') } : {}),
       ...(bpm && bpm > 0 ? { bpm } : {}),
-      ...(attr(info, 'KEY') ? { key: attr(info, 'KEY') } : {}),
+      ...(key ? { key } : {}),
       ...(durationSec && durationSec > 0 ? { durationSec } : {}),
       ...(firstBeatMs !== undefined ? { firstBeatMs, beatGridSource: 'traktor' } : {}),
       ...(hotCues.length ? { hotCues: hotCues.sort((a, b) => a.slot - b.slot) } : {}),
@@ -437,11 +551,10 @@ export function parseTraktorNmlPlaylistText(
   }
 
   const playlistsEl = directChildren(root, 'PLAYLISTS')[0]
-  let selectedName = ''
-  let selectedTracks: ParsedExternalPlaylistTrack[] = []
+  const found: ParsedExternalPlaylist[] = []
 
-  const visitNode = (node: XmlElement) => {
-    if (selectedTracks.length > 0) return
+  const visitNode = (node: XmlElement, folderChain: string[]) => {
+    const nodeName = attr(node, 'NAME')
     if (attr(node, 'TYPE') === 'PLAYLIST') {
       const playlistEl = directChildren(node, 'PLAYLIST')[0]
       const refs = directChildren(playlistEl, 'ENTRY')
@@ -451,34 +564,49 @@ export function parseTraktorNmlPlaylistText(
         })
         .filter((item): item is ParsedExternalPlaylistTrack => Boolean(item))
       if (refs.length > 0) {
-        selectedName = attr(node, 'NAME')
-        selectedTracks = refs
-        return
+        found.push({
+          playlistName: nodeName && nodeName !== '$ROOT' ? nodeName : fallbackName,
+          ...(folderChain.length ? { folderPath: folderChain.join(' / ') } : {}),
+          format: 'traktor-nml',
+          tracks: refs
+        })
       }
+      return
     }
+    const nextChain = nodeName && nodeName !== '$ROOT' ? [...folderChain, nodeName] : folderChain
     const subnodes = directChildren(node, 'SUBNODES')[0]
     for (const child of directChildren(subnodes ?? node, 'NODE')) {
-      visitNode(child)
-      if (selectedTracks.length > 0) return
+      visitNode(child, nextChain)
     }
   }
 
   for (const topNode of directChildren(playlistsEl, 'NODE')) {
-    visitNode(topNode)
-    if (selectedTracks.length > 0) break
+    visitNode(topNode, [])
   }
 
-  return {
-    playlistName: selectedName && selectedName !== '$ROOT' ? selectedName : fallbackName,
-    format: 'traktor-nml',
-    tracks: selectedTracks.length > 0 ? selectedTracks : collectionOrder
-  }
+  if (found.length > 0) return found
+  return [
+    {
+      playlistName: fallbackName,
+      format: 'traktor-nml',
+      tracks: collectionOrder
+    }
+  ]
 }
 
-export function parseExternalPlaylistText(
+export function parseTraktorNmlPlaylistText(
+  content: string,
+  sourceFilePath: string,
+  playlistIndex = 0
+): ParsedExternalPlaylist {
+  const list = parseTraktorNmlPlaylistsText(content, sourceFilePath)
+  return list[playlistIndex] ?? list[0]
+}
+
+export function parseAllExternalPlaylistsText(
   content: string,
   sourceFilePath: string
-): ParsedExternalPlaylist {
+): ParsedExternalPlaylist[] {
   const ext = path.extname(sourceFilePath).toLowerCase()
   const head = String(content || '')
     .replace(/^\uFEFF/, '')
@@ -486,12 +614,49 @@ export function parseExternalPlaylistText(
     .slice(0, 512)
 
   if (ext === '.nml' || /<NML[\s>]/i.test(head)) {
-    return parseTraktorNmlPlaylistText(content, sourceFilePath)
+    return parseTraktorNmlPlaylistsText(content, sourceFilePath)
   }
   if (ext === '.xml' || /<DJ_PLAYLISTS[\s>]/i.test(head)) {
-    return parseRekordboxXmlPlaylistText(content, sourceFilePath)
+    return parseRekordboxXmlPlaylistsText(content, sourceFilePath)
   }
-  return parseM3uPlaylistText(content, sourceFilePath)
+  return [parseM3uPlaylistText(content, sourceFilePath)]
+}
+
+export function parseExternalPlaylistText(
+  content: string,
+  sourceFilePath: string,
+  playlistIndex = 0
+): ParsedExternalPlaylist {
+  const list = parseAllExternalPlaylistsText(content, sourceFilePath)
+  return list[playlistIndex] ?? list[0]
+}
+
+export async function inspectExternalPlaylistFile(playlistFilePath: string): Promise<{
+  filePath: string
+  format: ExternalPlaylistFormat
+  playlists: ExternalPlaylistSummary[]
+}> {
+  const rawBuffer = await fs.readFile(playlistFilePath)
+  const rawText = decodePlaylistBuffer(rawBuffer)
+  const parsedList = parseAllExternalPlaylistsText(rawText, playlistFilePath)
+  const format = parsedList[0]?.format ?? 'm3u'
+  const playlists: ExternalPlaylistSummary[] = parsedList
+    .map((entry, index) => ({
+      index,
+      name: entry.playlistName,
+      folderPath: entry.folderPath ?? '',
+      trackCount: entry.tracks.length,
+      sampleTitles: entry.tracks
+        .slice(0, 3)
+        .map((t) => t.title || path.basename(t.filePath, path.extname(t.filePath)) || 'Track')
+    }))
+    .filter((entry) => entry.trackCount > 0)
+
+  return {
+    filePath: playlistFilePath,
+    format,
+    playlists
+  }
 }
 
 function formatDurationClock(durationSec?: number): string | undefined {
@@ -507,6 +672,7 @@ function formatDurationClock(durationSec?: number): string | undefined {
 export async function importExternalPlaylistAsMixtapeProject(params: {
   playlistFilePath: string
   referencePlaylistId?: string
+  playlistIndex?: number
 }): Promise<{
   playlistId: string
   playlistName: string
@@ -520,8 +686,13 @@ export async function importExternalPlaylistAsMixtapeProject(params: {
   if (!db || !store.databaseDir) {
     throw new Error('MIXTAPE_EXTERNAL_PLAYLIST_LIBRARY_NOT_READY')
   }
-  const rawText = await fs.readFile(params.playlistFilePath, 'utf8')
-  const parsed = parseExternalPlaylistText(rawText, params.playlistFilePath)
+  const rawBuffer = await fs.readFile(params.playlistFilePath)
+  const rawText = decodePlaylistBuffer(rawBuffer)
+  const parsed = parseExternalPlaylistText(
+    rawText,
+    params.playlistFilePath,
+    params.playlistIndex ?? 0
+  )
 
   const validTracks: ParsedExternalPlaylistTrack[] = []
   let skippedCount = parsed.skippedEntries ?? 0
@@ -600,7 +771,7 @@ export async function importExternalPlaylistAsMixtapeProject(params: {
         genre: meta.common.genre?.[0]?.trim() || undefined,
         bpm:
           typeof meta.common.bpm === 'number' && meta.common.bpm > 0 ? meta.common.bpm : undefined,
-        key: meta.common.key?.trim() || undefined
+        key: normalizeExternalMusicalKey(meta.common.key?.trim())
       })
     }
   }
@@ -620,8 +791,12 @@ export async function importExternalPlaylistAsMixtapeProject(params: {
     const durationClock = formatDurationClock(durationSec)
     const bpm = track.bpm ?? sharedGrid?.beatGridMap.clips[0]?.bpm ?? tag?.bpm
     const firstBeatMs = track.firstBeatMs ?? (bpm ? 0 : undefined)
+    const dynamicGridMap =
+      !sharedGrid && track.rekordboxGridEntries && track.rekordboxGridEntries.length >= 2
+        ? createSongBeatGridMapV2FromRekordboxEntries(track.rekordboxGridEntries)
+        : null
     const fallbackGridMap =
-      !sharedGrid && bpm
+      !sharedGrid && !dynamicGridMap && bpm
         ? createSongBeatGridMapV2FromFixedGrid({
             bpm,
             firstBeatMs: firstBeatMs ?? 0,
@@ -629,8 +804,9 @@ export async function importExternalPlaylistAsMixtapeProject(params: {
             source: track.beatGridSource ?? 'analysis'
           })
         : null
+    const resolvedGridMap = dynamicGridMap ?? fallbackGridMap
     const studioGrid: StudioSourceGrid | undefined =
-      sharedGrid ?? (fallbackGridMap ? { beatGridMap: fallbackGridMap } : undefined)
+      sharedGrid ?? (resolvedGridMap ? { beatGridMap: resolvedGridMap } : undefined)
     const musicalKey = track.key ?? tag?.key
 
     const info: Record<string, unknown> = {

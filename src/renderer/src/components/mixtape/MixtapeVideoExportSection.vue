@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   MIXTAPE_VIDEO_THEME_IDS,
   MIXTAPE_VIDEO_THEMES,
@@ -8,6 +8,7 @@ import {
   type MixtapeVideoTheme,
   type MixtapeVideoVisualizer
 } from '@shared/mixtapeVideoExport'
+import type { MixtapeVideoPreviewMeta } from '@renderer/composables/mixtape/useMixtapeDialogsLayerBindings'
 import { stepExportListValue } from '@renderer/composables/mixtape/outputDialogControls'
 import { t, tLabel } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -24,7 +25,38 @@ const customCoverMode = defineModel<MixtapeVideoCoverMode>('customCoverMode', { 
 
 defineProps<{
   mixTitle: string
+  videoPreview?: MixtapeVideoPreviewMeta | null
 }>()
+
+const posterDataUrl = ref('')
+const posterMissing = ref(false)
+let previewReqToken = 0
+
+watch(
+  customCoverPath,
+  async (nextPath) => {
+    const token = ++previewReqToken
+    const raw = nextPath.trim()
+    if (!raw) {
+      posterDataUrl.value = ''
+      posterMissing.value = false
+      return
+    }
+    try {
+      const res = (await window.electron.ipcRenderer.invoke('mixtape:read-video-cover-preview', {
+        filePath: raw
+      })) as { ok?: boolean; exists?: boolean; dataUrl?: string } | undefined
+      if (token !== previewReqToken) return
+      posterMissing.value = res?.exists === false
+      posterDataUrl.value = res?.exists ? (res.dataUrl ?? '') : ''
+    } catch {
+      if (token !== previewReqToken) return
+      posterDataUrl.value = ''
+      posterMissing.value = false
+    }
+  },
+  { immediate: true }
+)
 
 const stepByWheel = <T,>(list: readonly T[], current: T, e: WheelEvent) =>
   stepExportListValue(list, current, e.deltaX, e.deltaY)
@@ -101,9 +133,14 @@ const handlePickCoverImage = async () => {
     :theme="theme"
     :watermark="watermark"
     :mix-title="mixTitle"
+    :track-title="videoPreview?.trackTitle"
+    :track-artist="videoPreview?.trackArtist"
+    :next-track="videoPreview?.nextTrack"
+    :track-count="videoPreview?.trackCount"
     :show-countdown="showCountdown"
-    :has-custom-cover="Boolean(customCoverPath.trim())"
+    :has-custom-cover="Boolean(customCoverPath.trim()) && !posterMissing"
     :custom-cover-mode="customCoverMode"
+    :poster-data-url="posterDataUrl"
     @cycle-visualizer="cycleVisualizer"
     @cycle-aspect="aspect = aspect === '16:9' ? '9:16' : '16:9'"
     @wheel-theme="onThemeWheel"
@@ -211,8 +248,15 @@ const handlePickCoverImage = async () => {
           ×
         </bubbleBoxTrigger>
       </div>
+      <small
+        v-if="customCoverPath.trim() && posterMissing"
+        class="poster-missing-warn"
+        data-video-poster-missing
+      >
+        {{ t('mixtape.studio.videoPoster.missingWarn') }}
+      </small>
       <div
-        v-if="customCoverPath.trim()"
+        v-else-if="customCoverPath.trim()"
         class="range-options poster-mode-options"
         role="group"
         @wheel.prevent="onCoverModeWheel"
@@ -391,6 +435,12 @@ const handlePickCoverImage = async () => {
   display: block;
   margin-top: 4px;
   color: var(--text-secondary);
+}
+.poster-missing-warn {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--studio-amber, #f59e0b);
 }
 .theme-swatch {
   display: inline-block;

@@ -1410,7 +1410,11 @@
     "reason_smoothHarmonic": "调性与速度高度契合：推荐「{preset}」· {bars} 小节长线丝滑叠歌（按 Shift 仅应用曲线）",
     "autoReleaseSyncHint": "同时自动释放 BPM 同步以避免超幅拉伸失真",
     "genreBridge": "原速刹停切入",
+    "genreBridgeActive": "原速刹停 ✓",
+    "genreBridgeSpinbackActive": "原速回拉 ✓",
     "genreBridgeHint": "一键解除当前转场 BPM 同步，收敛为 2 小节黑胶刹停原速切入（按住 Shift 改用回拉回声桥接）",
+    "genreBridgeActiveHint": "已解除 BPM 同步 · 点击重套 2 小节黑胶刹停，按住 Shift 点击切换为回拉回声桥接",
+    "genreBridgeShortcut": "一键跨风格原速刹停桥接（按 Shift 改用回拉回声）",
     "genreBridgeApplied": "已启用跨风格原速刹停桥接（已释放 BPM 同步 · 2 小节黑胶刹停）",
     "genreBridgeSpinbackApplied": "已启用跨风格原速回拉桥接（已释放 BPM 同步 · 2 小节回拉回声）",
     "genreBridgeMenu": "原速刹停桥接（解除 BPM 同步）",
@@ -1480,6 +1484,7 @@
   "portableArchiveFailed": "便携工程包读写失败，请检查磁盘空间与文件完整性",
   "targetLufs": {
     "label": "自动增益目标响度档位",
+    "off": "关闭",
     "clubHint": "−7.5 LUFS · 俱乐部与现场演出大声压标准",
     "streamingHint": "−10.5 LUFS · Mixcloud / SoundCloud / 电台混音集标准",
     "youtubeHint": "−14 LUFS · YouTube / Spotify / Bilibili 视频流媒体响度标准",
@@ -1493,7 +1498,8 @@
     "fallback": "缺失封面兜底",
     "fallbackHint": "优先展示每首曲目的内嵌封面，仅在曲目无封面时切换为该节目海报",
     "override": "全程固定主海报",
-    "overrideHint": "整段视频全程使用该自定义海报作为封面与高斯模糊动态背景"
+    "overrideHint": "整段视频全程使用该自定义海报作为封面与高斯模糊动态背景",
+    "missingWarn": "所选海报文件不存在或已移动，导出时将自动回退为曲目内嵌封面"
   },
   "videoCountdown": "切歌前 15 秒显示下一首倒计时高亮提示",
   "videoCountdownHint": "在每次曲目交接前 15 秒将底部预告切换为逐秒高亮倒计时（NEXT IN 15s -> 1s）",
@@ -1501,5 +1507,19 @@
   "externalPlaylistImportDone": "已从外部歌单创建混音工程「{name}」（共 {count} 首曲目）",
   "externalPlaylistImportDoneWithSkipped": "已从外部歌单创建混音工程「{name}」（导入 {count} 首，跳过 {skipped} 项缺失或在线条目）",
   "externalPlaylistEmpty": "歌单内未找到可用的本地音频文件，请确认曲目路径有效",
-  "externalPlaylistFailed": "外部歌单解析或创建工程失败，请检查文件格式完整性"
+  "externalPlaylistFailed": "外部歌单解析或创建工程失败，请检查文件格式完整性",
+  "externalPlaylistPicker": {
+    "title": "选择要导入的外部歌单",
+    "foundCount": "共 {count} 个歌单",
+    "searchPlaceholder": "搜索歌单名称、所属目录或包含的曲目",
+    "trackCount": "{count} 首",
+    "noMatch": "没有匹配的歌单",
+    "confirm": "创建混音工程"
+  },
+  "emptyQuickstart": {
+    "title": "拖入曲目开启混音编排，或从现有歌单快速起步",
+    "subtitle": "支持从主窗口任意歌单直接拖拽音频，也支持无损导入 Rekordbox / Traktor / M3U8 歌单与便携工程包",
+    "playlistHint": "解析 .m3u / .m3u8 / Rekordbox .xml / Traktor .nml 歌单并保留节拍网格与 Cue 点创建新工程",
+    "portableHint": "解包自包含 .frkbmix 便携混音工程包并恢复完整包络与素材"
+  }
 }

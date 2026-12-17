@@ -3,9 +3,21 @@ import { formatPlayerTime, formatTransitionTime } from '@shared/playerTime'
 import type { TransitionRange } from '../composables/mixtape/transitionPresets'
 import type {
   MixtapeExportPreflight,
-  MixtapeFlightCheckIssue
+  MixtapeFlightCheckIssue,
+  MixtapeVideoPreviewMeta
 } from '../composables/mixtape/useMixtapeDialogsLayerBindings'
 import MixtapeExportFlightCheckPanel from './mixtape/MixtapeExportFlightCheckPanel.vue'
+import {
+  normalizeStudioTargetLufs,
+  STUDIO_LOUDNESS_TARGET_LUFS,
+  STUDIO_TARGET_LUFS_CHOICES,
+  type StudioTargetLufs
+} from '@shared/mixtapeStudioMaster'
+import {
+  readStudioMaster,
+  studioMaster,
+  updateStudioMaster
+} from '@renderer/composables/mixtape/mixtapeStudioMasterState'
 import {
   estimateMixtapeExportBytes,
   formatExportFileSize,
@@ -57,6 +69,7 @@ const props = defineProps({
   loop: Object as () => TransitionRange | null,
   transition: Object as () => TransitionRange | null,
   preflight: Object as () => MixtapeExportPreflight | null,
+  videoPreview: Object as () => MixtapeVideoPreviewMeta | null,
   preflightBusy: Boolean,
   durationSec: {
     type: Number,
@@ -92,6 +105,7 @@ const emit = defineEmits<{
   (event: 'closeGaps'): void
   (event: 'prepareStems'): void
   (event: 'locate', issue: MixtapeFlightCheckIssue, play: boolean): void
+  (event: 'masterChange'): void
 }>()
 
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
@@ -201,6 +215,68 @@ const applyExportPreset = (preset: ExportPresetDefinition) => {
   draftFormat.value = preset.format
   masterGainDb.value = preset.gainDb
   if (preset.format.startsWith('wav')) cueSheet.value = preset.cueSheet
+  if (studioMaster.value?.autoGain) {
+    const presetLufs: StudioTargetLufs | undefined =
+      preset.id === 'club'
+        ? -7.5
+        : preset.id === 'streaming'
+          ? -10.5
+          : preset.id === 'video'
+            ? -14
+            : undefined
+    if (presetLufs !== undefined) {
+      void selectExportTargetLufs(presetLufs)
+    }
+  }
+}
+
+const masterSaving = ref(false)
+const activeMasterTargetLufs = computed(() =>
+  normalizeStudioTargetLufs(studioMaster.value?.targetLufs ?? STUDIO_LOUDNESS_TARGET_LUFS)
+)
+const targetLufsTierKey: Record<StudioTargetLufs, string> = {
+  '-7.5': 'club',
+  '-10.5': 'streaming',
+  '-14': 'youtube',
+  '-16': 'podcast'
+}
+const formatLufsLabel = (value: number) => `${value < 0 ? '−' : ''}${Math.abs(value)} LUFS`
+
+const selectExportTargetLufs = async (targetLufs: StudioTargetLufs) => {
+  if (masterSaving.value || !studioMaster.value) return
+  masterSaving.value = true
+  try {
+    await updateStudioMaster({
+      targetLufs,
+      ...(studioMaster.value.autoGain ? {} : { autoGain: true })
+    })
+    emit('masterChange')
+  } catch {
+  } finally {
+    masterSaving.value = false
+  }
+}
+
+const toggleExportAutoGain = async () => {
+  if (masterSaving.value || !studioMaster.value) return
+  masterSaving.value = true
+  try {
+    await updateStudioMaster({ autoGain: !studioMaster.value.autoGain })
+    emit('masterChange')
+  } catch {
+  } finally {
+    masterSaving.value = false
+  }
+}
+
+const onExportTargetLufsWheel = (event: WheelEvent) => {
+  if (masterSaving.value || !studioMaster.value) return
+  const next = stepByWheel(
+    STUDIO_TARGET_LUFS_CHOICES,
+    activeMasterTargetLufs.value as StudioTargetLufs,
+    event
+  )
+  if (next !== undefined) void selectExportTargetLufs(next)
 }
 
 const wheelMasterGain = (event: WheelEvent) => {
@@ -408,6 +484,9 @@ const onDialogKeydown = (event: KeyboardEvent) => {
 }
 
 onMounted(() => {
+  if (!props.sample) {
+    void readStudioMaster().catch(() => {})
+  }
   hotkeys('E,Enter', scope, () => {
     confirm()
     return false
@@ -592,6 +671,50 @@ onUnmounted(() => {
             <small class="tail-hint">{{ t('mixtape.studio.exportGainHint') }}</small>
           </div>
         </div>
+        <div v-if="!sample && studioMaster" class="form-row">
+          <div class="form-label">{{ tLabel('mixtape.studio.autoGain') }}</div>
+          <div class="form-control">
+            <div
+              class="range-options"
+              role="group"
+              data-export-target-lufs
+              :aria-label="t('mixtape.studio.targetLufs.label')"
+              @wheel.prevent="onExportTargetLufsWheel"
+              @keydown="onRangeGroupKeydown"
+            >
+              <bubbleBoxTrigger
+                v-for="lufs in STUDIO_TARGET_LUFS_CHOICES"
+                :key="lufs"
+                tag="button"
+                wrapper-tag="span"
+                type="button"
+                :data-export-lufs="lufs"
+                :disabled="masterSaving"
+                :aria-pressed="
+                  studioMaster.autoGain && Math.abs(activeMasterTargetLufs - lufs) < 0.01
+                "
+                :title="t('mixtape.studio.targetLufs.' + targetLufsTierKey[lufs] + 'Hint')"
+                @click="selectExportTargetLufs(lufs)"
+                @keydown.enter.stop
+              >
+                {{ formatLufsLabel(lufs) }}
+              </bubbleBoxTrigger>
+              <bubbleBoxTrigger
+                tag="button"
+                wrapper-tag="span"
+                type="button"
+                data-export-autogain-off
+                :disabled="masterSaving"
+                :aria-pressed="!studioMaster.autoGain"
+                :title="t('mixtape.studio.autoGainHint')"
+                @click="toggleExportAutoGain"
+                @keydown.enter.stop
+              >
+                {{ t('mixtape.studio.targetLufs.off') }}
+              </bubbleBoxTrigger>
+            </div>
+          </div>
+        </div>
         <div v-if="!sample && !selectedRange" class="form-row">
           <div class="form-label">{{ tLabel('mixtape.exportTail') }}</div>
           <div class="form-control">
@@ -663,6 +786,7 @@ onUnmounted(() => {
           v-model:custom-cover-path="videoCustomCoverPath"
           v-model:custom-cover-mode="videoCustomCoverMode"
           :mix-title="draftFilename.replace(/\.(wav|mp3|flac|mp4)$/i, '')"
+          :video-preview="videoPreview"
         />
       </div>
       <DialogActionFooter
@@ -739,6 +863,7 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 3px;
 }
+.range-options :deep(button),
 .range-options button {
   flex: 1 0 auto;
   padding: 5px;
@@ -750,12 +875,18 @@ onUnmounted(() => {
   border-radius: 3px;
   cursor: pointer;
 }
+.range-options :deep(button:hover),
 .range-options button:hover {
   background: var(--hover);
 }
+.range-options :deep(button[aria-pressed='true']),
 .range-options button[aria-pressed='true'] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+}
+.range-options :deep(> span) {
+  display: flex;
+  flex: 1 0 auto;
 }
 .range-time {
   margin-top: 5px;

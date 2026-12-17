@@ -15,6 +15,13 @@ import { transitionAtTime } from './transitionDirectory'
 
 export type { MixtapeExportPreflight, MixtapeFlightCheckIssue }
 
+export type MixtapeVideoPreviewMeta = {
+  trackTitle?: string
+  trackArtist?: string
+  nextTrack?: string
+  trackCount: number
+}
+
 export function evaluateLiveMixtapeFlightCheck(
   mixtape: ReturnType<typeof useMixtape>,
   pageUi: ReturnType<typeof useMixtapePageUi>,
@@ -86,6 +93,37 @@ export function useMixtapeDialogsLayerBindings(
     if (!mixtape.outputDialogVisible.value || mixtape.sampleOutput.value) return null
     return evaluateLiveMixtapeFlightCheck(mixtape, pageUi, studio)
   })
+
+  const exportVideoPreview = computed<MixtapeVideoPreviewMeta | null>(() => {
+    if (!mixtape.outputDialogVisible.value || mixtape.sampleOutput.value) return null
+    const ordered = mixtape.laneTracks.value
+      .flat()
+      .slice()
+      .sort((a, b) => a.startSec - b.startSec || a.track.mixOrder - b.track.mixOrder)
+    if (!ordered.length) return { trackCount: 0 }
+    const first = ordered[0]
+    const second = ordered[1]
+    const secondTitle = second ? mixtape.resolveTrackTitle(second.track) : ''
+    const nextTrack = second
+      ? second.track.artist
+        ? `${second.track.artist} - ${secondTitle}`
+        : secondTitle
+      : undefined
+    return {
+      trackTitle: mixtape.resolveTrackTitle(first.track),
+      trackArtist: first.track.artist || undefined,
+      nextTrack,
+      trackCount: ordered.length
+    }
+  })
+
+  function handleExportMasterChange() {
+    if (pageUi.audition.session.value) {
+      pageUi.audition.refreshMaster()
+    } else if (mixtape.transportPlaying.value || mixtape.transportDecoding.value) {
+      void mixtape.startTransportFrom(mixtape.playheadSec.value)
+    }
+  }
 
   async function handleExportPrepareStems() {
     if (preparingPreflightStems.value) return
@@ -170,12 +208,14 @@ export function useMixtapeDialogsLayerBindings(
     exportLoop: loopRegion.range.value,
     exportTransition: studio.studioTransition.value,
     exportPreflight: exportPreflight.value,
+    exportVideoPreview: exportVideoPreview.value,
     exportPreflightBusy:
       studio.presetBusy.value || mixtape.outputRunning.value || preparingPreflightStems.value,
     handleExportResolveClashes: studio.resolveAllStudioTransitionClashes,
     handleExportCloseGaps: studio.closeArrangementGaps,
     handleExportPrepareStems,
     handleExportLocateIssue,
+    handleExportMasterChange,
     chapterDialogVisible: mixtape.chapterDialogVisible.value,
     chapterText: mixtape.chapterText.value,
     handleChapterDialogClose: mixtape.closeChapterDialog,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { StudioTransitionPreset } from '../../composables/mixtape/clubCraftTransitionPresets'
@@ -27,6 +27,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const hostRef = ref<HTMLElement>()
+const showGenreBridge = computed(() => (props.bpmGapPct ?? 0) >= 10 && Boolean(props.canUnsync))
 
 function onAdvisorKeydown(event: KeyboardEvent) {
   if (props.disabled || event.ctrlKey || event.metaKey || event.altKey) return
@@ -37,6 +38,12 @@ function onAdvisorKeydown(event: KeyboardEvent) {
       event.stopPropagation()
       emit('apply', rec, event.shiftKey)
     }
+    return
+  }
+  if (showGenreBridge.value && (event.key === '4' || event.code === 'KeyB')) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('genreBridge', event.shiftKey)
     return
   }
   if (!['ArrowLeft', 'ArrowRight', '[', ']', 'Home', 'End'].includes(event.key)) return
@@ -58,7 +65,7 @@ function onAdvisorKeydown(event: KeyboardEvent) {
 }
 
 function onAdvisorWheel(event: WheelEvent) {
-  if (props.disabled || props.prescriptions.length < 2) return
+  if (props.disabled) return
   const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
   if (!delta) return
   const host = hostRef.value
@@ -68,12 +75,22 @@ function onAdvisorWheel(event: WheelEvent) {
   if (buttons.length < 2) return
   const focusedIdx = buttons.indexOf(document.activeElement as HTMLButtonElement)
   const activeIdx = props.prescriptions.findIndex((rec) => rec.preset === props.activePreset)
-  const baseIdx = focusedIdx >= 0 ? focusedIdx : activeIdx >= 0 ? activeIdx : 0
+  const baseIdx =
+    focusedIdx >= 0
+      ? focusedIdx
+      : activeIdx >= 0
+        ? activeIdx
+        : showGenreBridge.value && props.unsynced
+          ? props.prescriptions.length
+          : 0
   const nextIdx = (baseIdx + (delta > 0 ? 1 : -1) + buttons.length) % buttons.length
   buttons[nextIdx]?.focus({ preventScroll: true })
   if (event.altKey) {
     const rec = props.prescriptions[nextIdx]
     if (rec) emit('apply', rec, event.shiftKey)
+    else if (showGenreBridge.value && nextIdx === props.prescriptions.length) {
+      emit('genreBridge', event.shiftKey)
+    }
   }
 }
 
@@ -83,6 +100,15 @@ function onChipKeydown(rec: TransitionPrescription, event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     emit('apply', rec, true)
+  }
+}
+
+function onBridgeKeydown(event: KeyboardEvent) {
+  if (props.disabled) return
+  if ((event.key === 'Enter' || event.key === ' ') && event.shiftKey) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('genreBridge', true)
   }
 }
 </script>
@@ -140,7 +166,7 @@ function onChipKeydown(rec: TransitionPrescription, event: KeyboardEvent) {
       <em class="advisor-chip__bars">{{ t('mixtape.transitionSize.bars', { n: rec.bars }) }}</em>
     </BubbleBoxTrigger>
     <BubbleBoxTrigger
-      v-if="(bpmGapPct ?? 0) >= 10 && canUnsync"
+      v-if="showGenreBridge"
       tag="button"
       wrapper-tag="span"
       type="button"
@@ -148,11 +174,27 @@ function onChipKeydown(rec: TransitionPrescription, event: KeyboardEvent) {
       data-advisor-genre-bridge
       :aria-pressed="Boolean(unsynced)"
       :disabled="disabled"
-      :title="t('mixtape.studio.advisor.genreBridgeHint')"
+      shortcut="4"
+      :title="
+        t(
+          unsynced
+            ? 'mixtape.studio.advisor.genreBridgeActiveHint'
+            : 'mixtape.studio.advisor.genreBridgeHint'
+        )
+      "
       @click="emit('genreBridge', $event.shiftKey)"
+      @keydown="onBridgeKeydown"
     >
       <span class="advisor-chip__unsync" aria-hidden="true">{{ unsynced ? '✓' : '⚡' }}</span>
-      <span class="advisor-chip__name">{{ t('mixtape.studio.advisor.genreBridge') }}</span>
+      <span class="advisor-chip__name">{{
+        t(
+          unsynced
+            ? activePreset === 'backspinEcho'
+              ? 'mixtape.studio.advisor.genreBridgeSpinbackActive'
+              : 'mixtape.studio.advisor.genreBridgeActive'
+            : 'mixtape.studio.advisor.genreBridge'
+        )
+      }}</span>
     </BubbleBoxTrigger>
   </div>
 </template>

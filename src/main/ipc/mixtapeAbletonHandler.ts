@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { BrowserWindow, dialog, ipcMain, nativeImage, shell } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -36,7 +36,10 @@ import {
   importMixtapePortableArchive,
   MIXTAPE_PORTABLE_ARCHIVE_EXT
 } from '../services/mixtapePortableArchive'
-import { importExternalPlaylistAsMixtapeProject } from '../services/mixtapeExternalPlaylistImport'
+import {
+  importExternalPlaylistAsMixtapeProject,
+  inspectExternalPlaylistFile
+} from '../services/mixtapeExternalPlaylistImport'
 import { queueUnifiedDisplayWaveforms } from '../services/unifiedDisplayWaveformQueue'
 import { getLibrary } from '../utils'
 import mainWindow from '../window/mainWindow'
@@ -458,26 +461,101 @@ export function registerMixtapeAbletonHandler() {
   })
 
   ipcMain.handle(
-    'mixtape:import-external-playlist',
-    async (event, payload?: { referencePlaylistId?: string }) => {
-      const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
-      const openResult = await dialog.showOpenDialog(win as BrowserWindow, {
-        title: 'Import External Playlist (.m3u8 / Rekordbox .xml / Traktor .nml)',
-        properties: ['openFile'],
-        filters: [
-          {
-            name: 'DJ Playlists (*.m3u, *.m3u8, *.xml, *.nml)',
-            extensions: ['m3u', 'm3u8', 'xml', 'nml']
-          }
-        ]
-      })
-      if (openResult.canceled || !openResult.filePaths[0]) {
-        return { ok: false, canceled: true }
+    'mixtape:read-video-cover-preview',
+    async (_event, payload?: { filePath?: string }) => {
+      const filePath = String(payload?.filePath || '').trim()
+      if (!filePath || !/\.(png|jpe?g|webp)$/i.test(filePath)) {
+        return { ok: false, exists: false }
       }
-      const playlistFilePath = openResult.filePaths[0]
+      const stat = await fs.stat(filePath).catch(() => null)
+      if (!stat?.isFile() || stat.size <= 0 || stat.size > 30 * 1024 * 1024) {
+        return { ok: false, exists: false }
+      }
+      try {
+        const img = nativeImage.createFromPath(filePath)
+        if (!img.isEmpty()) {
+          const resized = img.resize({ width: 320 })
+          const jpegBuf = resized.toJPEG(82)
+          return {
+            ok: true,
+            exists: true,
+            dataUrl: `data:image/jpeg;base64,${jpegBuf.toString('base64')}`
+          }
+        }
+        return { ok: true, exists: true }
+      } catch {
+        return { ok: true, exists: true }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'mixtape:inspect-external-playlist',
+    async (event, payload?: { playlistFilePath?: string }) => {
+      let playlistFilePath = String(payload?.playlistFilePath || '').trim()
+      if (!playlistFilePath) {
+        const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+        const openResult = await dialog.showOpenDialog(win as BrowserWindow, {
+          title: 'Import External Playlist (.m3u8 / Rekordbox .xml / Traktor .nml)',
+          properties: ['openFile'],
+          filters: [
+            {
+              name: 'DJ Playlists (*.m3u, *.m3u8, *.xml, *.nml)',
+              extensions: ['m3u', 'm3u8', 'xml', 'nml']
+            }
+          ]
+        })
+        if (openResult.canceled || !openResult.filePaths[0]) {
+          return { ok: false, canceled: true }
+        }
+        playlistFilePath = openResult.filePaths[0]
+      }
+      try {
+        const inspected = await inspectExternalPlaylistFile(playlistFilePath)
+        return { ok: true, ...inspected }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        log.error('[mixtape-external-playlist] inspect failed', {
+          playlistFilePath,
+          error: message
+        })
+        return { ok: false, error: message }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'mixtape:import-external-playlist',
+    async (
+      event,
+      payload?: {
+        playlistFilePath?: string
+        playlistIndex?: number
+        referencePlaylistId?: string
+      }
+    ) => {
+      let playlistFilePath = String(payload?.playlistFilePath || '').trim()
+      if (!playlistFilePath) {
+        const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+        const openResult = await dialog.showOpenDialog(win as BrowserWindow, {
+          title: 'Import External Playlist (.m3u8 / Rekordbox .xml / Traktor .nml)',
+          properties: ['openFile'],
+          filters: [
+            {
+              name: 'DJ Playlists (*.m3u, *.m3u8, *.xml, *.nml)',
+              extensions: ['m3u', 'm3u8', 'xml', 'nml']
+            }
+          ]
+        })
+        if (openResult.canceled || !openResult.filePaths[0]) {
+          return { ok: false, canceled: true }
+        }
+        playlistFilePath = openResult.filePaths[0]
+      }
       try {
         const imported = await importExternalPlaylistAsMixtapeProject({
           playlistFilePath,
+          playlistIndex: payload?.playlistIndex,
           referencePlaylistId: payload?.referencePlaylistId
         })
         const importedFiles = listMixtapeItems(imported.playlistId)

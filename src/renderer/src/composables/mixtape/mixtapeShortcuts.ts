@@ -113,6 +113,10 @@ export const getMixtapeShortcutGroups = (isMac: boolean, stemMode: boolean): Sho
       { label: 'mixtape.studio.copyTransition', chords: ['Mod+C'] },
       { label: 'mixtape.studio.pasteTransition', chords: ['Mod+V'] },
       { label: 'mixtape.studio.advisor.shortcut', chords: ['1–3', 'Shift+1–3'] },
+      {
+        label: 'mixtape.studio.advisor.genreBridgeShortcut',
+        chords: ['4 / B', 'Shift+4 / Shift+B']
+      },
       { label: 'mixtape.studio.zoomToTransitionHint', chords: ['Z'] },
       { label: 'mixtape.studio.mirrorCurve', chords: ['M'] },
       { label: 'mixtape.shortcuts.undo', chords: [undoChord] },
