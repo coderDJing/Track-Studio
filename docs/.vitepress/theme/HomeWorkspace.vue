@@ -13,10 +13,10 @@ const props = defineProps<{
   alt: string[]
 }>()
 const cue = ref(-1)
-const images = computed(() => (cue.value === 2 ? props.mix : props.library))
+const images = computed(() => (cue.value === 0 ? props.mix : props.library))
 const appearance = computed(() => (props.dark ? 'dark' : 'light'))
 const currentImage = computed(() => images.value[appearance.value])
-const zoomed = computed(() => cue.value === 0 || cue.value === 1)
+const zoomed = computed(() => cue.value === 1 || cue.value === 2)
 // A noscript element is raw text in a JS-enabled browser. Keep Vue from mounting its image.
 const noScriptPreview = computed(() => {
   if (!import.meta.env.SSR) return ''
@@ -45,7 +45,7 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
           :srcset="zoomed ? undefined : previewSources(currentImage)"
           :sizes="previewSizes"
           :src="currentImage"
-          :alt="alt[cue === 2 ? 1 : 0]"
+          :alt="alt[cue === 0 ? 1 : 0]"
           width="2400"
           height="1440"
           fetchpriority="high"
@@ -79,7 +79,7 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
         en ? 'Full image' : '查看原图'
       }}</a>
       <small class="capture-info">
-        {{ en ? 'Captured on Windows' : 'Windows 实机截图' }} · 1.3.0 RC · 2026-12-01 ·
+        {{ en ? 'Captured on Windows' : 'Windows 实机截图' }} · 1.3.0 RC · 2026-12-17 ·
         <a href="#music-credits">{{ en ? 'Music credits' : '曲目与授权' }}</a>
       </small>
     </figcaption>
@@ -195,10 +195,10 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
   transform-origin: top left;
   transition: transform 0.38s ease;
 }
-.crop-0 img {
+.crop-1 img {
   transform: scale(1.85) translate(-18%, -44%);
 }
-.crop-1 img {
+.crop-2 img {
   transform: scale(1.65) translate(-4%, -3%);
 }
 .view-controls,

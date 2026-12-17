@@ -1,13 +1,13 @@
 export const zhHome = {
   nav: ['演出准备', '完整功能', '下载'],
   title: ['终结混乱的', 'DJ 音频工作站'],
-  intro: '从一批新歌里挑出想放的，用双轨试好衔接，再把曲序排成下一场 SET。',
+  intro: '从一批新歌里挑出想放的，用双轨试好衔接，再把曲序排成下一场 SET 或 Mixtape。',
   original: '查看原图',
   heroAlt: [
-    'Track Studio 双轨工作区，上轨为主轨，下轨已开启 Beat Sync，两轨的拍线在 128 BPM 下对齐',
-    'Mixtape 四轨时间线，四首曲目依次交叠，下方显示自动化参数'
+    'Track Studio 双轨工作区，上轨为主轨，下轨已开启 Beat Sync，两轨带外侧段落条的拍线在 128 BPM 下对齐；下方为筛选库与我的标签、分析锁列',
+    'Mixtape Studio 工作区截图，展示双主轨 16 小节交接与音量/低频曲线、采样轨转场音效、全局 BPM 速度线及下方交接面板'
   ],
-  steps: ['筛选曲库', '双轨试听', '编排曲序'],
+  steps: ['Mixtape 混音', '筛选曲库', '双轨试听'],
   dedup: {
     title: '文件名改过，这首歌还重复吗？',
     body: '同一份音频可能散在几个歌单里，封面和标签也各不相同。给歌单做指纹去重，可以按音频内容找出多余副本。',
@@ -16,48 +16,60 @@ export const zhHome = {
         '两种比对方式',
         '想识别换过标签的副本时选音频内容哈希。只想找完全相同的文件时选整文件哈希。'
       ],
-      ['移除后还能找回', '完成后可查看扫描数和移除数。移除的曲目进入回收站，可以恢复到原歌单。']
+      [
+        '移除后还能找回',
+        '完成后可查看扫描数和移除数。移除的曲目进入回收站，可以恢复到原歌单或另选目标歌单。'
+      ]
     ],
     caption: 'Dance Selections 歌单 · 添加一份副本后，查看桌面版的去重结果'
   },
   deckNotes: [
     [
-      '检查节拍网格',
-      '放大鼓点看它是否落在网格线上。遇到速度漂移的录音，可以确认目标 BPM，将校正结果另存为副本。'
+      '检查节拍与段落',
+      '大波形外侧显示段落条与边界引导线。遇到速度漂移的录音，可确认目标 BPM 并另存校正副本；支持 ±12 半音移调试听。'
     ],
     [
-      '标记进出点',
-      '每轨有 8 个 Hot Cue 槽位，也可以设置 Memory Cue 和 Loop。打开量化，让操作吸附到拍点。'
+      '找下一首与标记',
+      '打开「找下一首」按调速范围与能量走向筛歌，并直接在概览波形点击试听；每轨提供 8 个 Hot Cue、Memory Cue 与 Loop。'
     ],
-    ['留下试混', '用交叉推子和三段 EQ 试过渡。满意时把双轨输出录成 WAV，成品进入独立录音库。']
+    [
+      '留下试混',
+      '默认开启 Beat Sync，配合 -6 LUFS 自动增益、交叉推子和三段 EQ 试过渡。满意时把双轨输出录成 WAV 存进独立录音库。'
+    ]
   ],
   mixNotes: [
     [
       '带去演出',
-      '把 SET 导出为文件夹，按曲序给文件名加上 01、02 等前缀，在播放器里也能照顺序播放。'
+      'SET 支持自动排歌、锁定排歌块与演出前解码体检，可导出带序号和 M3U8 的文件夹、.frkbset 离线包或直接写入 DJ 曲库。'
     ],
     [
       '发布连续混音',
-      '时间线支持两轨和四轨，可按每首曲目实际开始出声的位置生成章节文本，编辑后直接复制。'
+      '2 条主轨配采样轨与口播轨，内置转场预设、冲突避让、53 种 DJ 效果器与 VST3 机架；支持 WAV/FLAC/MP3、1080p MP4 视频、分轨总线及 Ableton/DJ 工程导出。'
     ]
   ],
   stem: {
     title: '只想留下人声，或单独拿出鼓组？',
-    body: '在单曲的 Stem 工作台里，把一首歌分成人声、鼓组、贝斯和其他伴奏四轨。准备过渡时，可以逐轨试听，再决定哪些声部要用。',
+    body: '在单曲的 Stem 工作台里，用 Demucs 把一首歌分成人声、鼓组、贝斯和其他伴奏四轨。准备过渡时，可以逐轨试听，再决定哪些声部要用。',
     notes: [
       ['导出分轨', '选好声部后导出 WAV，在其他制作软件中继续编辑。'],
-      ['在 Mixtape 里复用', '分离结果会缓存在本机。基础模型与超高质量模型按需下载。']
+      [
+        '按需下载模型',
+        '基础模型（htdemucs）与可选超高质量模型（htdemucs_ft）均按需下载；Windows 支持 CUDA/XPU/DirectML，Apple Silicon 支持 MPS。'
+      ]
     ],
     caption: '《Disco Medusae》实测分轨 · 鼓和贝斯清晰，人声轨接近静音'
   },
   usb: {
     title: '插上演出 U 盘，看见原来的歌单。',
-    body: '直接展开 rekordbox 本机库或 U 盘的目录树，查看曲序、波形与标记。Device Library 和 OneLibrary 都能读取。',
+    body: '直接展开 rekordbox 或 Engine DJ 的本机库与 U 盘目录树，查看曲序、波形与标记。Device Library、OneLibrary 与 Engine Library 都能读取。',
     notes: [
-      ['从设备挑歌', '把 U 盘曲目复制到本地库时，Hot Cue、Memory Cue 和 Loop 会一起保留。'],
       [
-        '整理设备歌单',
-        '关闭 rekordbox 后，可以调整 U 盘曲序、增删曲目或编辑 Cue 和网格。外部曲目的自动分析结果保存在 Track Studio。'
+        '从设备挑歌与核对',
+        '把 U 盘曲目复制到本地库时保留 Hot Cue、Memory Cue 和 Loop。rekordbox U 盘支持双库合并同步与冲突对照，也可浏览导入 PIONEER REC 录音。'
+      ],
+      [
+        '整理与写回 U 盘',
+        '支持调整 U 盘曲序、编排同盘曲目及编辑 Cue 与网格；重新分析结果保存在盘内 .frkb/analysis/，并可写回拍格/BPM、调性与备注标签块。'
       ]
     ],
     caption: 'rekordbox U 盘示例 · Dance Selections 曲目列表'
@@ -65,14 +77,19 @@ export const zhHome = {
   cloudTitle: '换一台电脑，接着准备。',
   cloud: [
     [
-      '精选库同步',
-      '同步精选库的歌单树和音频。第一次连接时可以合并两边的内容，也可以选择以本地或云端为准。',
+      '精选库与 SET 同步',
+      '双向同步精选库与 SET 库的歌单树、音频与分析数据；SET 同步覆盖按槽位 Hot Cue、排歌块与分析锁。',
       '搜索、发现与同步'
     ],
     [
       '网易云曲库',
-      '扫码后从侧栏浏览喜欢的音乐、创建和收藏的歌单。复制到本地时可先比对指纹，跳过已有曲目。',
+      '扫码浏览「我喜欢的音乐」、自建与收藏歌单及专辑。下载后复制到本地可先比对指纹，跳过已有曲目。',
       '网易云曲库'
+    ],
+    [
+      'QQ 音乐',
+      '支持 QQ、微信或 QQ 音乐 App 扫码登录，浏览歌单与专辑并试听或下载（最高可用 / FLAC / MP3）。',
+      'qq-音乐曲库'
     ],
     [
       'iCloud Drive',
@@ -82,7 +99,7 @@ export const zhHome = {
   ],
   library: {
     title: '把想放的歌，留在精选库。',
-    body: '新歌先放进筛选库。对照波形、BPM 和调性，把合适的移入精选库。软件里的歌单，对应的就是磁盘上的文件夹。'
+    body: '新歌先放进筛选库，用智能歌单、我的标签与全局暂存箱快速归类。软件里的歌单，对应的就是磁盘上的文件夹。'
   },
   decks: {
     title: '这两首歌，接得上吗？',
@@ -92,15 +109,20 @@ export const zhHome = {
   },
   set: {
     title: '排好曲序，再把过渡做细。',
-    body: '用 SET 歌单安排出场顺序、估算演出时长。制作 Mixtape 时，把选好的歌拖进时间线，调整重叠、增益和 Loop，再导出混音。',
+    body: '用 SET 歌单安排出场顺序、自动排歌并估算演出时长。制作 Mixtape 时，在双主轨与采样/口播轨上打磨过渡、自动化和母带响度，再一键导出。',
     link: '查看 Mixtape 与 Stem 功能'
   },
   explore: '接入你已有的曲库',
   integrations: [
     [
       'rekordbox',
-      '读取本机与 U 盘歌单，复制曲目时保留 Cue 和 Loop。',
+      '读取本机与 U 盘歌单，支持 U 盘双库合并、录音导入与分析写回。',
       'rekordbox-本机与-u-盘曲库集成'
+    ],
+    [
+      'Engine DJ',
+      '浏览与编辑本机歌单、写入专用曲目目录，并支持 Denon/Engine U 盘编排与写回。',
+      'engine-dj-本机与-u-盘曲库集成'
     ],
     ['Serato', '浏览和编辑 Crate，把选好的曲目写入 Serato 曲库。', 'serato-曲库集成'],
     ['Traktor', '读取原生网格，调整歌单顺序并写入 Traktor。', 'traktor-曲库集成']
@@ -120,13 +142,13 @@ export const enHome: typeof zhHome = {
   nav: ['Workflow', 'Features', 'Download'],
   title: ['End the Chaos.', 'The Ultimate DJ Audio Workspace.'],
   intro:
-    'Pick the keepers from a fresh crate, try transitions on two decks, and put your next set in order.',
+    'Pick the keepers from a fresh crate, try transitions on two decks, and arrange your next SET or Mixtape.',
   original: 'View full image',
   heroAlt: [
-    'Track Studio with the top deck set to master and the lower deck beat-synced at 128 BPM. The aligned grids sit above the Filter library.',
-    'Four overlapping tracks in the Mixtape timeline with their automation lanes below'
+    'Track Studio dual-deck workspace with the top deck as master and the lower deck beat-synced at 128 BPM with outer phrase rails above the Filter library, waveform previews, My Tags, and analysis locks.',
+    'Mixtape Studio screenshot showing a 16-bar transition with volume and low-EQ curves across two main decks, sample-lane SFX, an expanded BPM tempo ramp, and the Transition Inspector below'
   ],
-  steps: ['Curate', 'Compare decks', 'Arrange'],
+  steps: ['Mixtape Studio', 'Curate', 'Compare decks'],
   dedup: {
     title: 'Different filenames. Same recording?',
     body: 'A track can turn up in several crates with different artwork or tags. Run fingerprint deduplication on a playlist to find extra copies by audio content.',
@@ -137,7 +159,7 @@ export const enHome: typeof zhHome = {
       ],
       [
         'Recover a removed track',
-        'Review the scanned and removed counts. Removed tracks go to the recycle bin, where you can restore them to the original playlist.'
+        'Review the scanned and removed counts. Removed tracks go to the recycle bin and can be restored to the original playlist or another target.'
       ]
     ],
     caption:
@@ -145,36 +167,36 @@ export const enHome: typeof zhHome = {
   },
   deckNotes: [
     [
-      'Check the beat grid',
-      'Zoom in on a kick and check it against the grid. For a drifting recording, confirm the target BPM and save a corrected copy.'
+      'Check grids and phrases',
+      'Inspect outer phrase rails and boundary guides alongside the detail waveform. Repair drifting BPM to a copy and audition ±12 semitone pitch shifts.'
     ],
     [
-      'Mark the transition',
-      'Each deck has eight Hot Cue slots, plus Memory Cues and loops. Enable Quantize to snap your moves to the grid.'
+      'Find next track and cues',
+      'Use Find Next Track by tempo range and energy direction, with click-to-audition overview waveforms. Each deck offers eight Hot Cues, Memory Cues, and loops.'
     ],
     [
       'Keep a rehearsal take',
-      'Work the crossfader and three-band EQ. Record the output as WAV in a separate recording library.'
+      'Beat Sync starts enabled alongside -6 LUFS auto-gain, crossfader, and three-band EQ. Record the dual-deck output as WAV into a dedicated recording library.'
     ]
   ],
   mixNotes: [
     [
       'Take a SET to a gig',
-      'Export a folder with numbered filenames so the running order carries over to another player.'
+      'Auto-order SETs with locked blocks and run full-decode pre-gig checks. Export numbered folders with M3U8 playlists, .frkbset packages, or write straight to DJ libraries.'
     ],
     [
       'Publish a continuous mix',
-      'Arrange two or four lanes. Generate chapter timestamps from each track’s audible start, then edit and copy the list.'
+      'Two main deck lanes plus sample and voiceover lanes, 19 transition presets, clash fixes, 53 DJ FX, and a VST3 rack. Export WAV/FLAC/MP3, 1080p MP4 video, buses, and Ableton or DJ sets.'
     ]
   ],
   stem: {
     title: 'Keep the vocal. Isolate the drums.',
-    body: 'Open a track in the Stem workbench to separate vocals, drums, bass and other instruments. Audition individual parts before choosing what to bring into a transition.',
+    body: 'Open a track in the Stem workbench to separate vocals, drums, bass, and other instruments with Demucs. Audition individual parts before choosing what to bring into a transition.',
     notes: [
       ['Export stems', 'Save the parts you need as WAV files for editing in another application.'],
       [
-        'Reuse them in Mixtape',
-        'Separated stems are cached locally. Download the base or ultra-quality model when you need it.'
+        'On-demand models',
+        'Download the base (htdemucs) or optional ultra (htdemucs_ft) model when needed. Windows supports CUDA/XPU/DirectML; Apple Silicon supports MPS.'
       ]
     ],
     caption:
@@ -182,15 +204,15 @@ export const enHome: typeof zhHome = {
   },
   usb: {
     title: 'Plug in the USB. Open your playlists.',
-    body: 'Browse the rekordbox desktop library or the folders on a USB drive with track order, waveforms and markers intact. Both Device Library and OneLibrary are supported.',
+    body: 'Browse rekordbox or Engine DJ desktop and USB drives with track order, waveforms, and markers intact. Device Library, OneLibrary, and Engine Library are all supported.',
     notes: [
       [
-        'Bring tracks into your library',
-        'Hot Cues, Memory Cues and loops come along when you copy a track into a local crate.'
+        'Bring tracks in and sync',
+        'Hot Cues, Memory Cues, and loops carry over when copied locally. Merge or sync rekordbox Device Library and OneLibrary with conflict review, and import PIONEER REC recordings.'
       ],
       [
-        'Edit a device playlist',
-        'Close rekordbox to reorder tracks, add or remove songs, or edit cues and grids on USB. Automatic track analysis stays in Track Studio.'
+        'Edit and write back',
+        'Reorder playlists, arrange existing same-USB tracks, and edit cues and grids. Re-analysis stays in .frkb/analysis/ on the drive, with optional write-back for grids, key, and comment tags.'
       ]
     ],
     caption: 'Example rekordbox USB library · Dance Selections track list'
@@ -198,14 +220,19 @@ export const enHome: typeof zhHome = {
   cloudTitle: 'Pick up on another computer.',
   cloud: [
     [
-      'Curated library sync',
-      'Sync your playlists and audio files. On first connection, merge both libraries or choose the local or cloud copy.',
+      'Curated & SET sync',
+      'Two-way sync for Curated and SET libraries—trees, audio, and analysis, plus per-slot Hot Cues, locked blocks, and analysis locks for SETs.',
       'search-discovery-and-sync'
     ],
     [
       'NetEase Cloud Music',
-      'Browse liked tracks and saved playlists from the sidebar. Check fingerprints when importing to skip existing tracks.',
+      'Browse liked tracks, playlists, and saved albums from the sidebar. Check fingerprints when importing to skip existing tracks.',
       'netease-cloud-music-library'
+    ],
+    [
+      'QQ Music',
+      'Sign in with QQ, WeChat, or QQ Music QR codes to browse playlists and albums, audition streams, and download best available, FLAC, or MP3.',
+      'qq-music-library'
     ],
     [
       'iCloud Drive',
@@ -215,7 +242,7 @@ export const enHome: typeof zhHome = {
   ],
   library: {
     title: 'Build a crate worth playing.',
-    body: 'Start in the Filter library. Compare waveforms, BPM and key, then move your picks into Curated. Each playlist maps to a folder on disk.'
+    body: 'Start in the Filter library, then sort with smart playlists, My Tags, and the global Crate. Each playlist maps directly to a folder on disk.'
   },
   decks: {
     title: 'Find where the next track comes in.',
@@ -225,15 +252,20 @@ export const enHome: typeof zhHome = {
   },
   set: {
     title: 'Sequence the set. Shape the transitions.',
-    body: 'Arrange a SET playlist and estimate its duration. For a Mixtape, drag your tracks onto the timeline, adjust overlaps, gain and loops, then export the mix.',
+    body: 'Arrange a SET playlist, auto-order tracks, and estimate duration. For a Mixtape, shape transitions, automation, and master loudness across two main lanes plus sample and voiceover lanes.',
     link: 'Explore Mixtape and stems'
   },
   explore: 'Work with your existing library',
   integrations: [
     [
       'rekordbox',
-      'Browse desktop and USB playlists. Keep cues and loops when you copy tracks.',
+      'Browse desktop and USB playlists, merge dual USB libraries, import recordings, and write analysis back.',
       'rekordbox-desktop-and-usb-library-integration'
+    ],
+    [
+      'Engine DJ',
+      'Browse and edit desktop playlists, write tracks into a dedicated folder, and work with Denon/Engine USB drives.',
+      'engine-dj-desktop-and-usb-library-integration'
     ],
     [
       'Serato',
@@ -242,7 +274,7 @@ export const enHome: typeof zhHome = {
     ],
     [
       'Traktor',
-      'Read native beat grids, reorder playlists and write tracks into Traktor.',
+      'Read native beat grids, reorder playlists, and write tracks into Traktor.',
       'traktor-library-integration'
     ]
   ],

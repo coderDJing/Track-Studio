@@ -29,7 +29,7 @@ const libraryImages = computed(() => workspaceImages(withBase('/assets/'), en.va
 const mixImages = computed(() => workspaceImages(withBase('/assets/'), en.value, 'mix'))
 const mixImage = computed(() => mixImages.value[darkAssets.value ? 'dark' : 'light'])
 const featureUrl = (anchor?: string) => withBase(t.value.features + (anchor ? '#' + anchor : ''))
-const stepIds = ['library', 'decks', 'mixtape', 'sources']
+const stepIds = ['mixtape', 'library', 'decks', 'sources']
 const home = ref<HTMLElement>()
 const libraryEl = ref<HTMLElement | null>(null)
 const deckEl = ref<HTMLElement | null>(null)
@@ -142,9 +142,35 @@ onUnmounted(() => {
         </div>
       </section>
       <HomeCueRail :ids="stepIds" :steps="[...t.steps, en ? 'Libraries' : '外部曲库']" :en="en" />
+      <section id="mixtape" class="site-width story mix-story">
+        <div class="story-wide-head">
+          <div>
+            <div class="story-label"><span class="cue-mark cue-0">A</span>{{ t.steps[0] }}</div>
+            <h2>{{ t.set.title }}</h2>
+          </div>
+          <div class="mix-head-copy">
+            <p>{{ t.set.body }}</p>
+            <a class="detail-link" :href="featureUrl(t.mixAnchor)">{{ t.set.link }}</a>
+          </div>
+        </div>
+        <a
+          class="mix-image"
+          :href="mixImage"
+          target="_blank"
+          rel="noopener"
+          :aria-label="t.original + ' · Mixtape'"
+          ><img :src="mixImage" :alt="t.heroAlt[1]" width="2400" height="1440" loading="eager"
+        /></a>
+        <dl class="mix-notes">
+          <div v-for="[term, detail] in t.mixNotes" :key="term">
+            <dt>{{ term }}</dt>
+            <dd>{{ detail }}</dd>
+          </div>
+        </dl>
+      </section>
       <section id="library" class="site-width story split-story">
         <div class="story-copy">
-          <div class="story-label"><span class="cue-mark cue-0">A</span>{{ t.steps[0] }}</div>
+          <div class="story-label"><span class="cue-mark cue-1">B</span>{{ t.steps[1] }}</div>
           <h2>{{ t.library.title }}</h2>
           <p>{{ t.library.body }}</p>
         </div>
@@ -161,7 +187,7 @@ onUnmounted(() => {
         <div class="site-width story">
           <div class="story-wide-head">
             <div>
-              <div class="story-label"><span class="cue-mark cue-1">B</span>{{ t.steps[1] }}</div>
+              <div class="story-label"><span class="cue-mark cue-2">C</span>{{ t.steps[2] }}</div>
               <h2>{{ t.decks.title }}</h2>
             </div>
             <p>{{ t.decks.body }}</p>
@@ -182,28 +208,6 @@ onUnmounted(() => {
             </div>
           </dl>
         </div>
-      </section>
-      <section id="mixtape" class="site-width story mix-story">
-        <div class="story-copy">
-          <div class="story-label"><span class="cue-mark cue-2">C</span>{{ t.steps[2] }}</div>
-          <h2>{{ t.set.title }}</h2>
-          <p>{{ t.set.body }}</p>
-          <dl class="mix-notes">
-            <div v-for="[term, detail] in t.mixNotes" :key="term">
-              <dt>{{ term }}</dt>
-              <dd>{{ detail }}</dd>
-            </div>
-          </dl>
-          <a class="detail-link" :href="featureUrl(t.mixAnchor)">{{ t.set.link }}</a>
-        </div>
-        <a
-          class="mix-image"
-          :href="mixImage"
-          target="_blank"
-          rel="noopener"
-          :aria-label="t.original + ' · Mixtape'"
-          ><img :src="mixImage" :alt="t.heroAlt[1]" width="2400" height="1440" loading="lazy"
-        /></a>
       </section>
       <HomeStudy kind="stem" :copy="t.stem" />
       <section id="sources" class="connections">

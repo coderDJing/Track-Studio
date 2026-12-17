@@ -14,10 +14,13 @@ description: 在 Windows 或 macOS 上用 Track Studio 读取 rekordbox 的 Devi
 
 ## 如果还要整理 U 盘
 
-要在设备上调整曲序或编辑 Cue，先关闭 rekordbox，再在 Track Studio 中打开对应的设备歌单。外部曲目的自动 BPM 和网格分析结果保存在 Track Studio 内。
+要在设备上调整曲序、新建/移动歌单或编辑 Cue，先关闭 rekordbox，再在 Track Studio 中打开对应的设备歌单。对于同时包含 **Device Library** 与 **OneLibrary** 的 U 盘，可在设备菜单中执行双库合并、同步与并排冲突对照。
 
-## 查看 U 盘演出历史
+重新分析的结果会保存在盘内 `.frkb/analysis/`，不会自动改写设备原生数据；需要时可手动写回节拍网格/BPM、调性与备注标签块，或随时恢复显示 U 盘原始数据。
 
-打开这块 U 盘后，歌单树顶部的「演出历史」是 CDJ 记下的实际播放顺序。它只在 Track Studio 里留一份快照，不会把历史、Cue 或歌单写回 U 盘，也不会把当晚在 CDJ 上改过的标记带回来。
+## 查看 U 盘演出历史与录音
+
+- **侧栏「演出历史」标签页**：查看 CDJ 记下的实际播放顺序快照（只读，不修改 U 盘）。如需将某场演出导入到现有 SET 歌单或删除盘内记录，请右键点击该 U 盘选择 **查看演出历史**，再在场次页点击 **加入 SET**。
+- **侧栏「录音」标签页**：浏览、试听 `PIONEER REC` 目录下的 `.wav` 录音，并导入到 Track Studio 录音库。
 
 [看官网上的 U 盘歌单示例](../index.md#usb)

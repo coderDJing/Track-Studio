@@ -14,10 +14,13 @@ If your gig USB holds a set you want in your local collection, open the device p
 
 ## Editing the USB playlist
 
-To change the running order or edit cues on the device, close rekordbox first, then open the device playlist in Track Studio. Automatic BPM and beatgrid analysis of external tracks is stored in Track Studio’s own library.
+To reorder tracks, create or move playlists, or edit cues on the device, close rekordbox first and open the device playlist in Track Studio. If a drive contains both **Device Library** and **OneLibrary**, use the drive menu to merge, sync, and review conflicts side by side.
 
-## View USB performance history
+Re-analysis results are saved to `.frkb/analysis/` on the drive without automatically altering native device data. When needed, manually write back beat grids/BPM, key, and comment tag blocks, or restore the original USB display at any time.
 
-After you open the drive, Performance History at the top of the playlist tree is the play order the CDJs recorded. Track Studio keeps a snapshot for browsing. It does not write history, cues, or playlists back to the USB, and it does not bring back cue changes made on the players.
+## View USB performance history and recordings
+
+- **Sidebar Performance History tab**: Browse the play-order snapshot recorded by the CDJs (read-only; never modifies the USB). To import a session into an existing SET playlist or delete a session from the USB, right-click the drive, choose **View Performance History**, and click **Add to SET**.
+- **Sidebar Recordings tab**: Browse and audition `.wav` recordings under `PIONEER REC` and import them into Track Studio’s Recording Library.
 
 [See the USB playlist example](../index.md#usb)

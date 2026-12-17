@@ -3,7 +3,7 @@ export const previewSizes =
 
 export function workspaceImages(assets: string, english: boolean, kind: 'library' | 'mix') {
   const name = kind === 'library' ? 'softwareScreenshot' : 'mixtapeScreenshot'
-  const version = kind === 'library' ? 'beat-sync-128' : 'dance-selections'
+  const version = 'studio-130'
   const path = assets + name + (english ? '' : '_cn')
   return { light: path + '_light.webp?v=' + version, dark: path + '.webp?v=' + version }
 }

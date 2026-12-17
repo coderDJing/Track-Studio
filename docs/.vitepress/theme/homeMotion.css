@@ -1,10 +1,10 @@
-.home-root #library {
+.home-root #mixtape {
   --chapter-color: var(--cue-a);
 }
-.home-root #decks {
+.home-root #library {
   --chapter-color: var(--cue-b);
 }
-.home-root #mixtape {
+.home-root #decks {
   --chapter-color: var(--cue-c);
 }
 .home-root #sources {

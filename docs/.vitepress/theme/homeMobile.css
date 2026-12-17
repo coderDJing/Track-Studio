@@ -18,8 +18,7 @@
   .hero-head-en h1 {
     font-size: clamp(37px, 5.1vw, 54px);
   }
-  .split-story,
-  .mix-story {
+  .split-story {
     grid-template-columns: 1fr;
     gap: 24px;
   }
@@ -30,11 +29,16 @@
     display: grid;
     gap: 14px;
   }
-  .story-wide-head > p {
+  .story-wide-head > p,
+  .mix-head-copy {
     max-width: 620px;
   }
   .library-slot {
     min-height: 0;
+  }
+  .library-links {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
   }
 }
 @media (max-width: 640px) {
