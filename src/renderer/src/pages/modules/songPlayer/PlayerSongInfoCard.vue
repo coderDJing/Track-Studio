@@ -60,17 +60,15 @@ const handlePopoverOpenChange = (open: boolean) => {
     emit('mouseleave')
   }
 }
+
+const handleCardMouseLeave = () => {
+  cardHovered.value = false
+  emit('mouseleave')
+}
 </script>
 
 <template>
-  <div
-    class="songInfo"
-    @mouseenter="cardHovered = true"
-    @mouseleave="
-      cardHovered = false
-      emit('mouseleave')
-    "
-  >
+  <div class="songInfo" @mouseenter="cardHovered = true" @mouseleave="handleCardMouseLeave">
     <div class="cover unselectable" @contextmenu.prevent="emit('coverContextmenu', $event)">
       <img v-if="coverUrl" :src="coverUrl" style="width: 280px; height: 280px" draggable="false" />
       <img

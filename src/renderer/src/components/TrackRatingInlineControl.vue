@@ -85,6 +85,12 @@ function onStarClick(star: Exclude<TrackRating, 0>) {
   const next: TrackRating = normalizedRating.value === star ? 0 : star
   emit('change', next)
 }
+
+function handleRootMouseLeave() {
+  readonlyHovered.value = false
+  hoveredStar.value = null
+  hoveredDom.value = null
+}
 </script>
 
 <template>
@@ -100,11 +106,7 @@ function onStarClick(star: Exclude<TrackRating, 0>) {
     role="group"
     :aria-label="t('trackAttributes.rating')"
     @mouseenter="!editable && (readonlyHovered = true)"
-    @mouseleave="
-      readonlyHovered = false
-      hoveredStar = null
-      hoveredDom = null
-    "
+    @mouseleave="handleRootMouseLeave"
   >
     <template v-if="editable">
       <button
