@@ -2,6 +2,8 @@ import type { ISongInfo } from 'src/types/globals'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import { buildSavedFilterConditionColumns } from './songColumnStorage'
 import {
+  applySavedColumnFilters,
+  getSavedFilterGroups,
   getSavedFilterScopeOptions,
   isDjSavedFilterLibrary,
   isLocalSavedFilterLibrary,
@@ -9,6 +11,7 @@ import {
   type SavedSongFilter
 } from '@renderer/stores/savedSongFilters'
 import { filterSongsBySavedFilter } from '@renderer/utils/songListColumnFilters'
+import type { TagMembership } from '@renderer/utils/tagFilter'
 import { loadSavedFilterTracks, type SavedFilterSource } from './savedFilterTracks'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import exportDialog from '@renderer/components/exportDialog'
@@ -40,6 +43,23 @@ function resolveLocalSources(entry: SavedSongFilter, runtime: ReturnType<typeof 
   })
 }
 
+async function loadTagMembershipForTracks(tracks: readonly ISongInfo[]): Promise<TagMembership> {
+  const uniquePaths = [...new Set(tracks.map((song) => song.filePath).filter(Boolean))]
+  const membership = new Map<string, readonly string[]>()
+  for (let i = 0; i < uniquePaths.length; i += 96) {
+    const ids: Record<string, string[]> = await window.electron.ipcRenderer.invoke(
+      'song:my-tags-ids',
+      uniquePaths.slice(i, i + 96)
+    )
+    if (ids && typeof ids === 'object') {
+      for (const [filePath, tags] of Object.entries(ids)) {
+        membership.set(filePath, Array.isArray(tags) ? tags : [])
+      }
+    }
+  }
+  return membership
+}
+
 export async function loadLocalSavedFilterMatchedTracks(
   entry: SavedSongFilter,
   runtime: ReturnType<typeof useRuntimeStore>
@@ -47,11 +67,20 @@ export async function loadLocalSavedFilterMatchedTracks(
   if (!isLocalSavedFilterLibrary(entry.sourceLibrary)) return []
   const sources = resolveLocalSources(entry, runtime)
   const tracks = await loadSavedFilterTracks(sources, () => true, entry.sourceLibrary)
-  return filterSongsBySavedFilter(
-    tracks,
-    entry,
-    buildSavedFilterConditionColumns(entry.sourceLibrary)
-  ) as ISongInfo[]
+  const columns = buildSavedFilterConditionColumns(entry.sourceLibrary)
+  const needsTagMembership =
+    tracks.length > 0 &&
+    getSavedFilterGroups(entry).some((group) =>
+      applySavedColumnFilters(columns, group.filters, false).some(
+        (col) => col.filterType === 'tags' && col.filterActive
+      )
+    )
+  const tagMembership = needsTagMembership ? await loadTagMembershipForTracks(tracks) : undefined
+  return filterSongsBySavedFilter(tracks, entry, columns, {
+    keyStyle: runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic',
+    tagMembership,
+    curatedArtists: runtime.curatedArtistFavorites
+  }) as ISongInfo[]
 }
 
 export async function exportLocalSavedFilterToFolder(
@@ -66,12 +95,28 @@ export async function exportLocalSavedFilterToFolder(
     })
     return
   }
+  if (runtime.isProgressing) {
+    await confirm({
+      title: t('dialog.hint'),
+      content: [t('import.waitForTask')],
+      confirmShow: false
+    })
+    return
+  }
   const choice = await exportDialog({
     title: t('savedFilters.exportToFolder'),
     forceCopyOnly: true,
     allowSetOrderFileNames: true
   })
   if (choice === 'cancel') return
+  if (runtime.isProgressing) {
+    await confirm({
+      title: t('dialog.hint'),
+      content: [t('import.waitForTask')],
+      confirmShow: false
+    })
+    return
+  }
   runtime.isProgressing = true
   try {
     const filtered = await loadLocalSavedFilterMatchedTracks(entry, runtime)

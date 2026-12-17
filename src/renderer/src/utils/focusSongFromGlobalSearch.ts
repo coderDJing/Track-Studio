@@ -3,6 +3,7 @@ import type { SongsAreaPaneKey, useRuntimeStore } from '@renderer/stores/runtime
 import type { GlobalSongSearchDialogItem } from '@renderer/components/globalSongSearchDialog.vue'
 import emitter from './mitt'
 import { t } from './translate'
+import { icloudOpen } from './icloudLibrary'
 
 export type GlobalSongSearchTarget = Pick<
   GlobalSongSearchDialogItem,
@@ -17,8 +18,10 @@ export async function focusSongFromGlobalSearch(
   runtime: ReturnType<typeof useRuntimeStore>,
   pane: SongsAreaPaneKey,
   item: GlobalSongSearchTarget,
-  autoPlay: boolean
+  autoPlay: boolean,
+  options?: { flash?: boolean }
 ) {
+  icloudOpen.value = false
   runtime.setSongsAreaActivePane(pane)
   if (item.libraryName !== 'RecycleBin' && item.libraryName !== 'RecordingLibrary') {
     runtime.lastSongListUUIDByLibrary[item.libraryName] = item.songListUUID
@@ -33,7 +36,7 @@ export async function focusSongFromGlobalSearch(
     filePath: item.filePath,
     rowKey: item.rowKey,
     autoPlay,
-    flash: !autoPlay,
+    flash: options?.flash ?? !autoPlay,
     waitForListStabilize: false,
     stopOnPlaylistChange: true,
     onMiss: () => {

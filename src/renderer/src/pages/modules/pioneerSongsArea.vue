@@ -455,8 +455,8 @@ const resolveExistingOperationTracks = async (selection: ISongInfo[]) => {
         originalTracks.value
       ).catch(() => null)
     : selection
-  if (!tracks || (usb && listKey !== currentPlaybackListKey.value)) {
-    void savedView.refresh()
+  if (!tracks || listKey !== currentPlaybackListKey.value) {
+    if (usb) void savedView.refresh()
     const unavailable = selection.map((song) => ({ ...song, fileMissing: true }))
     return { updatedTracks: unavailable, missingTracks: unavailable, existingTracks: [] }
   }
@@ -481,7 +481,7 @@ const resolveExistingOperationTracks = async (selection: ISongInfo[]) => {
     }
   }
 
-  if (missingPathSet.size > 0) {
+  if (listKey === currentPlaybackListKey.value && missingPathSet.size > 0) {
     originalTracks.value = originalTracks.value.map((track) =>
       missingPathSet.has(track.filePath) ? { ...track, fileMissing: true } : track
     )

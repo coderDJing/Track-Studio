@@ -149,6 +149,28 @@ const runExportRequest = async (request: RekordboxXmlExportRequest) => {
   }
 }
 
+let exportActive = false
+
+const runExclusiveExport = async <T>(task: () => Promise<T | null>): Promise<T | null> => {
+  if (exportActive) return null
+  exportActive = true
+  try {
+    return await task()
+  } catch (error) {
+    console.error('[rekordbox-xml-export] export flow failed', error)
+    const message =
+      error instanceof Error ? error.message : String(error || t('common.unknownError'))
+    await confirm({
+      title: t('rekordboxXmlExport.failureTitle'),
+      content: [t('rekordboxXmlExport.failedReason', { message })],
+      confirmShow: false
+    })
+    return null
+  } finally {
+    exportActive = false
+  }
+}
+
 export const openRekordboxXmlExportForSelectedTracks = async (params: {
   tracks: ISongInfo[]
   sourceLibraryName: RekordboxXmlExportSourceLibraryName
@@ -156,71 +178,73 @@ export const openRekordboxXmlExportForSelectedTracks = async (params: {
   playlistName?: string
   lockMode?: RekordboxXmlExportMode
   prepareTracks?: (tracks: ISongInfo[]) => Promise<ISongInfo[] | null>
-}) => {
-  const orderedTracks = sortByPlaylistTrackNumber(params.tracks)
-  const defaultPlaylistName =
-    String(params.playlistName || '').trim() || buildSelectedTracksDefaultPlaylistName()
-  const dialogResult = await openRekordboxXmlExportDialog({
-    dialogTitle: t('rekordboxXmlExport.dialogTitleTracks'),
-    defaultExportDirName: buildDefaultExportDirName(defaultPlaylistName),
-    defaultXmlFileName: buildDefaultXmlFileName(defaultPlaylistName),
-    defaultXmlPlaylistName: defaultPlaylistName,
-    lockMode: params.lockMode,
-    movesSetItems: params.sourceLibraryName === 'SetLibrary'
-  })
-  if (dialogResult === 'cancel') return null
+}) =>
+  runExclusiveExport(async () => {
+    const orderedTracks = sortByPlaylistTrackNumber(params.tracks)
+    const defaultPlaylistName =
+      String(params.playlistName || '').trim() || buildSelectedTracksDefaultPlaylistName()
+    const dialogResult = await openRekordboxXmlExportDialog({
+      dialogTitle: t('rekordboxXmlExport.dialogTitleTracks'),
+      defaultExportDirName: buildDefaultExportDirName(defaultPlaylistName),
+      defaultXmlFileName: buildDefaultXmlFileName(defaultPlaylistName),
+      defaultXmlPlaylistName: defaultPlaylistName,
+      lockMode: params.lockMode,
+      movesSetItems: params.sourceLibraryName === 'SetLibrary'
+    })
+    if (dialogResult === 'cancel') return null
 
-  let exportTracks = orderedTracks
-  if (params.prepareTracks) {
-    const prepared = await params.prepareTracks(orderedTracks)
-    if (!prepared || prepared.length === 0) return null
-    exportTracks = prepared
-  }
-
-  return await runExportRequest({
-    jobId: buildJobId(),
-    targetRootDir: dialogResult.targetRootDir,
-    exportDirName: dialogResult.exportDirName,
-    xmlFileName: dialogResult.xmlFileName,
-    xmlPlaylistName: dialogResult.xmlPlaylistName,
-    mode: params.lockMode || dialogResult.mode,
-    sourceLibraryName: params.sourceLibraryName,
-    source: {
-      kind: 'selected-tracks',
-      songListUUID: params.songListUUID,
-      tracks: exportTracks.map(buildTrackInput)
+    let exportTracks = orderedTracks
+    if (params.prepareTracks) {
+      const prepared = await params.prepareTracks(orderedTracks)
+      if (!prepared || prepared.length === 0) return null
+      exportTracks = prepared
     }
+
+    return await runExportRequest({
+      jobId: buildJobId(),
+      targetRootDir: dialogResult.targetRootDir,
+      exportDirName: dialogResult.exportDirName,
+      xmlFileName: dialogResult.xmlFileName,
+      xmlPlaylistName: dialogResult.xmlPlaylistName,
+      mode: params.lockMode || dialogResult.mode,
+      sourceLibraryName: params.sourceLibraryName,
+      source: {
+        kind: 'selected-tracks',
+        songListUUID: params.songListUUID,
+        tracks: exportTracks.map(buildTrackInput)
+      }
+    })
   })
-}
 
 export const openRekordboxXmlExportForPlaylist = async (params: {
   sourceLibraryName: RekordboxXmlExportSourceLibraryName
   songListUUID: string
   songListPath: string
   playlistName: string
-}) => {
-  const defaultPlaylistName = String(params.playlistName || '').trim() || t('tracks.title')
-  const dialogResult = await openRekordboxXmlExportDialog({
-    dialogTitle: t('rekordboxXmlExport.dialogTitlePlaylist'),
-    defaultExportDirName: buildDefaultExportDirName(defaultPlaylistName),
-    defaultXmlFileName: buildDefaultXmlFileName(defaultPlaylistName),
-    defaultXmlPlaylistName: defaultPlaylistName
-  })
-  if (dialogResult === 'cancel') return null
+}) =>
+  runExclusiveExport(async () => {
+    const defaultPlaylistName = String(params.playlistName || '').trim() || t('tracks.title')
+    const dialogResult = await openRekordboxXmlExportDialog({
+      dialogTitle: t('rekordboxXmlExport.dialogTitlePlaylist'),
+      defaultExportDirName: buildDefaultExportDirName(defaultPlaylistName),
+      defaultXmlFileName: buildDefaultXmlFileName(defaultPlaylistName),
+      defaultXmlPlaylistName: defaultPlaylistName
+    })
+    if (dialogResult === 'cancel') return null
 
-  return await runExportRequest({
-    jobId: buildJobId(),
-    targetRootDir: dialogResult.targetRootDir,
-    exportDirName: dialogResult.exportDirName,
-    xmlFileName: dialogResult.xmlFileName,
-    xmlPlaylistName: dialogResult.xmlPlaylistName,
-    mode: dialogResult.mode,
-    sourceLibraryName: params.sourceLibraryName,
-    source: {
-      kind: 'playlist',
-      songListUUID: params.songListUUID,
-      songListPath: params.songListPath,
-      playlistName: params.playlistName
-    }
+    return await runExportRequest({
+      jobId: buildJobId(),
+      targetRootDir: dialogResult.targetRootDir,
+      exportDirName: dialogResult.exportDirName,
+      xmlFileName: dialogResult.xmlFileName,
+      xmlPlaylistName: dialogResult.xmlPlaylistName,
+      mode: dialogResult.mode,
+      sourceLibraryName: params.sourceLibraryName,
+      source: {
+        kind: 'playlist',
+        songListUUID: params.songListUUID,
+        songListPath: params.songListPath,
+        playlistName: params.playlistName
+      }
+    })
   })
-}

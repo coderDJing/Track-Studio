@@ -96,6 +96,7 @@ export function useMiniPlayerTrackActions({
       await showHint([t('tracks.readOnlySourceDeleteNotAllowed')])
       return
     }
+    let confirmed = false
     if (String(hostState.value?.playingSongListUUID || '') === RECYCLE_BIN_UUID) {
       const result = await showOverlay('confirm', {
         title: t('common.delete'),
@@ -107,8 +108,9 @@ export function useMiniPlayerTrackActions({
         innerWidth: 400
       })
       if (result.type !== 'confirm' || !result.ok) return
+      confirmed = true
     }
-    sendCommand({ type: 'delete', target })
+    sendCommand({ type: 'delete', target, ...(confirmed ? { confirmed: true } : {}) })
   }
 
   const handleDeleteAllAbove = async () => {

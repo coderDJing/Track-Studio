@@ -28,4 +28,7 @@ export const i18n = createI18n({
 // 切换语言
 export function setLocale(locale: SupportedLocale) {
   i18n.global.locale.value = locale
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = locale
+  }
 }

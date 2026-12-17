@@ -18,6 +18,7 @@ import { t } from '@renderer/utils/translate'
 import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
 import { externalDjWriteMenuKind } from '@shared/externalLibrary'
+import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import { openRekordboxDesktopPlaylistForSelectedTracks } from '@renderer/utils/rekordboxDesktopPlaylist'
 import { openExternalLibraryPlaylistForSelectedTracks } from '@renderer/utils/externalLibraryPlaylist'
 import { openRekordboxXmlExportForSelectedTracks } from '@renderer/utils/rekordboxXmlExport'
@@ -34,7 +35,8 @@ import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
 import { uniqueFilePaths } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
 import {
   buildSavedFilterSongListPathMap,
-  collectSavedFilterSourceUuids
+  collectSavedFilterSourceUuids,
+  groupSavedFilterSongsBySourceUuid
 } from '../songsArea/composables/savedFilterContextActions'
 import {
   exportLocalSavedFilterToFolder,
@@ -107,15 +109,78 @@ const confirmTaskBusy = async () => {
 const filterExistingLocalTracks = (tracks: ISongInfo[]) =>
   tracks.filter((song) => !song.fileMissing && !isNeteaseStreamSong(song) && Boolean(song.filePath))
 
+const loadMatchedTracksSafely = async (
+  entry: SavedSongFilter,
+  runtime: ReturnType<typeof useRuntimeStore>,
+  options: { filterExisting?: boolean; requireNotProgressing?: boolean } = {}
+): Promise<ISongInfo[] | null> => {
+  const treeUuid = runtime.libraryTree.uuid
+  let loaded: ISongInfo[]
+  try {
+    loaded = await loadLocalSavedFilterMatchedTracks(entry, runtime)
+  } catch (error: unknown) {
+    console.error('[savedFilters] load matched tracks failed', error)
+    await confirm({
+      title: t('common.error'),
+      content: [getErrorMessage(error)],
+      confirmShow: false
+    })
+    return null
+  }
+  if (runtime.libraryTree.uuid !== treeUuid) return null
+  if (options.requireNotProgressing && runtime.isProgressing) {
+    await confirmTaskBusy()
+    return null
+  }
+  return options.filterExisting ? filterExistingLocalTracks(loaded) : loaded
+}
+
+const prunePlayingDataForSavedFilterRemoval = (
+  runtime: ReturnType<typeof useRuntimeStore>,
+  entryId: string,
+  affectedUuids: string[],
+  isRemoved: (song: ISongInfo) => boolean
+) => {
+  const playing = runtime.playingData
+  const playingUuid = playing.playingSongListUUID
+  if (playingUuid !== entryId && !affectedUuids.includes(playingUuid)) return
+  const nextList = playing.playingSongListData.filter((item) => !isRemoved(item))
+  if (nextList.length !== playing.playingSongListData.length) {
+    playing.playingSongListData = nextList
+  }
+  if (playing.playingSong && isRemoved(playing.playingSong)) {
+    playing.playingSong = null
+    if (nextList.length === 0) playing.playingSongListUUID = ''
+  }
+}
+
 const notifyRemovedTracksForSavedFilter = (
+  runtime: ReturnType<typeof useRuntimeStore>,
   entryId: string,
   tracks: ISongInfo[],
-  removedPaths?: string[],
-  removedSetItemIds?: string[]
+  normalizePath: (value: string | undefined | null) => string,
+  payload: { removedPaths?: string[]; removedSetItemIds?: string[]; recycled?: boolean }
 ) => {
-  const affectedUuids = collectSavedFilterSourceUuids(tracks)
+  const { removedPaths, removedSetItemIds, recycled } = payload
   if (removedSetItemIds?.length) {
-    emitter.emit('songsRemoved', { listUUID: entryId, itemIds: removedSetItemIds })
+    const idSet = new Set(removedSetItemIds.filter(Boolean))
+    if (!idSet.size) return
+    const removedTracks = tracks.filter((song) =>
+      Boolean(song.setItemId && idSet.has(song.setItemId))
+    )
+    const affectedUuids = collectSavedFilterSourceUuids(removedTracks)
+    prunePlayingDataForSavedFilterRemoval(runtime, entryId, affectedUuids, (song) =>
+      Boolean(song.setItemId && idSet.has(song.setItemId))
+    )
+    emitter.emit('songsRemoved', { listUUID: entryId, itemIds: [...idSet] })
+    for (const group of groupSavedFilterSongsBySourceUuid(removedTracks)) {
+      const groupItemIds = group.songs
+        .map((song) => song.setItemId)
+        .filter((id): id is string => typeof id === 'string' && idSet.has(id))
+      if (groupItemIds.length) {
+        emitter.emit('songsRemoved', { listUUID: group.sourceUuid, itemIds: groupItemIds })
+      }
+    }
     if (affectedUuids.length) {
       emitter.emit('playlistContentChanged', { uuids: affectedUuids })
       emitter.emit('setList/itemsChanged', { uuids: affectedUuids })
@@ -123,9 +188,17 @@ const notifyRemovedTracksForSavedFilter = (
     return
   }
   if (removedPaths?.length) {
+    const pathSet = new Set(removedPaths.map((item) => normalizePath(item)).filter(Boolean))
+    if (!pathSet.size) return
+    const removedTracks = tracks.filter((song) => pathSet.has(normalizePath(song.filePath)))
+    const affectedUuids = collectSavedFilterSourceUuids(removedTracks)
+    prunePlayingDataForSavedFilterRemoval(runtime, entryId, affectedUuids, (song) =>
+      pathSet.has(normalizePath(song.filePath))
+    )
     emitter.emit('songsRemoved', { listUUID: entryId, paths: removedPaths })
-    if (affectedUuids.length) {
-      emitter.emit('playlistContentChanged', { uuids: affectedUuids })
+    const changedUuids = [...new Set([...affectedUuids, ...(recycled ? [RECYCLE_BIN_UUID] : [])])]
+    if (changedUuids.length) {
+      emitter.emit('playlistContentChanged', { uuids: changedUuids })
     }
   }
 }
@@ -158,9 +231,8 @@ export const runLocalSavedFilterMenuAction = async (
     }
     runtime.isProgressing = true
     try {
-      const tracks = filterExistingLocalTracks(
-        await loadLocalSavedFilterMatchedTracks(entry, runtime)
-      )
+      const tracks = await loadMatchedTracksSafely(entry, runtime, { filterExisting: true })
+      if (!tracks) return true
       if (!tracks.length) {
         await confirm({
           title: t('dialog.hint'),
@@ -186,14 +258,17 @@ export const runLocalSavedFilterMenuAction = async (
             tracks,
             kind,
             playlistName: entry.name,
-            ...(songListPathByFilePath ? { localSource: { songListPathByFilePath } } : {})
+            localSource: songListPathByFilePath
+              ? { songListPathByFilePath }
+              : entry.sourceLibrary === 'SetLibrary'
+                ? {}
+                : undefined
           })
-      notifyRemovedTracksForSavedFilter(
-        entry.id,
-        tracks,
-        summary?.removedSourceFilePaths,
-        summary?.removedSetItemIds
-      )
+      notifyRemovedTracksForSavedFilter(runtime, entry.id, tracks, normalizePath, {
+        removedPaths: summary?.removedSourceFilePaths,
+        removedSetItemIds: summary?.removedSetItemIds,
+        recycled: true
+      })
     } finally {
       runtime.isProgressing = false
     }
@@ -214,9 +289,8 @@ export const runLocalSavedFilterMenuAction = async (
     }
     runtime.isProgressing = true
     try {
-      const tracks = filterExistingLocalTracks(
-        await loadLocalSavedFilterMatchedTracks(entry, runtime)
-      )
+      const tracks = await loadMatchedTracksSafely(entry, runtime, { filterExisting: true })
+      if (!tracks) return true
       if (!tracks.length) {
         await confirm({
           title: t('dialog.hint'),
@@ -232,9 +306,14 @@ export const runLocalSavedFilterMenuAction = async (
         playlistName: entry.name
       })
       if (summary?.removedSetItemIds?.length) {
-        notifyRemovedTracksForSavedFilter(entry.id, tracks, undefined, summary.removedSetItemIds)
+        notifyRemovedTracksForSavedFilter(runtime, entry.id, tracks, normalizePath, {
+          removedSetItemIds: summary.removedSetItemIds
+        })
       } else if (summary && summary.mode === 'move' && summary.sourceFilePaths.length > 0) {
-        notifyRemovedTracksForSavedFilter(entry.id, tracks, summary.sourceFilePaths)
+        notifyRemovedTracksForSavedFilter(runtime, entry.id, tracks, normalizePath, {
+          removedPaths: summary.sourceFilePaths,
+          recycled: false
+        })
       }
     } finally {
       runtime.isProgressing = false
@@ -247,9 +326,11 @@ export const runLocalSavedFilterMenuAction = async (
       await confirmTaskBusy()
       return true
     }
-    const tracks = filterExistingLocalTracks(
-      await loadLocalSavedFilterMatchedTracks(entry, runtime)
-    )
+    const tracks = await loadMatchedTracksSafely(entry, runtime, {
+      filterExisting: true,
+      requireNotProgressing: true
+    })
+    if (!tracks) return true
     if (!tracks.length) {
       await confirm({
         title: t('dialog.hint'),
@@ -273,7 +354,8 @@ export const runLocalSavedFilterMenuAction = async (
   }
 
   if (menuName === 'playlist.calculateSetDuration') {
-    const tracks = await loadLocalSavedFilterMatchedTracks(entry, runtime)
+    const tracks = await loadMatchedTracksSafely(entry, runtime)
+    if (!tracks) return true
     const { default: openSetDurationDialog } =
       await import('@renderer/components/setDurationDialog')
     await openSetDurationDialog(tracks)
@@ -281,9 +363,9 @@ export const runLocalSavedFilterMenuAction = async (
   }
 
   if (menuName === 'similarTracks.menu') {
-    const tracks = (await loadLocalSavedFilterMatchedTracks(entry, runtime)).filter(
-      (song) => !song.fileMissing && Boolean(song.filePath)
-    )
+    const loaded = await loadMatchedTracksSafely(entry, runtime)
+    if (!loaded) return true
+    const tracks = loaded.filter((song) => !song.fileMissing && Boolean(song.filePath))
     if (!tracks.length) {
       await confirm({
         title: t('dialog.hint'),
@@ -303,9 +385,11 @@ export const runLocalSavedFilterMenuAction = async (
       await confirmTaskBusy()
       return true
     }
-    const tracks = filterExistingLocalTracks(
-      await loadLocalSavedFilterMatchedTracks(entry, runtime)
-    )
+    const tracks = await loadMatchedTracksSafely(entry, runtime, {
+      filterExisting: true,
+      requireNotProgressing: true
+    })
+    if (!tracks) return true
     const files = uniqueFilePaths(tracks.map((song) => song.filePath))
     if (!files.length) {
       await confirm({
@@ -322,6 +406,10 @@ export const runLocalSavedFilterMenuAction = async (
         content: lookupBlock,
         confirmShow: false
       })
+    }
+    if (runtime.isProgressing) {
+      await confirmTaskBusy()
+      return true
     }
     runtime.isProgressing = true
     let summary: IMetadataAutoFillSummary | null = null
@@ -361,13 +449,27 @@ export const runLocalSavedFilterMenuAction = async (
     if (updates.length) {
       try {
         emitter.emit('metadataBatchUpdated', { updates })
-      } catch {}
+      } catch (error: unknown) {
+        console.error('[savedFilters] convert format failed', error)
+        await confirm({
+          title: t('common.error'),
+          content: [getErrorMessage(error)],
+          confirmShow: false
+        })
+      }
     }
     const refreshUuids = collectSavedFilterSourceUuids(tracks)
     if (refreshUuids.length) {
       try {
         emitter.emit('playlistContentChanged', { uuids: refreshUuids })
-      } catch {}
+      } catch (error: unknown) {
+        console.error('[savedFilters] convert format failed', error)
+        await confirm({
+          title: t('common.error'),
+          content: [getErrorMessage(error)],
+          confirmShow: false
+        })
+      }
     }
     return true
   }
@@ -377,9 +479,11 @@ export const runLocalSavedFilterMenuAction = async (
       await confirmTaskBusy()
       return true
     }
-    const matched = filterExistingLocalTracks(
-      await loadLocalSavedFilterMatchedTracks(entry, runtime)
-    )
+    const matched = await loadMatchedTracksSafely(entry, runtime, {
+      filterExisting: true,
+      requireNotProgressing: true
+    })
+    if (!matched) return true
     const tracks: IBatchRenameTrackInput[] = matched.map((song, order) => ({
       order,
       songListUUID: String(song.savedFilterSourceUuid || entry.id),
@@ -413,9 +517,11 @@ export const runLocalSavedFilterMenuAction = async (
   }
 
   if (menuName === 'fingerprints.analyzeAndAdd') {
-    const tracks = filterExistingLocalTracks(
-      await loadLocalSavedFilterMatchedTracks(entry, runtime)
-    )
+    const tracks = await loadMatchedTracksSafely(entry, runtime, {
+      filterExisting: true,
+      requireNotProgressing: true
+    })
+    if (!tracks) return true
     const files = uniqueFilePaths(tracks.map((song) => song.filePath))
     if (!files.length) {
       await confirm({
@@ -431,9 +537,8 @@ export const runLocalSavedFilterMenuAction = async (
 
   if (menuName === 'tracks.convertFormat' || menuName === 'tracks.convertNonMp3ToMp3') {
     try {
-      const tracks = filterExistingLocalTracks(
-        await loadLocalSavedFilterMatchedTracks(entry, runtime)
-      )
+      const tracks = await loadMatchedTracksSafely(entry, runtime, { filterExisting: true })
+      if (!tracks) return true
       const files = uniqueFilePaths(tracks.map((song) => song.filePath))
       const songListUUIDs = collectSavedFilterSourceUuids(tracks)
       const result = await startAudioConvertFromFiles({
@@ -456,7 +561,14 @@ export const runLocalSavedFilterMenuAction = async (
           confirmShow: false
         })
       }
-    } catch {}
+    } catch (error: unknown) {
+      console.error('[savedFilters] convert format failed', error)
+      await confirm({
+        title: t('common.error'),
+        content: [getErrorMessage(error)],
+        confirmShow: false
+      })
+    }
     return true
   }
 
@@ -465,9 +577,11 @@ export const runLocalSavedFilterMenuAction = async (
       await confirmTaskBusy()
       return true
     }
-    const tracks = filterExistingLocalTracks(
-      await loadLocalSavedFilterMatchedTracks(entry, runtime)
-    )
+    const tracks = await loadMatchedTracksSafely(entry, runtime, {
+      filterExisting: true,
+      requireNotProgressing: true
+    })
+    if (!tracks) return true
     const files = uniqueFilePaths(
       collectMissingAnalysisFilesFromSongs(
         tracks,
@@ -493,9 +607,11 @@ export const runLocalSavedFilterMenuAction = async (
       await confirmTaskBusy()
       return true
     }
-    const tracks = filterExistingLocalTracks(
-      await loadLocalSavedFilterMatchedTracks(entry, runtime)
-    )
+    const tracks = await loadMatchedTracksSafely(entry, runtime, {
+      filterExisting: true,
+      requireNotProgressing: true
+    })
+    if (!tracks) return true
     const files = uniqueFilePaths(tracks.map((song) => song.filePath))
     if (!files.length) {
       await confirm({
@@ -511,7 +627,14 @@ export const runLocalSavedFilterMenuAction = async (
     if (refreshUuids.length) {
       try {
         emitter.emit('playlistContentChanged', { uuids: refreshUuids })
-      } catch {}
+      } catch (error: unknown) {
+        console.error('[savedFilters] convert format failed', error)
+        await confirm({
+          title: t('common.error'),
+          content: [getErrorMessage(error)],
+          confirmShow: false
+        })
+      }
     }
     return true
   }

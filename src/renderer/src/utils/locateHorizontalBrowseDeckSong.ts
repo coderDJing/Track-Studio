@@ -5,7 +5,9 @@ import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/f
 import { neteaseSongMatchesPath, resolveNeteaseSongIdFromPathAliases } from '@shared/netease'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { focusSongFromGlobalSearch, type GlobalSongSearchTarget } from './focusSongFromGlobalSearch'
+import { icloudOpen } from './icloudLibrary'
 import emitter from './mitt'
+import { t } from './translate'
 
 type DeckKey = 'top' | 'bottom'
 type LocalFocusLibraryName = GlobalSongSearchTarget['libraryName']
@@ -134,16 +136,34 @@ export async function locateHorizontalBrowseDeckSong(
   }
 
   if (sourceUUID === EXTERNAL_PLAYLIST_UUID) {
+    icloudOpen.value = false
     runtime.setSongsAreaActivePane(activePane)
     runtime.songsArea.songListUUID = EXTERNAL_PLAYLIST_UUID
     await nextTick()
+    const targetPane = runtime.songsAreaPanels.activePane
     emitter.emit('songsArea/focus-song', {
-      pane: activePane,
+      pane: targetPane,
       songListUUID: EXTERNAL_PLAYLIST_UUID,
       filePath: song.filePath,
       rowKey: loadedRowKey,
       flash: true,
-      waitForListStabilize: false
+      waitForListStabilize: false,
+      stopOnPlaylistChange: true,
+      onMiss: () => {
+        if (
+          runtime.songsAreaPanels.activePane !== targetPane ||
+          runtime.songsArea.songListUUID !== EXTERNAL_PLAYLIST_UUID
+        )
+          return
+        void import('@renderer/components/confirmDialog').then(({ default: confirm }) =>
+          confirm({
+            title: t('dialog.hint'),
+            content: [t('search.globalSongLocateFailed'), song.filePath],
+            confirmShow: false,
+            canCopyText: true
+          })
+        )
+      }
     })
   }
 }

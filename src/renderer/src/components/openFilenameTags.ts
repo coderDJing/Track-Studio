@@ -8,9 +8,12 @@ export function openFilenameTags(filePaths: string[]): Promise<ISongInfo[]> {
   return new Promise((resolve) => {
     const host = document.createElement('div')
     document.body.appendChild(host)
+    let settled = false
     const vnode = createVNode(FilenameTagsDialog, {
       filePaths: uniqueRendererFilePaths(filePaths),
       onClose: (songs: ISongInfo[]) => {
+        if (settled) return
+        settled = true
         render(null, host)
         host.remove()
         resolve(songs)

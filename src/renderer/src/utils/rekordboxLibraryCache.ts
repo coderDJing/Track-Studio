@@ -94,7 +94,7 @@ export const getCachedRekordboxSourceTree = (sourceCacheKey: string) => {
   const normalizedKey = normalizeCachePart(sourceCacheKey)
   if (!normalizedKey) return null
   const cached = sourceTreeCache.get(normalizedKey)
-  if (!cached) return null
+  if (!cached || !cached.updatedAt) return null
   touchCacheEntry(sourceTreeCache, normalizedKey, cached)
   return {
     treeNodes: cloneTreeNodes(cached.treeNodes),
@@ -222,10 +222,7 @@ export const clearRekordboxSourceCache = (sourceCacheKey: string) => {
 
 export const clearRekordboxSourceCachesByKind = (sourceKind: IRekordboxSourceKind) => {
   if (sourceKind !== 'desktop' && sourceKind !== 'usb') return
-  for (const cacheKey of [...sourceTreeCache.keys()]) {
-    if (!cacheKey.startsWith(`${sourceKind}::`)) continue
-    clearRekordboxSourceCache(cacheKey)
-  }
+  clearRekordboxSourceCachesByPrefix(`${sourceKind}::`)
 }
 
 export const clearRekordboxSourceCachesByPrefix = (prefix: string) => {

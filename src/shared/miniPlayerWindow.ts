@@ -211,7 +211,7 @@ export type MiniPlayerCommand =
   | { type: 'togglePlaybackRange' }
   | { type: 'setVolume'; value: number; commandId: number }
   | { type: 'deleteQqDownloads'; above: boolean; mid: string; anchor: MiniPlayerCoverPopupAnchor }
-  | { type: 'delete'; target: string }
+  | { type: 'delete'; target: string; confirmed?: boolean }
   | { type: 'deleteAllAbove'; target: string; aboveRevision: string; confirmed?: boolean }
   | {
       type: 'export'

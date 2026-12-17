@@ -1,6 +1,7 @@
 import { app, ipcMain } from 'electron'
 import {
   cancelSetLibrarySync,
+  clearSetLibrarySyncConflicts,
   enqueueSetLibrarySync,
   getSetLibrarySyncStatus,
   startSetLibrarySync
@@ -18,7 +19,10 @@ export function registerSetLibrarySyncIpc(): void {
     if (value && !setSyncUserKey()) throw new Error('SET_SYNC_USER_KEY_REQUIRED')
     setSetLibrarySyncEnabled(value)
     if (value) void enqueueSetLibrarySync()
-    else cancelSetLibrarySync()
+    else {
+      cancelSetLibrarySync()
+      clearSetLibrarySyncConflicts()
+    }
     return { enabled: value }
   })
   ipcMain.handle('setLibrarySync/start', (_event, decision?: unknown) => {

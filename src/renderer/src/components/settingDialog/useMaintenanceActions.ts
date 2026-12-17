@@ -60,10 +60,30 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
         confirmOnEnter: false
       })
       if (result !== 'confirm' || !mounted) return
+      if (runtime.isProgressing) {
+        await confirm({
+          title: t('common.setting'),
+          content: [t('import.waitForTask')],
+          confirmShow: false
+        })
+        return
+      }
 
       clearingDirtyData.value = true
-      const response = await window.electron.ipcRenderer.invoke('library:clear-dirty-data')
-      clearingDirtyData.value = false
+      let response:
+        | {
+            database?: { removedRows?: unknown }
+            libraryCache?: { removedCount?: unknown }
+            userDataCache?: { removedCount?: unknown }
+          }
+        | undefined
+      runtime.isProgressing = true
+      try {
+        response = await window.electron.ipcRenderer.invoke('library:clear-dirty-data')
+      } finally {
+        runtime.isProgressing = false
+        clearingDirtyData.value = false
+      }
       if (!mounted) return
       const sqliteRows = Number(response?.database?.removedRows || 0)
       const libraryItems = Number(response?.libraryCache?.removedCount || 0)
@@ -105,7 +125,6 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
         ? document.activeElement
         : null
     analysisRuntimePending = true
-    let markedProgressing = false
     try {
       if (runtime.isProgressing) {
         await confirm({
@@ -130,11 +149,30 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
         innerHeight: 0
       })
       if (result !== 'confirm' || !mounted) return
+      if (runtime.isProgressing) {
+        await confirm({
+          title: t('common.setting'),
+          content: [t('import.waitForTask')],
+          confirmShow: false
+        })
+        return
+      }
 
       clearingAnalysisRuntime.value = true
+      let response:
+        | {
+            success?: boolean
+            preferred?: unknown
+            state?: unknown
+            cleared?: unknown
+          }
+        | undefined
       runtime.isProgressing = true
-      markedProgressing = true
-      const response = await window.electron.ipcRenderer.invoke('analysis-runtime:clear-local')
+      try {
+        response = await window.electron.ipcRenderer.invoke('analysis-runtime:clear-local')
+      } finally {
+        runtime.isProgressing = false
+      }
       const preferredRaw =
         response?.preferred && typeof response.preferred === 'object'
           ? (response.preferred as Record<string, unknown>)
@@ -261,7 +299,6 @@ export const useMaintenanceActions = (runtime: SettingDialogRuntimeStore) => {
       }
     } finally {
       analysisRuntimePending = false
-      if (markedProgressing) runtime.isProgressing = false
       clearingAnalysisRuntime.value = false
       await restoreOpenerFocus(opener)
     }

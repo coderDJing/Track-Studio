@@ -73,12 +73,26 @@ const clearCloudFingerprints = async () => {
       placeholder: 'DELETE'
     })
     if (danger === 'cancel' || !mounted) return
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('common.setting'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
 
     resettingCloudData.value = true
-    const response = await window.electron.ipcRenderer.invoke('cloudSync/resetUserData', {
-      notes: 'reset from client'
-    })
-    resettingCloudData.value = false
+    let response: { success?: boolean; message?: string } | undefined
+    runtime.isProgressing = true
+    try {
+      response = await window.electron.ipcRenderer.invoke('cloudSync/resetUserData', {
+        notes: 'reset from client'
+      })
+    } finally {
+      runtime.isProgressing = false
+      resettingCloudData.value = false
+    }
     if (!mounted) return
     if (response?.success) {
       await confirm({

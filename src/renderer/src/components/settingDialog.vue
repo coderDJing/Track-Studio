@@ -118,8 +118,14 @@ const setSetting: SettingPersist = (settingId, changes) => {
   return save
 }
 
+type PendingLeaveIntent =
+  { kind: 'close' } | { kind: 'page'; page: SettingsPageId } | { kind: 'setting'; id: SettingId }
+
 const beforeLeaveGuards = new Set<() => Promise<boolean> | boolean>()
-let leavingTransition = false
+let disposed = false
+let inFlightFlush: Promise<boolean> | null = null
+let flushForceOnError = false
+let pendingIntent: PendingLeaveIntent | null = null
 
 const registerBeforeLeaveGuard = (guard: () => Promise<boolean> | boolean) => {
   beforeLeaveGuards.add(guard)
@@ -129,32 +135,67 @@ const registerBeforeLeaveGuard = (guard: () => Promise<boolean> | boolean) => {
 }
 
 const flushActiveSettingPage = async (options?: { forceOnError?: boolean }) => {
-  if (leavingTransition) return false
-  leavingTransition = true
-  try {
-    for (const guard of Array.from(beforeLeaveGuards)) {
-      const ok = await guard()
-      if (!ok) return false
+  if (options?.forceOnError) flushForceOnError = true
+  if (inFlightFlush) return inFlightFlush
+  inFlightFlush = (async () => {
+    try {
+      for (const guard of Array.from(beforeLeaveGuards)) {
+        const ok = await guard()
+        if (!ok) return false
+      }
+      return true
+    } catch (error) {
+      console.error('Failed to flush active setting page before leaving', error)
+      return flushForceOnError
+    } finally {
+      inFlightFlush = null
+      flushForceOnError = false
     }
-    return true
-  } catch (error) {
-    console.error('Failed to flush active setting page before leaving', error)
-    return options?.forceOnError === true
-  } finally {
-    leavingTransition = false
-  }
+  })()
+  return inFlightFlush
 }
 
-const cancel = () => {
-  void flushActiveSettingPage({ forceOnError: true }).then((canLeave) => {
-    if (!canLeave) return
+const applyPendingIntent = (intent: PendingLeaveIntent) => {
+  if (intent.kind === 'close') {
     closeWithAnimation(() => {
       emits('cancel')
     })
+    return
+  }
+  if (intent.kind === 'page') {
+    activePage.value = intent.page
+    searchQuery.value = ''
+    scrollToContentTop()
+    return
+  }
+  const meta = SETTINGS_BY_ID[intent.id]
+  if (!meta) return
+  activePage.value = meta.page
+  searchQuery.value = ''
+  scheduleScrollToSetting(intent.id)
+}
+
+const requestLeaveIntent = (intent: PendingLeaveIntent) => {
+  pendingIntent = intent
+  const forceOnError = intent.kind === 'close'
+  if (inFlightFlush) {
+    if (forceOnError) flushForceOnError = true
+    return
+  }
+  void flushActiveSettingPage({ forceOnError }).then((canLeave) => {
+    const latest = pendingIntent
+    pendingIntent = null
+    if (disposed || !canLeave || !latest) return
+    applyPendingIntent(latest)
   })
 }
 
+const cancel = () => {
+  requestLeaveIntent({ kind: 'close' })
+}
+
 const closeImmediately = () => {
+  pendingIntent = null
   emits('cancel')
 }
 
@@ -211,13 +252,11 @@ const scrollToContentTop = () => {
 }
 
 const openPage = (page: SettingsPageId) => {
-  if (page === activePage.value && !searchQuery.value) return
-  void flushActiveSettingPage().then((canLeave) => {
-    if (!canLeave) return
-    activePage.value = page
-    searchQuery.value = ''
-    scrollToContentTop()
-  })
+  if (page === activePage.value && !searchQuery.value) {
+    if (inFlightFlush) pendingIntent = null
+    return
+  }
+  requestLeaveIntent({ kind: 'page', page })
 }
 
 // 设置页滚动条是延迟初始化的。直接 scrollIntoView 会滚在它接管之前，随后被重置回顶部。
@@ -292,19 +331,11 @@ const navigateToSetting = (settingId: SettingId) => {
   const meta = SETTINGS_BY_ID[targetId]
   if (!meta) return
 
-  const applyNavigation = () => {
-    activePage.value = meta.page
-    searchQuery.value = ''
-    scheduleScrollToSetting(targetId)
-  }
-  if (meta.page !== activePage.value) {
-    void flushActiveSettingPage().then((canLeave) => {
-      if (!canLeave) return
-      applyNavigation()
-    })
+  if (meta.page !== activePage.value || inFlightFlush) {
+    requestLeaveIntent({ kind: 'setting', id: targetId })
     return
   }
-  applyNavigation()
+  applyPendingIntent({ kind: 'setting', id: targetId })
 }
 
 const pageComponents = {
@@ -332,6 +363,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposed = true
+  pendingIntent = null
   pendingScrollId = null
   if (highlightTimer !== null) {
     window.clearTimeout(highlightTimer)

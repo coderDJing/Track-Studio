@@ -1,10 +1,35 @@
 import rekordboxDesktopStorageDirDialog from '@renderer/components/rekordboxDesktopStorageDirDialog'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { t } from '@renderer/utils/translate'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
 import type {
   RekordboxDesktopCopyTracksToStorageResponse,
   RekordboxDesktopPlaylistTrackInput
 } from '@shared/rekordboxDesktopPlaylist'
+
+type DjStorageDirSettingKey =
+  | 'rekordboxDesktopTrackStorageDir'
+  | 'seratoTrackStorageDir'
+  | 'traktorTrackStorageDir'
+  | 'engineDjTrackStorageDir'
+
+const persistStorageDir = async (
+  runtime: ReturnType<typeof useRuntimeStore>,
+  key: DjStorageDirSettingKey,
+  nextDir: string
+) => {
+  const nextSetting = {
+    ...JSON.parse(JSON.stringify(runtime.setting)),
+    [key]: nextDir
+  }
+  const result = (await window.electron.ipcRenderer.invoke('setSetting', nextSetting)) as
+    { blocked?: boolean } | null | undefined
+  if (result?.blocked) {
+    throw new Error(t('settings.djDirectorySaveFailed'))
+  }
+  runtime.setting[key] = nextDir
+  return nextDir
+}
 
 export const ensureRekordboxDesktopStorageDirConfigured = async () => {
   const runtime = useRuntimeStore()
@@ -16,12 +41,7 @@ export const ensureRekordboxDesktopStorageDirConfigured = async () => {
   const nextDir = String(result || '').trim()
   if (!nextDir) return ''
 
-  runtime.setting.rekordboxDesktopTrackStorageDir = nextDir
-  await window.electron.ipcRenderer.invoke(
-    'setSetting',
-    JSON.parse(JSON.stringify(runtime.setting))
-  )
-  return nextDir
+  return await persistStorageDir(runtime, 'rekordboxDesktopTrackStorageDir', nextDir)
 }
 
 export const copyTracksToStorage = async (params: {
@@ -49,12 +69,8 @@ export const ensureExternalTrackStorageDirConfigured = async (
   for (;;) {
     const dir = await rekordboxDesktopStorageDirDialog({ storageKind: kind })
     if (dir === 'cancel' || !dir.trim()) return ''
-    if (validate && !(await validate(dir.trim()))) continue
-    runtime.setting[key] = dir.trim()
-    await window.electron.ipcRenderer.invoke(
-      'setSetting',
-      JSON.parse(JSON.stringify(runtime.setting))
-    )
-    return runtime.setting[key]
+    const nextDir = dir.trim()
+    if (validate && !(await validate(nextDir))) continue
+    return await persistStorageDir(runtime, key, nextDir)
   }
 }

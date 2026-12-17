@@ -16,6 +16,11 @@ import { loadSetPlaylistSongs } from './libraryContextMenuHelpers'
 
 type RuntimeStore = ReturnType<typeof useRuntimeStore>
 
+let importDialogOpen = false
+
+const getErrorMessage = (error: unknown) =>
+  error instanceof Error && error.message.trim() ? error.message : t('common.unknownError')
+
 const confirmTaskBusy = async () => {
   await confirm({
     title: t('dialog.hint'),
@@ -80,6 +85,13 @@ export async function exportSetPackageForPlaylist(runtime: RuntimeStore, playlis
       ],
       confirmShow: false
     })
+  } catch (error) {
+    console.error('[setPackage] export failed', error)
+    await showFailure('library.setPackageExportFailedTitle', {
+      ok: false,
+      code: 'FAILED',
+      message: getErrorMessage(error)
+    })
   } finally {
     runtime.isProgressing = false
   }
@@ -107,6 +119,15 @@ export const removeChildNode = (parent: IDir, uuid: string) => {
   }
 }
 
+const rollbackInsertedPlaylist = async (parent: IDir, playlistUuid: string) => {
+  removeChildNode(parent, playlistUuid)
+  try {
+    await libraryUtils.diffLibraryTreeExecuteFileOperation()
+  } catch (rollbackError) {
+    console.error('[setPackage] rollback playlist creation failed', rollbackError)
+  }
+}
+
 // 歌单节点必须先落盘建好，主进程才能往里写曲目；导入失败时撤掉这个空歌单。
 const createPlaylistAndImport = async (
   parent: IDir,
@@ -114,35 +135,69 @@ const createPlaylistAndImport = async (
   manifestPath: string,
   deleteSourceAfterImport: boolean
 ): Promise<SetPackageImportResult> => {
-  const created = await libraryUtils.diffLibraryTreeExecuteFileOperation()
-  if (!created) {
+  let created = false
+  try {
+    created = Boolean(await libraryUtils.diffLibraryTreeExecuteFileOperation())
+  } catch (error) {
+    console.error('[setPackage] create playlist failed', error)
+    removeChildNode(parent, playlistUuid)
     return { ok: false, code: 'FAILED', message: t('library.setPackageCreatePlaylistFailed') }
   }
-  const result = (await window.electron.ipcRenderer.invoke('setList:import-package', {
-    manifestPath,
-    playlistUuid,
-    deleteSourceAfterImport
-  })) as SetPackageImportResult
-  if (!result.ok) {
+  if (!created) {
     removeChildNode(parent, playlistUuid)
-    await libraryUtils.diffLibraryTreeExecuteFileOperation()
+    return { ok: false, code: 'FAILED', message: t('library.setPackageCreatePlaylistFailed') }
   }
-  return result
+  try {
+    const result = (await window.electron.ipcRenderer.invoke('setList:import-package', {
+      manifestPath,
+      playlistUuid,
+      deleteSourceAfterImport
+    })) as SetPackageImportResult
+    if (!result.ok) {
+      await rollbackInsertedPlaylist(parent, playlistUuid)
+    }
+    return result
+  } catch (error) {
+    console.error('[setPackage] import failed', error)
+    await rollbackInsertedPlaylist(parent, playlistUuid)
+    return { ok: false, code: 'FAILED', message: getErrorMessage(error) }
+  }
 }
 
 /** 导入到 SET 库根目录，或导入到指定的 SET 文件夹。 */
 export async function importSetPackageIntoLibrary(runtime: RuntimeStore, parentNode?: IDir) {
+  if (importDialogOpen) return
+  if (runtime.isProgressing) {
+    await confirmTaskBusy()
+    return
+  }
+  const initialParent =
+    parentNode || runtime.libraryTree.children?.find((item) => item.dirName === 'SetLibrary')
+  if (!initialParent) return
+  const parentUuid = initialParent.uuid
+  const treeUuid = runtime.libraryTree.uuid
+  importDialogOpen = true
+  let options: Awaited<ReturnType<typeof openSetPackageImportDialog>>
+  try {
+    options = await openSetPackageImportDialog()
+  } finally {
+    importDialogOpen = false
+  }
+  if (!options) return
   if (runtime.isProgressing) {
     await confirmTaskBusy()
     return
   }
   const parent =
-    parentNode || runtime.libraryTree.children?.find((item) => item.dirName === 'SetLibrary')
-  if (!parent) return
-  const options = await openSetPackageImportDialog()
-  if (!options) return
-  if (runtime.isProgressing) {
-    await confirmTaskBusy()
+    runtime.libraryTree.uuid === treeUuid
+      ? libraryUtils.getLibraryTreeByUUID(parentUuid, runtime.libraryTree)
+      : null
+  if (!parent) {
+    await showFailure('library.setPackageImportFailedTitle', {
+      ok: false,
+      code: 'FAILED',
+      message: t('library.setPackageCreatePlaylistFailed')
+    })
     return
   }
   const { picked, deleteSourceAfterImport } = options

@@ -147,14 +147,23 @@ function handleDialogCancel() {
   requestClose()
 }
 
+function handleNativeClose() {
+  if (disposed) return
+  if (writing.value && dialog.value && !dialog.value.open) {
+    try {
+      dialog.value.showModal()
+      return
+    } catch {}
+  }
+  emit('close', updated)
+}
+
 function handleDialogKeydown(event: KeyboardEvent) {
   event.stopPropagation()
-  if (
-    event.key === 'Escape' &&
-    (event.repeat || event.isComposing || event.keyCode === 229 || isComposing.value)
-  ) {
-    event.preventDefault()
-  }
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  if (event.repeat || event.isComposing || event.keyCode === 229 || isComposing.value) return
+  handleDialogCancel()
 }
 
 async function read(row: Row, preserveManual = false) {
@@ -253,6 +262,7 @@ async function save() {
   let firstProblemIndex = -1
   try {
     for (const row of queue) {
+      if (disposed) break
       progress.value++
       if (!row.preview) continue
       row.errorMessage = ''
@@ -328,6 +338,7 @@ const fieldLabel = (k: FilenameTag) =>
     tabindex="-1"
     :aria-label="t('metadata.filenameDialog')"
     @cancel.prevent="handleDialogCancel"
+    @close="handleNativeClose"
     @compositionstart="isComposing = true"
     @compositionend="isComposing = false"
     @keydown="handleDialogKeydown"

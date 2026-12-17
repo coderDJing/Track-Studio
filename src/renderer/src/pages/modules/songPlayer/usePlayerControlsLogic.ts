@@ -325,7 +325,7 @@ export function usePlayerControlsLogic({
     requestLoadSong
   })
 
-  const delSong = async () => {
+  const delSong = async (options?: { confirmed?: boolean }) => {
     if (isFileOperationInProgress.value || !runtime.playingData.playingSong) {
       return
     }
@@ -423,11 +423,13 @@ export function usePlayerControlsLogic({
 
         if (isInRecycleBin) {
           // 在回收站，询问是否彻底删除
-          const res = await confirm({
-            title: t('common.delete'),
-            confirmText: t('recycleBin.permanentlyDelete'),
-            content: [t('tracks.confirmDeletePlaying'), t('tracks.deleteHint')]
-          })
+          const res = options?.confirmed
+            ? 'confirm'
+            : await confirm({
+                title: t('common.delete'),
+                confirmText: t('recycleBin.permanentlyDelete'),
+                content: [t('tracks.confirmDeletePlaying'), t('tracks.deleteHint')]
+              })
           if (res === 'confirm') {
             performDelete = true
             permanently = true

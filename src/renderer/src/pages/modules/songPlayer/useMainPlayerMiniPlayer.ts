@@ -25,7 +25,7 @@ type MainPlayerActions = {
   previousSong: () => void
   fastForward: () => void
   fastBackward: () => void
-  delSong: () => void | Promise<void>
+  delSong: (options?: { confirmed?: boolean }) => void | Promise<void>
   delAllAbove: (options?: { confirmed?: boolean }) => void | Promise<void>
   handleMoveSong: (
     targetUuid: string,
@@ -107,8 +107,9 @@ export function useMainPlayerMiniPlayer(params: {
       handleMoveSong: async (targetUuid, remote) => {
         const origin = params.runtime.playingData.playingSong?.qqMusicOrigin
         if (!origin || !remote) return params.actions.handleMoveSong(targetUuid, remote)
-        await importQqTracks(origin.id, [origin.mid], remote.libraryName, targetUuid).catch((error) =>
-          confirm({ title: t('qqMusic.import'), content: [String(error)], confirmShow: false })
+        await importQqTracks(origin.id, [origin.mid], remote.libraryName, targetUuid).catch(
+          (error) =>
+            confirm({ title: t('qqMusic.import'), content: [String(error)], confirmShow: false })
         )
       },
       exportTrackWithFolder,

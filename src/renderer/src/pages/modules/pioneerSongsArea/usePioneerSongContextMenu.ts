@@ -26,7 +26,6 @@ import {
   writeFrkbAnalysisToUsb
 } from '@renderer/utils/djFrkbAnalysisWriteBack'
 import { detectAudioQualityForFile } from '@renderer/utils/audioQualityActions'
-import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IMenu, ISongInfo } from '../../../../../types/globals'
 import type { PioneerTransferTarget } from './usePioneerTrackCopyDialog'
@@ -122,6 +121,22 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
     })
   }
 
+  const resolveTracksSafely = async (tracks: ISongInfo[]) => {
+    try {
+      return await params.resolveExistingOperationTracks(tracks)
+    } catch (error) {
+      console.error('[pioneer-song-context-menu] resolveExistingOperationTracks failed', error)
+      const message =
+        error instanceof Error && error.message.trim() ? error.message : t('common.unknownError')
+      await confirm({
+        title: t('common.error'),
+        content: [message],
+        confirmShow: false
+      })
+      return null
+    }
+  }
+
   const handleSongContextMenu = async (event: MouseEvent, song: ISongInfo) => {
     params.cancelPendingRepeatSingleClickDeselect()
     if (params.playlistMutationPending.value) return
@@ -132,7 +147,10 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
     }
     const menuSourceKey = params.selectedSourceCacheKey.value
     const menuPlaylistKey = params.currentPlaybackListKey.value
-    const usbMenu = params.canEditUsbPlaylist.value
+    const isStaleContext = () =>
+      params.playlistMutationPending.value ||
+      menuSourceKey !== params.selectedSourceCacheKey.value ||
+      menuPlaylistKey !== params.currentPlaybackListKey.value
     const selectedTracksForSetDuration = params.resolveSelectedTracks(song)
 
     const menuArr: IMenu[][] = params.readOnlyHistory?.value
@@ -153,20 +171,15 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
     )
     const result = await rightClickMenu({ menuArr, clickEvent: event })
     if (result === 'cancel') return
-    if (
-      (usbMenu || isSavedSongFilterUuid(menuPlaylistKey)) &&
-      (params.playlistMutationPending.value ||
-        menuSourceKey !== params.selectedSourceCacheKey.value ||
-        menuPlaylistKey !== params.currentPlaybackListKey.value)
-    )
-      return
+    if (isStaleContext()) return
 
     if (await handleLock(result.menuName)) return
     if (result.menuName === 'library.viewSetLocations') {
-      const { updatedTracks } = await params.resolveExistingOperationTracks([song])
+      const resolved = await resolveTracksSafely([song])
+      if (!resolved || isStaleContext()) return
       const { default: showSetTrackLocations } =
         await import('@renderer/components/setTrackLocationsDialog')
-      showSetTrackLocations(updatedTracks[0] || song)
+      showSetTrackLocations(resolved.updatedTracks[0] || song)
       return
     }
 
@@ -208,8 +221,9 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
       return
     }
 
-    const { updatedTracks, missingTracks, existingTracks } =
-      await params.resolveExistingOperationTracks(selectedTracks)
+    const resolvedTracks = await resolveTracksSafely(selectedTracks)
+    if (!resolvedTracks || isStaleContext()) return
+    const { updatedTracks, missingTracks, existingTracks } = resolvedTracks
     const showSelectedMissingHint = async () => params.showFileMissingHint(missingTracks)
 
     switch (result.menuName) {
@@ -331,7 +345,7 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
           } else {
             await openRekordboxDesktopPlaylistForSelectedTracks({
               tracks: existingTracks,
-              songListUUID: params.currentPlaybackListKey.value,
+              songListUUID: menuPlaylistKey,
               forceKeepSourceTracks: true
             })
           }
@@ -340,6 +354,10 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
         }
         return
       case 'tracks.exportTracksCopyOnly': {
+        if (params.runtime.isProgressing) {
+          await confirmTaskBusy()
+          return
+        }
         if (!existingTracks.length) {
           await showSelectedMissingHint()
           return
@@ -349,9 +367,22 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
           forceCopyOnly: true
         })
         if (exportResult === 'cancel') return
-        await showFolderExportSummary(
-          await exportTracksToFolder(exportResult.folderPathVal, false, existingTracks)
-        )
+        if (params.runtime.isProgressing) {
+          await confirmTaskBusy()
+          return
+        }
+        let exportSummary: Awaited<ReturnType<typeof exportTracksToFolder>>
+        params.runtime.isProgressing = true
+        try {
+          exportSummary = await exportTracksToFolder(
+            exportResult.folderPathVal,
+            false,
+            existingTracks
+          )
+        } finally {
+          params.runtime.isProgressing = false
+        }
+        await showFolderExportSummary(exportSummary)
         return
       }
       case 'tracks.showInFileExplorer':

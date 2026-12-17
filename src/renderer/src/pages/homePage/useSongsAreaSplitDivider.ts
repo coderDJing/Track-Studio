@@ -146,17 +146,25 @@ export const useSongsAreaSplitDivider = (params: UseSongsAreaSplitDividerParams)
     window.addEventListener('blur', stopSongsAreaSplitResize)
   }
 
+  let observerToken = 0
+  let disposed = false
+
   const scheduleSongsAreaSplitObserver = () => {
+    const token = ++observerToken
     disconnectSongsAreaSplitObserver()
-    if (!params.isSongsAreaSplit.value) {
-      splitSongsAreaWidth.value = 0
-      splitDividerHovered.value = false
+    if (!params.isSongsAreaSplit.value || !splitSongsAreaRef.value) {
+      if (!params.isSongsAreaSplit.value) {
+        splitSongsAreaWidth.value = 0
+        splitDividerHovered.value = false
+      }
       stopSongsAreaSplitResize()
       return
     }
     void nextTick().then(() => {
+      if (disposed || token !== observerToken) return
       const element = splitSongsAreaRef.value
       if (!element || !params.isSongsAreaSplit.value) return
+      disconnectSongsAreaSplitObserver()
       syncSongsAreaSplitWidth()
       splitSongsAreaResizeObserver = new ResizeObserver(syncSongsAreaSplitWidth)
       splitSongsAreaResizeObserver.observe(element)
@@ -164,12 +172,14 @@ export const useSongsAreaSplitDivider = (params: UseSongsAreaSplitDividerParams)
   }
 
   watch(
-    () => params.isSongsAreaSplit.value,
+    [() => params.isSongsAreaSplit.value, splitSongsAreaRef],
     () => scheduleSongsAreaSplitObserver(),
     { immediate: true, flush: 'post' }
   )
 
   onUnmounted(() => {
+    disposed = true
+    observerToken += 1
     stopSongsAreaSplitResize()
     disconnectSongsAreaSplitObserver()
     document.body.classList.remove(SONGS_AREA_SPLIT_RESIZE_BODY_CLASS)

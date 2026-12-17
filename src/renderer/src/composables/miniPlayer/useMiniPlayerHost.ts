@@ -43,7 +43,7 @@ type MiniPlayerHostActions = {
   previousSong: () => void
   fastForward: () => void
   fastBackward: () => void
-  delSong: () => void | Promise<void>
+  delSong: (options?: { confirmed?: boolean }) => void | Promise<void>
   delAllAbove: (options?: { confirmed?: boolean }) => void | Promise<void>
   handleMoveSong: (
     targetUuid: string,
@@ -361,7 +361,7 @@ export function useMiniPlayerHost(params: {
         publishPlayhead()
         return
       case 'delete':
-        await params.actions.delSong()
+        await params.actions.delSong({ confirmed: command.confirmed === true })
         break
       case 'deleteQqDownloads': {
         const data = params.runtime.playingData

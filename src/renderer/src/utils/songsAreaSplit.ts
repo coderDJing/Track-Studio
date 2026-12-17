@@ -72,14 +72,19 @@ const syncPlayingSongListDataFromVisiblePane = (runtime: RuntimeStore) => {
   if (isQqPlaylistUuid(playingSongListUUID)) return
 
   const paneOrder = runtime.songsAreaPanels.splitEnabled
-    ? (['left', 'right', 'single'] as const)
-    : (['single', 'left', 'right'] as const)
-  const matchedPane = paneOrder.find(
+    ? (['left', 'right'] as const)
+    : (['single'] as const)
+  const matching = paneOrder.filter(
     (pane) => runtime.songsAreaPanels.panes[pane].songListUUID === playingSongListUUID
   )
+  const matchedPane =
+    matching.find((pane) => runtime.songsAreaPanels.panes[pane].songInfoArr.length > 0) ??
+    matching[0]
   if (!matchedPane) return
+  const nextArr = runtime.songsAreaPanels.panes[matchedPane].songInfoArr
+  if (nextArr.length === 0 && runtime.playingData.playingSongListData.length > 0) return
 
-  runtime.playingData.playingSongListData = runtime.songsAreaPanels.panes[matchedPane].songInfoArr
+  runtime.playingData.playingSongListData = nextArr
 }
 
 export const getSongsAreaOppositePane = (pane: SplitSongsAreaPaneKey): SplitSongsAreaPaneKey =>

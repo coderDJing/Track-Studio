@@ -8,6 +8,7 @@ import type {
   SetSyncResolution
 } from '@shared/setLibrarySync'
 import { t } from '@renderer/utils/translate'
+import { i18n } from '@renderer/i18n'
 import { formatAnalysisRuntimeBytes } from '@renderer/utils/analysisRuntimeDownloadUi'
 
 const props = defineProps<{
@@ -94,7 +95,9 @@ function display(value: SetSyncConflictValue): string {
   if (value.kind === 'date') {
     const date = new Date(value.value)
     return Number.isFinite(date.getTime())
-      ? date.toLocaleString(document.documentElement.lang)
+      ? date.toLocaleString(
+          document.documentElement.lang || String(i18n.global.locale.value || '') || undefined
+        )
       : '—'
   }
   if (value.kind === 'asset') return formatAnalysisRuntimeBytes(value.size)

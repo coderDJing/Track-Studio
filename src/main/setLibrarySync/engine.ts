@@ -72,6 +72,10 @@ export function cancelSetLibrarySync(): void {
   controller?.abort()
   cancelQueued?.()
 }
+export function clearSetLibrarySyncConflicts(): void {
+  if (!status.conflictToken && status.conflicts.length === 0) return
+  update({ conflicts: [], conflictToken: null })
+}
 const statKey = (p: string) => {
   const s = fs.statSync(p)
   return `${s.size}:${s.mtimeMs}:${s.ctimeMs}`

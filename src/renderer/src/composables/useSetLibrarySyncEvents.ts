@@ -11,6 +11,8 @@ export function useSetLibrarySyncEvents(activeDialog: Ref<string>): void {
   const runtime = useRuntimeStore()
   const pendingToken = ref<string | null>(null)
   let notice = ''
+  let checkingToken = ''
+  let isRunning = false
   let receivedStatus = false
   let mounted = false
   const changed = (_event: unknown, payload: unknown) => {
@@ -40,17 +42,45 @@ export function useSetLibrarySyncEvents(activeDialog: Ref<string>): void {
   }
   const status = (_event: unknown, payload: SetSyncStatus) => {
     receivedStatus = true
+    isRunning = payload.running
     pendingToken.value = payload.running ? null : payload.conflictToken
   }
   watch(
     [pendingToken, activeDialog, () => runtime.confirmShow],
     async ([token, dialog, confirmShowing]) => {
-      if (!token || token === notice) return
-      if (dialog === SET_SYNC_DIALOG) {
+      if (!token || token === notice || token === checkingToken) return
+      if (dialog === SET_SYNC_DIALOG || dialog === 'cloudSync.settings') {
         notice = token
         return
       }
       if (dialog || confirmShowing) return
+      checkingToken = token
+      try {
+        const state = (await window.electron.ipcRenderer.invoke('setLibrarySync/getState')) as
+          { enabled?: boolean; status?: SetSyncStatus } | undefined
+        if (!mounted) return
+        if (state?.enabled === false) {
+          pendingToken.value = null
+          return
+        }
+        if (state?.status) {
+          isRunning = state.status.running
+          if (!state.status.running && state.status.conflictToken !== token) {
+            pendingToken.value = state.status.conflictToken
+            return
+          }
+        }
+      } catch {
+        if (!mounted) return
+      } finally {
+        if (checkingToken === token) checkingToken = ''
+      }
+      if (pendingToken.value !== token || notice === token) return
+      if (activeDialog.value === SET_SYNC_DIALOG || activeDialog.value === 'cloudSync.settings') {
+        notice = token
+        return
+      }
+      if (activeDialog.value || runtime.confirmShow) return
       notice = token
       const choice = await confirm({
         title: t('cloudSync.setLibrary.conflicts'),
@@ -58,7 +88,12 @@ export function useSetLibrarySyncEvents(activeDialog: Ref<string>): void {
         confirmText: t('cloudSync.setLibrary.reviewConflicts'),
         cancelText: t('common.close')
       })
-      if (choice === 'confirm' && mounted && pendingToken.value && !activeDialog.value)
+      if (
+        choice === 'confirm' &&
+        mounted &&
+        (pendingToken.value || isRunning) &&
+        !activeDialog.value
+      )
         activeDialog.value = SET_SYNC_DIALOG
     }
   )

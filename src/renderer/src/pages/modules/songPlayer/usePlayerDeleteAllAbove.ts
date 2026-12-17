@@ -24,6 +24,7 @@ import { removeNeteasePlaylistTracks } from '@renderer/utils/neteaseActions'
 import { isQqDownloadsPlayback } from '@shared/qqMusic'
 import { removeQqPlayerDownloads } from '@renderer/utils/qqMusicSourceActions'
 import { recycleBinErrorMessage } from '@renderer/utils/recycleBinActions'
+import { MINI_PLAYER_CHANNELS } from '@shared/miniPlayerWindow'
 
 type DeleteSummary = {
   total?: number
@@ -317,7 +318,8 @@ export const createDelAllAbove = (params: {
           if (songIds.length > 0) {
             await removeNeteasePlaylistTracks({
               playlistId: getNeteasePlaylistId(currentSongListUUID),
-              songIds
+              songIds,
+              confirm: options?.confirmed !== true
             })
           }
           return
@@ -328,7 +330,18 @@ export const createDelAllAbove = (params: {
           .map((item) => item.neteaseSongId)
           .filter((id): id is string => typeof id === 'string' && id.length > 0)
         if (neteaseSongIds.length > 0) {
-          await deleteNeteaseLocalFiles(neteaseSongIds)
+          await deleteNeteaseLocalFiles(neteaseSongIds, { confirm: options?.confirmed !== true })
+        } else if (runtime.miniPlayerSession?.open) {
+          await window.electron.ipcRenderer
+            .invoke(MINI_PLAYER_CHANNELS.showOverlay, {
+              kind: 'confirm',
+              payload: {
+                title: t('dialog.hint'),
+                content: [t('netease.nothingDownloadedToDelete')],
+                confirmShow: false
+              }
+            })
+            .catch(() => {})
         } else {
           await confirm({
             title: t('dialog.hint'),
@@ -342,6 +355,12 @@ export const createDelAllAbove = (params: {
       return
     }
 
+    const buildAboveSignature = (songs: ISongInfo[]) =>
+      songs.map(
+        (song) =>
+          `${normalizePath(song.filePath)}\u0000${song.setItemId || ''}\u0000${song.mixtapeItemId || ''}`
+      )
+    const confirmedSignature = buildAboveSignature(target.songs)
     const isInRecycleBin = currentSongListUUID === RECYCLE_BIN_UUID
     isFileOperationInProgress.value = true
     if (!options?.confirmed) {
@@ -385,6 +404,21 @@ export const createDelAllAbove = (params: {
     if (!currentTarget) {
       isFileOperationInProgress.value = false
       return
+    }
+    if (!options?.confirmed) {
+      const nextSignature = buildAboveSignature(currentTarget.songs)
+      const unchanged =
+        nextSignature.length === confirmedSignature.length &&
+        nextSignature.every((item, index) => item === confirmedSignature[index])
+      if (!unchanged) {
+        isFileOperationInProgress.value = false
+        await confirm({
+          title: t('dialog.hint'),
+          content: [t('tracks.deleteAllAboveListChanged')],
+          confirmShow: false
+        })
+        return
+      }
     }
     const currentDelPaths = currentTarget.songs
       .map((item) => item.filePath)

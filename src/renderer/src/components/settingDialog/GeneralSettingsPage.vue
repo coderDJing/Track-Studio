@@ -4,6 +4,7 @@ import BaseSelect from '@renderer/components/BaseSelect.vue'
 import ColorPicker from '@renderer/components/ColorPicker.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
+import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import { DEFAULT_ACCENT_COLOR, normalizeAccentColor } from '@renderer/utils/accentColor'
 import {
@@ -134,6 +135,9 @@ const handleNumberInputEnter = (event: KeyboardEvent, commit: () => void) => {
   commit()
 }
 
+let unmounting = false
+let inFlightCacheCountSave: { maxCount: number; promise: Promise<void> } | null = null
+
 // 更新“最近使用歌单缓存数量”并按需截断本地缓存
 const updateRecentDialogCacheMaxCount = async () => {
   const previous = runtime.setting.recentDialogSelectedSongListMaxCount
@@ -142,29 +146,58 @@ const updateRecentDialogCacheMaxCount = async () => {
     typeof draft === 'number' && Number.isFinite(draft) ? Math.max(0, Math.floor(draft)) : previous
   recentCacheCountDraft.value = maxCount
   if (maxCount === previous) return
-  runtime.setting.recentDialogSelectedSongListMaxCount = maxCount
-  const keys = [
-    'FilterLibrary',
-    'CuratedLibrary',
-    'MixtapeLibrary',
-    'SetLibrary',
-    'RekordboxDesktopLibrary'
-  ]
-  for (const name of keys) {
-    const key = 'recentDialogSelectedSongListUUID' + name
-    const raw = localStorage.getItem(key)
-    if (!raw) continue
-    try {
-      let arr: string[] = JSON.parse(raw)
-      if (Array.isArray(arr) && arr.length > maxCount) {
-        arr = arr.slice(0, maxCount)
-        localStorage.setItem(key, JSON.stringify(arr))
-      }
-    } catch {
-      // ignore broken cache
-    }
+  if (inFlightCacheCountSave && inFlightCacheCountSave.maxCount === maxCount) {
+    await inFlightCacheCountSave.promise
+    return
   }
-  await setSetting('recentDialogSelectedSongListMaxCount')
+  const task = (async () => {
+    try {
+      await setSetting('recentDialogSelectedSongListMaxCount', {
+        recentDialogSelectedSongListMaxCount: maxCount
+      })
+    } catch (error) {
+      console.error('[settings] failed to save recentDialogSelectedSongListMaxCount', error)
+      recentCacheCountDraft.value = previous
+      if (!unmounting) {
+        const message =
+          error instanceof Error && error.message.trim() ? error.message : t('common.unknownError')
+        await confirm({
+          title: t('common.error'),
+          content: [message],
+          confirmShow: false
+        })
+      }
+      return
+    }
+    const keys = [
+      'FilterLibrary',
+      'CuratedLibrary',
+      'MixtapeLibrary',
+      'SetLibrary',
+      'RekordboxDesktopLibrary'
+    ]
+    for (const name of keys) {
+      const key = 'recentDialogSelectedSongListUUID' + name
+      const raw = localStorage.getItem(key)
+      if (!raw) continue
+      try {
+        let arr: string[] = JSON.parse(raw)
+        if (Array.isArray(arr) && arr.length > maxCount) {
+          arr = arr.slice(0, maxCount)
+          localStorage.setItem(key, JSON.stringify(arr))
+        }
+      } catch {
+        // ignore broken cache
+      }
+    }
+  })()
+  const entry = { maxCount, promise: task }
+  inFlightCacheCountSave = entry
+  try {
+    await task
+  } finally {
+    if (inFlightCacheCountSave === entry) inFlightCacheCountSave = null
+  }
 }
 
 const unregisterLeaveGuard = registerBeforeLeaveGuard(async () => {
@@ -172,6 +205,7 @@ const unregisterLeaveGuard = registerBeforeLeaveGuard(async () => {
   return true
 })
 onBeforeUnmount(() => {
+  unmounting = true
   unregisterLeaveGuard()
   void updateRecentDialogCacheMaxCount()
 })

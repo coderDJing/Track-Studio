@@ -53,20 +53,35 @@ export const useFingerprintLibrary = (runtime: SettingDialogRuntimeStore) => {
         confirmOnEnter: false
       })
       if (result !== 'confirm' || !mounted) return
+      if (runtime.isProgressing) {
+        await confirm({
+          title: t('common.setting'),
+          content: [t('import.waitForTask')],
+          confirmShow: false
+        })
+        return
+      }
 
       clearing.value = true
-      const response = await window.electron.ipcRenderer.invoke('clearTracksFingerprintLibrary')
-      if (response && response.success) {
-        await refresh()
+      let response: { success?: boolean; message?: unknown } | undefined
+      runtime.isProgressing = true
+      try {
+        response = await window.electron.ipcRenderer.invoke('clearTracksFingerprintLibrary')
+        if (response && response.success) {
+          await refresh()
+        }
+      } finally {
+        runtime.isProgressing = false
         clearing.value = false
-        if (!mounted) return
+      }
+      if (!mounted) return
+      if (response && response.success) {
         await confirm({
           title: t('common.setting'),
           content: [t('fingerprints.clearCompleted')],
           confirmShow: false
         })
-      } else if (mounted) {
-        clearing.value = false
+      } else {
         await confirm({
           title: t('common.setting'),
           content: [t('fingerprints.clearFailed'), translateMaybeKey(response?.message || '')],

@@ -1,9 +1,9 @@
-import { createVNode, nextTick, render } from 'vue'
+import { createVNode, render } from 'vue'
 import type { ISongInfo } from '../../../types/globals'
 import type { RelatedTrackVersion } from '@shared/trackVersions'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { attachAppContext } from '@renderer/utils/appContext'
-import emitter from '@renderer/utils/mitt'
+import { focusSongFromGlobalSearch } from '@renderer/utils/focusSongFromGlobalSearch'
 import TrackVersionsDialog from './TrackVersionsDialog.vue'
 
 export default function showTrackVersionsDialog(
@@ -28,19 +28,17 @@ export default function showTrackVersionsDialog(
       onClose: close,
       onOpen: async (version: RelatedTrackVersion, autoPlay: boolean) => {
         close()
-        runtime.setSongsAreaActivePane(pane)
-        runtime.lastSongListUUIDByLibrary[version.libraryName] = version.songListUuid
-        runtime.libraryAreaSelected = version.libraryName
-        runtime.songsArea.songListUUID = version.songListUuid
-        await nextTick()
-        emitter.emit('songsArea/focus-song', {
-          pane: runtime.songsAreaPanels.activePane,
-          songListUUID: version.songListUuid,
-          filePath: version.filePath,
+        await focusSongFromGlobalSearch(
+          runtime,
+          pane,
+          {
+            libraryName: version.libraryName,
+            songListUUID: version.songListUuid,
+            filePath: version.filePath
+          },
           autoPlay,
-          flash: true,
-          waitForListStabilize: false
-        })
+          { flash: true }
+        )
       }
     })
     attachAppContext(vnode)

@@ -828,6 +828,7 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
           songsAreaState.missingWaveformFilePaths = []
           originalSongInfoArr.value = markRaw(items)
           applyFiltersAndSorting()
+          syncPlayingStateAfterReload(items, requestUUID)
           markSongListApplied(requestUUID)
         }
       } catch {

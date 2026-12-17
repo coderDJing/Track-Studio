@@ -220,6 +220,26 @@ const runCreateRequest = async (
   }
 }
 
+let writeActive = false
+
+const runExclusiveWrite = async (
+  task: () => Promise<RekordboxDesktopPlaylistWriteResult | null>
+): Promise<RekordboxDesktopPlaylistWriteResult | null> => {
+  if (writeActive) return null
+  writeActive = true
+  try {
+    return await task()
+  } catch (error) {
+    console.error('[rekordbox-desktop-playlist] write flow failed', error)
+    const message =
+      error instanceof Error ? error.message : String(error || t('common.unknownError'))
+    await showFailureSummary({ errorMessage: message })
+    return null
+  } finally {
+    writeActive = false
+  }
+}
+
 export const openRekordboxDesktopPlaylistForSelectedTracks = async (params: {
   tracks: ISongInfo[]
   songListUUID: string
@@ -227,179 +247,181 @@ export const openRekordboxDesktopPlaylistForSelectedTracks = async (params: {
   deletePayload?: DjWriteSource
   forceKeepSourceTracks?: boolean
   prepareTracks?: (tracks: ISongInfo[]) => Promise<ISongInfo[] | null>
-}): Promise<RekordboxDesktopPlaylistWriteResult | null> => {
-  if (!Array.isArray(params.tracks) || params.tracks.length === 0) {
-    await confirm({
-      title: t('rekordboxDesktop.failureTitle'),
-      content: [t('rekordboxDesktop.noTracksToImport')],
-      confirmShow: false
-    })
-    return null
-  }
-
-  const target = await openTargetDialog({
-    title: t('rekordboxDesktop.dialogTitleTracks'),
-    defaultPlaylistName:
-      String(params.playlistName || '').trim() || buildDefaultSelectedTracksPlaylistName(),
-    trackCount: params.tracks.length
-  })
-  if (!target) return null
-
-  const storageDir = await ensureRekordboxDesktopStorageDirConfigured()
-  if (!storageDir) return null
-
-  const keepSourceTracks =
-    params.forceKeepSourceTracks ||
-    params.tracks.some((track) => isExternalDjPlaybackSource(params.songListUUID, track))
-  const retentionChoice = keepSourceTracks
-    ? 'enter'
-    : await chooseSourceRetentionMode({
-        target,
-        trackCount: params.tracks.length,
-        storageDir
+}): Promise<RekordboxDesktopPlaylistWriteResult | null> =>
+  runExclusiveWrite(async () => {
+    if (!Array.isArray(params.tracks) || params.tracks.length === 0) {
+      await confirm({
+        title: t('rekordboxDesktop.failureTitle'),
+        content: [t('rekordboxDesktop.noTracksToImport')],
+        confirmShow: false
       })
-  if (retentionChoice === 'cancel') return null
-  const deleteSourceAfterWrite = retentionChoice === 'reset'
+      return null
+    }
 
-  if (!(await ensureRekordboxDesktopWriteAvailable('write'))) return null
-  let selectedTracks = params.tracks
-  if (params.prepareTracks) {
-    const prepared = await params.prepareTracks(params.tracks)
-    if (!prepared || prepared.length === 0) return null
-    selectedTracks = prepared
-  }
-  const originalTracks = sortByPlaylistTrackNumber(selectedTracks).map((track) =>
-    buildTrackInput(track)
-  )
-  const copyResponse = await copyTracksToStorage({
-    reuseIdenticalAudio: true,
-    targetRootDir: storageDir,
-    tracks: originalTracks
-  })
-  if (!copyResponse.ok) {
-    await showFailureSummary(copyResponse.summary)
-    return null
-  }
+    const target = await openTargetDialog({
+      title: t('rekordboxDesktop.dialogTitleTracks'),
+      defaultPlaylistName:
+        String(params.playlistName || '').trim() || buildDefaultSelectedTracksPlaylistName(),
+      trackCount: params.tracks.length
+    })
+    if (!target) return null
 
-  const summary = await runCreateRequest(
-    {
-      jobId: buildJobId(),
-      target,
-      source: {
-        kind: 'selected-tracks',
-        songListUUID: params.songListUUID,
-        tracks: copyResponse.summary.copiedTracks
-      }
-    },
-    { skipWriteAvailabilityCheck: true }
-  )
-  if (!summary) {
-    await cleanupCopiedTracks(copyResponse.summary.copiedTracks.map((item) => item.filePath))
-    return null
-  }
+    const storageDir = await ensureRekordboxDesktopStorageDirConfigured()
+    if (!storageDir) return null
 
-  const recycleResult =
-    deleteSourceAfterWrite && copyResponse.summary.sourceFilePaths.length
-      ? await deleteSourceTracksAfterWrite({
-          sourceFilePaths: copyResponse.summary.sourceFilePaths,
-          setItems: originalTracks.flatMap((track) =>
-            track.setItemId ? [{ itemId: track.setItemId, filePath: track.filePath }] : []
-          ),
-          deletePayload: params.deletePayload
+    const keepSourceTracks =
+      params.forceKeepSourceTracks ||
+      params.tracks.some((track) => isExternalDjPlaybackSource(params.songListUUID, track))
+    const retentionChoice = keepSourceTracks
+      ? 'enter'
+      : await chooseSourceRetentionMode({
+          target,
+          trackCount: params.tracks.length,
+          storageDir
         })
-      : undefined
+    if (retentionChoice === 'cancel') return null
+    const deleteSourceAfterWrite = retentionChoice === 'reset'
 
-  await showSuccessSummary(summary, recycleResult)
-  return {
-    ...summary,
-    removedSourceFilePaths: recycleResult?.removedPaths ?? [],
-    removedSetItemIds: recycleResult?.removedSetItemIds ?? []
-  }
-}
+    if (!(await ensureRekordboxDesktopWriteAvailable('write'))) return null
+    let selectedTracks = params.tracks
+    if (params.prepareTracks) {
+      const prepared = await params.prepareTracks(params.tracks)
+      if (!prepared || prepared.length === 0) return null
+      selectedTracks = prepared
+    }
+    const originalTracks = sortByPlaylistTrackNumber(selectedTracks).map((track) =>
+      buildTrackInput(track)
+    )
+    const copyResponse = await copyTracksToStorage({
+      reuseIdenticalAudio: true,
+      targetRootDir: storageDir,
+      tracks: originalTracks
+    })
+    if (!copyResponse.ok) {
+      await showFailureSummary(copyResponse.summary)
+      return null
+    }
+
+    const summary = await runCreateRequest(
+      {
+        jobId: buildJobId(),
+        target,
+        source: {
+          kind: 'selected-tracks',
+          songListUUID: params.songListUUID,
+          tracks: copyResponse.summary.copiedTracks
+        }
+      },
+      { skipWriteAvailabilityCheck: true }
+    )
+    if (!summary) {
+      await cleanupCopiedTracks(copyResponse.summary.copiedTracks.map((item) => item.filePath))
+      return null
+    }
+
+    const recycleResult =
+      deleteSourceAfterWrite && copyResponse.summary.sourceFilePaths.length
+        ? await deleteSourceTracksAfterWrite({
+            sourceFilePaths: copyResponse.summary.sourceFilePaths,
+            setItems: originalTracks.flatMap((track) =>
+              track.setItemId ? [{ itemId: track.setItemId, filePath: track.filePath }] : []
+            ),
+            deletePayload: params.deletePayload
+          })
+        : undefined
+
+    await showSuccessSummary(summary, recycleResult)
+    return {
+      ...summary,
+      removedSourceFilePaths: recycleResult?.removedPaths ?? [],
+      removedSetItemIds: recycleResult?.removedSetItemIds ?? []
+    }
+  })
 
 export const openRekordboxDesktopPlaylistForPlaylist = async (params: {
   songListUUID: string
   songListPath: string
   playlistName: string
   deletePayload?: DjWriteSource
-}): Promise<RekordboxDesktopPlaylistWriteResult | null> => {
-  const defaultPlaylistName =
-    String(params.playlistName || '').trim() || buildDefaultSelectedTracksPlaylistName()
-  const target = await openTargetDialog({
-    title: t('rekordboxDesktop.dialogTitlePlaylist'),
-    defaultPlaylistName
-  })
-  if (!target) return null
-
-  const storageDir = await ensureRekordboxDesktopStorageDirConfigured()
-  if (!storageDir) return null
-
-  const originalTracks = await collectPlaylistTrackInputs({
-    songListPath: params.songListPath,
-    songListUUID: params.songListUUID
-  })
-  if (originalTracks.length === 0) {
-    await confirm({
-      title: t('rekordboxDesktop.failureTitle'),
-      content: [t('rekordboxDesktop.noTracksToImport')],
-      confirmShow: false
+}): Promise<RekordboxDesktopPlaylistWriteResult | null> =>
+  runExclusiveWrite(async () => {
+    const defaultPlaylistName =
+      String(params.playlistName || '').trim() || buildDefaultSelectedTracksPlaylistName()
+    const target = await openTargetDialog({
+      title: t('rekordboxDesktop.dialogTitlePlaylist'),
+      defaultPlaylistName
     })
-    return null
-  }
+    if (!target) return null
 
-  const retentionChoice = await chooseSourceRetentionMode({
-    target,
-    trackCount: originalTracks.length,
-    storageDir
-  })
-  if (retentionChoice === 'cancel') return null
-  const deleteSourceAfterWrite = retentionChoice === 'reset'
+    const storageDir = await ensureRekordboxDesktopStorageDirConfigured()
+    if (!storageDir) return null
 
-  if (!(await ensureRekordboxDesktopWriteAvailable('write'))) {
-    return null
-  }
-  const copyResponse = await copyTracksToStorage({
-    reuseIdenticalAudio: true,
-    targetRootDir: storageDir,
-    tracks: originalTracks
-  })
-  if (!copyResponse.ok) {
-    await showFailureSummary(copyResponse.summary)
-    return null
-  }
+    const originalTracks = await collectPlaylistTrackInputs({
+      songListPath: params.songListPath,
+      songListUUID: params.songListUUID
+    })
+    if (originalTracks.length === 0) {
+      await confirm({
+        title: t('rekordboxDesktop.failureTitle'),
+        content: [t('rekordboxDesktop.noTracksToImport')],
+        confirmShow: false
+      })
+      return null
+    }
 
-  const summary = await runCreateRequest(
-    {
-      jobId: buildJobId(),
+    const retentionChoice = await chooseSourceRetentionMode({
       target,
-      source: {
-        kind: 'selected-tracks',
-        songListUUID: params.songListUUID,
-        tracks: copyResponse.summary.copiedTracks
-      }
-    },
-    { skipWriteAvailabilityCheck: true }
-  )
-  if (!summary) {
-    await cleanupCopiedTracks(copyResponse.summary.copiedTracks.map((item) => item.filePath))
-    return null
-  }
+      trackCount: originalTracks.length,
+      storageDir
+    })
+    if (retentionChoice === 'cancel') return null
+    const deleteSourceAfterWrite = retentionChoice === 'reset'
 
-  const recycleResult =
-    deleteSourceAfterWrite && copyResponse.summary.sourceFilePaths.length
-      ? await deleteSourceTracksAfterWrite({
-          sourceFilePaths: copyResponse.summary.sourceFilePaths,
-          setItems: originalTracks.flatMap((track) =>
-            track.setItemId ? [{ itemId: track.setItemId, filePath: track.filePath }] : []
-          ),
-          deletePayload: params.deletePayload
-        })
-      : undefined
+    if (!(await ensureRekordboxDesktopWriteAvailable('write'))) {
+      return null
+    }
+    const copyResponse = await copyTracksToStorage({
+      reuseIdenticalAudio: true,
+      targetRootDir: storageDir,
+      tracks: originalTracks
+    })
+    if (!copyResponse.ok) {
+      await showFailureSummary(copyResponse.summary)
+      return null
+    }
 
-  await showSuccessSummary(summary, recycleResult)
-  return {
-    ...summary,
-    removedSourceFilePaths: recycleResult?.removedPaths ?? [],
-    removedSetItemIds: recycleResult?.removedSetItemIds ?? []
-  }
-}
+    const summary = await runCreateRequest(
+      {
+        jobId: buildJobId(),
+        target,
+        source: {
+          kind: 'selected-tracks',
+          songListUUID: params.songListUUID,
+          tracks: copyResponse.summary.copiedTracks
+        }
+      },
+      { skipWriteAvailabilityCheck: true }
+    )
+    if (!summary) {
+      await cleanupCopiedTracks(copyResponse.summary.copiedTracks.map((item) => item.filePath))
+      return null
+    }
+
+    const recycleResult =
+      deleteSourceAfterWrite && copyResponse.summary.sourceFilePaths.length
+        ? await deleteSourceTracksAfterWrite({
+            sourceFilePaths: copyResponse.summary.sourceFilePaths,
+            setItems: originalTracks.flatMap((track) =>
+              track.setItemId ? [{ itemId: track.setItemId, filePath: track.filePath }] : []
+            ),
+            deletePayload: params.deletePayload
+          })
+        : undefined
+
+    await showSuccessSummary(summary, recycleResult)
+    return {
+      ...summary,
+      removedSourceFilePaths: recycleResult?.removedPaths ?? [],
+      removedSetItemIds: recycleResult?.removedSetItemIds ?? []
+    }
+  })

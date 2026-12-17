@@ -92,6 +92,8 @@ export async function copyTracksToRekordboxDesktopStorage(
   const sourcePaths = new Set(tracks.map((t) => path.resolve(t.filePath)))
   const protectedSources = new Set<string>()
   const copiedPaths: string[] = []
+  let progressStarted = false
+  let succeeded = false
   try {
     await fs.ensureDir(targetRootDir)
     if (request.reuseIdenticalAudio) {
@@ -102,6 +104,7 @@ export async function copyTracksToRekordboxDesktopStorage(
         protectedSources.add(original.identity)
       }
     }
+    progressStarted = true
     await reportProgress(options, {
       titleKey: 'tracks.copyingTracks',
       now: 0,
@@ -131,6 +134,7 @@ export async function copyTracksToRekordboxDesktopStorage(
       })
     }
 
+    succeeded = true
     return {
       ok: true,
       summary: {
@@ -153,6 +157,17 @@ export async function copyTracksToRekordboxDesktopStorage(
         copiedPaths
       }
     )
+  } finally {
+    if (progressStarted && !succeeded) {
+      try {
+        await reportProgress(options, {
+          titleKey: 'tracks.copyingTracks',
+          now: 0,
+          total: 0,
+          dismiss: true
+        })
+      } catch {}
+    }
   }
 }
 

@@ -73,19 +73,23 @@ const showError = async (payload: RelocateErrorPayload) => {
   })
 }
 
+const confirmTaskBusy = async () => {
+  await confirm({
+    title: t('dialog.hint'),
+    content: [t('import.waitForTask')],
+    confirmShow: false
+  })
+}
+
 export const startLibraryRelocateFromMenu = async () => {
   if (flowRunning) return
-  const runtime = useRuntimeStore()
-  if (runtime.isProgressing) {
-    await confirm({
-      title: t('dialog.hint'),
-      content: [t('import.waitForTask')],
-      confirmShow: false
-    })
-    return
-  }
   flowRunning = true
   try {
+    const runtime = useRuntimeStore()
+    if (runtime.isProgressing) {
+      await confirmTaskBusy()
+      return
+    }
     const ready = (await window.electron.ipcRenderer.invoke(
       'library-relocate:check-ready'
     )) as RelocateErrorPayload
@@ -101,10 +105,20 @@ export const startLibraryRelocateFromMenu = async () => {
       return
     }
     if (selected.canceled || !selected.parentPath) return
+    if (runtime.isProgressing) {
+      await confirmTaskBusy()
+      return
+    }
 
-    const previewResult = (await window.electron.ipcRenderer.invoke('library-relocate:preview', {
-      parentPath: selected.parentPath
-    })) as RelocateErrorPayload
+    let previewResult: RelocateErrorPayload
+    runtime.isProgressing = true
+    try {
+      previewResult = (await window.electron.ipcRenderer.invoke('library-relocate:preview', {
+        parentPath: selected.parentPath
+      })) as RelocateErrorPayload
+    } finally {
+      runtime.isProgressing = false
+    }
     if (!isSuccess(previewResult) || !previewResult.preview) {
       await showError(previewResult)
       return
@@ -131,13 +145,28 @@ export const startLibraryRelocateFromMenu = async () => {
       innerWidth: 520
     })
     if (confirmed !== 'confirm') return
+    if (runtime.isProgressing) {
+      await confirmTaskBusy()
+      return
+    }
 
-    const started = (await window.electron.ipcRenderer.invoke('library-relocate:start', {
-      parentPath: selected.parentPath
-    })) as RelocateErrorPayload
+    let started: RelocateErrorPayload
+    runtime.isProgressing = true
+    try {
+      started = (await window.electron.ipcRenderer.invoke('library-relocate:start', {
+        parentPath: selected.parentPath
+      })) as RelocateErrorPayload
+    } finally {
+      runtime.isProgressing = false
+    }
     if (!isSuccess(started)) {
       await showError(started)
     }
+  } catch (error) {
+    console.error('[library-relocate] flow failed', error)
+    const message =
+      error instanceof Error && error.message.trim() ? error.message : t('common.unknownError')
+    await showError({ message })
   } finally {
     flowRunning = false
   }

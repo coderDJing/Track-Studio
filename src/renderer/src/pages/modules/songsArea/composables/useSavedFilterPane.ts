@@ -99,7 +99,10 @@ export function useSavedFilterPane(
 
   async function load(isCurrent: () => boolean): Promise<ISongInfo[] | null> {
     const sourceLibrary = query.value?.sourceLibrary
-    if (!sourceLibrary) return []
+    if (!sourceLibrary) {
+      sourceChanging.value = false
+      return []
+    }
     const revisionAtStart = sourceRevision.value
     const valid = () => isCurrent() && sourceRevision.value === revisionAtStart
     try {
@@ -113,6 +116,7 @@ export function useSavedFilterPane(
     } catch (error) {
       if (!valid()) return null
       loadError.value = true
+      sourceChanging.value = false
       throw error
     }
   }

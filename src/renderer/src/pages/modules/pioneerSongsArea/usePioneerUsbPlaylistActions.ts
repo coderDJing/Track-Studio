@@ -111,16 +111,26 @@ export const usePioneerUsbPlaylistActions = (params: {
       ...loadTreeArgs
     )) as { treeNodes?: IPioneerPlaylistTreeNode[] }
     const nodes = result.treeNodes || []
-    const hasPlaylist = (items: IPioneerPlaylistTreeNode[]): boolean =>
+    const hasPlaylist = (items: IPioneerPlaylistTreeNode[], targetId: number): boolean =>
       items.some(
         (node) =>
-          node.id === context.playlistId || Boolean(node.children && hasPlaylist(node.children))
+          node.id === targetId || Boolean(node.children && hasPlaylist(node.children, targetId))
       )
-    const selectedId = hasPlaylist(nodes) ? context.playlistId : 0
-    setCachedRekordboxSourceTree(context.sourceCacheKey, nodes, { selectedPlaylistId: selectedId })
-    if (disposed || params.selectedSourceCacheKey.value !== context.sourceCacheKey) return
+    const selectedId = hasPlaylist(nodes, context.playlistId) ? context.playlistId : 0
+    const sameSource = !disposed && params.selectedSourceCacheKey.value === context.sourceCacheKey
+    const currentId = params.selectedPlaylistId.value
+    const targetSelectedId =
+      sameSource && currentId !== context.playlistId
+        ? currentId && hasPlaylist(nodes, currentId)
+          ? currentId
+          : 0
+        : selectedId
+    setCachedRekordboxSourceTree(context.sourceCacheKey, nodes, {
+      selectedPlaylistId: targetSelectedId
+    })
+    if (!sameSource) return
     if (params.onTreeUpdated) {
-      params.onTreeUpdated(nodes, selectedId)
+      params.onTreeUpdated(nodes, targetSelectedId)
       const navigator = params.runtime.pioneerDeviceLibrary
       if (
         sameRendererFilePath(navigator.selectedSourceRootPath, context.rootPath) &&
