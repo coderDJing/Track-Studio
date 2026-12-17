@@ -20,6 +20,7 @@ import type { useMixtape } from '../../composables/useMixtape'
 import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageUi'
 import type { useMixtapeStudioUi } from '../../composables/mixtape/useMixtapeStudioUi'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import MixtapeBuiltinSfxStrip from './MixtapeBuiltinSfxStrip.vue'
 import MixtapeStudioFxEditor from './MixtapeStudioFxEditor.vue'
 import MixtapeVstRack from './MixtapeVstRack.vue'
 
@@ -515,6 +516,13 @@ function handleSampleRowKeydown(
         @keydown.stop="onSampleSearchKeydown"
       />
     </div>
+    <MixtapeBuiltinSfxStrip
+      :mix="mix"
+      :ui="ui"
+      :studio="studio"
+      :disabled="sampleImportDisabled"
+      @placed="revealSample"
+    />
     <div v-if="filteredSamples.length" class="sample-list">
       <div v-for="sample in filteredSamples" :key="sample.id" class="studio-sample-row">
         <BubbleBoxTrigger

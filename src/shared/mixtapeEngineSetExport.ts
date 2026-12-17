@@ -1,4 +1,9 @@
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from '../types/globals'
+import {
+  buildTrackPerformanceCueMarkers,
+  type DjPerformanceCueMode,
+  type TransitionCueDescriptor
+} from './mixtapePerformanceCues'
 import type { SongBeatGridMapV2 } from './songBeatGridMapV2'
 
 export type EngineDjSetTrackInput = {
@@ -18,9 +23,12 @@ export type EngineDjSetTrackInput = {
   key?: string
   hotCues?: ISongHotCue[]
   memoryCues?: ISongMemoryCue[]
+  cueMode?: DjPerformanceCueMode
   mixInSec?: number
   mixOutSec?: number
   mixOutEndSec?: number
+  mixInAction?: TransitionCueDescriptor
+  mixOutAction?: TransitionCueDescriptor
 }
 
 const ENGINE_MAX_PADS = 8
@@ -75,43 +83,22 @@ export function buildEngineDjSetTrackCues(track: EngineDjSetTrackInput): {
     rawMemoryNonLoops.push({ ...cue })
   }
 
-  const mixMarkers: Array<{ sec: number; label: string; color: string }> = []
-  if (
-    typeof track.mixInSec === 'number' &&
-    Number.isFinite(track.mixInSec) &&
-    track.mixInSec >= 0
-  ) {
-    mixMarkers.push({ sec: Number(track.mixInSec.toFixed(3)), label: 'MIX-IN', color: '#28e214' })
-  }
-  if (
-    typeof track.mixOutSec === 'number' &&
-    Number.isFinite(track.mixOutSec) &&
-    track.mixOutSec >= 0
-  ) {
-    mixMarkers.push({ sec: Number(track.mixOutSec.toFixed(3)), label: 'MIX-OUT', color: '#e62828' })
-  }
-  if (
-    typeof track.mixOutEndSec === 'number' &&
-    Number.isFinite(track.mixOutEndSec) &&
-    track.mixOutEndSec > (track.mixOutSec ?? 0) + 0.5
-  ) {
-    mixMarkers.push({
-      sec: Number(track.mixOutEndSec.toFixed(3)),
-      label: 'OUT-END',
-      color: '#f59e0b'
-    })
-  }
+  const mixMarkers = buildTrackPerformanceCueMarkers({
+    bpm: track.bpm,
+    cueMode: track.cueMode ?? 'expert',
+    mixInSec: track.mixInSec,
+    mixOutSec: track.mixOutSec,
+    mixOutEndSec: track.mixOutEndSec,
+    mixInAction: track.mixInAction,
+    mixOutAction: track.mixOutAction
+  })
 
-  if (
-    rawMemoryNonLoops.length === 0 &&
-    typeof track.mixInSec === 'number' &&
-    Number.isFinite(track.mixInSec) &&
-    track.mixInSec >= 0
-  ) {
+  const mixInMarker = mixMarkers.find((m) => m.role === 'mixIn')
+  if (rawMemoryNonLoops.length === 0 && mixInMarker) {
     rawMemoryNonLoops.push({
-      sec: Number(track.mixInSec.toFixed(3)),
-      comment: 'MIX-IN',
-      color: '#28e214'
+      sec: mixInMarker.sec,
+      comment: mixInMarker.label,
+      color: mixInMarker.color
     })
   }
 
@@ -150,7 +137,10 @@ export function buildEngineDjSetTrackCues(track: EngineDjSetTrackInput): {
   return { hotCues, memoryCues }
 }
 
-export function buildEngineDjSetSongs(tracks: readonly EngineDjSetTrackInput[]): ISongInfo[] {
+export function buildEngineDjSetSongs(
+  tracks: readonly EngineDjSetTrackInput[],
+  options?: { cueMode?: DjPerformanceCueMode }
+): ISongInfo[] {
   return tracks
     .filter((track) => Boolean(track.filePath?.trim()))
     .map((track, idx) => {
@@ -158,7 +148,10 @@ export function buildEngineDjSetSongs(tracks: readonly EngineDjSetTrackInput[]):
       const fileName = normalizedPath.split(/[\\/]/).pop() || normalizedPath
       const dotIdx = fileName.lastIndexOf('.')
       const ext = dotIdx >= 0 ? fileName.slice(dotIdx + 1).toUpperCase() : ''
-      const { hotCues, memoryCues } = buildEngineDjSetTrackCues(track)
+      const { hotCues, memoryCues } = buildEngineDjSetTrackCues({
+        ...track,
+        cueMode: options?.cueMode ?? track.cueMode
+      })
       return {
         filePath: normalizedPath,
         fileName,

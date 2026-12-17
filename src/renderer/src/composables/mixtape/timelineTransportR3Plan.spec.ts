@@ -70,4 +70,49 @@ describe('createTransportPlanBuffer', () => {
     const buffer = createTestBuffer([[0, 1, 2]])
     expect(createTransportPlanBuffer(createTestContext(), buffer)).toBe(buffer)
   })
+
+  it('applies duration-preserving equal-power micro-crossfade across splice seams when spliceCrossfadeMs is set', () => {
+    // 100 Hz sample rate, 20ms crossfade => halfFade = 1 frame (2-frame window across seam)
+    const buffer = createTestBuffer([Array.from({ length: 20 }, (_, i) => (i < 10 ? 1 : -1))], 100)
+    const sequence: TransportPlaybackSequence = {
+      totalPlanSec: 0.12,
+      spliceCrossfadeMs: 20,
+      segments: [
+        {
+          key: 'first',
+          localStartSec: 0,
+          localEndSec: 0.06,
+          baseLocalStartSec: 0,
+          baseLocalEndSec: 0.06,
+          sourceStartSec: 0.02, // frame 2..8 (all +1, with frame 8 also +1 lookahead)
+          sourceEndSec: 0.08,
+          planStartSec: 0,
+          planEndSec: 0.06
+        },
+        {
+          key: 'second',
+          localStartSec: 0.06,
+          localEndSec: 0.12,
+          baseLocalStartSec: 0.12,
+          baseLocalEndSec: 0.18,
+          sourceStartSec: 0.12, // frame 12..18 (all -1, with frame 11 also -1 preroll)
+          sourceEndSec: 0.18,
+          planStartSec: 0.06,
+          planEndSec: 0.12
+        }
+      ]
+    }
+    const blended = createTransportPlanBuffer(createTestContext(), buffer, sequence)
+    const ch = blended.getChannelData(0)
+    expect(blended.length).toBe(12)
+    // Away from seam: pure +1 and pure -1; across seam (frames 5 and 6): smoothly interpolated between +1 and -1
+    expect(ch[0]).toBe(1)
+    expect(ch[4]).toBe(1)
+    expect(ch[5]).toBeLessThan(1)
+    expect(ch[5]).toBeGreaterThan(0)
+    expect(ch[6]).toBeLessThan(0)
+    expect(ch[6]).toBeGreaterThan(-1)
+    expect(ch[7]).toBe(-1)
+    expect(ch[11]).toBe(-1)
+  })
 })

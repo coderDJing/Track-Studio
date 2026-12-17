@@ -1,3 +1,10 @@
+import type { ISongHotCue, ISongMemoryCue } from '../types/globals'
+import {
+  mergeTrackCuesWithPerformanceMarkers,
+  type DjPerformanceCueMode,
+  type TransitionCueDescriptor
+} from './mixtapePerformanceCues'
+
 export type TraktorSetTrackInput = {
   id: string
   title: string
@@ -7,13 +14,18 @@ export type TraktorSetTrackInput = {
   bpm: number
   firstBeatSec?: number
   key?: string
+  hotCues?: ISongHotCue[]
+  memoryCues?: ISongMemoryCue[]
   mixInSec?: number
   mixOutSec?: number
   mixOutEndSec?: number
+  mixInAction?: TransitionCueDescriptor
+  mixOutAction?: TransitionCueDescriptor
 }
 
 export type TraktorSetExportInput = {
   playlistName: string
+  cueMode?: DjPerformanceCueMode
   tracks: TraktorSetTrackInput[]
 }
 
@@ -72,26 +84,47 @@ export function buildTraktorSetNml(input: TraktorSetExportInput): string {
         ? (track.firstBeatSec as number)
         : 0
 
+    const merged = mergeTrackCuesWithPerformanceMarkers({
+      bpm,
+      cueMode: input.cueMode ?? 'expert',
+      hotCues: track.hotCues,
+      memoryCues: track.memoryCues,
+      mixInSec: track.mixInSec,
+      mixOutSec: track.mixOutSec,
+      mixOutEndSec: track.mixOutEndSec,
+      mixInAction: track.mixInAction,
+      mixOutAction: track.mixOutAction,
+      assignOutEndHotCue: true
+    })
+
     const cues: string[] = [
       `      <CUE_V2 NAME="AutoGrid" DISPL_ORDER="0" TYPE="4" START="${formatMs(firstBeat)}" LEN="0.000000" REPEATS="-1" HOTCUE="-1" />`
     ]
-    if (track.mixInSec !== undefined && Number.isFinite(track.mixInSec) && track.mixInSec >= 0) {
+
+    for (const cue of merged.hotCues) {
+      const isLoop = Boolean(
+        cue.isLoop && typeof cue.loopEndSec === 'number' && cue.loopEndSec > cue.sec
+      )
+      const cueType = isLoop ? '5' : cue.role === 'outEnd' ? '3' : '0'
+      const lenMs = isLoop ? formatMs(cue.loopEndSec! - cue.sec) : '0.000000'
+      const slot = Number.isInteger(cue.slot) && cue.slot >= 0 && cue.slot < 8 ? cue.slot : -1
       cues.push(
-        `      <CUE_V2 NAME="MIX-IN" DISPL_ORDER="0" TYPE="0" START="${formatMs(track.mixInSec)}" LEN="0.000000" REPEATS="-1" HOTCUE="0" />`
+        `      <CUE_V2 NAME="${escapeXml(cue.label || '')}" DISPL_ORDER="0" TYPE="${cueType}" START="${formatMs(cue.sec)}" LEN="${lenMs}" REPEATS="-1" HOTCUE="${slot}" />`
       )
     }
-    if (track.mixOutSec !== undefined && Number.isFinite(track.mixOutSec) && track.mixOutSec >= 0) {
-      cues.push(
-        `      <CUE_V2 NAME="MIX-OUT" DISPL_ORDER="0" TYPE="0" START="${formatMs(track.mixOutSec)}" LEN="0.000000" REPEATS="-1" HOTCUE="1" />`
+
+    for (const mem of merged.memoryCues) {
+      const coveredByHot = merged.hotCues.some(
+        (hot) => Boolean(hot.isLoop) === Boolean(mem.isLoop) && Math.abs(hot.sec - mem.sec) <= 0.15
       )
-    }
-    if (
-      track.mixOutEndSec !== undefined &&
-      Number.isFinite(track.mixOutEndSec) &&
-      track.mixOutEndSec > (track.mixOutSec ?? 0) + 0.5
-    ) {
+      if (coveredByHot) continue
+      const isLoop = Boolean(
+        mem.isLoop && typeof mem.loopEndSec === 'number' && mem.loopEndSec > mem.sec
+      )
+      const cueType = isLoop ? '5' : mem.role === 'outEnd' ? '3' : '0'
+      const lenMs = isLoop ? formatMs(mem.loopEndSec! - mem.sec) : '0.000000'
       cues.push(
-        `      <CUE_V2 NAME="OUT-END" DISPL_ORDER="0" TYPE="3" START="${formatMs(track.mixOutEndSec)}" LEN="0.000000" REPEATS="-1" HOTCUE="2" />`
+        `      <CUE_V2 NAME="${escapeXml(mem.comment || '')}" DISPL_ORDER="0" TYPE="${cueType}" START="${formatMs(mem.sec)}" LEN="${lenMs}" REPEATS="-1" HOTCUE="-1" />`
       )
     }
 

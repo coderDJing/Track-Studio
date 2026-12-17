@@ -22,6 +22,7 @@ import MixtapeStudioPersonalPresets from './MixtapeStudioPersonalPresets.vue'
 import MixtapeStudioSamplesPanel from './MixtapeStudioSamplesPanel.vue'
 import MixtapeTrackEffects from './MixtapeTrackEffects.vue'
 import MixtapeStudioTrackEditor from './MixtapeStudioTrackEditor.vue'
+import MixtapeTrackSpliceToolbar from './MixtapeTrackSpliceToolbar.vue'
 import MixtapeStudioInspector from './MixtapeStudioInspector.vue'
 import { useStudioCurveNavigation } from '../../composables/mixtape/useStudioCurveNavigation'
 import { useStudioClearCurves } from '../../composables/mixtape/useStudioClearCurves'
@@ -392,6 +393,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleDockTabShortcu
         @clear-loops="studio.clearTrackLoops"
         @clear-mutes="studio.clearTrackMutes"
       >
+        <MixtapeTrackSpliceToolbar
+          :mix="mix"
+          :ui="ui"
+          :track-id="selectedTrackId"
+          :disabled="projectGainBusy"
+        />
         <MixtapeEnvelopeToolbar
           v-if="showEnvelopeCurve"
           :editor="envelopeEditor"

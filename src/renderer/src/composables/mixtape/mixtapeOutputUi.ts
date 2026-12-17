@@ -68,15 +68,17 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
     filename: string
     selection: boolean
     clip?: MixtapeSampleClip
+    allowLibraryImport?: boolean
   } | null>(null)
   const openSampleOutputDialog = (
     id: string,
     filename: string,
     clip?: MixtapeSampleClip,
-    selection = !!clip
+    selection = !!clip,
+    allowLibraryImport = false
   ) => {
     if (outputRunning.value || outputDialogVisible.value) return
-    sampleOutput.value = { id, filename, clip, selection }
+    sampleOutput.value = { id, filename, clip, selection, allowLibraryImport }
     outputDialogVisible.value = true
   }
   const warnMissingSource = () => {
@@ -198,7 +200,8 @@ export const createMixtapeOutputUi = (ctx: MixtapeOutputUiContext) => {
       outputFormat: sampleId ? ('wav' as const) : destination.outputFormat,
       outputFilename: normalizedFilename
     }
-    const studioProjectId = !sampleId ? ctx.playlistId() : ''
+    const studioProjectId =
+      !sampleId || sampleOutput.value?.allowLibraryImport ? ctx.playlistId() : ''
 
     try {
       const studioMaster = sampleId ? undefined : await readStudioMaster()

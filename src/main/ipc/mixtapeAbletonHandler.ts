@@ -16,6 +16,10 @@ import {
   type TraktorSetExportInput
 } from '../../shared/mixtapeTraktorSetExport'
 import {
+  buildVirtualDjSetXml,
+  type VirtualDjSetExportInput
+} from '../../shared/mixtapeVirtualDjSetExport'
+import {
   buildM3u8SetPlaylist,
   buildSeratoCrateBuffer,
   type DjSetExportInput
@@ -26,6 +30,16 @@ import {
   type TracklistTxtExportInput
 } from '../../shared/mixtapeTracklistTxtExport'
 import { buildSetReportCsv, type SetReportCsvExportInput } from '../../shared/mixtapeSetReportCsv'
+import { listMixtapeItems } from '../mixtapeDb'
+import {
+  exportMixtapePortableArchive,
+  importMixtapePortableArchive,
+  MIXTAPE_PORTABLE_ARCHIVE_EXT
+} from '../services/mixtapePortableArchive'
+import { queueUnifiedDisplayWaveforms } from '../services/unifiedDisplayWaveformQueue'
+import { getLibrary } from '../utils'
+import mainWindow from '../window/mainWindow'
+import mixtapeWindow from '../window/mixtapeWindow'
 
 function sanitizeFilename(raw: string): string {
   const cleaned = String(raw || '')
@@ -288,4 +302,139 @@ export function registerMixtapeAbletonHandler() {
       return { ok: false, error: message }
     }
   })
+
+  ipcMain.handle(
+    'mixtape:export-virtualdj-set-xml',
+    async (event, payload?: VirtualDjSetExportInput) => {
+      if (!payload || !Array.isArray(payload.tracks)) {
+        return { ok: false, error: 'INVALID_PAYLOAD' }
+      }
+      const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+      const defaultName = `${sanitizeFilename(payload.playlistName)}-virtualdj.xml`
+      const saveResult = await dialog.showSaveDialog(win as BrowserWindow, {
+        title: 'Export VirtualDJ Set Database XML',
+        defaultPath: defaultName,
+        filters: [{ name: 'VirtualDJ Database XML (*.xml)', extensions: ['xml'] }]
+      })
+      if (saveResult.canceled || !saveResult.filePath) {
+        return { ok: false, canceled: true }
+      }
+      const targetPath = saveResult.filePath.toLowerCase().endsWith('.xml')
+        ? saveResult.filePath
+        : `${saveResult.filePath}.xml`
+      try {
+        const hydratedTracks = await Promise.all(
+          payload.tracks.map(async (track) => {
+            if (!track.filePath || (typeof track.fileSize === 'number' && track.fileSize > 0)) {
+              return track
+            }
+            const info = await fs.stat(track.filePath).catch(() => null)
+            return info?.isFile() ? { ...track, fileSize: info.size } : track
+          })
+        )
+        const xml = buildVirtualDjSetXml({ ...payload, tracks: hydratedTracks })
+        await fs.mkdir(path.dirname(targetPath), { recursive: true })
+        await fs.writeFile(targetPath, xml, 'utf8')
+        shell.showItemInFolder(targetPath)
+        return { ok: true, filePath: targetPath }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        log.error('[mixtape-virtualdj-set] export failed', { targetPath, error: message })
+        return { ok: false, error: message }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'mixtape:export-portable-project',
+    async (event, payload?: { playlistId?: string; projectName?: string }) => {
+      const playlistId = String(payload?.playlistId || '').trim()
+      if (!playlistId) {
+        return { ok: false, error: 'INVALID_PAYLOAD' }
+      }
+      const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+      const defaultName = `${sanitizeFilename(payload?.projectName || 'Mixtape')}.${MIXTAPE_PORTABLE_ARCHIVE_EXT}`
+      const saveResult = await dialog.showSaveDialog(win as BrowserWindow, {
+        title: 'Export Portable Mixtape Project (.frkbmix)',
+        defaultPath: defaultName,
+        filters: [
+          {
+            name: `FRKB Portable Mixtape (*.${MIXTAPE_PORTABLE_ARCHIVE_EXT})`,
+            extensions: [MIXTAPE_PORTABLE_ARCHIVE_EXT]
+          }
+        ]
+      })
+      if (saveResult.canceled || !saveResult.filePath) {
+        return { ok: false, canceled: true }
+      }
+      const extSuffix = `.${MIXTAPE_PORTABLE_ARCHIVE_EXT}`
+      const targetPath = saveResult.filePath.toLowerCase().endsWith(extSuffix)
+        ? saveResult.filePath
+        : `${saveResult.filePath}${extSuffix}`
+      try {
+        const summary = await exportMixtapePortableArchive({
+          playlistId,
+          targetFilePath: targetPath
+        })
+        shell.showItemInFolder(targetPath)
+        return { ok: true, ...summary }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        log.error('[mixtape-portable-export] export failed', {
+          playlistId,
+          targetPath,
+          error: message
+        })
+        return { ok: false, error: message }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'mixtape:import-portable-project',
+    async (event, payload?: { referencePlaylistId?: string }) => {
+      const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+      const openResult = await dialog.showOpenDialog(win as BrowserWindow, {
+        title: 'Import Portable Mixtape Project (.frkbmix)',
+        properties: ['openFile'],
+        filters: [
+          {
+            name: `FRKB Portable Mixtape (*.${MIXTAPE_PORTABLE_ARCHIVE_EXT})`,
+            extensions: [MIXTAPE_PORTABLE_ARCHIVE_EXT]
+          }
+        ]
+      })
+      if (openResult.canceled || !openResult.filePaths[0]) {
+        return { ok: false, canceled: true }
+      }
+      const archiveFilePath = openResult.filePaths[0]
+      try {
+        const imported = await importMixtapePortableArchive({
+          archiveFilePath,
+          referencePlaylistId: payload?.referencePlaylistId
+        })
+        const importedFiles = listMixtapeItems(imported.playlistId)
+          .map((item) => item.filePath)
+          .filter(Boolean)
+        if (importedFiles.length > 0) {
+          queueUnifiedDisplayWaveforms(importedFiles)
+        }
+        try {
+          const libraryTree = await getLibrary({ skipSync: true })
+          mainWindow.instance?.webContents.send('library-tree-updated', libraryTree)
+        } catch {}
+        mixtapeWindow.open({
+          playlistId: imported.playlistId,
+          playlistName: imported.playlistName,
+          playlistPath: imported.playlistPath,
+          fitArrangement: true
+        })
+        return { ok: true, ...imported }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        log.error('[mixtape-portable-import] import failed', { archiveFilePath, error: message })
+        return { ok: false, error: message }
+      }
+    }
+  )
 }

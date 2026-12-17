@@ -1,3 +1,9 @@
+import type { ISongHotCue, ISongMemoryCue } from '../types/globals'
+import {
+  mergeTrackCuesWithPerformanceMarkers,
+  type DjPerformanceCueMode,
+  type TransitionCueDescriptor
+} from './mixtapePerformanceCues'
 import {
   escapeRekordboxXmlAttribute as escapeXml,
   formatRekordboxLocationUri,
@@ -15,14 +21,29 @@ export type RekordboxSetTrackInput = {
   bpm: number
   firstBeatSec?: number
   key?: string
+  hotCues?: ISongHotCue[]
+  memoryCues?: ISongMemoryCue[]
   mixInSec?: number
   mixOutSec?: number
   mixOutEndSec?: number
+  mixInAction?: TransitionCueDescriptor
+  mixOutAction?: TransitionCueDescriptor
 }
 
 export type RekordboxSetExportInput = {
   playlistName: string
+  cueMode?: DjPerformanceCueMode
   tracks: RekordboxSetTrackInput[]
+}
+
+function parseHexColorRgb(color?: string): { r: number; g: number; b: number } | null {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(color || '').trim())
+  if (!m) return null
+  return {
+    r: parseInt(m[1], 16),
+    g: parseInt(m[2], 16),
+    b: parseInt(m[3], 16)
+  }
 }
 
 export function buildRekordboxSetXml(input: RekordboxSetExportInput): string {
@@ -39,28 +60,38 @@ export function buildRekordboxSetXml(input: RekordboxSetExportInput): string {
         ? (track.firstBeatSec as number)
         : 0
 
+    const merged = mergeTrackCuesWithPerformanceMarkers({
+      bpm,
+      cueMode: input.cueMode ?? 'expert',
+      hotCues: track.hotCues,
+      memoryCues: track.memoryCues,
+      mixInSec: track.mixInSec,
+      mixOutSec: track.mixOutSec,
+      mixOutEndSec: track.mixOutEndSec,
+      mixInAction: track.mixInAction,
+      mixOutAction: track.mixOutAction
+    })
+
     const marks: string[] = []
-    if (track.mixInSec !== undefined && Number.isFinite(track.mixInSec) && track.mixInSec >= 0) {
-      const pos = formatSec(track.mixInSec)
-      marks.push(
-        `      <POSITION_MARK Name="MIX-IN" Type="0" Start="${pos}" Num="0" Red="40" Green="226" Blue="20" />`
+    for (const cue of merged.hotCues) {
+      const isLoop = Boolean(
+        cue.isLoop && typeof cue.loopEndSec === 'number' && cue.loopEndSec > cue.sec
       )
-      marks.push(`      <POSITION_MARK Name="MIX-IN" Type="0" Start="${pos}" Num="-1" />`)
-    }
-    if (track.mixOutSec !== undefined && Number.isFinite(track.mixOutSec) && track.mixOutSec >= 0) {
-      const pos = formatSec(track.mixOutSec)
+      const rgb = parseHexColorRgb(cue.color)
+      const colorAttrs = rgb ? ` Red="${rgb.r}" Green="${rgb.g}" Blue="${rgb.b}"` : ''
+      const endAttr = isLoop ? ` End="${formatSec(cue.loopEndSec!)}"` : ''
       marks.push(
-        `      <POSITION_MARK Name="MIX-OUT" Type="0" Start="${pos}" Num="1" Red="230" Green="40" Blue="40" />`
+        `      <POSITION_MARK Name="${escapeXml(cue.label || '')}" Type="${isLoop ? '4' : '0'}" Start="${formatSec(cue.sec)}"${endAttr} Num="${cue.slot}"${colorAttrs} />`
       )
-      marks.push(`      <POSITION_MARK Name="MIX-OUT" Type="0" Start="${pos}" Num="-1" />`)
     }
-    if (
-      track.mixOutEndSec !== undefined &&
-      Number.isFinite(track.mixOutEndSec) &&
-      track.mixOutEndSec > (track.mixOutSec ?? 0) + 0.5
-    ) {
+
+    for (const mem of merged.memoryCues) {
+      const isLoop = Boolean(
+        mem.isLoop && typeof mem.loopEndSec === 'number' && mem.loopEndSec > mem.sec
+      )
+      const endAttr = isLoop ? ` End="${formatSec(mem.loopEndSec!)}"` : ''
       marks.push(
-        `      <POSITION_MARK Name="OUT-END" Type="0" Start="${formatSec(track.mixOutEndSec)}" Num="-1" />`
+        `      <POSITION_MARK Name="${escapeXml(mem.comment || '')}" Type="${isLoop ? '4' : '0'}" Start="${formatSec(mem.sec)}"${endAttr} Num="-1" />`
       )
     }
 

@@ -1,9 +1,19 @@
+export const SPLICE_XFADE_MS_CHOICES = [0, 15, 45, 120] as const
+export const DEFAULT_UI_SPLICE_XFADE_MS = 15
+
 export type TrackCut = {
   startSec: number
   endSec: number
   pass: number
+  xfadeMs?: number
   gapSec?: number
   gapAtSec?: number
+}
+
+function normalizeXfadeMs(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
+  const rounded = Math.round(raw)
+  return rounded >= 1 && rounded <= 500 ? rounded : undefined
 }
 
 export function isTrackGap(c: TrackCut): c is TrackCut & { gapSec: number; gapAtSec: number } {
@@ -39,10 +49,17 @@ export function normalizeTrackCuts(value: unknown): TrackCut[] {
       gaps.push({ startSec, endSec, pass, gapSec: cut.gapSec, gapAtSec: cut.gapAtSec })
       continue
     }
+    const xfadeMs = normalizeXfadeMs(cut.xfadeMs)
     const last = result.at(-1)
-    if (last && last.pass === pass && last.endSec >= startSec - 0.00001)
+    if (last && last.pass === pass && last.endSec >= startSec - 0.00001) {
       last.endSec = Math.max(last.endSec, endSec)
-    else result.push({ startSec, endSec, pass })
+      const mergedXfade = Math.max(last.xfadeMs ?? 0, xfadeMs ?? 0)
+      if (mergedXfade > 0) last.xfadeMs = mergedXfade
+    } else {
+      result.push(
+        xfadeMs !== undefined ? { startSec, endSec, pass, xfadeMs } : { startSec, endSec, pass }
+      )
+    }
   }
   return gaps.length
     ? [...result, ...gaps].sort(

@@ -8,7 +8,11 @@ import {
   planStudioLocks,
   type StudioEdit
 } from '@shared/mixtapeStudioEdits'
-import { normalizeTrackCuts } from '@shared/mixtapeTrackCuts'
+import {
+  DEFAULT_UI_SPLICE_XFADE_MS,
+  isTrackGap,
+  normalizeTrackCuts
+} from '@shared/mixtapeTrackCuts'
 import { lockedMixSpans } from '@shared/mixtapePositionLocks'
 import type { useMixtape } from '../useMixtape'
 import type { MixtapeGainEnvelopeEditor } from './useGainEnvelopeEditor'
@@ -24,7 +28,8 @@ import type { TimelineTrackLayout } from './types'
 export function planTrackCut(
   runtime: ReturnType<typeof buildTrackRuntimeTempoSnapshot>,
   start: number,
-  end: number
+  end: number,
+  xfadeMs?: number
 ) {
   const input = runtime.timeMapInput
   const base = createTrackTimeMap({
@@ -48,7 +53,8 @@ export function planTrackCut(
         {
           startSec: base.mapLocalToSource(s.baseStartSec + first - s.displayStartSec),
           endSec: base.mapLocalToSource(s.baseStartSec + last - s.displayStartSec),
-          pass: s.repeatIndex
+          pass: s.repeatIndex,
+          ...(typeof xfadeMs === 'number' && xfadeMs > 0 ? { xfadeMs } : {})
         }
       ]
     })
@@ -205,7 +211,9 @@ export function useStudioTrackEdits(
         positionLockIds: [...(track.positionLockIds ?? [])]
       })
     }
-    const cuts = planTrackCut(runtime, start, end)
+    const existingXfade = (track.studioCuts ?? []).find((c) => !isTrackGap(c))?.xfadeMs
+    const chosenXfade = existingXfade !== undefined ? existingXfade : DEFAULT_UI_SPLICE_XFADE_MS
+    const cuts = planTrackCut(runtime, start, end, chosenXfade)
     const ranges = cutRangeChanges(track, start, end)
     const before = {
       ranges: ranges.before,
@@ -225,12 +233,36 @@ export function useStudioTrackEdits(
       positionLockIds: [...(track.positionLockIds ?? [])]
     })
   }
+  function setSpliceCrossfade(trackId: string, xfadeMs: number) {
+    const track = mix.tracks.value.find((t) => t.id === trackId)
+    if (!track || !track.studioCuts?.some((c) => !isTrackGap(c))) return Promise.resolve(false)
+    const beforeCuts = normalizeTrackCuts(track.studioCuts)
+    const afterCuts = normalizeTrackCuts(
+      beforeCuts.map((c) =>
+        isTrackGap(c)
+          ? c
+          : xfadeMs > 0
+            ? { startSec: c.startSec, endSec: c.endSec, pass: c.pass, xfadeMs }
+            : { startSec: c.startSec, endSec: c.endSec, pass: c.pass }
+      )
+    )
+    if (JSON.stringify(beforeCuts) === JSON.stringify(afterCuts)) return Promise.resolve(false)
+    const mixOutSec = track.mixOutSec ?? null
+    return commit({
+      kind: 'cut',
+      id: track.id,
+      before: { cuts: beforeCuts, mixOutSec, ranges: {} },
+      after: { cuts: afterCuts, mixOutSec, ranges: {} },
+      positionLockIds: [...(track.positionLockIds ?? [])]
+    })
+  }
   function locks(pairs: [string, string][], lock: boolean) {
     const rows = planStudioLocks(pairs, mix.tracks.value, lock)
     if (rows.length) return commit({ kind: 'locks', rows })
   }
   return {
     splice,
+    setSpliceCrossfade,
     locks,
     duplicate: (item: TimelineTrackLayout, start: number, end: number) =>
       splice(item, start, end, true)

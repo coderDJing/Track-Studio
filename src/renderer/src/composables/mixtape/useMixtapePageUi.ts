@@ -103,6 +103,13 @@ export const useMixtapePageUi = ({
     resolveTrackSourceDurationSeconds: mixtape.resolveTrackSourceDurationSeconds
   })
 
+  const { projectExportSubMenu, handleProjectExportMenuAction } = useMixtapeDawExports({
+    mixtape,
+    canExport: canOutputFromTitle,
+    busy: projectGainBusy,
+    onToast: (msg) => showToast(msg)
+  })
+
   const titleMenus = computed(() => [
     {
       name: 'mixtape.menuOutput',
@@ -112,20 +119,8 @@ export const useMixtapePageUi = ({
     },
     {
       name: 'mixtape.studio.exportProjectMenu',
-      subMenu: [
-        [
-          { name: 'mixtape.studio.exportAbleton' },
-          { name: 'mixtape.studio.exportRekordboxSet' },
-          { name: 'mixtape.studio.exportEngineSet' },
-          { name: 'mixtape.studio.exportTraktorSet' },
-          { name: 'mixtape.studio.exportSeratoCrate' },
-          { name: 'mixtape.studio.exportM3u8Playlist' },
-          { name: 'mixtape.studio.exportCueSheet' },
-          { name: 'mixtape.studio.exportTracklistTxt' },
-          { name: 'mixtape.studio.exportSetCsv' }
-        ]
-      ],
-      disabled: !canOutputFromTitle.value || projectGainBusy.value
+      subMenu: projectExportSubMenu.value,
+      disabled: projectGainBusy.value
     },
     {
       name: 'mixtape.menuChapters',
@@ -146,64 +141,13 @@ export const useMixtapePageUi = ({
     }
   ])
 
-  const {
-    exportAbletonProject,
-    exportRekordboxSetXml,
-    exportEngineDjSet,
-    exportTraktorSetNml,
-    exportSeratoCrate,
-    exportM3u8Playlist,
-    exportCueSheet,
-    exportTracklistTxt,
-    exportSetReportCsv
-  } = useMixtapeDawExports({
-    mixtape,
-    canExport: canOutputFromTitle,
-    busy: projectGainBusy
-  })
-
   const handleTitleMenuOpen = (key: string) => {
     if (key === 'mixtape.menuChapters') {
       mixtape.handleTitleOpenDialog(key)
       return
     }
     if (projectGainBusy.value) return
-    if (key === 'mixtape.studio.exportAbleton') {
-      void exportAbletonProject()
-      return
-    }
-    if (key === 'mixtape.studio.exportRekordboxSet') {
-      void exportRekordboxSetXml()
-      return
-    }
-    if (key === 'mixtape.studio.exportEngineSet') {
-      void exportEngineDjSet()
-      return
-    }
-    if (key === 'mixtape.studio.exportTraktorSet') {
-      void exportTraktorSetNml()
-      return
-    }
-    if (key === 'mixtape.studio.exportSeratoCrate') {
-      void exportSeratoCrate()
-      return
-    }
-    if (key === 'mixtape.studio.exportM3u8Playlist') {
-      void exportM3u8Playlist()
-      return
-    }
-    if (key === 'mixtape.studio.exportCueSheet') {
-      void exportCueSheet()
-      return
-    }
-    if (key === 'mixtape.studio.exportTracklistTxt') {
-      void exportTracklistTxt()
-      return
-    }
-    if (key === 'mixtape.studio.exportSetCsv') {
-      void exportSetReportCsv()
-      return
-    }
+    if (handleProjectExportMenuAction(key)) return
     if (key === 'mixtape.cueOverlapTitle' || key === 'mixtape.studio.autoMixTitle') {
       void cueOverlap.open(key === 'mixtape.studio.autoMixTitle')
       return

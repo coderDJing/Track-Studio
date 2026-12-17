@@ -38,6 +38,7 @@ type TransportPlaybackSequenceSegment = {
 export type TransportPlaybackSequence = {
   segments: TransportPlaybackSequenceSegment[]
   totalPlanSec: number
+  spliceCrossfadeMs?: number
 }
 
 const clampNumber = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
@@ -85,9 +86,16 @@ export const buildTransportPlaybackSequence = (params: {
       planEndSec: planCursorSec
     })
   }
+  const maxSpliceXfadeMs = (params.localCuts ?? []).reduce((max, cut) => {
+    if (cut.gapSec && cut.startSec === cut.endSec) return max
+    const ms =
+      typeof cut.xfadeMs === 'number' && Number.isFinite(cut.xfadeMs) ? Math.round(cut.xfadeMs) : 0
+    return ms > max ? ms : max
+  }, 0)
   return {
     segments,
-    totalPlanSec: planCursorSec
+    totalPlanSec: planCursorSec,
+    ...(maxSpliceXfadeMs > 0 ? { spliceCrossfadeMs: maxSpliceXfadeMs } : {})
   }
 }
 

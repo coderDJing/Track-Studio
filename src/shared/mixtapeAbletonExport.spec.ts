@@ -63,4 +63,72 @@ describe('mixtapeAbletonExport', () => {
     const compressed = gzipSync(Buffer.from(xml, 'utf8'))
     expect(gunzipSync(compressed).toString('utf8')).toBe(xml)
   })
+
+  it('exports multi-point volume/EQ3 automation, dynamic master tempo envelope, and 4-stem lanes', () => {
+    const xml = buildAbletonLiveSetXml({
+      projectName: 'Stem & Dynamic Tempo Mix',
+      masterBpm: 120,
+      tempoEnvelope: [
+        { sec: 0, bpm: 120 },
+        { sec: 60, bpm: 128 }
+      ],
+      tracks: [
+        {
+          id: 'stem-track',
+          title: 'Solar',
+          filePath: 'D:\\Music\\Solar.flac',
+          laneIndex: 0,
+          startSec: 0,
+          durationSec: 60,
+          sourceDurationSec: 60,
+          bpm: 120,
+          volumeEnvelope: [
+            { sec: 0, gain: 1 },
+            { sec: 45, gain: 1 },
+            { sec: 60, gain: 0 }
+          ],
+          eqEnvelopes: {
+            low: [
+              { sec: 0, gain: 1 },
+              { sec: 30, gain: 0 }
+            ]
+          },
+          stems: {
+            vocal: {
+              filePath: 'D:\\Stems\\Solar_vocal.wav',
+              volumeEnvelope: [
+                { sec: 0, gain: 1 },
+                { sec: 20, gain: 0.25 }
+              ]
+            },
+            drums: { filePath: 'D:\\Stems\\Solar_drums.wav' },
+            bass: { filePath: 'D:\\Stems\\Solar_bass.wav' },
+            inst: { filePath: 'D:\\Stems\\Solar_inst.wav' }
+          }
+        }
+      ],
+      sampleClips: [
+        {
+          id: 'vo-1',
+          title: 'Host Intro',
+          filePath: 'D:\\Voice\\intro.wav',
+          laneIndex: 10,
+          isVoiceoverLane: true,
+          startSec: 4,
+          durationSec: 6,
+          sourceStartSec: 0,
+          gainDb: -3
+        }
+      ]
+    })
+
+    expect(xml).toContain('<EffectiveName Value="Deck A · Vocals" />')
+    expect(xml).toContain('<EffectiveName Value="Deck A · Drums" />')
+    expect(xml).toContain('<EffectiveName Value="Deck A · Bass" />')
+    expect(xml).toContain('<EffectiveName Value="Deck A · Inst" />')
+    expect(xml).toContain('<EffectiveName Value="Voiceover" />')
+    expect(xml).toContain('<FilterEQ3 Id="1">')
+    expect(xml).toContain('<AutomationEnvelope Id="1">')
+    expect(xml).toContain('Value="128" />')
+  })
 })
