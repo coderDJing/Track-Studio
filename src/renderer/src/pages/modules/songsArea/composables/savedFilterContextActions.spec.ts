@@ -130,6 +130,79 @@ describe('savedFilterContextActions & cross-source delete', () => {
     }
   })
 
+  it('deletes all tracks above the clicked row in a FilterLibrary smart playlist grouped by original playlist paths', async () => {
+    const runtime = useRuntimeStore()
+    const songsAreaState = runtime.songsAreaPanels.panes.single
+    const songA = {
+      filePath: '/lib/a/1.wav',
+      savedFilterSourceUuid: 'list-a'
+    } as ISongInfo
+    const songB = {
+      filePath: '/lib/b/2.wav',
+      savedFilterSourceUuid: 'list-b'
+    } as ISongInfo
+    const songC = {
+      filePath: '/lib/a/3.wav',
+      savedFilterSourceUuid: 'list-a'
+    } as ISongInfo
+    songsAreaState.songListUUID = 'saved-filter:local'
+    songsAreaState.songInfoArr = [songA, songB, songC]
+    songsAreaState.selectedSongFilePath = [songC.filePath]
+
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({ total: 1, success: 1, failed: 0, removedPaths: [songA.filePath] })
+      .mockResolvedValueOnce({ total: 1, success: 1, failed: 0, removedPaths: [songB.filePath] })
+    vi.stubGlobal('HTMLElement', class {})
+    vi.stubGlobal('window', {
+      electron: { process: { platform: 'darwin' }, ipcRenderer: { invoke } }
+    })
+
+    const contentChanged = vi.fn()
+    const songsRemoved = vi.fn()
+    emitter.on('playlistContentChanged', contentChanged)
+    emitter.on('songsRemoved', songsRemoved)
+    try {
+      const result = await handleSongDeleteMenuAction('tracks.deleteAllAbove', songC, {
+        songsAreaState,
+        runtime,
+        songsAreaHostElementRef: ref(null),
+        isMixtapeView: () => false,
+        isSetView: () => false,
+        isRecycleBinView: false,
+        isExternalView: false,
+        savedFilterLibrary: 'FilterLibrary',
+        normalizePath: (p) => String(p || ''),
+        getRowKey: (song) => song.filePath,
+        resolveSelectedKeys: () => songsAreaState.selectedSongFilePath,
+        resolveSelectedSongs: () => [songC],
+        resolveSelectedFilePaths: () => [songC.filePath],
+        resolveSelectedItemIds: () => [],
+        resolveSelectedSetItemIds: () => []
+      })
+
+      expect(result).toEqual({ action: 'songsRemoved', paths: [songA.filePath, songB.filePath] })
+      expect(invoke.mock.calls).toEqual([
+        [
+          'delSongsAwaitable',
+          { filePaths: [songA.filePath], songListPath: 'library/FilterLibrary/ListA' }
+        ],
+        [
+          'delSongsAwaitable',
+          { filePaths: [songB.filePath], songListPath: 'library/FilterLibrary/ListB' }
+        ]
+      ])
+      expect(contentChanged).toHaveBeenCalledWith({ uuids: ['list-a', 'list-b'] })
+      expect(songsRemoved).toHaveBeenCalledWith({
+        listUUID: 'saved-filter:local',
+        paths: [songA.filePath, songB.filePath]
+      })
+    } finally {
+      emitter.off('playlistContentChanged', contentChanged)
+      emitter.off('songsRemoved', songsRemoved)
+    }
+  })
+
   it('removes selected clips from each source Mixtape project in a MixtapeLibrary smart playlist', async () => {
     const runtime = useRuntimeStore()
     const songsAreaState = runtime.songsAreaPanels.panes.single

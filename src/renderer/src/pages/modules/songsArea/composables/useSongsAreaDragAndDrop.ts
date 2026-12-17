@@ -515,14 +515,20 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
         event.preventDefault()
         return
       }
+      const sourceMixtapeItemIds = selectedSongs
+        .map((item) => String(item.mixtapeItemId || '').trim())
+        .filter(Boolean)
       options.startDragSongs(
         selectedSongs.length > 1 ? selectedSongs : song,
         runtime.libraryAreaSelected,
         options.songsAreaState.songListUUID,
-        { songFilePaths, cartOnly: true }
+        {
+          songFilePaths,
+          ...(sourceMixtapeItemIds.length > 0 ? { sourceMixtapeItemIds } : {})
+        }
       )
       if (event.dataTransfer) {
-        event.dataTransfer.effectAllowed = 'copy'
+        event.dataTransfer.effectAllowed = 'copyMove'
         event.dataTransfer.setData(
           'application/x-song-drag',
           JSON.stringify({

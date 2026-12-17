@@ -73,9 +73,18 @@ export const evaluatePlainDragOnList = (
   }
   const sample = resolvePlainDragSampleSong(runtime)
   if (!sample) return { allowed: false, dropEffect: 'none' }
-  const originKind = classifySongOrigin(sourceUuid, sample)
+  const effectiveSourceUuid = String(sample.savedFilterSourceUuid || sourceUuid || '').trim()
+  const originKind = classifySongOrigin(effectiveSourceUuid, sample)
   const decision = resolveSongTransfer({ originKind }, target)
   if (!decision.ok) return { allowed: false, dropEffect: 'none', decision }
+  if (
+    decision.action === 'move' &&
+    targetUuid &&
+    runtime.draggingSongFilePaths.length <= 1 &&
+    effectiveSourceUuid === targetUuid
+  ) {
+    return { allowed: false, dropEffect: 'none' }
+  }
   const dropEffect = decision.action === 'move' || decision.action === 'restore' ? 'move' : 'copy'
   return { allowed: true, dropEffect, decision }
 }

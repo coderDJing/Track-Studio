@@ -213,6 +213,7 @@ const handleDeleteAllAbove = async (
   }
 
   let removedPathsForEvent: string[]
+  let affectedSavedFilterSourceUuids: string[] = []
   const removedPathSet = new Set(delPaths.map((item) => ctx.normalizePath(item)))
   const optimisticRestoreItems: OptimisticRestoreItem[] = songsToRemoveInfoBasedOnSnapshot.map(
     (item, index) => ({
@@ -229,7 +230,14 @@ const handleDeleteAllAbove = async (
 
   // 4. IPC 调用执行文件删除
   try {
-    const deleteSummary = await requestDeleteSongs(ctx, delPaths)
+    let deleteSummary: DeleteSummary
+    if (ctx.savedFilterLibrary) {
+      const groupedResult = await requestDeleteSongsBySourceGroups(songsToRemoveInfoBasedOnSnapshot)
+      deleteSummary = groupedResult.summary
+      affectedSavedFilterSourceUuids = groupedResult.affectedSourceUuids
+    } else {
+      deleteSummary = await requestDeleteSongs(ctx, delPaths)
+    }
     removedPathsForEvent = deleteSummary.removedPaths || []
     const removedNormalizedSet = new Set(
       removedPathsForEvent.map((item) => ctx.normalizePath(item))
@@ -275,7 +283,12 @@ const handleDeleteAllAbove = async (
       listUUID: sourceSongListUUID,
       paths: removedPathsForEvent
     })
-    emitter.emit('playlistContentChanged', { uuids: [sourceSongListUUID] })
+    const notifyUuids = ctx.savedFilterLibrary
+      ? affectedSavedFilterSourceUuids
+      : [sourceSongListUUID]
+    if (notifyUuids.length > 0) {
+      emitter.emit('playlistContentChanged', { uuids: notifyUuids })
+    }
   }
   return { action: 'songsRemoved', paths: removedPathsForEvent }
 }

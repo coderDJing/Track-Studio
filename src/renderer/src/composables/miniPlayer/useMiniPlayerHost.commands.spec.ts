@@ -2,6 +2,7 @@ import { computed, effectScope, ref, shallowRef } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useSavedSongFiltersStore } from '@renderer/stores/savedSongFilters'
 import { useMiniPlayerHost } from './useMiniPlayerHost'
 import {
   MINI_PLAYER_CHANNELS,
@@ -157,6 +158,110 @@ it('rejects stale mini-player actions including changes to the songs above the c
       durationSeconds: 0,
       isPlaying: false
     })
+  } finally {
+    scope.stop()
+  }
+})
+
+it('enables deleteAllAbove in mini player for FilterLibrary smart playlists and blocks SetLibrary smart playlists', async () => {
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      storage.set(key, value)
+    },
+    removeItem: (key: string) => {
+      storage.delete(key)
+    }
+  })
+  const on = vi.fn()
+  const send = vi.fn()
+  vi.stubGlobal('window', {
+    electron: { ipcRenderer: { on, send } },
+    setInterval: vi.fn(),
+    clearInterval: vi.fn()
+  })
+  setActivePinia(createPinia())
+  const runtime = useRuntimeStore()
+  const savedFilters = useSavedSongFiltersStore()
+  const filterSaved = savedFilters.save(runtime.libraryTree.uuid, 'FilterLibrary', 'Filter Smart', {
+    scope: 'library',
+    targets: [],
+    filters: []
+  })
+  const setSaved = savedFilters.save(runtime.libraryTree.uuid, 'SetLibrary', 'Set Smart', {
+    scope: 'library',
+    targets: [],
+    filters: []
+  })
+  const first = buildLiteSongInfo('first.wav')
+  const current = buildLiteSongInfo('current.wav')
+  runtime.playingData.playingSong = current
+  runtime.playingData.playingSongListUUID = filterSaved.id
+  runtime.playingData.playingSongListData = [first, current]
+  runtime.miniPlayerSession.open = true
+
+  const action = vi.fn()
+  const delAllAbove = vi.fn()
+  const audioPlayer = shallowRef({
+    getLoadedFilePath: () => current.filePath,
+    isPlaying: () => false,
+    on: vi.fn(),
+    off: vi.fn()
+  } as unknown as WebAudioPlayer)
+  const scope = effectScope()
+  try {
+    scope.run(() =>
+      useMiniPlayerHost({
+        runtime,
+        audioPlayer,
+        isPlaying: computed(() => false),
+        playerCurrentSeconds: ref(0),
+        playerWaveformDurationSec: computed(() => 30),
+        playerWaveformRenderRevision: ref(0),
+        waveformShow: ref(true),
+        actions: {
+          play: action,
+          pause: action,
+          togglePlayPause: action,
+          nextSong: action,
+          previousSong: action,
+          fastForward: action,
+          fastBackward: action,
+          delSong: action,
+          delAllAbove,
+          handleMoveSong: action,
+          exportTrackWithFolder: action,
+          playAtSeconds: action,
+          seekPercent: action,
+          setPlaybackRangeStartPercent: action,
+          setPlaybackRangeEndPercent: action,
+          savePlaybackRange: action,
+          togglePlaybackRange: action,
+          setVolume: action,
+          getVolume: () => 1
+        }
+      })
+    )
+    const listener = (channel: string) => on.mock.calls.find(([name]) => name === channel)![1]
+    listener(MINI_PLAYER_CHANNELS.rendererReady)()
+    const filterState = send.mock.lastCall?.[1] as MiniPlayerHostState
+    expect(filterState.canDeleteAllAbove).toBe(true)
+    expect(filterState.deleteAllAboveCount).toBe(1)
+
+    await listener(MINI_PLAYER_CHANNELS.command)(undefined, {
+      type: 'deleteAllAbove',
+      target: miniPlayerTrackTarget(filterState.playingSongListUUID, filterState.song),
+      confirmed: true,
+      aboveRevision: filterState.aboveRevision
+    } satisfies MiniPlayerCommand)
+    expect(delAllAbove).toHaveBeenCalledOnce()
+
+    runtime.playingData.playingSongListUUID = setSaved.id
+    listener(MINI_PLAYER_CHANNELS.rendererReady)()
+    const setState = send.mock.lastCall?.[1] as MiniPlayerHostState
+    expect(setState.canDeleteAllAbove).toBe(false)
+    expect(setState.deleteAllAboveCount).toBe(0)
   } finally {
     scope.stop()
   }

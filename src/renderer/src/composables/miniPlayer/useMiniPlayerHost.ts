@@ -23,11 +23,11 @@ import {
   resolvePlaybackRangeHandleVisual
 } from '@shared/playbackRange'
 import { resolvePlaybackDeleteAllAboveTarget } from '@shared/playbackDeleteAllAbove'
+import { resolvePlaybackDeleteAllAboveLibraryType } from '@renderer/pages/modules/songPlayer/usePlayerDeleteAllAbove'
 import { isWindowsPathPlatform } from '@shared/filePathComparison'
-import libraryUtils from '@renderer/utils/libraryUtils'
 import { isQqDownloadsPlayback } from '@shared/qqMusic'
 import { removeQqPlayerDownloads } from '@renderer/utils/qqMusicSourceActions'
-import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
+import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { MAIN_WINDOW_VOLUME_CHANGED_EVENT } from '@renderer/utils/windowVolume'
 import emitter from '@renderer/utils/mitt'
@@ -131,7 +131,7 @@ export function useMiniPlayerHost(params: {
     const listUuid = String(params.runtime.playingData.playingSongListUUID || '')
     if (
       (playingSong?.qqMusicOrigin && !isQqDownloadsPlayback(listUuid, playingSong)) ||
-      isRekordboxExternalPlaybackSource(listUuid, playingSong)
+      isExternalDjPlaybackSource(listUuid, playingSong)
     ) {
       return null
     }
@@ -139,7 +139,7 @@ export function useMiniPlayerHost(params: {
       listUuid,
       listData: params.runtime.playingData.playingSongListData,
       playingSong,
-      libraryType: libraryUtils.getLibraryTreeByUUID(listUuid)?.type,
+      libraryType: resolvePlaybackDeleteAllAboveLibraryType(params.runtime, listUuid, playingSong),
       caseInsensitiveFilePath: isWindowsPathPlatform(
         params.runtime.setting.platform || params.runtime.platform
       )

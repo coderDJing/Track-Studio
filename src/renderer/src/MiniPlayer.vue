@@ -53,6 +53,7 @@ import {
   type MiniPlayerSession
 } from '@shared/miniPlayerWindow'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import { resolvePlaybackEffectiveSourceUuid } from '@renderer/pages/modules/songPlayer/playbackSavedFilterSource'
 import logoAsset from '@renderer/assets/logo.png?asset'
 
 const runtime = useRuntimeStore()
@@ -210,6 +211,7 @@ const showCoverPopup = async () => {
   const songListUUID = String(
     hostState.value?.playingSongListUUID || runtime.playingData.playingSongListUUID || ''
   )
+  const effectiveSourceUuid = resolvePlaybackEffectiveSourceUuid(songListUUID, current)
   coverPopupOpen.value = true
   const shown = await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.showCoverPopup, {
     filePath: qqCoverPath(current.qqMusicOrigin) || current.filePath,
@@ -217,8 +219,8 @@ const showCoverPopup = async () => {
     artist: String(current.artist || ''),
     album: String(current.album || ''),
     label: String(current.label || ''),
-    songListUUID,
-    rootDir: libraryUtils.findDirPathByUuid(songListUUID) || '',
+    songListUUID: effectiveSourceUuid,
+    rootDir: libraryUtils.findDirPathByUuid(effectiveSourceUuid) || '',
     anchor: {
       x: rect.left,
       y: rect.top,

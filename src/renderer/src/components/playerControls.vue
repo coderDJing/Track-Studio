@@ -52,7 +52,14 @@ import {
   findPlayingSongIndexInList,
   resolvePlaybackDeleteAllAboveTarget
 } from '@shared/playbackDeleteAllAbove'
-import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
+import { resolvePlaybackDeleteAllAboveLibraryType } from '@renderer/pages/modules/songPlayer/usePlayerDeleteAllAbove'
+import {
+  resolvePlaybackEffectiveSourceUuid,
+  resolvePlaybackSourceLibraryName as resolvePlaybackSourceLibraryNameForSong,
+  syncRemovedPlaybackSourceItemIds,
+  syncRemovedPlaybackSourcePaths
+} from '@renderer/pages/modules/songPlayer/playbackSavedFilterSource'
+import { isWindowsPathPlatform } from '@shared/filePathComparison'
 import {
   type ISongInfo,
   type IMetadataAutoFillSummary,
@@ -288,74 +295,12 @@ const delAllAbove = () => {
   emits('delAllAbove')
 }
 
-const normalizeFilePathForCompare = (filePath?: string | null) =>
-  normalizeFilePathForComparison(
-    filePath,
-    isWindowsPathPlatform(runtime.setting.platform || runtime.platform)
-  )
-
-const resolvePlaybackSourceSongListPath = (listUuid = runtime.playingData.playingSongListUUID) => {
-  return listUuid ? String(libraryUtils.findDirPathByUuid(listUuid) || '') : ''
-}
-
-const syncRemovedPlaybackSourcePaths = (removedPaths: string[], sourceListUuid: string) => {
-  const normalizedRemovedPaths = new Set(
-    removedPaths.map((item) => normalizeFilePathForCompare(item)).filter(Boolean)
-  )
-  if (normalizedRemovedPaths.size === 0) return
-
-  if (!sourceListUuid || runtime.playingData.playingSongListUUID === sourceListUuid) {
-    runtime.playingData.playingSongListData = runtime.playingData.playingSongListData.filter(
-      (item) => !normalizedRemovedPaths.has(normalizeFilePathForCompare(item.filePath))
-    )
-    if (
-      runtime.playingData.playingSong &&
-      normalizedRemovedPaths.has(
-        normalizeFilePathForCompare(runtime.playingData.playingSong.filePath)
-      )
-    ) {
-      runtime.playingData.playingSong = null
-    }
-  }
-
-  if (!sourceListUuid) return
-  try {
-    emitter.emit('songsRemoved', {
-      listUUID: sourceListUuid,
-      paths: removedPaths
-    })
-    emitter.emit('playlistContentChanged', { uuids: [sourceListUuid] })
-  } catch {}
-}
-
-const syncRemovedPlaybackSourceItemIds = (removedItemIds: string[], sourceListUuid: string) => {
-  const idSet = new Set(removedItemIds.filter(Boolean))
-  if (idSet.size === 0) return
-
-  if (!sourceListUuid || runtime.playingData.playingSongListUUID === sourceListUuid) {
-    runtime.playingData.playingSongListData = runtime.playingData.playingSongListData.filter(
-      (item) => !idSet.has(item.setItemId || item.mixtapeItemId || '')
-    )
-    if (
-      runtime.playingData.playingSong &&
-      idSet.has(
-        runtime.playingData.playingSong.setItemId ||
-          runtime.playingData.playingSong.mixtapeItemId ||
-          ''
-      )
-    ) {
-      runtime.playingData.playingSong = null
-    }
-  }
-
-  if (!sourceListUuid) return
-  try {
-    emitter.emit('songsRemoved', {
-      listUUID: sourceListUuid,
-      itemIds: removedItemIds
-    })
-    emitter.emit('playlistContentChanged', { uuids: [sourceListUuid] })
-  } catch {}
+const resolvePlaybackSourceSongListPath = (
+  listUuid = runtime.playingData.playingSongListUUID,
+  song = runtime.playingData.playingSong
+) => {
+  const effectiveUuid = resolvePlaybackEffectiveSourceUuid(listUuid, song)
+  return effectiveUuid ? String(libraryUtils.findDirPathByUuid(effectiveUuid) || '') : ''
 }
 
 const handleAnalyzeCurrentSongFingerprint = async () => {
@@ -477,10 +422,14 @@ const handleConvertFormat = async () => {
   const filePath = song.filePath
   if (!filePath) return
   try {
+    const effectiveSourceUuid = resolvePlaybackEffectiveSourceUuid(
+      runtime.playingData.playingSongListUUID,
+      song
+    )
     await startAudioConvertFromFiles({
       files: [filePath],
       allowedSourceExts: runtime.setting.audioExt,
-      songListUUID: runtime.playingData.playingSongListUUID
+      songListUUID: effectiveSourceUuid
     })
   } catch {
     // 忽略错误，由主进程统一上报
@@ -498,7 +447,10 @@ const handleBpmFix = async () => {
   }
   const filePath = String(song.filePath || '').trim()
   if (!filePath) return
-  const songListUUID = runtime.playingData.playingSongListUUID
+  const songListUUID = resolvePlaybackEffectiveSourceUuid(
+    runtime.playingData.playingSongListUUID,
+    song
+  )
   await startBpmFix({
     filePaths: [filePath],
     songListUUID,
@@ -557,13 +509,14 @@ const handleDesktopPlaylist = async (kind: 'rekordbox' | 'serato' | 'traktor' | 
   if (await blockIfProgressing()) return
   runtime.isProgressing = true
   try {
-    const songListPath = resolvePlaybackSourceSongListPath(sourceListUuid)
+    const effectiveSourceUuid = resolvePlaybackEffectiveSourceUuid(sourceListUuid, song)
+    const songListPath = resolvePlaybackSourceSongListPath(sourceListUuid, song)
     const keepSourceTracks = isNeteaseStreamSong(song) || Boolean(song.neteaseSongId)
     const summary =
       kind === 'rekordbox'
         ? await openRekordboxDesktopPlaylistForSelectedTracks({
             tracks,
-            songListUUID: sourceListUuid,
+            songListUUID: effectiveSourceUuid,
             forceKeepSourceTracks: keepSourceTracks,
             ...(songListPath ? { deletePayload: { songListPath } } : {})
           })
@@ -571,14 +524,16 @@ const handleDesktopPlaylist = async (kind: 'rekordbox' | 'serato' | 'traktor' | 
             tracks,
             kind,
             localSource:
-              songListPath && resolvePlaybackSourceLibraryName(sourceListUuid) && !keepSourceTracks
+              songListPath &&
+              resolvePlaybackSourceLibraryName(sourceListUuid, song) &&
+              !keepSourceTracks
                 ? { songListPath }
                 : undefined
           })
     if (summary?.removedSetItemIds?.length) {
-      syncRemovedPlaybackSourceItemIds(summary.removedSetItemIds, sourceListUuid)
+      syncRemovedPlaybackSourceItemIds(runtime, summary.removedSetItemIds, sourceListUuid, song)
     } else if (summary?.removedSourceFilePaths?.length) {
-      syncRemovedPlaybackSourcePaths(summary.removedSourceFilePaths, sourceListUuid)
+      syncRemovedPlaybackSourcePaths(runtime, summary.removedSourceFilePaths, sourceListUuid, song)
     }
   } finally {
     runtime.isProgressing = false
@@ -586,21 +541,10 @@ const handleDesktopPlaylist = async (kind: 'rekordbox' | 'serato' | 'traktor' | 
 }
 
 const resolvePlaybackSourceLibraryName = (
-  listUuid = runtime.playingData.playingSongListUUID
-): 'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | '' => {
-  if (!listUuid) return ''
-  const dirPath = String(libraryUtils.findDirPathByUuid(listUuid) || '').replace(/\\/g, '/')
-  if (dirPath === 'library/FilterLibrary' || dirPath.startsWith('library/FilterLibrary/')) {
-    return 'FilterLibrary'
-  }
-  if (dirPath === 'library/CuratedLibrary' || dirPath.startsWith('library/CuratedLibrary/')) {
-    return 'CuratedLibrary'
-  }
-  if (dirPath === 'library/SetLibrary' || dirPath.startsWith('library/SetLibrary/')) {
-    return 'SetLibrary'
-  }
-  return ''
-}
+  listUuid = runtime.playingData.playingSongListUUID,
+  song = runtime.playingData.playingSong
+): 'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | '' =>
+  resolvePlaybackSourceLibraryNameForSong(runtime, listUuid, song)
 
 const handleRekordboxXmlExport = async () => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
@@ -616,7 +560,7 @@ const handleRekordboxXmlExport = async () => {
     })
     return
   }
-  const sourceLibraryName = resolvePlaybackSourceLibraryName()
+  const sourceLibraryName = resolvePlaybackSourceLibraryName(sourceListUuid, song)
   if (!sourceLibraryName) {
     await confirm({
       title: t('rekordboxXmlExport.failureTitle'),
@@ -628,15 +572,16 @@ const handleRekordboxXmlExport = async () => {
   closeMoreMenu()
   runtime.isProgressing = true
   try {
+    const effectiveSourceUuid = resolvePlaybackEffectiveSourceUuid(sourceListUuid, song)
     const summary = await openRekordboxXmlExportForSelectedTracks({
       tracks: [song],
       sourceLibraryName,
-      songListUUID: sourceListUuid
+      songListUUID: effectiveSourceUuid
     })
     if (summary?.removedSetItemIds?.length) {
-      syncRemovedPlaybackSourceItemIds(summary.removedSetItemIds, sourceListUuid)
+      syncRemovedPlaybackSourceItemIds(runtime, summary.removedSetItemIds, sourceListUuid, song)
     } else if (summary && summary.mode === 'move' && summary.sourceFilePaths.length > 0) {
-      syncRemovedPlaybackSourcePaths(summary.sourceFilePaths, sourceListUuid)
+      syncRemovedPlaybackSourcePaths(runtime, summary.sourceFilePaths, sourceListUuid, song)
     }
   } finally {
     runtime.isProgressing = false
@@ -653,7 +598,11 @@ const canDeleteAllAbove = computed(() => {
     listUuid,
     listData: runtime.playingData.playingSongListData,
     playingSong: runtime.playingData.playingSong,
-    libraryType: libraryUtils.getLibraryTreeByUUID(listUuid)?.type,
+    libraryType: resolvePlaybackDeleteAllAboveLibraryType(
+      runtime,
+      listUuid,
+      runtime.playingData.playingSong
+    ),
     caseInsensitiveFilePath: isWindowsPathPlatform(runtime.setting.platform || runtime.platform)
   })
 })
