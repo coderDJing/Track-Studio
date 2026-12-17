@@ -1,3 +1,7 @@
+<script lang="ts">
+let latestDialogItemClickSeq = 0
+</script>
+
 <script setup lang="ts">
 import {
   ref,
@@ -41,6 +45,13 @@ import {
 import { showNearMouseTip } from '@renderer/utils/nearMouseTip'
 import { buildPlaylistDeleteConfirmOptions } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
 import { clearSongsAreaPaneBySongListUUID } from '@renderer/utils/songsAreaSplit'
+import {
+  clearTreeGhostDrag,
+  hideTreeDragImage,
+  resolveTreeGhostKind,
+  startTreeGhostDrag,
+  treeGhostDraggingUuid
+} from '../libraryItem/treeGhostDrag'
 import type { IDir, IMenu } from '../../../../types/globals'
 const listIcon = listIconAsset
 type PlaylistContentChangedPayload = {
@@ -156,6 +167,9 @@ const resetDraftNode = () => {
       siblings.splice(index, 1)
     }
   }
+  if (runtime.dialogSelectedSongListUUID === props.uuid) {
+    runtime.dialogSelectedSongListUUID = ''
+  }
   operationInputValue.value = ''
   inputHintShow.value = false
 }
@@ -183,23 +197,25 @@ const inputBlurHandle = async () => {
         item.order++
       }
     }
+    if (isDialogListType(dirData)) runtime.creatingSongListUUID = dirData.uuid
     dirData.dirName = validation.normalizedName
     dirData.order = 1
     dirData.children = []
     operationInputValue.value = ''
 
-    if (isSetDialog.value && dirData.type === 'setList') runtime.creatingSongListUUID = dirData.uuid
     let success = false
     try {
       success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
     } catch (error) {
-      if (!isSetDialog.value) throw error
-      console.error('Failed to create SET playlist', error)
+      console.error('Failed to create playlist', error)
     } finally {
       if (runtime.creatingSongListUUID === dirData.uuid) runtime.creatingSongListUUID = ''
     }
-    if (isSetDialog.value && (!success || disposed)) {
-      if (!disposed) emits('setCreateFailed')
+    if (!success || disposed) {
+      if (runtime.dialogSelectedSongListUUID === dirData.uuid) {
+        runtime.dialogSelectedSongListUUID = ''
+      }
+      if (isSetDialog.value && !disposed) emits('setCreateFailed')
       return
     }
 
@@ -332,7 +348,7 @@ const contextmenuEvent = async (event: MouseEvent) => {
         dirName: '',
         type: result.menuName == createSetPlaylistMenuKey ? 'setList' : 'songList'
       })
-      if (isSetDialog.value) runtime.dialogSelectedSongListUUID = ''
+      runtime.dialogSelectedSongListUUID = ''
     } else if (result.menuName == createMixtapeMenuKey) {
       dirChildRendered.value = true
       dirChildShow.value = true
@@ -383,27 +399,40 @@ const selectList = () => {
 }
 const dirHandleClick = async () => {
   runtime.activeMenuUUID = ''
+  const seq = ++latestDialogItemClickSeq
+  if (
+    isDialogListType(dirData) &&
+    (!dirData.dirName || runtime.creatingSongListUUID === props.uuid)
+  ) {
+    return
+  }
   if (isSetDialog.value && isDialogListType(dirData)) {
-    if (dirData.dirName && runtime.creatingSongListUUID !== props.uuid) selectList()
+    selectList()
     return
   }
   if (!isNeteaseVirtualUuid(props.uuid)) {
-    let songListPath = libraryUtils.findDirPathByUuid(props.uuid)
-    let isSongListPathExist = await window.electron.ipcRenderer.invoke(
-      'dirPathExists',
-      songListPath
-    )
+    const songListPath = libraryUtils.findDirPathByUuid(props.uuid)
+    let isSongListPathExist = false
+    try {
+      isSongListPathExist = Boolean(
+        await window.electron.ipcRenderer.invoke('dirPathExists', songListPath)
+      )
+    } catch {
+      return
+    }
+    if (disposed || seq !== latestDialogItemClickSeq) return
     if (!isSongListPathExist) {
       await confirm({
         title: t('common.error'),
         content: [t('library.notExistOnDisk')],
         confirmShow: false
       })
-      deleteDir()
+      if (!disposed) deleteDir()
       return
     }
   }
   if (isDialogListType(dirData)) {
+    if (!dirData.dirName || runtime.creatingSongListUUID === props.uuid) return
     selectList()
   } else {
     dirChildRendered.value = true
@@ -413,10 +442,9 @@ const dirHandleClick = async () => {
 const emits = defineEmits(['dblClickSongList', 'markTreeSelected', 'setCreateFailed'])
 const dirHandleDblClick = () => {
   if (isDialogListType(dirData)) {
-    if (isSetDialog.value) {
-      if (!dirData.dirName || runtime.creatingSongListUUID === props.uuid) return
-      selectList()
-    }
+    if (!dirData.dirName || runtime.creatingSongListUUID === props.uuid) return
+    latestDialogItemClickSeq += 1
+    selectList()
     emits('dblClickSongList')
   }
 }
@@ -433,12 +461,11 @@ const renameDivValue = ref('')
 const myRenameInput = useTemplateRef('myRenameInput')
 const renameInputHintShow = ref(false)
 const renameInputHintText = ref('')
-const replaceParentFolderSegment = (filePath: string, nextFolderName: string) => {
-  const separator = filePath.includes('\\') && !filePath.includes('/') ? '\\' : '/'
-  const parts = filePath.split(/[/\\]/)
-  if (parts.length < 2) return filePath
-  parts[parts.length - 2] = nextFolderName
-  return parts.join(separator)
+const collectSubtreeUuids = (node: IDir, out: Set<string>) => {
+  if (node.uuid) out.add(node.uuid)
+  for (const child of node.children || []) {
+    collectSubtreeUuids(child, out)
+  }
 }
 
 const syncRenameValidation = () => {
@@ -474,35 +501,39 @@ const renameInputBlurHandle = async () => {
     return
   }
 
-  const nextName = validation.normalizedName
-  if (dirData.uuid === runtime.songsArea.songListUUID) {
-    for (const item of runtime.songsArea.songInfoArr) {
-      item.filePath = replaceParentFolderSegment(item.filePath, nextName)
-    }
-    for (let index = 0; index < runtime.songsArea.selectedSongFilePath.length; index++) {
-      runtime.songsArea.selectedSongFilePath[index] = replaceParentFolderSegment(
-        runtime.songsArea.selectedSongFilePath[index],
-        nextName
-      )
-    }
-  }
-  if (
-    dirData.uuid === runtime.playingData.playingSongListUUID &&
-    runtime.playingData.playingSong !== null
-  ) {
-    runtime.playingData.playingSong.filePath = replaceParentFolderSegment(
-      runtime.playingData.playingSong.filePath,
-      nextName
-    )
-    for (const item of runtime.playingData.playingSongListData) {
-      item.filePath = replaceParentFolderSegment(item.filePath, nextName)
-    }
-  }
-
-  dirData.dirName = nextName
+  const affectedUuids = new Set<string>()
+  collectSubtreeUuids(dirData, affectedUuids)
+  dirData.dirName = validation.normalizedName
   finishRenameInput(shouldRestoreFocus)
 
-  await libraryUtils.diffLibraryTreeExecuteFileOperation()
+  let success = false
+  try {
+    success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
+  } catch (error) {
+    console.error('Failed to rename playlist or folder', error)
+  }
+  if (!success) return
+  if (affectedUuids.has(runtime.playingData.playingSongListUUID)) {
+    runtime.playingData.playingSongListUUID = ''
+    runtime.playingData.playingSongListData = []
+    runtime.playingData.playingSong = null
+  }
+  const panesToReload: Array<{ pane: 'single' | 'left' | 'right'; uuid: string }> = []
+  for (const pane of ['single', 'left', 'right'] as const) {
+    const paneUuid = runtime.songsAreaPanels.panes[pane].songListUUID
+    if (affectedUuids.has(paneUuid)) {
+      panesToReload.push({ pane, uuid: paneUuid })
+      runtime.songsAreaPanels.panes[pane].songListUUID = ''
+    }
+  }
+  if (panesToReload.length > 0) {
+    await nextTick()
+    for (const { pane, uuid } of panesToReload) {
+      if (!runtime.songsAreaPanels.panes[pane].songListUUID) {
+        runtime.songsAreaPanels.panes[pane].songListUUID = uuid
+      }
+    }
+  }
 }
 const renameInputKeyDownEnter = () => {
   const result = syncRenameValidation()
@@ -652,13 +683,6 @@ const isTreeReorderAllowed = computed(() => {
   void libraryTreeSortRuleVersion.value
   return isLibraryTreeManualSort(dialogLibraryName.value)
 })
-import {
-  clearTreeGhostDrag,
-  hideTreeDragImage,
-  resolveTreeGhostKind,
-  startTreeGhostDrag,
-  treeGhostDraggingUuid
-} from '../libraryItem/treeGhostDrag'
 const canStartDialogItemDrag = computed(() => {
   return !!dirData?.dirName && !renameDivShow.value && isTreeReorderAllowed.value
 })

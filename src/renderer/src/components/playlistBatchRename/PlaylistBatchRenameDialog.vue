@@ -7,6 +7,9 @@ import BaseSelect from '@renderer/components/BaseSelect.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+
+useConfirmDialogPresence()
 import { t } from '@renderer/utils/translate'
 import type { BatchRenameSongListTarget } from './index'
 import openPresetManagerDialog from './presetManagerDialog'

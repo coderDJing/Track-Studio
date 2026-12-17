@@ -33,7 +33,10 @@ import { stampPlaylistSongsAddedAt } from '../../services/playlistAddedAt'
 import { updateSetItemFilePathReferences } from '../../setListDb'
 import { remapTrackVersionFile } from '../../services/trackVersions'
 import { assertLibraryMergeMutationAllowed } from '../../services/libraryMerge/runtime'
-import { beginImportSongsActivity } from '../../services/libraryMerge/operationActivity'
+import {
+  beginImportSongsActivity,
+  isImportSongsBusy
+} from '../../services/libraryMerge/operationActivity'
 import { scheduleCuratedLibrarySyncAfterLocalChange } from '../../cloudSyncScheduler'
 import { cancelStudioExportPicker, claimStudioExport } from '../../services/mixtapeStudioExports'
 import { prepareStudioExportImport } from '../../services/importStudioExport'
@@ -318,7 +321,10 @@ export function registerImportHandlers(
     }
   }
 
-  ipcMain.on('startImportSongs', (_e, formData: IImportSongsFormData) => importSongs(formData))
+  ipcMain.on('startImportSongs', (_e, formData: IImportSongsFormData) => {
+    if (isImportSongsBusy()) return
+    return importSongs(formData)
+  })
   ipcMain.handle(
     'mixtape:studio-import-export',
     async ({ sender }, request?: StudioExportImportRequest): Promise<StudioExportImportResult> => {

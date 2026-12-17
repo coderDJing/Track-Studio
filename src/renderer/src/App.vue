@@ -306,13 +306,12 @@ const {
   handleDevSongListTraceError
 } = useDevSongListTrace()
 
-let isExitCloudSyncConfirmOpen = false
-let isExitProgressingConfirmOpen = false
+let isExitConfirmOpen = false
 const requestMainWindowClose = async () => {
-  if (runtime.isProgressing === true) {
-    if (isExitProgressingConfirmOpen) return
-    isExitProgressingConfirmOpen = true
-    try {
+  if (isExitConfirmOpen) return
+  isExitConfirmOpen = true
+  try {
+    if (runtime.isProgressing === true) {
       const result = await confirm({
         title: t('common.exit'),
         content: [t('import.exitWhileTask'), t('import.exitWhileTaskDetail')],
@@ -322,14 +321,8 @@ const requestMainWindowClose = async () => {
         innerHeight: 240
       })
       if (result !== 'confirm') return
-    } finally {
-      isExitProgressingConfirmOpen = false
     }
-  }
 
-  if (runtime.cloudSync.syncing) {
-    if (isExitCloudSyncConfirmOpen) return
-    isExitCloudSyncConfirmOpen = true
     const confirmExitDuringCommit = () =>
       confirm({
         title: t('common.exit'),
@@ -338,7 +331,8 @@ const requestMainWindowClose = async () => {
         cancelText: t('common.cancel'),
         destructive: true
       })
-    try {
+
+    if (runtime.cloudSync.syncing) {
       if (runtime.cloudSync.cancelable) {
         const result = await confirm({
           title: t('common.exit'),
@@ -362,13 +356,11 @@ const requestMainWindowClose = async () => {
       } else if ((await confirmExitDuringCommit()) !== 'confirm') {
         return
       }
-    } finally {
-      isExitCloudSyncConfirmOpen = false
     }
-  }
 
-  try {
-    const curatedRunning = await window.electron.ipcRenderer.invoke('curatedLibrarySync/isRunning')
+    const curatedRunning = await window.electron.ipcRenderer
+      .invoke('curatedLibrarySync/isRunning')
+      .catch(() => false)
     if (curatedRunning) {
       const result = await confirm({
         title: t('common.exit'),
@@ -379,17 +371,24 @@ const requestMainWindowClose = async () => {
         innerHeight: 240
       })
       if (result !== 'confirm') return
-      await window.electron.ipcRenderer.invoke('curatedLibrarySync/cancel')
+      try {
+        const canceled = await window.electron.ipcRenderer.invoke('curatedLibrarySync/cancel')
+        if (canceled === false && (await confirmExitDuringCommit()) !== 'confirm') return
+      } catch (error) {
+        console.error('[curatedLibrarySync] cancel before exit failed', error)
+        if ((await confirmExitDuringCommit()) !== 'confirm') return
+      }
     }
-  } catch {}
 
-  window.electron.ipcRenderer.send('toggle-close')
+    window.electron.ipcRenderer.send('toggle-close')
+  } finally {
+    isExitConfirmOpen = false
+  }
 }
 
 const openDialog = async (item: string) => {
   if (item === '关于') item = 'menu.about'
   if (item === '第三方许可') item = 'menu.thirdPartyNotices'
-  if (runtime.librarySetupActive && !LIBRARY_SETUP_ALLOWED_DIALOGS.has(item)) return
   if (item === '访问 GitHub') item = 'menu.visitGithub'
   if (item === '访问官网') item = 'menu.visitWebsite'
   if (item === '检查更新') item = 'menu.checkUpdate'
@@ -406,6 +405,7 @@ const openDialog = async (item: string) => {
   if (item === '导入曲目指纹库文件') item = 'fingerprints.importDatabase'
   if (item === '导入指纹库文件') item = 'fingerprints.importDatabase'
   if (item === '全局搜歌') item = 'menu.globalSongSearch'
+  if (runtime.librarySetupActive && !LIBRARY_SETUP_ALLOWED_DIALOGS.has(item)) return
 
   const browseMode = mainWindowBrowseModeOptions.find((option) => option.menuKey === item)
   if (browseMode) {
@@ -440,6 +440,7 @@ const openDialog = async (item: string) => {
       canCopyText: true,
       innerHeight: 320
     })
+    return
   }
   if (item === 'menu.thirdPartyNotices') {
     window.electron.ipcRenderer.send('openLocalBrowser', GITHUB_THIRD_PARTY_NOTICES_URL)
@@ -447,9 +448,11 @@ const openDialog = async (item: string) => {
   }
   if (item === 'menu.visitGithub') {
     window.electron.ipcRenderer.send('openLocalBrowser', GITHUB_REPO_URL)
+    return
   }
   if (item === 'menu.visitWebsite') {
     window.electron.ipcRenderer.send('openLocalBrowser', GITHUB_PAGES_URL)
+    return
   }
   if (item === 'menu.checkUpdate') {
     window.electron.ipcRenderer.send('checkForUpdates')
@@ -580,7 +583,7 @@ const handleOpenSettingsRequest = (payload: unknown) => {
 }
 
 const closeSettingsDialog = () => {
-  activeDialog.value = ''
+  if (activeDialog.value === 'settings') activeDialog.value = ''
   settingsInitialPage.value = undefined
   settingsInitialSettingId.value = undefined
 }

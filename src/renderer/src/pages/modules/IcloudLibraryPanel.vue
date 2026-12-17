@@ -19,7 +19,10 @@ import {
   openMusicSearch,
   getMusicSearchOpenFailedMessageKey
 } from '@renderer/utils/musicSearch'
-import { cancelIcloudLocalAction } from '@renderer/utils/icloudPrepareLocal'
+import {
+  cancelIcloudLocalAction,
+  isIcloudLocalActionPending
+} from '@renderer/utils/icloudPrepareLocal'
 import {
   createIcloudSongMenuArr,
   handleIcloudSongMenuChoice
@@ -473,14 +476,16 @@ function cancel(song: ISongInfo) {
   playbackEpoch++
   cancelCloudPlayback(song.filePath)
 }
-function markEvicted(relative: string) {
-  const entry = entries.value.find(
-    (row) =>
-      row.relativePath === relative ||
-      row.relativePath.replace(/(^|\/)\.([^/]+)\.icloud$/, '$1$2') === relative
+const findByRelative = (relative: string) =>
+  entries.value.find(
+    (row) => row.relativePath === relative || logicalRelative(row.relativePath) === relative
   )
-  if (!entry) return
-  entry.residency = 'cloud'
+const cancelWaitingPlayback = () => {
+  for (const p of songs.value) if (waiting(p) && !isIcloudLocalActionPending(p.filePath)) cancel(p)
+}
+function markEvicted(relative: string) {
+  const entry = findByRelative(relative)
+  if (entry) entry.residency = 'cloud'
 }
 function rememberDeckAnalysis(relative: string, filePath = '') {
   rememberIcloudAnalysisPath(analysisPathToRelative, filePath, relative)
@@ -493,11 +498,7 @@ function rememberDeckAnalysis(relative: string, filePath = '') {
   })
 }
 function markLocalized(relative: string) {
-  const entry = entries.value.find(
-    (row) =>
-      row.relativePath === relative ||
-      row.relativePath.replace(/(^|\/)\.([^/]+)\.icloud$/, '$1$2') === relative
-  )
+  const entry = findByRelative(relative)
   if (!entry) return
   entry.residency = 'local'
   covers.refreshVisible()
@@ -505,7 +506,7 @@ function markLocalized(relative: string) {
   void playMetadataLoader.load([{ ...entry, relativePath: relative }], rootToken.value)
 }
 async function loadOnDeck(song: ISongInfo, deck: 'top' | 'bottom') {
-  for (const pending of songs.value) if (waiting(pending)) cancel(pending)
+  cancelWaitingPlayback()
   const epoch = ++playbackEpoch,
     entry = findEntry(song),
     token = rootToken.value
@@ -532,7 +533,7 @@ async function play(song: ISongInfo, event?: MouseEvent | KeyboardEvent) {
     await loadOnDeck(song, deck)
     return
   }
-  for (const pending of songs.value) if (waiting(pending)) cancel(pending)
+  cancelWaitingPlayback()
   const epoch = ++playbackEpoch,
     entry = findEntry(song),
     token = rootToken.value
@@ -621,14 +622,14 @@ async function context(event: MouseEvent, song: ISongInfo) {
       songs: selectedSongs.length ? selectedSongs : [song],
       anchor: song,
       visibleSongs: songs.value,
-      onLocalized: markLocalized,
-      onChanged: afterCloudWrite,
+      onLocalized: (rel) => alive && token === rootToken.value && markLocalized(rel),
+      onChanged: (chg) => alive && token === rootToken.value && afterCloudWrite(chg),
       localRelativePaths: entries.value
         .filter((entry) => selected.value.includes(keyFor(entry)) && entry.residency === 'local')
-        .map((entry) => entry.relativePath.replace(/(^|\/)\.([^/]+)\.icloud$/, '$1$2')),
+        .map((entry) => logicalRelative(entry.relativePath)),
       rootToken: token,
-      onEvicted: markEvicted,
-      onAnalysisBound: rememberAnalysis
+      onEvicted: (rel) => alive && token === rootToken.value && markEvicted(rel),
+      onAnalysisBound: (rows) => alive && token === rootToken.value && rememberAnalysis(rows)
     })
   }
 }
@@ -777,6 +778,7 @@ function keydown(event: KeyboardEvent) {
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
     event.preventDefault()
     event.stopPropagation()
+    const token = rootToken.value
     const selectedSongs = songs.value.filter((item) => selected.value.includes(item.filePath))
     if (!selectedSongs.length) return
     void handleIcloudSongMenuChoice({
@@ -784,8 +786,8 @@ function keydown(event: KeyboardEvent) {
       songs: selectedSongs,
       anchor: selectedSongs[0],
       visibleSongs: songs.value,
-      onLocalized: markLocalized,
-      onChanged: afterCloudWrite
+      onLocalized: (rel) => alive && token === rootToken.value && markLocalized(rel),
+      onChanged: (chg) => alive && token === rootToken.value && afterCloudWrite(chg)
     })
   } else if (event.key === 'Enter') {
     if (event.repeat) return

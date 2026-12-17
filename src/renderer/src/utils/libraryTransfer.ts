@@ -9,6 +9,7 @@ import { t } from './translate'
 import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
 import { isQqPlaylistUuid } from '@shared/qqMusic'
 import { NETEASE_DOWNLOADED_UUID, isNeteasePlaylistUuid } from '@shared/netease'
+import { resolvePlaybackEffectiveSourceUuid } from '@renderer/pages/modules/songPlayer/playbackSavedFilterSource'
 
 export type LibraryTransferActionMode = 'move' | 'copy'
 export type LibraryTransferTarget =
@@ -60,7 +61,12 @@ export const resolveLibraryTransferActionModeForPlayback = (
   if (isExternalDjPlaybackSource(songListUUID, song || null)) {
     return 'copy'
   }
-  return resolveLibraryTransferActionModeForSongList(songListUUID)
+  if (song?.setItemId || song?.mixtapeItemId) {
+    return 'copy'
+  }
+  return resolveLibraryTransferActionModeForSongList(
+    resolvePlaybackEffectiveSourceUuid(songListUUID, song)
+  )
 }
 
 export const resolveLibraryTransferActionLabelKey = (

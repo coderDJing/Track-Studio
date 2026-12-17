@@ -21,6 +21,9 @@ vi.mock('../../log', () => ({
   log: { error: console.error, warn: vi.fn(), info: vi.fn(), debug: vi.fn() }
 }))
 vi.mock('../backgroundOrchestrator', () => ({ requestBackgroundTaskExecution: vi.fn() }))
+vi.mock('../playlistViewSnapshotService', () => ({
+  invalidatePlaylistViewSnapshotsByPaths: vi.fn()
+}))
 vi.mock('../keyAnalysisQueue', () => ({ cancelKeyAnalysisForPaths: vi.fn() }))
 vi.mock('./duplicateCueReview', () => ({ clearDuplicateCueReviews: vi.fn() }))
 vi.mock('./probeWorker', () => ({ cancelCollectionHealthProbes: vi.fn() }))

@@ -42,6 +42,7 @@ const tracks = shallowRef<SetAutoOrderSong[]>([])
 const blocks = shallowRef<SetOrderBlock[]>([])
 const selectedIds = ref<string[]>([])
 const selectionAnchor = ref(-1)
+const selectionFocus = ref(-1)
 const previewOrderIds = ref<string[] | null>(null)
 const draggingIds = ref<string[]>([])
 const blocksDirty = ref(false)
@@ -195,7 +196,7 @@ const displayKey = (song: SetAutoOrderSong) =>
 
 const {
   undo,
-  currentOrderOptions,
+  recalculateLocalPlans,
   loadPreview,
   close,
   locate,
@@ -225,6 +226,7 @@ const {
   blocks,
   selectedIds,
   selectionAnchor,
+  selectionFocus,
   previewOrderIds,
   draggingIds,
   blocksDirty,
@@ -260,6 +262,7 @@ const {
   plans,
   selectedIds,
   selectionAnchor,
+  selectionFocus,
   previewOrderIds,
   draggingIds,
   blocksDirty,
@@ -273,7 +276,9 @@ const {
   blockByItem,
   rowsRoot: rowsBody,
   viewportElement: viewport,
-  resolveOrderOptions: currentOrderOptions
+  onRecalculatePlans: () => {
+    void recalculateLocalPlans()
+  }
 })
 
 const handleEscape = (event: KeyboardEvent) => {
@@ -339,6 +344,7 @@ function onPanelKeydown(event: KeyboardEvent) {
     event.preventDefault()
     selectedIds.value = [...ids]
     selectionAnchor.value = 0
+    selectionFocus.value = ids.length - 1
     return
   }
   if (
@@ -358,7 +364,11 @@ function onPanelKeydown(event: KeyboardEvent) {
       previewOrderIds.value = moved.next
       selectedIds.value = moved.next.filter((id) => moved.movingSet.has(id))
       const firstMoved = moved.next.findIndex((id) => moved.movingSet.has(id))
-      if (firstMoved >= 0) scrollPositionIntoView(firstMoved)
+      if (firstMoved >= 0) {
+        selectionAnchor.value = firstMoved
+        selectionFocus.value = firstMoved
+        scrollPositionIntoView(firstMoved)
+      }
     }
     return
   }
@@ -382,12 +392,14 @@ function onPanelKeydown(event: KeyboardEvent) {
       selectedIds.value,
       selectionAnchor.value,
       event.key,
-      event.shiftKey
+      event.shiftKey,
+      selectionFocus.value
     )
     if (next) {
       event.preventDefault()
       selectedIds.value = next.selectedIds
       selectionAnchor.value = next.anchorIndex
+      selectionFocus.value = next.focusIndex
       scrollPositionIntoView(next.focusIndex)
     }
   }
@@ -579,7 +591,9 @@ onUnmounted(() => {
                         t('playlist.setAutoOrderOpener')
                       }}</span>
                       <span
-                        v-else-if="keepLast && preview.length > 1 && position === preview.length - 1"
+                        v-else-if="
+                          keepLast && preview.length > 1 && position === preview.length - 1
+                        "
                         class="set-auto-order-opener"
                         >{{ t('playlist.setAutoOrderCloser') }}</span
                       >

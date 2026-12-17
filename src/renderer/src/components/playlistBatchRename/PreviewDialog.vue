@@ -28,7 +28,7 @@ const props = defineProps<{
   items: IBatchRenamePreviewItem[]
 }>()
 
-const emits = defineEmits(['close'])
+const emits = defineEmits(['close', 'background'])
 const runtime = useRuntimeStore()
 useConfirmDialogPresence()
 const { dialogVisible, closing, closeWithAnimation } = useDialogTransition()
@@ -388,6 +388,7 @@ const selectCloseAction = async (action: string) => {
   if (action === 'enter') {
     backgrounded.value = true
     dialogVisible.value = false
+    emits('background')
     return
   }
   if (action === 'reset') {
@@ -405,6 +406,7 @@ const selectCloseAction = async (action: string) => {
       if (executionTaskId.value === taskId) {
         backgrounded.value = true
         dialogVisible.value = false
+        emits('background')
       }
     } catch (error) {
       if (executionTaskId.value === taskId) {

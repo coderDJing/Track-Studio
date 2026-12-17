@@ -10,6 +10,9 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useEditMetadataDialog } from './useEditMetadataDialog'
 import type { ISongInfo, ITrackMetadataDetail } from 'src/types/globals'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+
+useConfirmDialogPresence()
 
 const props = defineProps<{
   filePath: string

@@ -596,6 +596,14 @@ export function useSongItemContextMenu(
         return null
       }
       case 'metadata.autoFillMenu': {
+        if (runtime.isProgressing) {
+          await confirm({
+            title: t('dialog.hint'),
+            content: [t('import.waitForTask')],
+            confirmShow: false
+          })
+          return null
+        }
         const selectedFiles = resolveSelectedFilePaths()
         if (!selectedFiles.length) {
           await confirm({

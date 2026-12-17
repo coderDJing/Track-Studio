@@ -692,6 +692,10 @@ export function useLibraryContextMenu({
         break
       }
       case 'metadata.autoFillMenu': {
+        if (runtime.isProgressing) {
+          await confirmTaskBusy()
+          return
+        }
         const operateUuids = getOperateUuids()
         const refreshUuids = [
           ...collectSongListUuids(operateUuids),
@@ -709,6 +713,10 @@ export function useLibraryContextMenu({
           return
         }
         warnAcoustIdMissing()
+        if (runtime.isProgressing) {
+          await confirmTaskBusy()
+          return
+        }
         runtime.isProgressing = true
         let summary: IMetadataAutoFillSummary | null = null
         let hadError = false

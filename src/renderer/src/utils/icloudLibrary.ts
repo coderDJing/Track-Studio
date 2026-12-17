@@ -208,6 +208,8 @@ export async function copyIcloudSongGroupsToCloud(
   }
 }
 
+let exportAuthorizing = false
+
 export function openIcloudExportGroups(
   groups: IcloudExportGroup[],
   directory?: string,
@@ -226,15 +228,15 @@ export function openIcloudExportGroups(
     )
     return
   }
+  if (icloudTransfer.busy || exportAuthorizing) return
   const explicit = directory !== undefined || (icloudOpen.value && icloudDirectorySelected.value)
   const target = directory ?? icloudDirectory.value
   const rootToken = token ?? icloudState.value?.rootToken
+  exportAuthorizing = true
   icloudOpen.value = true
-  if (!icloudTransfer.busy) {
-    icloudTransfer.error = ''
-    icloudTransfer.results = []
-    icloudTransfer.progress = null
-  }
+  icloudTransfer.error = ''
+  icloudTransfer.results = []
+  icloudTransfer.progress = null
   void (async () => {
     try {
       const chosen = explicit
@@ -256,7 +258,11 @@ export function openIcloudExportGroups(
         chosen.token
       )
     } catch (reason) {
-      icloudTransfer.error = reason instanceof Error ? reason.message : 'failed'
+      if (!icloudTransfer.busy) {
+        icloudTransfer.error = reason instanceof Error ? reason.message : 'failed'
+      }
+    } finally {
+      exportAuthorizing = false
     }
   })()
 }
@@ -267,15 +273,17 @@ export function openIcloudExport(
   directory?: string,
   token?: string
 ): Promise<{ canceled: boolean; results: IcloudCopyItem[] }> {
+  if (icloudTransfer.busy || exportAuthorizing) {
+    return Promise.resolve({ canceled: true, results: [] })
+  }
   const explicit = directory !== undefined || (icloudOpen.value && icloudDirectorySelected.value)
   const target = directory ?? icloudDirectory.value
   const rootToken = token ?? icloudState.value?.rootToken
+  exportAuthorizing = true
   icloudOpen.value = true
-  if (!icloudTransfer.busy) {
-    icloudTransfer.error = ''
-    icloudTransfer.results = []
-    icloudTransfer.progress = null
-  }
+  icloudTransfer.error = ''
+  icloudTransfer.results = []
+  icloudTransfer.progress = null
   return (async () => {
     try {
       const chosen = explicit
@@ -300,8 +308,12 @@ export function openIcloudExport(
       )
       return { canceled: false, results }
     } catch (reason) {
-      icloudTransfer.error = reason instanceof Error ? reason.message : 'failed'
+      if (!icloudTransfer.busy) {
+        icloudTransfer.error = reason instanceof Error ? reason.message : 'failed'
+      }
       return { canceled: false, results: [] }
+    } finally {
+      exportAuthorizing = false
     }
   })()
 }

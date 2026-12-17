@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import hotkeys from 'hotkeys-js'
 import { t } from '@renderer/utils/translate'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -461,8 +462,16 @@ const onProfileWheel = (event: WheelEvent) => {
 }
 
 const onWindowKeydown = (event: KeyboardEvent) => {
-  if (!dialogVisible.value || event.defaultPrevented || event.isComposing) return
-  if (document.querySelector('.confirm-dialog, [data-confirm-dialog]')) return
+  if (
+    !dialogVisible.value ||
+    isClosing.value ||
+    confirmingClose.value ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    hotkeys.getScope() !== titleId
+  )
+    return
   const mod = event.ctrlKey || event.metaKey
   if (mod && !event.altKey && !event.shiftKey && event.key === 'Enter') {
     if (!primaryActionDisabled.value) {
@@ -472,8 +481,12 @@ const onWindowKeydown = (event: KeyboardEvent) => {
     return
   }
   if (mod || event.altKey || event.shiftKey || event.repeat) return
-  if (event.target instanceof Element && event.target.closest('input, select, textarea')) return
-  if (hasReadyStems.value && event.key >= '1' && event.key <= '4') {
+  if (
+    event.target instanceof Element &&
+    event.target.closest('input, select, textarea, [contenteditable]')
+  )
+    return
+  if (hasReadyStems.value && !starting.value && event.key >= '1' && event.key <= '4') {
     const stem = stemRows.value[Number(event.key) - 1]
     const controller = stem ? stemPreviewById.get(stem.id) : undefined
     if (controller?.togglePlayback) {
@@ -498,6 +511,7 @@ const onWindowKeydown = (event: KeyboardEvent) => {
     void selectProfile(nextProfile)
   } else if (
     hasReadyStems.value &&
+    !starting.value &&
     event.code === 'KeyE' &&
     !exportingStem.value &&
     !isSeparating.value
@@ -506,6 +520,7 @@ const onWindowKeydown = (event: KeyboardEvent) => {
     void exportStems('all')
   } else if (
     hasReadyStems.value &&
+    !starting.value &&
     (event.code === 'Space' || event.key === ' ') &&
     !(event.target instanceof Element && event.target.closest('button'))
   ) {

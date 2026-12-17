@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, type ComputedRef, type ShallowRef } from 'v
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { t } from '@renderer/utils/translate'
+import confirm from '@renderer/components/confirmDialog'
 import dropIntoDialog from '@renderer/components/dropIntoDialog'
 import {
   MIXTAPE_DRAG_SESSION_MIME,
@@ -397,19 +398,34 @@ export const useSongsAreaDragAndDrop = (options: UseSongsAreaDragAndDropOptions)
     }
 
     if (event.dataTransfer === null || !options.songsAreaState.songListUUID) return
+    const targetSongListUuid = options.songsAreaState.songListUUID
     const filePaths = Array.from(event.dataTransfer.files)
       .map((item) => window.api.showFilesPath(item))
       .filter((item): item is string => typeof item === 'string' && item.length > 0)
     if (!filePaths.length) return
-    const libraryName = options.resolveCoreLibraryNameBySongListUUID(
-      options.songsAreaState.songListUUID
-    )
+    const libraryName = options.resolveCoreLibraryNameBySongListUUID(targetSongListUuid)
     if (!libraryName) return
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
     const result = await dropIntoDialog({
-      songListUuid: options.songsAreaState.songListUUID,
+      songListUuid: targetSongListUuid,
       libraryName
     })
     if (result === 'cancel') return
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
     runtime.importingSongListUUID = result.importingSongListUUID
     runtime.isProgressing = true
     window.electron.ipcRenderer.send('startImportSongs', {

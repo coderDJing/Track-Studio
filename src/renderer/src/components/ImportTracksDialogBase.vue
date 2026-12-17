@@ -7,6 +7,7 @@ import DialogActionFooter from './DialogActionFooter.vue'
 import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import selectSongListDialog from './selectSongListDialog.vue'
+import showConfirmDialog from '@renderer/components/confirmDialog'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import hintIconAsset from '@renderer/assets/hint.svg?asset'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
@@ -262,6 +263,14 @@ const confirm = () => {
     return
   }
   validationError.value = ''
+  if (props.mode === 'scan' && runtime.isProgressing) {
+    void showConfirmDialog({
+      title: t('dialog.hint'),
+      content: [t('import.waitForTask')],
+      confirmShow: false
+    })
+    return
+  }
   closing.value = true
 
   if (props.mode === 'playlistImport' || props.mode === 'neteaseCopy') {

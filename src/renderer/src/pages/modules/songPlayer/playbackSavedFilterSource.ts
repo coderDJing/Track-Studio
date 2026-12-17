@@ -101,7 +101,8 @@ export const resolvePlaybackChangedPlaylistUuids = (
 export const removePlayingSavedFilterVirtualItem = async (
   runtime: ReturnType<typeof useRuntimeStore>,
   listUuid: string,
-  song: ISongInfo
+  song: ISongInfo,
+  options?: { beforeEmit?: (itemId: string) => void }
 ): Promise<{ handled: boolean; itemId?: string }> => {
   const savedLibrary = resolvePlaybackSavedFilterLibrary(runtime, listUuid, song)
   if (savedLibrary !== 'SetLibrary' && savedLibrary !== 'MixtapeLibrary') {
@@ -112,6 +113,7 @@ export const removePlayingSavedFilterVirtualItem = async (
     const itemId = String(song.setItemId || '').trim()
     if (!itemId) return { handled: true }
     await window.electron.ipcRenderer.invoke('setList:remove-items', [itemId])
+    options?.beforeEmit?.(itemId)
     emitter.emit('songsRemoved', { listUUID: listUuid, itemIds: [itemId] })
     if (sourceUuid) {
       emitter.emit('songsRemoved', { listUUID: sourceUuid, itemIds: [itemId] })
@@ -126,6 +128,7 @@ export const removePlayingSavedFilterVirtualItem = async (
     playlistId: sourceUuid,
     itemIds: [itemId]
   })
+  options?.beforeEmit?.(itemId)
   emitter.emit('songsRemoved', { listUUID: listUuid, itemIds: [itemId] })
   emitter.emit('songsRemoved', { listUUID: sourceUuid, itemIds: [itemId] })
   emitter.emit('playlistContentChanged', { uuids: [sourceUuid] })
@@ -202,6 +205,16 @@ export const syncRemovedPlaybackSourceItemIds = (
       listUUID: sourceListUuid,
       itemIds: removedItemIds
     })
+    const sourceUuid = isSavedSongFilterUuid(sourceListUuid)
+      ? String(song?.savedFilterSourceUuid || '').trim()
+      : ''
+    if (sourceUuid && sourceUuid !== sourceListUuid) {
+      emitter.emit('songsRemoved', {
+        listUUID: sourceUuid,
+        itemIds: removedItemIds
+      })
+      emitter.emit('setList/itemsChanged', { uuids: [sourceUuid] })
+    }
     const changedUuids = resolvePlaybackChangedPlaylistUuids(sourceListUuid, song)
     if (changedUuids.length > 0) {
       emitter.emit('playlistContentChanged', { uuids: changedUuids })

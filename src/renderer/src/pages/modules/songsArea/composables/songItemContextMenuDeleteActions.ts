@@ -343,40 +343,69 @@ const handleDeleteSelected = async (
         }))
         .filter((group) => group.itemIds.length > 0)
       if (!groups.length) return null
+      const removedGroups: Array<{ sourceUuid: string; itemIds: string[] }> = []
       const removedIds: string[] = []
       const affectedUuids: string[] = []
-      for (const group of groups) {
-        await window.electron.ipcRenderer.invoke('mixtape:remove', {
-          playlistId: group.sourceUuid,
-          itemIds: [...group.itemIds]
-        })
-        removedIds.push(...group.itemIds)
-        affectedUuids.push(group.sourceUuid)
-      }
-      songsAreaState.selectedSongFilePath.length = 0
-      emitter.emit('playlistContentChanged', { uuids: affectedUuids })
-      emitter.emit('songsRemoved', {
-        listUUID: songsAreaState.songListUUID,
-        itemIds: [...removedIds]
-      })
-      for (const group of groups) {
-        emitter.emit('songsRemoved', {
-          listUUID: group.sourceUuid,
-          itemIds: [...group.itemIds]
-        })
+      try {
+        for (const group of groups) {
+          await window.electron.ipcRenderer.invoke('mixtape:remove', {
+            playlistId: group.sourceUuid,
+            itemIds: [...group.itemIds]
+          })
+          removedGroups.push(group)
+          removedIds.push(...group.itemIds)
+          affectedUuids.push(group.sourceUuid)
+        }
+      } finally {
+        if (removedIds.length > 0) {
+          if (songsAreaState.songListUUID === sourceSongListUUID) {
+            songsAreaState.selectedSongFilePath.length = 0
+          }
+          if (
+            runtime.playingData.playingSongListUUID === sourceSongListUUID &&
+            runtime.playingData.playingSong?.mixtapeItemId &&
+            removedIds.includes(runtime.playingData.playingSong.mixtapeItemId)
+          ) {
+            runtime.playingData.playingSongListUUID = ''
+            runtime.playingData.playingSongListData = []
+            runtime.playingData.playingSong = null
+          }
+          emitter.emit('playlistContentChanged', { uuids: affectedUuids })
+          emitter.emit('songsRemoved', {
+            listUUID: sourceSongListUUID,
+            itemIds: [...removedIds]
+          })
+          for (const group of removedGroups) {
+            emitter.emit('songsRemoved', {
+              listUUID: group.sourceUuid,
+              itemIds: [...group.itemIds]
+            })
+          }
+        }
       }
       return { action: 'songsRemoved', itemIds: [...removedIds] }
     }
     const itemIds = ctx.resolveSelectedItemIds(currentSelectedKeys)
     if (!itemIds.length) return null
     await window.electron.ipcRenderer.invoke('mixtape:remove', {
-      playlistId: songsAreaState.songListUUID,
+      playlistId: sourceSongListUUID,
       itemIds: [...itemIds]
     })
-    songsAreaState.selectedSongFilePath.length = 0
-    emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
+    if (songsAreaState.songListUUID === sourceSongListUUID) {
+      songsAreaState.selectedSongFilePath.length = 0
+    }
+    if (
+      runtime.playingData.playingSongListUUID === sourceSongListUUID &&
+      runtime.playingData.playingSong?.mixtapeItemId &&
+      itemIds.includes(runtime.playingData.playingSong.mixtapeItemId)
+    ) {
+      runtime.playingData.playingSongListUUID = ''
+      runtime.playingData.playingSongListData = []
+      runtime.playingData.playingSong = null
+    }
+    emitter.emit('playlistContentChanged', { uuids: [sourceSongListUUID] })
     emitter.emit('songsRemoved', {
-      listUUID: songsAreaState.songListUUID,
+      listUUID: sourceSongListUUID,
       itemIds: [...itemIds]
     })
     return { action: 'songsRemoved', itemIds: [...itemIds] }

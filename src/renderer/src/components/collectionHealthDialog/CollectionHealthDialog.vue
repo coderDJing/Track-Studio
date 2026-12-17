@@ -14,6 +14,7 @@ import DuplicateCueReview from './DuplicateCueReview.vue'
 import CollectionHealthDuplicatePanel from './CollectionHealthDuplicatePanel.vue'
 import CollectionHealthCoverPreview from './CollectionHealthCoverPreview.vue'
 import { useCollectionHealthDialog } from './useCollectionHealthDialog'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import type {
   CollectionHealthAlbumGroup,
   CollectionHealthAlbumVariant,
@@ -31,6 +32,7 @@ const shell = useTemplateRef<HTMLElement>('shell')
 const coverPreviewRef =
   useTemplateRef<InstanceType<typeof CollectionHealthCoverPreview>>('coverPreviewRef')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
+useConfirmDialogPresence()
 
 const {
   snapshot,

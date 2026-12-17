@@ -458,17 +458,51 @@ export const handleDrop = async (
       if (runtime.songDragActive && runtime.draggingSongFilePaths.length > 0) {
         return false
       }
-      // 处理外部文件拖入
-      const filePaths = []
-      for (let item of Array.from(e.dataTransfer.files)) {
-        filePaths.push(window.api.showFilesPath(item))
+      if (runtime.isProgressing) {
+        await confirm({
+          title: t('dialog.hint'),
+          content: [t('import.waitForTask')],
+          confirmShow: false
+        })
+        return false
       }
+      // 处理外部文件拖入
+      const filePaths: string[] = []
+      for (let item of Array.from(e.dataTransfer.files)) {
+        const resolvedPath = window.api.showFilesPath(item)
+        if (typeof resolvedPath === 'string' && resolvedPath.length > 0) {
+          filePaths.push(resolvedPath)
+        }
+      }
+      if (!filePaths.length) {
+        return false
+      }
+      const targetDirPath = String(libraryUtils.findDirPathByUuid(dirData.uuid) || '').replace(
+        /\\/g,
+        '/'
+      )
+      const targetLibraryName =
+        targetDirPath === 'library/FilterLibrary' ||
+        targetDirPath.startsWith('library/FilterLibrary/')
+          ? 'FilterLibrary'
+          : targetDirPath === 'library/CuratedLibrary' ||
+              targetDirPath.startsWith('library/CuratedLibrary/')
+            ? 'CuratedLibrary'
+            : runtime.libraryAreaSelected
       let result = await dropIntoDialog({
         songListUuid: dirData.uuid,
-        libraryName: runtime.libraryAreaSelected
+        libraryName: targetLibraryName
       })
 
       if (result === 'cancel') {
+        return false
+      }
+      if (runtime.isProgressing) {
+        await confirm({
+          title: t('dialog.hint'),
+          content: [t('import.waitForTask')],
+          confirmShow: false
+        })
         return false
       }
 

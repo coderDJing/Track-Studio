@@ -12,6 +12,7 @@ import {
 } from '@shared/duplicateCueMerge'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
+import { useRuntimeStore } from '@renderer/stores/runtime'
 
 type Job = { group: CollectionHealthDuplicateGroup; keepFilePath: string }
 export type DuplicateReview = {
@@ -26,8 +27,10 @@ export const readyForBatch = (g: CuePreview) =>
 export function useDuplicateCueReview(
   requestId: Readonly<Ref<number>>,
   busy: Ref<boolean>,
-  setSnapshot: (s: CollectionHealthSnapshot | null) => void
+  setSnapshot: (s: CollectionHealthSnapshot | null) => void,
+  onRemoved?: (response: CollectionHealthActionResponse) => void
 ) {
+  const runtime = useRuntimeStore()
   const review = shallowRef<DuplicateReview | null>(null)
   const progress = ref('')
   const heldGroups = ref<string[]>([])
@@ -117,8 +120,17 @@ export function useDuplicateCueReview(
   async function apply(choices: CueChoices, discard: boolean) {
     const pending = review.value
     if (disposed || !pending || busy.value || requestId.value !== pending.requestId) return
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
     const returnFocusTarget = opener
     busy.value = true
+    runtime.isProgressing = true
     const failed: string[] = []
     const held = new Set(pending.unavailable)
     try {
@@ -144,6 +156,7 @@ export function useDuplicateCueReview(
             })
           if (!result) throw Error('expired-preview')
           setSnapshot(result.snapshot)
+          onRemoved?.(result)
           if (result.failed.length) {
             held.add(keepFilePath)
             for (const { filePath, error } of result.failed) {
@@ -167,6 +180,7 @@ export function useDuplicateCueReview(
       review.value = null
       opener = null
     } finally {
+      runtime.isProgressing = false
       busy.value = false
       progress.value = ''
     }

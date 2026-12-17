@@ -335,6 +335,7 @@ const handleAutoFillMetadata = async () => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
   const filePath = runtime.playingData.playingSong?.filePath
   if (!filePath) return
+  if (await blockIfProgressing()) return
   closeMoreMenu()
   const lookupBlock = await explainAcoustIdLookupBlock()
   if (lookupBlock) {
@@ -344,6 +345,7 @@ const handleAutoFillMetadata = async () => {
       confirmShow: false
     })
   }
+  if (await blockIfProgressing()) return
   runtime.isProgressing = true
   let summary: IMetadataAutoFillSummary | null = null
   let hadError = false

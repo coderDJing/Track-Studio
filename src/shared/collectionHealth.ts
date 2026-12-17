@@ -229,6 +229,8 @@ export type CollectionHealthActionResponse = {
   /** 封面写入或撤销实际改到的曲目。 */
   applied?: CollectionHealthTrackRef[]
   coverUndo?: CollectionHealthCoverUndoRef[]
+  removed?: string[]
+  removedPlaylistUuids?: string[]
 }
 
 type CollectionHealthCoverWrite = CollectionHealthTrackRef & {

@@ -8,15 +8,28 @@ export default (options: { title: string; items: IBatchRenamePreviewItem[] }) =>
     const div = document.createElement('div')
     document.body.appendChild(div)
 
-    const onClose = () => {
+    let unmounted = false
+    let resolved = false
+    const unmount = () => {
+      if (unmounted) return
+      unmounted = true
       render(null, div)
       div.remove()
+    }
+    const onBackground = () => {
+      unmount()
+    }
+    const onClose = () => {
+      unmount()
+      if (resolved) return
+      resolved = true
       resolve()
     }
 
     const vnode = createVNode(PreviewDialog, {
       title: options.title,
       items: options.items,
+      onBackground,
       onClose
     })
     attachAppContext(vnode)

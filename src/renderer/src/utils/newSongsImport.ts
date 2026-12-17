@@ -14,10 +14,13 @@ export const isNewSongsImportLibrary = (
 ): libraryName is NewSongsImportLibrary =>
   libraryName === 'FilterLibrary' || libraryName === 'CuratedLibrary'
 
+let importDialogOpen = false
+
 export const openNewSongsImport = async (
   libraryName: NewSongsImportLibrary,
   options: NewSongsImportOptions = {}
 ) => {
+  if (importDialogOpen) return
   const runtime = useRuntimeStore()
   if (runtime.isProgressing) {
     await confirm({
@@ -28,10 +31,23 @@ export const openNewSongsImport = async (
     return
   }
 
-  await requestUserGuideStep('songsSource')
-  await scanNewSongDialog({
-    libraryName,
-    songListUuid: '',
-    openSongListAfterImport: options.openSongListAfterImport === true
-  })
+  importDialogOpen = true
+  try {
+    await requestUserGuideStep('songsSource')
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
+    await scanNewSongDialog({
+      libraryName,
+      songListUuid: '',
+      openSongListAfterImport: options.openSongListAfterImport === true
+    })
+  } finally {
+    importDialogOpen = false
+  }
 }

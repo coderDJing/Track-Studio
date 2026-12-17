@@ -12,6 +12,9 @@ import {
   type MusicBrainzDialogProps
 } from './composables/useMusicBrainzDialog'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+
+useConfirmDialogPresence()
 
 const props = withDefaults(defineProps<MusicBrainzDialogProps>(), {
   initialQuery: () => ({})

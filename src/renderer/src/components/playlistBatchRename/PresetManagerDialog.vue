@@ -7,6 +7,9 @@ import DialogActionFooter from '../DialogActionFooter.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
+import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
+
+useConfirmDialogPresence()
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import type { BatchRenameSongListTarget } from './index'

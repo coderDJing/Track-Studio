@@ -126,11 +126,17 @@ export function stepSetPreviewSelection(
   selectedIds: readonly string[],
   anchorIndex: number,
   key: 'ArrowUp' | 'ArrowDown' | 'Home' | 'End',
-  shiftKey: boolean
+  shiftKey: boolean,
+  focusIndex = -1
 ): { selectedIds: string[]; anchorIndex: number; focusIndex: number } | null {
   if (!orderedIds.length) return null
   const lastSelectId = selectedIds.at(-1)
-  const currentIdx = lastSelectId ? orderedIds.indexOf(lastSelectId) : anchorIndex
+  const currentIdx =
+    focusIndex >= 0 && focusIndex < orderedIds.length
+      ? focusIndex
+      : lastSelectId
+        ? orderedIds.indexOf(lastSelectId)
+        : anchorIndex
   const nextIdx =
     key === 'Home'
       ? 0

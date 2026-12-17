@@ -54,6 +54,7 @@ export async function prepareIcloudSongsForLocalAction(
 ): Promise<ISongInfo[] | null> {
   const list = (songs || []).filter((song) => song?.icloudOrigin)
   if (!list.length) return null
+  if (pending || pendingKey) cancelIcloudLocalAction()
   const batch = ++epoch
   const prepared: ISongInfo[] = []
   for (const song of list) {
@@ -77,7 +78,11 @@ export async function prepareIcloudSongsForLocalAction(
           requestId: id
         }
       )
-      if (batch !== epoch || source.rootToken !== icloudState.value?.rootToken) return null
+      if (batch !== epoch) return null
+      if (source.rootToken !== icloudState.value?.rootToken) {
+        setState(source.key, { state: 'failed', requestId: id, error: 'boundary' })
+        return null
+      }
       const filePath = String(result?.filePath || '').trim()
       if (!filePath) {
         setState(source.key, { state: 'failed', requestId: id, error: 'failed' })

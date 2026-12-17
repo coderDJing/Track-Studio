@@ -12,6 +12,10 @@ import {
 import { loadProbes } from './store'
 
 vi.mock('../libraryMerge/runtime', () => ({ isLibraryMergeMutationLocked: () => false }))
+vi.mock('../playlistViewSnapshotService', () => ({
+  invalidatePlaylistViewSnapshotsByPaths: vi.fn()
+}))
+vi.mock('../globalSongSearch', () => ({ markGlobalSongSearchDirty: vi.fn() }))
 vi.mock('../../recycleBinService', () => ({ moveFileToRecycleBin: vi.fn() }))
 vi.mock('./duplicateCueReview', () => ({
   clearDuplicateCueReviews: vi.fn(),

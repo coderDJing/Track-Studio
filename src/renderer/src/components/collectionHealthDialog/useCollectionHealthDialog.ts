@@ -28,6 +28,7 @@ import {
   normalizeFilePathForComparison
 } from '@shared/filePathComparison'
 import { fetchAcoustIdKeyStatus } from '@renderer/utils/acoustid'
+import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 
 const LOW_BITRATE_STORAGE_KEY = 'FRKB_COLLECTION_HEALTH_LOW_BITRATE'
 const DEFAULT_LOW_BITRATE = 192
@@ -340,12 +341,18 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
 
   const editTrack = async (hit: CollectionHealthTrackHit) => {
     if (!requestId.value || actionBusy.value || confirmPending) return
-    const result = await showEditMetadataDialog({ filePath: hit.filePath })
+    confirmPending = true
+    let result: Awaited<ReturnType<typeof showEditMetadataDialog>>
+    try {
+      result = await showEditMetadataDialog({ filePath: hit.filePath })
+    } finally {
+      confirmPending = false
+    }
     if (result === 'cancel') return
     emitter.emit('metadataBatchUpdated', {
       updates: [{ song: result.updatedSongInfo, oldFilePath: result.oldFilePath }]
     })
-    await startScan()
+    if (!disposed) await startScan()
   }
 
   const sameRef = (left: CollectionHealthTrackRef, right: CollectionHealthTrackRef) =>
@@ -670,11 +677,35 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     }
   }
 
-  const cueMerge = useDuplicateCueReview(requestId, actionBusy, setSnapshot)
+  const publishRemovedTracks = (response: CollectionHealthActionResponse | null) => {
+    const paths = response?.removed?.filter(Boolean) || []
+    if (!paths.length) return
+    emitter.emit('songsRemoved', { paths })
+    const uuids = [
+      ...new Set([...(response?.removedPlaylistUuids || []).filter(Boolean), RECYCLE_BIN_UUID])
+    ]
+    emitter.emit('playlistContentChanged', { uuids })
+    if (coverUndo.value.length) {
+      const removedKeys = new Set(paths.map((item) => filePathKey(item)))
+      coverUndo.value = coverUndo.value.filter(
+        (item) => !removedKeys.has(filePathKey(item.filePath))
+      )
+    }
+  }
+
+  const cueMerge = useDuplicateCueReview(requestId, actionBusy, setSnapshot, publishRemovedTracks)
 
   const removeTrack = async (hit: CollectionHealthTrackHit) => {
     const id = requestId.value
     if (!id || actionBusy.value || confirmPending) return
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
     const opener = captureActionOpener()
     confirmPending = true
     let result: Awaited<ReturnType<typeof confirm>>
@@ -693,7 +724,16 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       confirmPending = false
     }
     if (result !== 'confirm' || disposed || requestId.value !== id) return
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
     actionBusy.value = true
+    runtime.isProgressing = true
     try {
       const response = (await window.electron.ipcRenderer.invoke(
         'collection-health:remove-tracks',
@@ -704,6 +744,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
         return
       }
       setSnapshot(response?.snapshot ?? null)
+      publishRemovedTracks(response)
       if (response?.failed?.length) {
         if (disposed) return
         await confirm({
@@ -721,6 +762,7 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
       console.error('[collection-health] remove track failed', error)
       await showActionFailure(t('collectionHealth.actionUnavailable'))
     } finally {
+      runtime.isProgressing = false
       actionBusy.value = false
       await restoreActionFocus(opener)
     }

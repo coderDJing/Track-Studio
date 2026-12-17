@@ -721,7 +721,15 @@ export const useHorizontalBrowseAudioEditController = (
       leaveOpen.value
     )
       return
-    if (isTypingTarget(event) || (usbGrid.active.value && runtime.openConfirmDialogCount)) return
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      isTypingTarget(event) ||
+      runtime.openConfirmDialogCount > 0 ||
+      runtime.hotkeysScopesHeap.at(-1) !== 'windowGlobal'
+    )
+      return
     const ctrl = event.ctrlKey || event.metaKey
     if (ctrl && event.code === 'KeyS') {
       event.preventDefault()
