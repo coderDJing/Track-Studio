@@ -173,6 +173,7 @@ const exactInvokeChannels = new Set([
   'select-folder',
   'select-songFingerprintFile',
   'setSetting',
+  'song:set-track-attributes',
   'spotify:search',
   'sweepSongListCovers'
 ])
@@ -307,6 +308,7 @@ const exactListenChannels = new Set([
   'song-key-updated',
   'song-memory-cues-updated',
   'song-structure-updated',
+  'song-track-attributes-updated',
   'song-waveform-updated',
   'song-cart:paths-moved',
   'startup:state',

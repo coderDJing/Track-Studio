@@ -50,6 +50,16 @@ export type PioneerUsbWriteOperation =
     }
   | { kind: 'set-key'; trackId: number; key: string }
   | { kind: 'set-energy-comment'; trackId: number; commentTag: string }
+  | {
+      kind: 'set-track-attributes'
+      updates: PioneerUsbTrackAttributeUpdate[]
+    }
+
+export type PioneerUsbTrackAttributeUpdate = {
+  trackId: number
+  rating?: number
+  colorId?: number
+}
 
 export type PioneerUsbWriteRequest = {
   usbUuid?: string

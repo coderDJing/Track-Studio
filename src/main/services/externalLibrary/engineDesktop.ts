@@ -7,6 +7,10 @@ import type {
   ExternalLibrarySnapshot,
   ExternalLibraryTrack
 } from '../../../shared/externalLibrary'
+import {
+  mapEngineDjRatingToTrackRating,
+  toOptionalTrackRating
+} from '../../../shared/trackAttributes'
 import { mainFilePathKey } from '../../filePathComparison'
 import { decodeEnginePerformance, decodeEngineOverview } from './enginePerformance'
 
@@ -107,13 +111,20 @@ const groupBy = <T>(rows: T[], key: (row: T) => number) => {
 export const readEngineDesktop = async (source: string): Promise<ExternalLibrarySnapshot> =>
   withEngineDb(source, false, (db) => {
     const rootPath = engineRoot(source)
+    const trackColumns = new Set(
+      (db.prepare('PRAGMA table_info(Track)').all() as Array<{ name?: unknown }>).map((col) =>
+        String(col.name || '')
+      )
+    )
+    const ratingExpr = trackColumns.has('rating') ? 't.rating' : '0 AS rating'
     const tracks: ExternalLibraryTrack[] = []
     for (const row of db
       .prepare(
-        'SELECT t.id,t.path,t.title,t.artist,t.album,t.genre,t.label,t.comment,t.key,t.bpm,t.bpmAnalyzed,t.length,t.bitrate,t.year,t.dateAdded,t.fileType,t.isAvailable,a.hash FROM Track t LEFT JOIN AlbumArt a ON a.id=t.albumArtId ORDER BY t.id'
+        `SELECT t.id,t.path,t.title,t.artist,t.album,t.genre,t.label,t.comment,t.key,t.bpm,t.bpmAnalyzed,t.length,t.bitrate,${ratingExpr},t.year,t.dateAdded,t.fileType,t.isAvailable,a.hash FROM Track t LEFT JOIN AlbumArt a ON a.id=t.albumArtId ORDER BY t.id`
       )
       .iterate()) {
       if (typeof row.path !== 'string' || !row.path || /^\w+:\/\//.test(row.path)) continue
+      const mappedRating = toOptionalTrackRating(mapEngineDjRatingToTrackRating(row.rating))
       tracks.push({
         id: String(row.id),
         filePath: path.resolve(rootPath, row.path),
@@ -123,6 +134,7 @@ export const readEngineDesktop = async (source: string): Promise<ExternalLibrary
         genre: String(row.genre || ''),
         label: String(row.label || ''),
         comment: String(row.comment || ''),
+        ...(mappedRating ? { rating: mappedRating } : {}),
         coverPath:
           row.hash instanceof Uint8Array && row.hash.length === 20
             ? path.join(rootPath, 'Artwork', Buffer.from(row.hash).toString('base64url') + '.jpg')

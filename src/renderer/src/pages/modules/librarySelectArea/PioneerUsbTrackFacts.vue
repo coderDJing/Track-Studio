@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { formatPlayerTime } from '@shared/playerTime'
+import { getTrackColorDefinition } from '@shared/trackAttributes'
 import type { UsbCompareItem } from '@shared/pioneerUsbSync'
 import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
@@ -27,20 +28,34 @@ const fields = computed(() => {
       item.added,
       item.plays?.toString(),
       item.rating === undefined ? '' : item.rating + ' / 5',
+      item.colorId
+        ? item.colorName ||
+          (getTrackColorDefinition(item.colorId)
+            ? t(getTrackColorDefinition(item.colorId)!.i18nKey)
+            : '')
+        : '',
       item.comment,
       item.path
     ]
   }
   const [left, right] = props.items.map(get)
-  return ['recording', 'audio', 'album', 'added', 'plays', 'rating', 'comment', 'file'].flatMap(
-    (field, i) => {
-      if (field === props.omit || (!left[i] && !right[i])) return []
-      const label = ['rating', 'comment'].includes(field)
-        ? t('pioneerUsb.field.' + field)
-        : tr(field)
-      return [{ label, left: left[i], right: right[i] }]
-    }
-  )
+  return [
+    'recording',
+    'audio',
+    'album',
+    'added',
+    'plays',
+    'rating',
+    'color',
+    'comment',
+    'file'
+  ].flatMap((field, i) => {
+    if (field === props.omit || (!left[i] && !right[i])) return []
+    const label = ['rating', 'color', 'comment'].includes(field)
+      ? t('pioneerUsb.field.' + field)
+      : tr(field)
+    return [{ label, left: left[i], right: right[i] }]
+  })
 })
 </script>
 <template>

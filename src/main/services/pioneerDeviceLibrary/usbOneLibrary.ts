@@ -19,6 +19,7 @@ import {
 } from './usbOneLibraryCueProfile'
 import { resolvePioneerUsbKeyAssignment, type UsbKeyTableRow } from './usbKeyResolution'
 import { upsertFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
+import { isValidTrackColorId, isValidTrackRating } from '../../../shared/trackAttributes'
 
 const baseColumns: Record<string, string[]> = {
   content: ['content_id', 'path', 'analysisDataFilePath', 'image_id'],
@@ -352,7 +353,8 @@ export function mutateUsbOneLibraryCopy(
     mutation.deleteTrackIds.length ||
     mutation.deletePlaylistIds.length ||
     mutation.keyUpdates.length ||
-    mutation.commentUpdates.length
+    mutation.commentUpdates.length ||
+    mutation.attributeUpdates.length
   )
   // Playlist edits already require a writable private copy. Reuse that connection
   // for validation and mutation instead of deriving the SQLCipher key twice.
@@ -404,11 +406,12 @@ export function mutateUsbOneLibraryCopy(
       ...mutation.cueUpdates,
       ...mutation.gridUpdates,
       ...mutation.keyUpdates,
-      ...mutation.commentUpdates
+      ...mutation.commentUpdates,
+      ...mutation.attributeUpdates
     ]) {
       assertTracks([change.trackId])
       if (mutation.deleteTrackIds.includes(change.trackId))
-        throw new Error('标点/网格/调性/备注变更与曲目删除冲突')
+        throw new Error('标点/网格/调性/备注/评分颜色变更与曲目删除冲突')
     }
     for (const change of mutation.gridUpdates) {
       if (!Number.isSafeInteger(change.offsetMs) || Math.abs(change.offsetMs) > 60000) {
@@ -627,6 +630,108 @@ export function mutateUsbOneLibraryCopy(
               .get(change.trackId, nextComment)
           ) {
             throw new Error('OneLibrary 曲目备注读回不一致')
+          }
+        }
+      }
+      if (mutation.attributeUpdates.length) {
+        const needsRating = mutation.attributeUpdates.some((item) => item.rating !== undefined)
+        const needsColor = mutation.attributeUpdates.some((item) => item.colorId !== undefined)
+        const requiredCols = [
+          ...(needsRating ? ['rating'] : []),
+          ...(needsColor ? ['color_id'] : [])
+        ]
+        if (requiredCols.length) {
+          requireUsbOneLibraryColumns(schema, 'content', requiredCols)
+        }
+        const contentCols = new Set((schema.get('content') || []).map((col) => col.name))
+        const hasRatingCol = contentCols.has('rating')
+        const hasColorCol = contentCols.has('color_id')
+        const hasModifiedCol = contentCols.has('hasModified')
+        const hasInfoCountCol = contentCols.has('informationUpdateCount')
+
+        const definedColors = new Set<number>()
+        if (schema.has('color')) {
+          for (const row of usbOneLibraryRows(
+            db,
+            "SELECT color_id FROM color WHERE typeof(color_id) = 'integer' AND color_id BETWEEN 1 AND 8"
+          )) {
+            const id = Number(row.color_id)
+            if (Number.isInteger(id) && id >= 1 && id <= 8) definedColors.add(id)
+          }
+        }
+
+        const selectCols = [
+          hasRatingCol ? 'COALESCE(rating, 0) AS rating' : '0 AS rating',
+          hasColorCol ? 'COALESCE(color_id, 0) AS color_id' : '0 AS color_id',
+          hasInfoCountCol ? 'informationUpdateCount' : '0 AS informationUpdateCount'
+        ].join(', ')
+        const readCurrent = db.prepare<
+          [number],
+          { rating?: unknown; color_id?: unknown; informationUpdateCount?: unknown }
+        >(`SELECT ${selectCols} FROM content WHERE content_id = ?`)
+
+        for (const change of mutation.attributeUpdates) {
+          if (change.rating !== undefined && !isValidTrackRating(change.rating)) {
+            throw new Error('评分超出有效范围（0-5）')
+          }
+          if (change.colorId !== undefined && !isValidTrackColorId(change.colorId)) {
+            throw new Error('颜色标签编号超出有效范围（0-8）')
+          }
+          const current = readCurrent.get(change.trackId)
+          if (!current) throw new Error('OneLibrary 中未找到目标曲目')
+          const oldRating = Number(current.rating) || 0
+          const oldColorId = Number(current.color_id) || 0
+          const nextRating = change.rating !== undefined ? change.rating : oldRating
+          const nextColorId = change.colorId !== undefined ? change.colorId : oldColorId
+          if (nextColorId > 0 && definedColors.size > 0 && !definedColors.has(nextColorId)) {
+            throw new Error('曲库缺少对应的颜色标签定义')
+          }
+          if (nextRating === oldRating && nextColorId === oldColorId) continue
+
+          let nextInfoCount = 1
+          if (hasInfoCountCol) {
+            const rawCount = current.informationUpdateCount
+            if (rawCount === null || rawCount === undefined || rawCount === '') {
+              nextInfoCount = 1
+            } else {
+              const parsed = Number(rawCount)
+              if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed >= 0x7fffffff) {
+                throw new Error('OneLibrary 曲目更新计数无效')
+              }
+              nextInfoCount = parsed + 1
+            }
+          }
+
+          const assignments: string[] = []
+          const params: unknown[] = []
+          if (hasRatingCol && (change.rating !== undefined || nextRating !== oldRating)) {
+            assignments.push('rating = ?')
+            params.push(nextRating)
+          }
+          if (hasColorCol && (change.colorId !== undefined || nextColorId !== oldColorId)) {
+            assignments.push('color_id = ?')
+            params.push(nextColorId)
+          }
+          if (hasModifiedCol) {
+            assignments.push('hasModified = 1')
+          }
+          if (hasInfoCountCol) {
+            assignments.push('informationUpdateCount = ?')
+            params.push(nextInfoCount)
+          }
+          params.push(change.trackId)
+          db.prepare(`UPDATE content SET ${assignments.join(', ')} WHERE content_id = ?`).run(
+            ...params
+          )
+
+          const saved = readCurrent.get(change.trackId)
+          if (
+            !saved ||
+            (hasRatingCol && Number(saved.rating) !== nextRating) ||
+            (hasColorCol && Number(saved.color_id) !== nextColorId) ||
+            (hasInfoCountCol && Number(saved.informationUpdateCount) !== nextInfoCount)
+          ) {
+            throw new Error('OneLibrary 曲目评分或颜色读回不一致')
           }
         }
       }

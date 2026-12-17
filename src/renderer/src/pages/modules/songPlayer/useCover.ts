@@ -89,7 +89,12 @@ export function useCover(runtime: ReturnType<typeof useRuntimeStore>) {
     clearSongInfoHideTimer()
     songInfoHideTimer = setTimeout(() => {
       songInfoHideTimer = null
-      if (isCoverHovered || isSongInfoHovered || isShowingContextMenu.value) return
+      const colorPopoverOpen =
+        typeof document !== 'undefined' &&
+        Boolean(document.querySelector('[data-track-color-popover="true"]'))
+      if (isCoverHovered || isSongInfoHovered || isShowingContextMenu.value || colorPopoverOpen) {
+        return
+      }
       songInfoShow.value = false
     }, 200)
   }

@@ -96,6 +96,21 @@ export function patchDeviceCatalog(bytes: Buffer, before: UsbCatalog, after: Usb
       }
     }
   }
+  if (db.hasTable(6)) {
+    const existingColors = new Set(db.rows(6).map((row) => db.u8(row, 4)))
+    for (const colorRow of after.color) {
+      const colorId = n(colorRow, 'color_id')
+      if (colorId >= 1 && colorId <= 8 && !existingColors.has(colorId)) {
+        const text = deviceText(String(colorRow.name ?? ''))
+        const record = Buffer.alloc(8 + Math.ceil(text.length / 4) * 4)
+        record[4] = colorId
+        record[5] = colorId
+        text.copy(record, 8)
+        db.appendRow(6, record)
+        existingColors.add(colorId)
+      }
+    }
+  }
   const tracks = catalogIndex(after.content, 'content_id')
   const previousTracks = catalogIndex(before.content, 'content_id')
   for (const row of db.rows(0)) {
@@ -104,6 +119,7 @@ export function patchDeviceCatalog(bytes: Buffer, before: UsbCatalog, after: Usb
     if (
       track.analysisDataFilePath !== db.string(row, db.u16(row, 94 + 28)) ||
       track.djComment !== db.string(row, db.u16(row, 94 + 32)) ||
+      track.color_id !== db.u8(row, 88) ||
       track.rating !== db.u8(row, 89) ||
       track.bpmx100 !== db.u32(row, 56) ||
       track.key_id !== db.u32(row, 0x20)
@@ -111,6 +127,7 @@ export function patchDeviceCatalog(bytes: Buffer, before: UsbCatalog, after: Usb
       const old = previousTracks.get(n(track, 'content_id'))!
       const record = deviceTrackRecord({
         ...old,
+        color_id: n(track, 'color_id'),
         rating: n(track, 'rating'),
         bpmx100: n(track, 'bpmx100'),
         key_id: n(track, 'key_id'),

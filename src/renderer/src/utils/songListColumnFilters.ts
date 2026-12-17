@@ -6,6 +6,11 @@ import { normalizeBpmDisplayScaled } from './bpm'
 import { resolveSongBeatGridV2BpmFilterValues } from '@shared/songBeatGridMapV2'
 import { matchTimestampByDateFilter, normalizeAddedAtMs } from '@shared/songAddedAt'
 import { matchComparableByFilter } from '@shared/filterCompare'
+import {
+  normalizeTrackColorId,
+  normalizeTrackRating,
+  parseTrackColorFilter
+} from '@shared/trackAttributes'
 import { getOriginalPlaylistDisplay } from './recycleBinDisplay'
 import { getSongListFieldRawValue as getSongField } from './songListFieldDisplay'
 import {
@@ -105,6 +110,35 @@ export function filterSongColumns(
           (song) =>
             required.length > 0 &&
             required.every((tag) => options.tagMembership?.get(song.filePath)?.includes(tag.id))
+        ),
+        col.filterNegated
+      )
+      continue
+    }
+    if (col.filterType === 'color') {
+      const selectedColors = parseTrackColorFilter(col.filterValue)
+      if (!selectedColors.length) continue
+      const selectedSet = new Set<number>(selectedColors)
+      filtered = applyNegation(
+        before,
+        before.filter((song) => selectedSet.has(normalizeTrackColorId(song.colorId))),
+        col.filterNegated
+      )
+      continue
+    }
+    if (
+      col.filterType === 'rating' &&
+      col.filterOp &&
+      (col.filterOp === 'between'
+        ? Boolean(col.filterNumber || col.filterNumberTo)
+        : Boolean(col.filterNumber))
+    ) {
+      const target = parseComparableNumber(col.filterNumber)
+      const targetTo = col.filterOp === 'between' ? parseComparableNumber(col.filterNumberTo) : null
+      filtered = applyNegation(
+        before,
+        before.filter((song) =>
+          matchComparableByFilter(normalizeTrackRating(song.rating), col.filterOp, target, targetTo)
         ),
         col.filterNegated
       )

@@ -2,7 +2,11 @@ import { it, expect, vi } from 'vitest'
 import { filterSongColumns, filterSongsBySavedFilter } from './songListColumnFilters'
 import { sortSongColumns } from './songListColumnSort'
 import { normalizeIcloudColumns } from './icloudColumns'
-import { applyColumnFilter, isLayoutOnlyColumnUpdate } from './songColumnFilterEdit'
+import {
+  applyColumnFilter,
+  describeColumnFilter,
+  isLayoutOnlyColumnUpdate
+} from './songColumnFilterEdit'
 import {
   captureColumnFilters,
   applySavedColumnFilters,
@@ -221,6 +225,61 @@ it('detects layout-only column updates (width/order) without flagging filter or 
   expect(isLayoutOnlyColumnUpdate(base, sorted)).toBe(false)
   expect(isLayoutOnlyColumnUpdate(base, hidden)).toBe(false)
   expect(isLayoutOnlyColumnUpdate(base, filtered)).toBe(false)
+})
+
+it('filters and sorts rating and color columns across local and DJ smart playlists with 0 values last', () => {
+  const djCols = buildSavedFilterConditionColumns('PioneerUsb')
+  const ratingCol = djCols.find((col) => col.key === 'rating')!
+  const colorCol = djCols.find((col) => col.key === 'color')!
+  expect(ratingCol).toMatchObject({ show: true, filterType: 'rating' })
+  expect(colorCol).toMatchObject({ show: true, filterType: 'color' })
+
+  const sample = [
+    { filePath: 'u.wav', fileName: 'u.wav', title: 'Unrated' },
+    { filePath: 'a.wav', fileName: 'a.wav', title: 'Three Pink', rating: 3, colorId: 1 },
+    { filePath: 'b.wav', fileName: 'b.wav', title: 'Five Blue', rating: 5, colorId: 7 },
+    { filePath: 'c.wav', fileName: 'c.wav', title: 'Four Red', rating: 4, colorId: 2 }
+  ] as ISongInfo[]
+
+  // Unrated/uncolored always last in both asc and desc
+  expect(sortSongColumns(sample, [{ ...ratingCol, order: 'asc' }]).map((s) => s.filePath)).toEqual([
+    'a.wav',
+    'c.wav',
+    'b.wav',
+    'u.wav'
+  ])
+  expect(sortSongColumns(sample, [{ ...ratingCol, order: 'desc' }]).map((s) => s.filePath)).toEqual(
+    ['b.wav', 'c.wav', 'a.wav', 'u.wav']
+  )
+  expect(sortSongColumns(sample, [{ ...colorCol, order: 'asc' }]).map((s) => s.filePath)).toEqual([
+    'a.wav',
+    'c.wav',
+    'b.wav',
+    'u.wav'
+  ])
+  expect(sortSongColumns(sample, [{ ...colorCol, order: 'desc' }]).map((s) => s.filePath)).toEqual([
+    'b.wav',
+    'c.wav',
+    'a.wav',
+    'u.wav'
+  ])
+
+  // Rating >= 4
+  const ratingGte4 = applyColumnFilter(ratingCol, { type: 'rating', op: 'gte', value: '4' })
+  expect(describeColumnFilter(ratingGte4, 'Classic')).toContain('4★')
+  expect(filterSongColumns(sample, [ratingGte4]).map((s) => s.filePath)).toEqual(['b.wav', 'c.wav'])
+
+  // Rating == 0 (unrated)
+  const ratingUnrated = applyColumnFilter(ratingCol, { type: 'rating', op: 'eq', value: '0' })
+  expect(filterSongColumns(sample, [ratingUnrated]).map((s) => s.filePath)).toEqual(['u.wav'])
+
+  // Color in [Pink (1), Blue (7)]
+  const pinkOrBlue = applyColumnFilter(colorCol, { type: 'color', colors: [1, 7] })
+  expect(filterSongColumns(sample, [pinkOrBlue]).map((s) => s.filePath)).toEqual(['a.wav', 'b.wav'])
+
+  // Color == None (0)
+  const uncolored = applyColumnFilter(colorCol, { type: 'color', colors: [0] })
+  expect(filterSongColumns(sample, [uncolored]).map((s) => s.filePath)).toEqual(['u.wav'])
 })
 
 function viStubLocalStorage(storage: Record<string, string>) {

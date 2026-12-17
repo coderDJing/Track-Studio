@@ -20,6 +20,7 @@ import {
 import { resolveSetItemAbsPath } from '../setCustody'
 import { normalizeSongHotCues } from '../../../shared/hotCues'
 import { normalizeSongMemoryCues } from '../../../shared/memoryCues'
+import { toOptionalTrackColorId, toOptionalTrackRating } from '../../../shared/trackAttributes'
 import { sortByPlaylistTrackNumber } from '../../../shared/playlistTrackOrder'
 import type {
   RekordboxXmlExportRequest,
@@ -117,6 +118,8 @@ const resolveSelectedTracks = (request: RekordboxXmlExportRequest) => {
         label: typeof track.label === 'string' ? track.label : '',
         bitrate: typeof track.bitrate === 'number' ? track.bitrate : undefined,
         duration: typeof track.duration === 'string' ? track.duration : '',
+        rating: toOptionalTrackRating(track.rating),
+        colorId: toOptionalTrackColorId(track.colorId),
         hotCues: normalizeSongHotCues(track.hotCues),
         memoryCues: normalizeSongMemoryCues(track.memoryCues),
         setItemId: track.setItemId,
@@ -182,6 +185,8 @@ const resolvePlaylistTracks = async (request: RekordboxXmlExportRequest) => {
       label: typeof item.label === 'string' ? item.label : '',
       bitrate: typeof item.bitrate === 'number' ? item.bitrate : undefined,
       duration: typeof item.duration === 'string' ? item.duration : '',
+      rating: toOptionalTrackRating(item.rating),
+      colorId: toOptionalTrackColorId(item.colorId),
       hotCues: normalizeSongHotCues(item.hotCues),
       memoryCues: normalizeSongMemoryCues(item.memoryCues)
     }))

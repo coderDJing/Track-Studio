@@ -5,6 +5,10 @@ import type { IPioneerPlaylistTrack, IPioneerPlaylistTreeNode } from '../../../t
 
 import { addPioneerHistoryToTree } from '../pioneerDeviceLibrary/historyTree'
 import { getPioneerHistoryId } from '../../../shared/pioneerUsbHistory'
+import {
+  mapEngineDjRatingToTrackRating,
+  toOptionalTrackRating
+} from '../../../shared/trackAttributes'
 import { ENGINE_KEYS, performanceTable, readPerformance } from './performance'
 
 const ALL_TRACKS = Number.MAX_SAFE_INTEGER
@@ -145,20 +149,28 @@ export function readEngineTracks(root: string, playlistId: number, includeRuntim
               .get(historyId)?.title
           : db.prepare('SELECT title FROM Playlist WHERE id = ?').get(playlistId)?.title
       if (typeof playlistName !== 'string') throw new Error('未找到 Engine DJ 歌单')
+      const hasTrackRating = (
+        db.prepare('PRAGMA table_info(Track)').all() as Array<{ name?: unknown }>
+      ).some((col) => String(col.name || '') === 'rating')
+      const columnsWithRating = hasTrackRating
+        ? `${TRACK_COLUMNS}, t.rating AS rating`
+        : `${TRACK_COLUMNS}, 0 AS rating`
       const raw = all
-        ? db.prepare('SELECT t.id AS id, ' + TRACK_COLUMNS + ' FROM Track t ORDER BY t.id').all()
+        ? db
+            .prepare('SELECT t.id AS id, ' + columnsWithRating + ' FROM Track t ORDER BY t.id')
+            .all()
         : historyId !== null
           ? db
               .prepare(
                 'SELECT e.id, ' +
-                  TRACK_COLUMNS +
+                  columnsWithRating +
                   ' FROM HistorylistEntity e LEFT JOIN Track t ON t.id=e.trackId WHERE e.listId=? ORDER BY e.startTime,e.id'
               )
               .all(historyId)
           : db
               .prepare(
                 'SELECT e.id, e.nextEntityId AS next, ' +
-                  TRACK_COLUMNS +
+                  columnsWithRating +
                   ` FROM PlaylistEntity e LEFT JOIN Track t ON t.id = CASE
         WHEN e.databaseUuid = (SELECT uuid FROM Information LIMIT 1) THEN e.trackId
         ELSE (SELECT id FROM Track WHERE originDatabaseUuid = e.databaseUuid AND originTrackId = e.trackId)
@@ -217,6 +229,7 @@ export function readEngineTracks(root: string, playlistId: number, includeRuntim
           label: String(row.label || ''),
           genre: String(row.genre || ''),
           comment: String(row.comment || ''),
+          rating: toOptionalTrackRating(mapEngineDjRatingToTrackRating(row.rating)),
           bpm: Number(row.bpmAnalyzed) || Number(row.bpm) || undefined,
           bitrate: Number(row.bitrate) || undefined,
           key: typeof row.key === 'number' ? ENGINE_KEYS[row.key] : undefined,

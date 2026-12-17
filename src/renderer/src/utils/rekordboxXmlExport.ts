@@ -59,6 +59,8 @@ const buildTrackInput = (song: ISongInfo): RekordboxXmlExportTrackInput => ({
   label: typeof song.label === 'string' ? song.label : '',
   bitrate: typeof song.bitrate === 'number' ? song.bitrate : undefined,
   duration: typeof song.duration === 'string' ? song.duration : '',
+  ...(song.rating ? { rating: song.rating } : {}),
+  ...(song.colorId ? { colorId: song.colorId } : {}),
   hotCues: Array.isArray(song.hotCues) ? song.hotCues.map((cue) => ({ ...cue })) : [],
   memoryCues: Array.isArray(song.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : [],
   setItemId: typeof song.setItemId === 'string' ? song.setItemId : undefined,

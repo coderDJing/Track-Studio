@@ -96,6 +96,15 @@ export const planUsbWrite = (
     }
   }
   if ('trackId' in operation) requireTrack(operation.trackId)
+  if (operation.kind === 'set-track-attributes') {
+    if (!operation.updates.length) throw new Error('曲目选择为空')
+    const seen = new Set<number>()
+    for (const item of operation.updates) {
+      if (seen.has(item.trackId)) throw new Error('曲目选择包含重复曲目')
+      seen.add(item.trackId)
+      requireTrack(item.trackId)
+    }
+  }
   if ('playlistId' in operation) {
     const node = requirePlaylist(source, operation.playlistId)
     if (node.isFolder && operation.kind !== 'delete-playlist') throw new Error('请选择普通歌单')
@@ -198,6 +207,15 @@ export const planUsbWrite = (
           trackId: mapTrack(operation.trackId),
           commentTag: operation.commentTag
         })
+        break
+      case 'set-track-attributes':
+        for (const item of operation.updates) {
+          mutation.attributeUpdates.push({
+            trackId: mapTrack(item.trackId),
+            ...(item.rating !== undefined ? { rating: item.rating } : {}),
+            ...(item.colorId !== undefined ? { colorId: item.colorId } : {})
+          })
+        }
         break
     }
     result[type] = mutation

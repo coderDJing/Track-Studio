@@ -8,6 +8,13 @@ import { t } from '@renderer/utils/translate'
 import { hasDjFrkbAnalysisField, type DjFrkbAnalysisField } from '@shared/djFrkbAnalysis'
 import { getKeyDisplayText } from '@shared/keyDisplay'
 import { summarizeSongBeatGridV2Bpm } from '@shared/songBeatGridMapV2'
+import TrackRatingInlineControl from '@renderer/components/TrackRatingInlineControl.vue'
+import TrackColorInlinePicker from '@renderer/components/TrackColorInlinePicker.vue'
+import {
+  applyTrackAttributesEdit,
+  canEditSongTrackAttributes
+} from '@renderer/utils/trackAttributesEdit'
+import type { TrackColorId, TrackRating } from '@shared/trackAttributes'
 
 const { song, selectionCount } = defineProps<{ song?: ISongInfo; selectionCount: number }>()
 const runtime = useRuntimeStore()
@@ -68,6 +75,15 @@ const bitrate = computed(() => {
   // 本地扫描与 iCloud 元数据使用 bps，DJ 和流媒体曲库也可能提供 kbps（如 WAV 的 1411）。
   return `${Math.round(!mixedUnits || value >= 32_000 ? value / 1000 : value)} kbps`
 })
+const editableAttributes = computed(() => canEditSongTrackAttributes(song))
+const handleRatingChange = (rating: TrackRating) => {
+  if (!song || !editableAttributes.value) return
+  void applyTrackAttributesEdit([song], { rating })
+}
+const handleColorChange = (colorId: TrackColorId) => {
+  if (!song || !editableAttributes.value) return
+  void applyTrackAttributesEdit([song], { colorId })
+}
 </script>
 
 <template>
@@ -138,6 +154,28 @@ const bitrate = computed(() => {
       <section>
         <h4 class="section-title">{{ t('tracks.trackMetadata') }}</h4>
         <dl class="track-metadata">
+          <div class="metadata-row metadata-row--center">
+            <dt>{{ t('columns.rating') }}</dt>
+            <dd>
+              <TrackRatingInlineControl
+                :rating="song.rating"
+                :editable="editableAttributes"
+                @change="handleRatingChange"
+              />
+            </dd>
+          </div>
+          <div class="metadata-row metadata-row--center">
+            <dt>{{ t('columns.color') }}</dt>
+            <dd>
+              <TrackColorInlinePicker
+                :color-id="song.colorId"
+                :color-name="song.colorName"
+                :editable="editableAttributes"
+                show-label
+                @change="handleColorChange"
+              />
+            </dd>
+          </div>
           <div class="metadata-row">
             <dt>{{ t('columns.label') }}</dt>
             <dd>{{ song.label?.trim() || '—' }}</dd>
@@ -295,6 +333,10 @@ dt {
   padding-block: 5px;
   border-top: 1px solid var(--divider);
   font-variant-numeric: tabular-nums;
+}
+
+.metadata-row--center {
+  align-items: center;
 }
 
 .comment-field {

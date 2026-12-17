@@ -1,3 +1,7 @@
+import {
+  normalizeCustomTrackColorName,
+  toOptionalTrackColorId
+} from '../../../shared/trackAttributes'
 import type { UsbCompareItem, UsbSyncReport, UsbSyncConflict } from '../../../shared/pioneerUsbSync'
 import { catalogIndex, numberField as n, textField as s, type UsbCatalog } from './usbCatalog'
 import { catalogTree, type UsbConflictPlan } from './usbSyncTree'
@@ -10,6 +14,7 @@ function indexSide(c: UsbCatalog, ids?: Map<number, number>) {
   const albums = catalogIndex(c.album, 'album_id')
   const artists = catalogIndex(c.artist, 'artist_id')
   const keys = catalogIndex(c.key, 'key_id')
+  const colors = catalogIndex(c.color, 'color_id')
   const nodes = catalogTree(c)
   const lists = new Map(nodes.map((row) => [row.id, row]))
   const cache = new Map<number, UsbCompareItem>()
@@ -23,6 +28,10 @@ function indexSide(c: UsbCatalog, ids?: Map<number, number>) {
     const album = albums.get(n(row, 'album_id'))
     const artist = artists.get(n(row, 'artist_id_artist'))
     const key = keys.get(n(row, 'key_id'))
+    const rawColorId = n(row, 'color_id')
+    const colorRow = colors.get(rawColorId)
+    const colorId = toOptionalTrackColorId(rawColorId)
+    const colorName = normalizeCustomTrackColorName(rawColorId, colorRow ? s(colorRow, 'name') : '')
     const item: UsbCompareItem = {
       id: ids?.get(id) ?? id,
       title: s(row, 'title') || s(row, 'fileName') || s(row, 'path').split('/').pop() || String(id),
@@ -32,6 +41,8 @@ function indexSide(c: UsbCatalog, ids?: Map<number, number>) {
       plays: n(row, 'djPlayCount'),
       added: s(row, 'dateAdded'),
       rating: n(row, 'rating'),
+      ...(colorId ? { colorId } : {}),
+      ...(colorName ? { colorName } : {}),
       comment: s(row, 'djComment'),
       seconds: n(row, 'length'),
       bpm: n(row, 'bpmx100') / 100,
@@ -127,6 +138,7 @@ export function buildUsbComparison(
   report.conflicts = conflicts.map(({ subjectId: id, peerId = id, orderIds, ...row }) => {
     if (
       row.field === 'rating' ||
+      row.field === 'color' ||
       row.field === 'analysis' ||
       row.field === 'comment' ||
       row.field === 'metadata'

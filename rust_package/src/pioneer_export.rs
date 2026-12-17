@@ -123,6 +123,12 @@ pub struct PioneerPlaylistTrackRecord {
   pub artwork_id: u32,
   /// 封面路径（相对 U 盘根目录的 Pioneer 路径）
   pub artwork_path: String,
+  /// 星级评分（0-5）
+  pub rating: u32,
+  /// 颜色标签 ID（0-8）
+  pub color_id: u32,
+  /// 盘上自定义颜色名称
+  pub color_name: String,
 }
 
 /// Pioneer 单歌单曲目读取结果
@@ -138,6 +144,8 @@ pub struct PioneerPlaylistTrackDump {
   pub track_total: u32,
   /// 曲目列表
   pub tracks: Vec<PioneerPlaylistTrackRecord>,
+  /// 盘上 1-8 颜色表名称（键为 "1".."8"）
+  pub color_names: HashMap<String, String>,
   /// 错误描述（失败时）
   pub error: Option<String>,
 }
@@ -528,8 +536,20 @@ pub fn read_pioneer_playlist_tree(export_pdb_path: String) -> PioneerPlaylistTre
   }
 }
 
+fn numeric_field_start(text: &str, prefix: &str) -> Option<usize> {
+  text
+    .match_indices(prefix)
+    .find(|(index, _)| {
+      *index == 0 || {
+        let previous = text.as_bytes()[index - 1];
+        !previous.is_ascii_alphanumeric() && previous != b'_'
+      }
+    })
+    .map(|(index, _)| index + prefix.len())
+}
+
 fn extract_u32_field(text: &str, prefix: &str) -> Option<u32> {
-  let start = text.find(prefix)? + prefix.len();
+  let start = numeric_field_start(text, prefix)?;
   let tail = &text[start..];
   let end = tail.find(')')?;
   tail[..end].trim().parse::<u32>().ok()
@@ -542,7 +562,7 @@ fn parse_history_playlist(debug: &str) -> Option<(u32, String)> {
 }
 
 fn extract_plain_u32_field(text: &str, prefix: &str) -> Option<u32> {
-  let start = text.find(prefix)? + prefix.len();
+  let start = numeric_field_start(text, prefix)?;
   let tail = &text[start..];
   let end = tail.find([',', '}']).unwrap_or(tail.len());
   tail[..end].trim().parse::<u32>().ok()
@@ -619,6 +639,8 @@ struct ParsedTrackRow {
   analyze_path: String,
   comment: String,
   date_added: String,
+  rating: u32,
+  color_id: u32,
   bpm: f64,
   duration_sec: u32,
   bitrate: u32,
@@ -646,6 +668,12 @@ fn parse_track_row(debug: &str) -> ParsedTrackRow {
     comment: extract_devicesql_field(debug, "comment: DeviceSQLString(\"").unwrap_or_default(),
     date_added: extract_devicesql_field(debug, "date_added: DeviceSQLString(\"")
       .unwrap_or_default(),
+    rating: extract_plain_u32_field(debug, "rating: ")
+      .unwrap_or(0)
+      .min(5),
+    color_id: extract_color_index(debug)
+      .filter(|value| *value <= 8)
+      .unwrap_or(0),
     bpm: extract_plain_u32_field(debug, "tempo: ")
       .map(|value| value as f64 / 100.0)
       .unwrap_or(0.0),
@@ -681,4 +709,62 @@ fn parse_artwork_row(debug: &str) -> Option<(u32, String)> {
   let id = extract_u32_field(debug, "id: ArtworkId(")?;
   let path = extract_devicesql_field(debug, "path: DeviceSQLString(\"")?;
   Some((id, path))
+}
+
+fn extract_color_index(text: &str) -> Option<u32> {
+  let start = numeric_field_start(text, "color: ")?;
+  let tail = &text[start..];
+  let end = tail.find([',', '}']).unwrap_or(tail.len());
+  match tail[..end].trim() {
+    "None" => Some(0),
+    "Pink" => Some(1),
+    "Red" => Some(2),
+    "Orange" => Some(3),
+    "Yellow" => Some(4),
+    "Green" => Some(5),
+    "Aqua" => Some(6),
+    "Blue" => Some(7),
+    "Purple" => Some(8),
+    other => other.parse::<u32>().ok(),
+  }
+}
+
+fn parse_color_row(debug: &str) -> Option<(u32, String)> {
+  let id = extract_color_index(debug)?;
+  if !(1..=8).contains(&id) {
+    return None;
+  }
+  let name = extract_devicesql_field(debug, "name: DeviceSQLString(\"")?;
+  Some((id, name))
+}
+
+#[cfg(test)]
+mod pioneer_export_metadata_tests {
+  use super::{parse_color_row, parse_track_row};
+
+  #[test]
+  fn parses_track_rating_color_and_color_table_rows() {
+    let row = parse_track_row(
+      "Track { id: TrackId(7), color: Aqua, rating: 4, title: DeviceSQLString(\"Peak\") }",
+    );
+    assert_eq!(row.rating, 4);
+    assert_eq!(row.color_id, 6);
+
+    let plain = parse_track_row("Track { id: TrackId(8), color: None, rating: 0 }");
+    assert_eq!(plain.rating, 0);
+    assert_eq!(plain.color_id, 0);
+
+    assert_eq!(
+      parse_color_row(
+        "Color { unknown1: 0, unknown2: 2, color: Red, unknown3: 0, name: DeviceSQLString(\"Peak Time\") }"
+      ),
+      Some((2, "Peak Time".to_string()))
+    );
+    assert_eq!(
+      parse_color_row(
+        "Color { unknown1: 0, unknown2: 0, color: None, unknown3: 0, name: DeviceSQLString(\"\") }"
+      ),
+      None
+    );
+  }
 }

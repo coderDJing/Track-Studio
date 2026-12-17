@@ -47,7 +47,11 @@ const shapes = {
   manualSort: 'M4 5h.1M4 10h.1M4 15h.1M8 5h9M8 10h9M8 15h9',
   sortAsc: 'M5 16V4m-3 3 3-3 3 3M10 5h3m-3 5h5m-5 5h8',
   sortDesc: 'M5 4v12m-3-3 3 3 3-3M10 5h8m-8 5h5m-5 5h3',
-  grid: 'M3 4v12M7 6v8m4-11v14m4-11v8m3-10v12M2 10h16'
+  grid: 'M3 4v12M7 6v8m4-11v14m4-11v8m3-10v12M2 10h16',
+  star: 'm10 2.5 2.32 4.7 5.18.75-3.75 3.65.89 5.16L10 14.32l-4.64 2.44.89-5.16L2.5 7.95l5.18-.75z',
+  palette:
+    'M10 2.5a7.5 7.5 0 0 0 0 15 1.8 1.8 0 0 0 1.8-1.8c0-.47-.18-.9-.47-1.22a1.2 1.2 0 0 1 .9-2h1.52A3.75 3.75 0 0 0 17.5 8.73C17.5 5.29 14.14 2.5 10 2.5ZM6.5 8.5h.01M9.5 6h.01M13 6.8h.01M6 12h.01',
+  colorSwatch: 'M10 4.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 1 1 0-11z'
 }
 
 const actions = {
@@ -289,7 +293,24 @@ const actions = {
   'songCart.menu.loadEditPlayer': 'play',
   'songCart.menu.locate': 'locate',
   'songCart.menu.remove': 'remove',
-  'songCart.menu.removeUnavailable': 'trash'
+  'songCart.menu.removeUnavailable': 'trash',
+  'trackAttributes.setRating': 'star',
+  'trackAttributes.setRating.5': 'star',
+  'trackAttributes.setRating.4': 'star',
+  'trackAttributes.setRating.3': 'star',
+  'trackAttributes.setRating.2': 'star',
+  'trackAttributes.setRating.1': 'star',
+  'trackAttributes.clearRating': 'remove',
+  'trackAttributes.setColor': 'palette',
+  'trackAttributes.setColor.1': 'colorSwatch',
+  'trackAttributes.setColor.2': 'colorSwatch',
+  'trackAttributes.setColor.3': 'colorSwatch',
+  'trackAttributes.setColor.4': 'colorSwatch',
+  'trackAttributes.setColor.5': 'colorSwatch',
+  'trackAttributes.setColor.6': 'colorSwatch',
+  'trackAttributes.setColor.7': 'colorSwatch',
+  'trackAttributes.setColor.8': 'colorSwatch',
+  'trackAttributes.clearColor': 'remove'
 } satisfies Record<string, keyof typeof shapes>
 
 export type ContextMenuAction = keyof typeof actions

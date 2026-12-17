@@ -27,6 +27,7 @@ import {
 } from './usbOneLibrary'
 import { resolvePioneerUsbKeyAssignment } from './usbKeyResolution'
 import { isValidFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
+import { isValidTrackColorId, isValidTrackRating } from '../../../shared/trackAttributes'
 import { resolveCanonicalClassicKey } from '../../../shared/keyDisplay'
 import { prepareUsbCatalog } from './usbCatalogWrite'
 import { validateUsbCues, writeUsbAnlzCues, validateUsbAnlzMpegCueFamily } from './usbAnlzWrite'
@@ -157,7 +158,8 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
       'set-cues',
       'shift-grid',
       'set-key',
-      'set-energy-comment'
+      'set-energy-comment',
+      'set-track-attributes'
     ].includes(operation.kind)
   )
     throw new Error('未知 U 盘写入操作')
@@ -240,6 +242,34 @@ const validateRequest = (request: PioneerUsbWriteRequest) => {
     throw new Error('不支持写入该调性')
   if (operation.kind === 'set-energy-comment' && !isValidFrkbEnergyCommentTag(operation.commentTag))
     throw new Error('无效的能量备注标签')
+  if (operation.kind === 'set-track-attributes') {
+    if (request.libraryType === 'engineLibrary') {
+      throw new Error('当前曲库不支持直接修改评分或颜色标签')
+    }
+    if (
+      !Array.isArray(operation.updates) ||
+      !operation.updates.length ||
+      operation.updates.length > 50000
+    ) {
+      throw new Error('无效的曲目评分或颜色更新列表')
+    }
+    const seen = new Set<number>()
+    for (const item of operation.updates) {
+      if (!item || !validId(item.trackId) || seen.has(item.trackId)) {
+        throw new Error('曲目评分或颜色更新包含无效或重复曲目 ID')
+      }
+      seen.add(item.trackId)
+      if (item.rating === undefined && item.colorId === undefined) {
+        throw new Error('必须提供评分或颜色标签变更')
+      }
+      if (item.rating !== undefined && !isValidTrackRating(item.rating)) {
+        throw new Error('评分超出有效范围（0-5）')
+      }
+      if (item.colorId !== undefined && !isValidTrackColorId(item.colorId)) {
+        throw new Error('颜色标签编号超出有效范围（0-8）')
+      }
+    }
+  }
 }
 
 const withUsbLock = async <T>(root: string, task: () => Promise<T>): Promise<T> => {

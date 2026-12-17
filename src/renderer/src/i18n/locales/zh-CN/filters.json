@@ -9,6 +9,8 @@
     "filterByDuration": "按时长筛选",
     "filterByBpm": "按 BPM 筛选",
     "filterByDate": "按加入时间筛选",
+    "filterByRating": "按评分筛选",
+    "filterByColor": "按颜色筛选",
     "filterByNumber": "按数值筛选",
     "filterBy": {
       "energyScore": "按综合能量筛选",
@@ -105,6 +107,8 @@
     "polarityDoesNotHave": "不含",
     "polarityKeyIs": "是这些调",
     "polarityKeyIsNot": "不是这些调",
+    "polarityColorIs": "是这些颜色",
+    "polarityColorIsNot": "不是这些颜色",
     "polarityFits": "符合",
     "polarityNotInRange": "不在这个范围",
     "polarityIsPeriod": "是",

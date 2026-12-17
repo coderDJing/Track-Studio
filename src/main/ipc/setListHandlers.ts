@@ -40,6 +40,7 @@ import { findSongListRoot, transferTrackCaches } from '../services/cacheMaintena
 import { moveFileToRecycleBin } from '../recycleBinService'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import { normalizeSongHotCues } from '../../shared/hotCues'
+import { toOptionalTrackColorId, toOptionalTrackRating } from '../../shared/trackAttributes'
 import { normalizeSongMemoryCues } from '../../shared/memoryCues'
 import { hasUsableSongEnergyAnalysis } from '../../shared/songEnergy'
 import {
@@ -155,6 +156,19 @@ function mergeSetAnalysisFields(target: ISongInfo, source: Partial<ISongInfo> | 
     const memoryCues = normalizeSongMemoryCues(source.memoryCues)
     if (memoryCues.length > 0) {
       next.memoryCues = memoryCues
+    }
+  }
+  if (toOptionalTrackRating(next.rating) === undefined) {
+    const rating = toOptionalTrackRating(source.rating)
+    if (rating !== undefined) next.rating = rating
+  }
+  if (toOptionalTrackColorId(next.colorId) === undefined) {
+    const colorId = toOptionalTrackColorId(source.colorId)
+    if (colorId !== undefined) {
+      next.colorId = colorId
+      if (typeof source.colorName === 'string' && source.colorName.trim()) {
+        next.colorName = source.colorName.trim()
+      }
     }
   }
   return next

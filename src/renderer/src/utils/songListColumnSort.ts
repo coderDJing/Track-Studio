@@ -1,5 +1,6 @@
 import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
 import { getKeySortText } from '@shared/keyDisplay'
+import { compareTrackAttributeForSort } from '@shared/trackAttributes'
 import { getSongListFieldRawValue } from './songListFieldDisplay'
 type KeyDisplayStyle = Parameters<typeof getKeySortText>[1]
 export function sortSongColumns(
@@ -11,6 +12,22 @@ export function sortSongColumns(
   const column = columns.find((value) => value.order)
   if (!column || column.key === 'index')
     return column?.order === 'desc' ? [...songs].reverse() : songs
+  if (column.key === 'rating' || column.key === 'color') {
+    const direction = column.order === 'desc' ? 'desc' : 'asc'
+    const kind = column.key === 'rating' ? 'rating' : 'color'
+    return songs
+      .map((song, index) => ({ song, index }))
+      .sort(
+        (a, b) =>
+          compareTrackAttributeForSort(
+            kind === 'rating' ? a.song.rating : a.song.colorId,
+            kind === 'rating' ? b.song.rating : b.song.colorId,
+            direction,
+            kind
+          ) || a.index - b.index
+      )
+      .map(({ song }) => song)
+  }
   const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
   const value = (song: ISongInfo): string | number | null => {
     const raw = getSongListFieldRawValue(song, column.key)

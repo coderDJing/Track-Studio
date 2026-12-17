@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, useTemplateRef } from 'vue'
 import { formatPlayerTime } from '@shared/playerTime'
+import { getTrackColorDefinition } from '@shared/trackAttributes'
 import type { UsbSyncConflict, UsbSyncReport, UsbSyncChoice } from '@shared/pioneerUsbSync'
 import BubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
@@ -26,11 +27,26 @@ const sidebarRef = useTemplateRef<HTMLElement>('sidebarRef')
 const compareListRef = useTemplateRef<InstanceType<typeof PioneerUsbCompareList>>('compareListRef')
 const pending = computed(() => props.report.conflicts.filter((c) => !props.choices[c.key]).length)
 const isSequence = (row: UsbSyncConflict) => ['playlist', 'members', 'order'].includes(row.field)
+function formatConflictColor(
+  row: UsbSyncConflict,
+  side: 'device' | 'one' | 'baseline',
+  raw: string
+) {
+  const num = Number(raw)
+  if (!Number.isInteger(num) || num <= 0 || num > 8) return t('trackAttributes.colors.none')
+  if (side !== 'baseline') {
+    const custom = row.versions?.[side]?.colorName
+    if (custom) return custom
+  }
+  const def = getTrackColorDefinition(num)
+  return def ? t(def.i18nKey) : raw
+}
 function value(row: UsbSyncConflict, side: 'device' | 'one' | 'baseline') {
   const raw = row[side]
   if (!raw) return t('pioneerUsb.empty')
   if (row.field === 'rating' && /^[0-5]$/.test(raw))
     return '★'.repeat(Number(raw)) + '☆'.repeat(5 - Number(raw)) + '  ' + raw + '/5'
+  if (row.field === 'color' && /^[0-8]$/.test(raw)) return formatConflictColor(row, side, raw)
   if (row.field === 'tags') return tr('tagId', { id: raw })
   return raw
 }

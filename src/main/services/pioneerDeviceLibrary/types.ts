@@ -70,6 +70,9 @@ export type PioneerPlaylistTrackRecordRaw = {
   year?: number
   analyzePath: string
   comment: string
+  rating?: number
+  colorId?: number
+  colorName?: string
   dateAdded: string
   artworkId?: number
   artworkPath: string
@@ -89,6 +92,7 @@ export type PioneerPlaylistTrackLoadResult = {
   playlistName: string
   trackTotal: number
   tracks: PioneerPlaylistTrackRecordRaw[]
+  colorNames?: Record<number, string>
 }
 
 export type PioneerDriveEjectFailureCode =

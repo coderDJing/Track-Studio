@@ -89,6 +89,10 @@ import {
   handleSongDeleteMenuAction
 } from './songItemContextMenuDeleteActions'
 import { canRemoveTracksFromNeteasePlaylist } from '@renderer/utils/neteasePlaylistContext'
+import {
+  applyTrackAttributesEdit,
+  resolveTrackAttributeContextMenuPatch
+} from '@renderer/utils/trackAttributesEdit'
 
 // Type for the return value when a dialog needs to be opened by the parent
 interface OpenDialogAction {
@@ -420,6 +424,12 @@ export function useSongItemContextMenu(
     if (result === 'cancel' || !isContextCurrent() || isCloudListActive() || isCloudSong(song))
       return null
     if (await handleLock(result.menuName)) return null
+    const trackAttributePatch = resolveTrackAttributeContextMenuPatch(result.menuName)
+    if (trackAttributePatch) {
+      const targetSongs = resolveSelectedSongs()
+      await applyTrackAttributesEdit(targetSongs.length ? targetSongs : [song], trackAttributePatch)
+      return null
+    }
     if (
       result.menuName === 'playlist.setAutoOrderLockBlock' ||
       result.menuName === 'playlist.setAutoOrderUnlockBlock'

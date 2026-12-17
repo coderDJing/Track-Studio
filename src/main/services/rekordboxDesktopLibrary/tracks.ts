@@ -1,3 +1,8 @@
+import {
+  normalizeCustomTrackColorName,
+  toOptionalTrackColorId,
+  toOptionalTrackRating
+} from '../../../shared/trackAttributes'
 import type { IPioneerPlaylistTrack } from '../../../types/globals'
 import { attachPioneerPlaylistRuntime } from '../pioneerDeviceLibrary/tree'
 import { markMissingFiles } from '../fileExistenceCheck'
@@ -88,6 +93,9 @@ const normalizeTrack = (
     analyzePath: String(track?.analyzePath || '').trim() || undefined,
     rekordboxGridEntries: rekordboxGridEntries.length ? rekordboxGridEntries : undefined,
     comment: String(track?.comment || '').trim() || undefined,
+    rating: toOptionalTrackRating(track?.rating),
+    colorId: toOptionalTrackColorId(track?.colorId),
+    colorName: normalizeCustomTrackColorName(track?.colorId, track?.colorName),
     dateAdded: String(track?.dateAdded || '').trim() || undefined,
     artworkPath: String(track?.artworkPath || '').trim() || undefined,
     coverPath: String(track?.coverPath || '').trim() || undefined,

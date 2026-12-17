@@ -24,6 +24,11 @@ import {
 } from '../audioTimeBasisOffset'
 import { log } from '../../log'
 import { getPioneerHistoryId, PIONEER_HISTORY_ROOT_ID } from '../../../shared/pioneerUsbHistory'
+import {
+  normalizeCustomTrackColorName,
+  toOptionalTrackColorId,
+  toOptionalTrackRating
+} from '../../../shared/trackAttributes'
 import type { IPioneerPlaylistTrack, IPioneerPlaylistTreeNode } from '../../../types/globals'
 import type {
   PioneerDeviceLibraryProbe,
@@ -103,6 +108,11 @@ type RustPioneerPlaylistTrackRecord = {
   artwork_id?: number
   artworkPath?: string
   artwork_path?: string
+  rating?: number
+  colorId?: number
+  color_id?: number
+  colorName?: string
+  color_name?: string
 }
 
 type RustPioneerPlaylistTrackDump = {
@@ -115,6 +125,8 @@ type RustPioneerPlaylistTrackDump = {
   trackTotal?: number
   track_total?: number
   tracks?: RustPioneerPlaylistTrackRecord[]
+  colorNames?: Record<string, string>
+  color_names?: Record<string, string>
   error?: string
 }
 
@@ -185,33 +197,56 @@ const normalizePioneerPlaylistTrackDump = (
   playlistId: number,
   fallbackDatabasePath: string
 ): PioneerPlaylistTrackLoadResult => {
+  const rawColorNames = result?.colorNames ?? result?.color_names
+  const colorNames: Record<number, string> = {}
+  if (rawColorNames && typeof rawColorNames === 'object') {
+    for (const [key, value] of Object.entries(rawColorNames)) {
+      const id = Number(key)
+      const name = String(value || '').trim()
+      if (Number.isInteger(id) && id >= 1 && id <= 8 && name) {
+        colorNames[id] = name
+      }
+    }
+  }
   const rawTracks = Array.isArray(result?.tracks) ? result.tracks : []
-  const tracks: PioneerPlaylistTrackRecordRaw[] = rawTracks.map((track) => ({
-    playlistId: Number(track?.playlistId ?? track?.playlist_id) || playlistId,
-    trackId: Number(track?.trackId ?? track?.track_id) || 0,
-    entryIndex: Number(track?.entryIndex ?? track?.entry_index) || 0,
-    title: String(track?.title || '').trim(),
-    artist: String(track?.artist || '').trim(),
-    album: String(track?.album || '').trim(),
-    label: String(track?.label || '').trim(),
-    genre: String(track?.genre || '').trim(),
-    filePath: String(track?.filePath ?? track?.file_path ?? '').trim(),
-    fileName: String(track?.fileName ?? track?.file_name ?? '').trim(),
-    keyText: String(track?.keyText ?? track?.key_text ?? '').trim(),
-    bpm: Number(track?.bpm) || undefined,
-    durationSec: Number(track?.durationSec ?? track?.duration_sec) || 0,
-    bitrate: Number(track?.bitrate) || undefined,
-    sampleRate: Number(track?.sampleRate ?? track?.sample_rate) || undefined,
-    sampleDepth: Number(track?.sampleDepth ?? track?.sample_depth) || undefined,
-    trackNumber: Number(track?.trackNumber ?? track?.track_number) || undefined,
-    discNumber: Number(track?.discNumber ?? track?.disc_number) || undefined,
-    year: Number(track?.year) || undefined,
-    analyzePath: String(track?.analyzePath ?? track?.analyze_path ?? '').trim(),
-    comment: String(track?.comment || '').trim(),
-    dateAdded: String(track?.dateAdded ?? track?.date_added ?? '').trim(),
-    artworkId: Number(track?.artworkId ?? track?.artwork_id) || undefined,
-    artworkPath: String(track?.artworkPath ?? track?.artwork_path ?? '').trim()
-  }))
+  const tracks: PioneerPlaylistTrackRecordRaw[] = rawTracks.map((track) => {
+    const colorId = Number(track?.colorId ?? track?.color_id) || 0
+    const rawColorName = String(
+      track?.colorName ??
+        track?.color_name ??
+        (colorId >= 1 && colorId <= 8 ? colorNames[colorId] : '') ??
+        ''
+    ).trim()
+    return {
+      playlistId: Number(track?.playlistId ?? track?.playlist_id) || playlistId,
+      trackId: Number(track?.trackId ?? track?.track_id) || 0,
+      entryIndex: Number(track?.entryIndex ?? track?.entry_index) || 0,
+      title: String(track?.title || '').trim(),
+      artist: String(track?.artist || '').trim(),
+      album: String(track?.album || '').trim(),
+      label: String(track?.label || '').trim(),
+      genre: String(track?.genre || '').trim(),
+      filePath: String(track?.filePath ?? track?.file_path ?? '').trim(),
+      fileName: String(track?.fileName ?? track?.file_name ?? '').trim(),
+      keyText: String(track?.keyText ?? track?.key_text ?? '').trim(),
+      bpm: Number(track?.bpm) || undefined,
+      durationSec: Number(track?.durationSec ?? track?.duration_sec) || 0,
+      bitrate: Number(track?.bitrate) || undefined,
+      sampleRate: Number(track?.sampleRate ?? track?.sample_rate) || undefined,
+      sampleDepth: Number(track?.sampleDepth ?? track?.sample_depth) || undefined,
+      trackNumber: Number(track?.trackNumber ?? track?.track_number) || undefined,
+      discNumber: Number(track?.discNumber ?? track?.disc_number) || undefined,
+      year: Number(track?.year) || undefined,
+      analyzePath: String(track?.analyzePath ?? track?.analyze_path ?? '').trim(),
+      comment: String(track?.comment || '').trim(),
+      rating: Number(track?.rating) || 0,
+      colorId,
+      colorName: rawColorName || undefined,
+      dateAdded: String(track?.dateAdded ?? track?.date_added ?? '').trim(),
+      artworkId: Number(track?.artworkId ?? track?.artwork_id) || undefined,
+      artworkPath: String(track?.artworkPath ?? track?.artwork_path ?? '').trim()
+    }
+  })
 
   return {
     databasePath: String(
@@ -220,7 +255,8 @@ const normalizePioneerPlaylistTrackDump = (
     playlistId: Number(result?.playlistId ?? result?.playlist_id) || playlistId,
     playlistName: String(result?.playlistName ?? result?.playlist_name ?? '').trim(),
     trackTotal: Number(result?.trackTotal ?? result?.track_total) || tracks.length,
-    tracks
+    tracks,
+    colorNames
   }
 }
 
@@ -525,6 +561,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
   playlistName: string
   trackTotal: number
   tracks: IPioneerPlaylistTrack[]
+  colorNames?: Record<number, string>
 }> {
   const probe = await probePioneerDeviceLibraryRoot(rootPath)
   const databasePath = resolvePioneerDatabasePath(probe, libraryType)
@@ -651,6 +688,12 @@ export async function loadPioneerPlaylistTracksByDrivePath(
       year: Number(track?.year) || undefined,
       analyzePath: String(track?.analyzePath || '').trim() || undefined,
       comment: String(track?.comment || '').trim() || undefined,
+      rating: toOptionalTrackRating(track?.rating),
+      colorId: toOptionalTrackColorId(track?.colorId),
+      colorName: normalizeCustomTrackColorName(
+        track?.colorId,
+        track?.colorName ?? (track?.colorId ? loaded.colorNames?.[track.colorId] : undefined)
+      ),
       dateAdded: String(track?.dateAdded || '').trim() || undefined,
       artworkId: Number(track?.artworkId) || undefined,
       artworkPath: artworkPath || undefined,
@@ -671,6 +714,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
     playlistId: historyId === null ? Number(loaded.playlistId) || safePlaylistId : safePlaylistId,
     playlistName,
     trackTotal: Number(loaded.trackTotal) || tracksWithRuntime.length,
-    tracks: tracksWithRuntime
+    tracks: tracksWithRuntime,
+    ...(loaded.colorNames ? { colorNames: loaded.colorNames } : {})
   }
 }

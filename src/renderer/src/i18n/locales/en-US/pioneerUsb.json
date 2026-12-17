@@ -80,6 +80,7 @@
       "order": "Sibling order",
       "existence": "Keep or remove",
       "rating": "Rating",
+      "color": "Color",
       "analysis": "Analysis file",
       "comment": "Comment",
       "playlist": "Playlist version",

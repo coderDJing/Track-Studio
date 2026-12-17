@@ -57,6 +57,9 @@ type PlaylistTrackRow = {
   year?: number
   analyzePath?: string
   comment?: string
+  rating?: number
+  colorId?: number
+  colorName?: string
   dateAdded?: string
   artworkId?: number
   artworkPath?: string
@@ -205,6 +208,35 @@ export function readOneLibraryPlaylistTracks(
       throw new OneLibraryPlaylistNotFoundError(playlistId)
     }
 
+    const contentColumns = new Set(
+      (db.prepare('PRAGMA table_info("content")').all() as Array<{ name?: string }>)
+        .map((col) => String(col?.name || ''))
+        .filter(Boolean)
+    )
+    const hasRatingColumn = contentColumns.has('rating')
+    const hasColorIdColumn = contentColumns.has('color_id')
+    const hasColorTable = Boolean(
+      db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'color' LIMIT 1")
+        .get()
+    )
+
+    const colorNames: Record<number, string> = {}
+    if (hasColorTable) {
+      const colorRows = db
+        .prepare(
+          'SELECT "color_id" AS id, "name" AS name FROM "color" WHERE "color_id" BETWEEN 1 AND 8 ORDER BY "color_id"'
+        )
+        .all() as Array<{ id?: number; name?: string }>
+      for (const item of colorRows) {
+        const id = toSafeNumber(item?.id)
+        const name = toSafeText(item?.name)
+        if (id >= 1 && id <= 8 && name) {
+          colorNames[id] = name
+        }
+      }
+    }
+
     const rows = db
       .prepare(
         `
@@ -230,6 +262,8 @@ export function readOneLibraryPlaylistTracks(
             c."releaseYear" AS year,
             c."analysisDataFilePath" AS analyzePath,
             c."djComment" AS comment,
+            ${hasRatingColumn ? 'COALESCE(c."rating", 0)' : '0'} AS rating,
+            ${hasColorIdColumn ? 'COALESCE(c."color_id", 0)' : '0'} AS colorId,
             c."dateAdded" AS dateAdded,
             c."image_id" AS artworkId,
             i."path" AS artworkPath
@@ -247,42 +281,49 @@ export function readOneLibraryPlaylistTracks(
       )
       .all(playlistId) as PlaylistTrackRow[]
 
-    const tracks: PioneerPlaylistTrackRecordRaw[] = rows.map((row) => ({
-      playlistId: toSafeNumber(row?.playlistId) || playlistId,
-      trackId: toSafeNumber(row?.trackId),
-      entryIndex: toSafeNumber(row?.entryIndex),
-      title: toSafeText(row?.title),
-      artist: toSafeText(row?.artist),
-      album: toSafeText(row?.album),
-      label: toSafeText(row?.label),
-      genre: toSafeText(row?.genre),
-      filePath: toSafeText(row?.filePath),
-      fileName: toSafeText(row?.fileName),
-      keyText: toSafeText(row?.keyText),
-      bpm:
-        typeof row?.bpmx100 === 'number' && Number.isFinite(row.bpmx100)
-          ? row.bpmx100 / 100
-          : undefined,
-      durationSec: toSafeNumber(row?.durationSec),
-      bitrate: toOptionalNumber(row?.bitrate),
-      sampleRate: toOptionalNumber(row?.sampleRate),
-      sampleDepth: toOptionalNumber(row?.sampleDepth),
-      trackNumber: toOptionalNumber(row?.trackNumber),
-      discNumber: toOptionalNumber(row?.discNumber),
-      year: toOptionalNumber(row?.year),
-      analyzePath: toSafeText(row?.analyzePath),
-      comment: toSafeText(row?.comment),
-      dateAdded: toSafeText(row?.dateAdded),
-      artworkId: toOptionalNumber(row?.artworkId),
-      artworkPath: toSafeText(row?.artworkPath)
-    }))
+    const tracks: PioneerPlaylistTrackRecordRaw[] = rows.map((row) => {
+      const colorId = toSafeNumber(row?.colorId)
+      return {
+        playlistId: toSafeNumber(row?.playlistId) || playlistId,
+        trackId: toSafeNumber(row?.trackId),
+        entryIndex: toSafeNumber(row?.entryIndex),
+        title: toSafeText(row?.title),
+        artist: toSafeText(row?.artist),
+        album: toSafeText(row?.album),
+        label: toSafeText(row?.label),
+        genre: toSafeText(row?.genre),
+        filePath: toSafeText(row?.filePath),
+        fileName: toSafeText(row?.fileName),
+        keyText: toSafeText(row?.keyText),
+        bpm:
+          typeof row?.bpmx100 === 'number' && Number.isFinite(row.bpmx100)
+            ? row.bpmx100 / 100
+            : undefined,
+        durationSec: toSafeNumber(row?.durationSec),
+        bitrate: toOptionalNumber(row?.bitrate),
+        sampleRate: toOptionalNumber(row?.sampleRate),
+        sampleDepth: toOptionalNumber(row?.sampleDepth),
+        trackNumber: toOptionalNumber(row?.trackNumber),
+        discNumber: toOptionalNumber(row?.discNumber),
+        year: toOptionalNumber(row?.year),
+        analyzePath: toSafeText(row?.analyzePath),
+        comment: toSafeText(row?.comment),
+        rating: toSafeNumber(row?.rating),
+        colorId,
+        colorName: colorId >= 1 && colorId <= 8 ? colorNames[colorId] : undefined,
+        dateAdded: toSafeText(row?.dateAdded),
+        artworkId: toOptionalNumber(row?.artworkId),
+        artworkPath: toSafeText(row?.artworkPath)
+      }
+    })
 
     return {
       databasePath,
       playlistId,
       playlistName: toSafeText(playlistRow?.name),
       trackTotal: tracks.length,
-      tracks
+      tracks,
+      colorNames
     }
   } finally {
     db.close()

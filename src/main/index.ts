@@ -102,6 +102,8 @@ import { registerCollectionHealthHandlers } from './ipc/collectionHealthHandlers
 import { registerAudioQualityDetectionHandlers } from './ipc/audioQualityDetectionHandlers'
 import { registerHotCueHandlers } from './ipc/hotCueHandlers'
 import { registerMemoryCueHandlers } from './ipc/memoryCueHandlers'
+import { registerTrackAttributeHandlers } from './ipc/trackAttributeHandlers'
+import { songTrackAttributeEvents } from './services/songTrackAttributeEvents'
 import { maybeShowWhatsNew, registerWhatsNewHandlers } from './services/whatsNew'
 import {
   isPlaybackActive,
@@ -397,6 +399,7 @@ registerQqMusicHandlers(() => mainWindow.instance)
 registerHorizontalBrowseTransportHandlers()
 registerHotCueHandlers()
 registerMemoryCueHandlers()
+registerTrackAttributeHandlers()
 registerDevSongListTraceHandlers()
 registerCollectionHealthHandlers()
 registerAudioQualityDetectionHandlers()
@@ -496,6 +499,16 @@ songMemoryCueEvents.on('memory-cues-updated', (payload) => {
     } catch {}
   }
   mixtapeWindow.broadcast?.('song-memory-cues-updated', payload)
+})
+
+songTrackAttributeEvents.on('track-attributes-updated', (payload) => {
+  markGlobalSongSearchDirty('song-track-attributes:updated')
+  if (mainWindow.instance) {
+    try {
+      mainWindow.instance.webContents.send('song-track-attributes-updated', payload)
+    } catch {}
+  }
+  mixtapeWindow.broadcast?.('song-track-attributes-updated', payload)
 })
 
 keyAnalysisEvents.on('waveform-updated', (payload) => {

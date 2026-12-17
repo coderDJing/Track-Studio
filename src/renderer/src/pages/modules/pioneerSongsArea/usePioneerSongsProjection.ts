@@ -1,5 +1,10 @@
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
-import { watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
+import { onScopeDispose, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue'
+import { compareTrackAttributeForSort } from '@shared/trackAttributes'
+import {
+  patchPioneerTrackWithAttributeUpdate,
+  subscribeTrackAttributesUpdated
+} from '@renderer/utils/trackAttributesEdit'
 import { useTagFilterMembership } from '@renderer/composables/useTagFilterMembership'
 import { getKeySortText, isHarmonicMixCompatible } from '@shared/keyDisplay'
 import { filterSongsByPlaylistSearch } from '@renderer/utils/playlistSongSearch'
@@ -36,6 +41,9 @@ export type PioneerSongSnapshot = {
   album: string | undefined
   duration: string
   comment?: string
+  rating?: number
+  colorId?: number
+  colorName?: string
   genre: string | undefined
   label: string | undefined
   bitrate: number | undefined
@@ -131,6 +139,9 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
     album: track.album || undefined,
     duration: track.duration,
     comment: track.comment,
+    ...(track.rating ? { rating: track.rating } : {}),
+    ...(track.colorId ? { colorId: track.colorId } : {}),
+    ...(track.colorName ? { colorName: track.colorName } : {}),
     genre: track.genre || undefined,
     label: track.label || undefined,
     bitrate: track.bitrate,
@@ -237,6 +248,9 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
       album: song.album,
       duration: song.duration ?? '',
       comment: song.comment,
+      ...(song.rating ? { rating: song.rating } : {}),
+      ...(song.colorId ? { colorId: song.colorId } : {}),
+      ...(song.colorName ? { colorName: song.colorName } : {}),
       genre: song.genre,
       label: song.label,
       bitrate: song.bitrate,
@@ -330,6 +344,17 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
           if (!validB) return -1
           return sortedCol.order === 'asc' ? valueA - valueB : valueB - valueA
         })
+      } else if (sortedCol.key === 'rating' || sortedCol.key === 'color') {
+        const direction = sortedCol.order === 'desc' ? 'desc' : 'asc'
+        const kind = sortedCol.key === 'rating' ? 'rating' : 'color'
+        filtered = [...filtered].sort((a, b) =>
+          compareTrackAttributeForSort(
+            kind === 'rating' ? a.rating : a.colorId,
+            kind === 'rating' ? b.rating : b.colorId,
+            direction,
+            kind
+          )
+        )
       } else if (sortedCol.filterType === 'number') {
         filtered = [...filtered].sort((a, b) => {
           const valueA = Number(getSongField(a, sortedCol.key))
@@ -422,6 +447,32 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
         )
     }
   })
+
+  const unsubscribeTrackAttributes = subscribeTrackAttributesUpdated((updates) => {
+    const rootPath = params.selectedSourceRootPath.value
+    if (!rootPath || !params.originalTracks.value.length) return
+    let changed = false
+    const nextTracks = params.originalTracks.value.map((track) => {
+      let current = track
+      for (const update of updates) {
+        current = patchPioneerTrackWithAttributeUpdate(current, rootPath, update)
+      }
+      if (current !== track) changed = true
+      return current
+    })
+    if (!changed) return
+    params.originalTracks.value = nextTracks
+    void applyFiltersAndSortingMerged(nextTracks).then((mergedChanged) => {
+      if (!mergedChanged) return
+      const visible = new Set(params.visibleSongs.value.map(resolveTrackKey))
+      if (params.selectedRowKeys.value.some((key) => !visible.has(key))) {
+        params.selectedRowKeys.value = params.selectedRowKeys.value.filter((key) =>
+          visible.has(key)
+        )
+      }
+    })
+  })
+  onScopeDispose(unsubscribeTrackAttributes)
 
   return {
     applyFiltersAndSorting,

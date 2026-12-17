@@ -16,6 +16,8 @@ export const MIN_WIDTH_BY_KEY: Record<string, number> = {
   comment: 160,
   label: 140,
   key: 80,
+  rating: 96,
+  color: 76,
   bpm: 80,
   energyScore: 112,
   dancefloorScore: 128,

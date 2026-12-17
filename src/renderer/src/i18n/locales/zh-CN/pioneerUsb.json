@@ -80,6 +80,7 @@
       "order": "同级排序",
       "existence": "歌单去留",
       "rating": "评分",
+      "color": "颜色",
       "analysis": "分析文件",
       "comment": "备注",
       "playlist": "歌单版本",

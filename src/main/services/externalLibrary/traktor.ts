@@ -2,6 +2,11 @@ import { parseTraktorSmartlist } from './traktorSmartlist'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { DOMParser } from '@xmldom/xmldom'
+import {
+  mapTraktorColorToTrackColorId,
+  mapTraktorRankingToTrackRating,
+  toOptionalTrackColorId
+} from '../../../shared/trackAttributes'
 import type {
   ExternalLibraryCue,
   ExternalLibraryPlaylist,
@@ -116,7 +121,8 @@ const parseEntry = (
     album: attr(album, 'TITLE') || undefined,
     genre: attr(info, 'GENRE') || undefined,
     label: attr(info, 'LABEL') || undefined,
-    rating: Math.round((numberAttr(info, 'RANKING') || 0) / 51),
+    rating: mapTraktorRankingToTrackRating(numberAttr(info, 'RANKING')),
+    colorId: toOptionalTrackColorId(mapTraktorColorToTrackColorId(numberAttr(info, 'COLOR'))),
     comment: attr(info, 'COMMENT') || undefined,
     key: attr(info, 'KEY') || attr(musicalKey, 'VALUE') || undefined,
     bpm: numberAttr(tempo, 'BPM'),

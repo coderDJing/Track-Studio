@@ -1,5 +1,6 @@
 import { normalizeSongHotCues } from '../../shared/hotCues'
 import { normalizeSongMemoryCues } from '../../shared/memoryCues'
+import { toOptionalTrackColorId, toOptionalTrackRating } from '../../shared/trackAttributes'
 import { hasUsableSongEnergyAnalysis } from '../../shared/songEnergy'
 import { hasUsableKeyAnalysis } from '../../shared/songAnalysisCompleteness'
 import {
@@ -40,5 +41,14 @@ export function buildSetAnalysisSnapshot(
   if (hotCues.length > 0) snapshot.hotCues = hotCues
   const memoryCues = normalizeSongMemoryCues(source.memoryCues)
   if (memoryCues.length > 0) snapshot.memoryCues = memoryCues
+  const rating = toOptionalTrackRating(source.rating)
+  if (rating !== undefined) snapshot.rating = rating
+  const colorId = toOptionalTrackColorId(source.colorId)
+  if (colorId !== undefined) {
+    snapshot.colorId = colorId
+    if (typeof source.colorName === 'string' && source.colorName.trim()) {
+      snapshot.colorName = source.colorName.trim()
+    }
+  }
   return Object.keys(snapshot).length > 0 ? snapshot : null
 }

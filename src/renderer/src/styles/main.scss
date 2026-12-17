@@ -118,6 +118,16 @@ body,
   --drag-target-fill: color-mix(in srgb, var(--accent) 24%, #1f1f1f);
   --drag-line-glow: color-mix(in srgb, var(--accent) 42%, transparent);
   --drag-source-bg: color-mix(in srgb, var(--accent) 10%, transparent);
+  --track-star-color: #f5b942;
+  --track-star-empty: rgba(255, 255, 255, 0.22);
+  --track-color-1: #ff5ca8;
+  --track-color-2: #ff453a;
+  --track-color-3: #ff9f0a;
+  --track-color-4: #ffd60a;
+  --track-color-5: #32d74b;
+  --track-color-6: #32ade6;
+  --track-color-7: #3b82f6;
+  --track-color-8: #af52de;
 }
 
 /* 主题变量：浅色（VS Code Light Modern），波形区保持统一中性灰底 */
@@ -177,6 +187,16 @@ body,
   --drag-target-fill: color-mix(in srgb, var(--accent) 13%, var(--bg-elev));
   --drag-line-glow: color-mix(in srgb, var(--accent) 28%, transparent);
   --drag-source-bg: color-mix(in srgb, var(--accent) 6%, transparent);
+  --track-star-color: #c98500;
+  --track-star-empty: rgba(0, 0, 0, 0.24);
+  --track-color-1: #e63e8d;
+  --track-color-2: #e03126;
+  --track-color-3: #dc7f00;
+  --track-color-4: #c98e00;
+  --track-color-5: #1fa834;
+  --track-color-6: #0e8cc7;
+  --track-color-7: #2563eb;
+  --track-color-8: #9333ea;
 }
 
 /* 侧边栏白色图标在浅色主题下再加深一些 */

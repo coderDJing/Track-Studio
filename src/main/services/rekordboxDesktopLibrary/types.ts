@@ -148,6 +148,9 @@ export type RekordboxDesktopHelperTrackRecord = {
   gridFirstBeatLabel?: number | string | null
   gridBarBeatOffset?: number | string | null
   comment?: string | null
+  rating?: number | string | null
+  colorId?: number | string | null
+  colorName?: string | null
   dateAdded?: string | null
   artworkPath?: string | null
   coverPath?: string | null

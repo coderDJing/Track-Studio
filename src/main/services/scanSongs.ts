@@ -14,6 +14,7 @@ import {
 import * as LibraryCacheDb from '../libraryCacheDb'
 import { normalizeSongHotCues } from '../../shared/hotCues'
 import { normalizeSongMemoryCues } from '../../shared/memoryCues'
+import { toOptionalTrackColorId, toOptionalTrackRating } from '../../shared/trackAttributes'
 import {
   BEAT_GRID_STATUS_NO_BPM,
   normalizeBeatGridAlgorithmVersion
@@ -338,6 +339,19 @@ const preserveCachedUserListFields = (target: ISongInfo, cachedInfo?: ISongInfo 
     target.playlistTrackNumber = cachedPlaylistTrackNumber
   }
   preserveCachedAddedAtMs(target, cachedInfo)
+  if (toOptionalTrackRating(target.rating) === undefined) {
+    const cachedRating = toOptionalTrackRating(cachedInfo?.rating)
+    if (cachedRating !== undefined) target.rating = cachedRating
+  }
+  if (toOptionalTrackColorId(target.colorId) === undefined) {
+    const cachedColorId = toOptionalTrackColorId(cachedInfo?.colorId)
+    if (cachedColorId !== undefined) {
+      target.colorId = cachedColorId
+      if (typeof cachedInfo?.colorName === 'string' && cachedInfo.colorName.trim()) {
+        target.colorName = cachedInfo.colorName.trim()
+      }
+    }
+  }
 }
 
 export const scheduleSongListPostScanTasks = async (

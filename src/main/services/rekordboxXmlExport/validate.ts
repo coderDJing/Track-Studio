@@ -2,6 +2,7 @@ import fs from 'fs-extra'
 import path from 'path'
 import { normalizeSongHotCues } from '../../../shared/hotCues'
 import { normalizeSongMemoryCues } from '../../../shared/memoryCues'
+import { toOptionalTrackColorId, toOptionalTrackRating } from '../../../shared/trackAttributes'
 import { normalizePlaylistTrackNumber } from '../../../shared/playlistTrackOrder'
 import type {
   RekordboxXmlExportRequest,
@@ -115,6 +116,8 @@ export const validateSelectedTrackInputs = (tracks: RekordboxXmlExportTrackInput
       label: String(item.label || '').trim(),
       bitrate: typeof item.bitrate === 'number' ? item.bitrate : undefined,
       duration: String(item.duration || '').trim(),
+      rating: toOptionalTrackRating(item.rating),
+      colorId: toOptionalTrackColorId(item.colorId),
       hotCues: normalizeSongHotCues(item.hotCues),
       memoryCues: normalizeSongMemoryCues(item.memoryCues),
       setItemId: String(item.setItemId || '').trim() || undefined,

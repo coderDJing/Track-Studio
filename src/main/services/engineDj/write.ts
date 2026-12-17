@@ -287,6 +287,8 @@ export async function stageEngineWrite(
           }
           summary.deletedTrackFilePaths = [...files]
         }
+      } else if (op.kind === 'set-track-attributes') {
+        throw new Error('Engine DJ U 盘暂不支持直接修改曲目评分或颜色标签')
       } else updateMembers(db, op.playlistId, op.trackIds, op.kind)
     }
     summary.deletedFiles = deletions.map((file) => path.relative(root, file))

@@ -7,6 +7,12 @@ import TagFilterPicker from './TagFilterPicker.vue'
 import { parseTagFilter } from '@renderer/utils/tagFilter'
 import DateTimePicker from '@renderer/components/DateTimePicker.vue'
 import { normalizeFilterDate, resolveFilterDateBounds } from '@shared/songAddedAt'
+import {
+  TRACK_COLOR_DEFINITIONS,
+  parseTrackColorFilter,
+  serializeTrackColorFilter,
+  type TrackColorId
+} from '@shared/trackAttributes'
 import type {
   ColumnFilterFieldsProps,
   ColumnFilterPayload
@@ -89,6 +95,12 @@ const polarityLabels = computed(() => {
     return {
       match: t('filters.polarityHas'),
       exclude: t('filters.polarityDoesNotHave')
+    }
+  }
+  if (props.type === 'color') {
+    return {
+      match: t('filters.polarityColorIs'),
+      exclude: t('filters.polarityColorIsNot')
     }
   }
   if (props.type === 'date') {
@@ -230,6 +242,33 @@ function resolveNumberBounds(fromValue: string, toValue: string): { from: string
   return { from, to }
 }
 
+const ratingOptions = [0, 1, 2, 3, 4, 5] as const
+const selectedColorIds = computed(() => parseTrackColorFilter(text.value))
+const selectedColorSet = computed(() => new Set<number>(selectedColorIds.value))
+
+function toggleColorFilterId(id: TrackColorId) {
+  const next = new Set<TrackColorId>(selectedColorIds.value)
+  if (next.has(id)) {
+    next.delete(id)
+  } else {
+    next.add(id)
+  }
+  text.value = serializeTrackColorFilter([...next])
+}
+
+function selectRatingValue(target: 'from' | 'to', rating: number) {
+  const str = String(rating)
+  if (target === 'from') {
+    numberValue.value = numberValue.value === str ? '' : str
+  } else {
+    numberValueTo.value = numberValueTo.value === str ? '' : str
+  }
+}
+
+function formatRatingChipLabel(rating: number): string {
+  return rating === 0 ? t('trackAttributes.unrated') : `${'★'.repeat(rating)}`
+}
+
 function getPayload(): ColumnFieldPayload {
   const dateBounds =
     props.type === 'date' && dateMode.value === 'absolute' && op.value === 'between'
@@ -240,12 +279,19 @@ function getPayload(): ColumnFieldPayload {
       ? resolveDurationBounds(duration.value, durationTo.value)
       : undefined
   const numberBounds =
-    (props.type === 'bpm' || props.type === 'number') && op.value === 'between'
+    (props.type === 'bpm' || props.type === 'number' || props.type === 'rating') &&
+    op.value === 'between'
       ? resolveNumberBounds(numberValue.value, numberValueTo.value)
       : undefined
   const withNegation = <T extends object>(payload: T) =>
     ({ ...payload, negated: negated.value || undefined }) as T & { negated?: boolean }
   if (props.type === 'tags') return withNegation({ type: 'tags', tags: parseTagFilter(text.value) })
+  if (props.type === 'color') {
+    return withNegation({
+      type: 'color',
+      colors: selectedColorIds.value
+    })
+  }
   if (props.type === 'text') {
     return withNegation({
       type: 'text',
@@ -378,6 +424,7 @@ defineExpose({
       v-if="
         props.type !== 'text' &&
         props.type !== 'tags' &&
+        props.type !== 'color' &&
         !(props.type === 'date' && dateMode !== 'absolute')
       "
       class="radio-group"
@@ -393,6 +440,86 @@ defineExpose({
       :negated="negated"
       @change="(tags) => (text = JSON.stringify(tags))"
     />
+    <div v-else-if="props.type === 'color'" class="color-filter-grid" role="group">
+      <button
+        v-for="def in TRACK_COLOR_DEFINITIONS"
+        :key="def.id"
+        type="button"
+        class="tag color-filter-chip"
+        :aria-pressed="selectedColorSet.has(def.id)"
+        @keydown.enter.stop
+        @click="toggleColorFilterId(def.id)"
+      >
+        <span
+          class="color-filter-swatch"
+          :style="{ backgroundColor: `var(${def.cssVar})` }"
+          aria-hidden="true"
+        />
+        <span>{{ t(def.i18nKey) }}</span>
+      </button>
+      <button
+        type="button"
+        class="tag color-filter-chip"
+        :aria-pressed="selectedColorSet.has(0)"
+        @keydown.enter.stop
+        @click="toggleColorFilterId(0)"
+      >
+        <span class="color-filter-swatch color-filter-swatch--none" aria-hidden="true" />
+        <span>{{ t('trackAttributes.colors.none') }}</span>
+      </button>
+    </div>
+    <template v-else-if="props.type === 'rating'">
+      <div v-if="op === 'between'" class="filter-range">
+        <div class="filter-field">
+          <span class="filter-label">{{ t('filters.rangeFrom') }}</span>
+          <div class="rating-filter-row" role="group">
+            <button
+              v-for="r in ratingOptions"
+              :key="`from-${r}`"
+              type="button"
+              class="tag rating-filter-chip"
+              :class="{ 'is-star': r > 0 }"
+              :aria-pressed="numberValue === String(r)"
+              @keydown.enter.stop
+              @click="selectRatingValue('from', r)"
+            >
+              {{ formatRatingChipLabel(r) }}
+            </button>
+          </div>
+        </div>
+        <div class="filter-field">
+          <span class="filter-label">{{ t('filters.rangeTo') }}</span>
+          <div class="rating-filter-row" role="group">
+            <button
+              v-for="r in ratingOptions"
+              :key="`to-${r}`"
+              type="button"
+              class="tag rating-filter-chip"
+              :class="{ 'is-star': r > 0 }"
+              :aria-pressed="numberValueTo === String(r)"
+              @keydown.enter.stop
+              @click="selectRatingValue('to', r)"
+            >
+              {{ formatRatingChipLabel(r) }}
+            </button>
+          </div>
+        </div>
+      </div>
+      <div v-else class="rating-filter-row" role="group">
+        <button
+          v-for="r in ratingOptions"
+          :key="`single-${r}`"
+          type="button"
+          class="tag rating-filter-chip"
+          :class="{ 'is-star': r > 0 }"
+          :aria-pressed="numberValue === String(r)"
+          @keydown.enter.stop
+          @click="selectRatingValue('from', r)"
+        >
+          {{ formatRatingChipLabel(r) }}
+        </button>
+      </div>
+    </template>
     <template v-else-if="props.type === 'text'">
       <label class="filter-field">
         <span class="filter-label">{{ t('filters.includeKeyword') }}</span>
@@ -709,5 +836,36 @@ defineExpose({
 .custom-days__unit {
   color: var(--text-weak);
   font-size: 13px;
+}
+.color-filter-grid,
+.rating-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.color-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.color-filter-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: 0 0 10px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+.color-filter-swatch--none {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-weak);
+}
+.rating-filter-chip.is-star {
+  color: var(--track-star-color);
+  letter-spacing: 0.5px;
+}
+.rating-filter-chip.is-star[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
+  color: var(--track-star-color);
 }
 </style>

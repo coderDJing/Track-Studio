@@ -79,6 +79,18 @@ const buildSongsAreaBaseColumns = (
         show: true,
         filterType: 'duration'
       },
+      {
+        columnName: 'columns.rating',
+        key: 'rating',
+        show: true,
+        filterType: 'rating'
+      },
+      {
+        columnName: 'columns.color',
+        key: 'color',
+        show: true,
+        filterType: 'color'
+      },
       { columnName: 'metadata.comment', key: 'comment', show: false, filterType: 'text' },
       { columnName: 'columns.bitrate', key: 'bitrate', show: false },
       {
@@ -236,6 +248,18 @@ const buildSongsAreaBaseColumns = (
       filterType: isMixtape ? undefined : 'text'
     },
     {
+      columnName: 'columns.rating',
+      key: 'rating',
+      show: true,
+      filterType: isMixtape ? undefined : 'rating'
+    },
+    {
+      columnName: 'columns.color',
+      key: 'color',
+      show: true,
+      filterType: isMixtape ? undefined : 'color'
+    },
+    {
       columnName: 'columns.album',
       key: 'album',
       show: true,
@@ -327,7 +351,9 @@ const defaultNoExtraWidthKeys = new Set([
   'peakScore',
   'bitrate',
   'container',
-  'key'
+  'key',
+  'rating',
+  'color'
 ])
 
 // 默认表头可读，用户仍可拖到更窄的最小宽度。
@@ -376,6 +402,8 @@ const djLibraryMetadataFields = new Set([
   'comment',
   'label',
   'key',
+  'rating',
+  'color',
   'bpm',
   'bitrate',
   'fileFormat',

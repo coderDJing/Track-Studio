@@ -31,7 +31,9 @@ const COMMON_COLUMN_KEYS = new Set([
   'artist',
   'duration',
   'bpm',
-  'key'
+  'key',
+  'rating',
+  'color'
 ])
 
 const emits = defineEmits(['update:modelValue', 'colMenuHandleClick', 'reset-to-shared-settings'])

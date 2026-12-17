@@ -1,0 +1,33 @@
+{
+  "trackAttributes": {
+    "rating": "Rating",
+    "color": "Color",
+    "unrated": "Unrated",
+    "setRating": "Set Rating",
+    "clearRating": "Clear Rating",
+    "setColor": "Set Color",
+    "clearColor": "Clear Color",
+    "starsCount": "{count} Stars",
+    "clickToSetRating": "Click to set {count} stars, click active star again to clear",
+    "clickToPickColor": "Click to choose color tag",
+    "readOnlyHint": "Rating and color are read-only in this library",
+    "ratingMenu": {
+      "5": "★★★★★ (5 Stars)",
+      "4": "★★★★ (4 Stars)",
+      "3": "★★★ (3 Stars)",
+      "2": "★★ (2 Stars)",
+      "1": "★ (1 Star)"
+    },
+    "colors": {
+      "none": "None",
+      "pink": "Pink",
+      "red": "Red",
+      "orange": "Orange",
+      "yellow": "Yellow",
+      "green": "Green",
+      "aqua": "Aqua",
+      "blue": "Blue",
+      "purple": "Purple"
+    }
+  }
+}

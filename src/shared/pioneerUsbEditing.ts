@@ -51,6 +51,8 @@ export type PioneerUsbSongEdit =
   | { kind: 'set-key'; key: string }
   /** 在曲目备注开头写入或更新能量/舞池分标签（如 "[E82 D76]"），保留原有备注正文。 */
   | { kind: 'set-energy-comment'; commentTag: string }
+  /** 写入曲目评分（0-5）和/或颜色标签 ID（0-8）。 */
+  | { kind: 'set-track-attributes'; rating?: number; colorId?: number }
 
 export type PioneerUsbSongEditRequest = {
   source: PioneerUsbSongSource
@@ -65,6 +67,8 @@ export type PioneerUsbSongEditResult = {
   hotCues?: ISongHotCue[]
   memoryCues?: ISongMemoryCue[]
   rekordboxGridEntries?: IRekordboxBeatGridEntry[]
+  rating?: number
+  colorId?: number
 }
 
 export type PioneerUsbSongEditResponse = PioneerUsbWriteResponse<PioneerUsbSongEditResult>

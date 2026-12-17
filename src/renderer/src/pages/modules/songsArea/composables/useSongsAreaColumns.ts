@@ -19,6 +19,7 @@ import { getKeySortText, isHarmonicMixCompatible } from '@shared/keyDisplay'
 import { useHarmonicReferenceKey } from '@renderer/composables/useHarmonicReferenceKey'
 import { getOriginalPlaylistDisplay } from '@renderer/utils/recycleBinDisplay'
 import { resolveSongBeatGridV2BpmSortValue } from '@shared/songBeatGridMapV2'
+import { compareTrackAttributeForSort } from '@shared/trackAttributes'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { getSongListFieldRawValue } from '@renderer/utils/songListFieldDisplay'
 import { filterSongsByPlaylistSearch } from '@renderer/utils/playlistSongSearch'
@@ -243,6 +244,17 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
           if (!validB) return -1
           return sortedCol.order === 'asc' ? valueA - valueB : valueB - valueA
         })
+      } else if (sortedCol.key === 'rating' || sortedCol.key === 'color') {
+        const direction = sortedCol.order === 'desc' ? 'desc' : 'asc'
+        const kind = sortedCol.key === 'rating' ? 'rating' : 'color'
+        filtered = [...filtered].sort((a, b) =>
+          compareTrackAttributeForSort(
+            kind === 'rating' ? a.rating : a.colorId,
+            kind === 'rating' ? b.rating : b.colorId,
+            direction,
+            kind
+          )
+        )
       } else if (sortedCol.filterType === 'number') {
         filtered = [...filtered].sort((a, b) => {
           const valueA = Number(getSongField(a, sortedCol.key))
@@ -330,11 +342,14 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
         if (col.key === 'index') return fieldSet.has('playlistTrackNumber')
         if (col.key === 'key') return fieldSet.has('key')
         if (col.key === 'bpm') return fieldSet.has('bpm') || fieldSet.has('beatGridMap')
+        if (col.key === 'color') return fieldSet.has('color') || fieldSet.has('colorId')
         if (fieldSet.has(String(col.key || ''))) return true
         return fieldSet.has('energyAnalysis') && col.key !== 'energyScore'
       }
       if (!col.filterActive) return false
       if (col.filterType === 'bpm') return fieldSet.has('bpm') || fieldSet.has('beatGridMap')
+      if (col.filterType === 'rating') return fieldSet.has('rating')
+      if (col.filterType === 'color') return fieldSet.has('color') || fieldSet.has('colorId')
       if (col.filterType === 'number') {
         if (fieldSet.has(String(col.key || ''))) return true
         return fieldSet.has('energyAnalysis') && col.key !== 'energyScore'

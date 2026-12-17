@@ -2,6 +2,11 @@ import type { ISongsAreaColumn } from 'src/types/globals'
 import { getKeyDisplayText, KEY_FILTER_PREFIX, parseSelectedKeyFilter } from '@shared/keyDisplay'
 import { parseTagFilter, type FilterTag } from './tagFilter'
 import { t } from '@renderer/utils/translate'
+import {
+  getTrackColorDefinition,
+  parseTrackColorFilter,
+  serializeTrackColorFilter
+} from '@shared/trackAttributes'
 
 type FilterOp = NonNullable<ISongsAreaColumn['filterOp']>
 
@@ -27,7 +32,13 @@ export type ColumnFilterFieldsProps = {
 export type ColumnFilterPayload =
   | { type: 'text'; text: string; excludeText: string; curatedOnly: boolean; negated?: boolean }
   | { type: 'duration'; op: FilterOp; duration: string; durationTo?: string; negated?: boolean }
-  | { type: 'bpm' | 'number'; op: FilterOp; value: string; valueTo?: string; negated?: boolean }
+  | {
+      type: 'bpm' | 'number' | 'rating'
+      op: FilterOp
+      value: string
+      valueTo?: string
+      negated?: boolean
+    }
   | {
       type: 'date'
       op: FilterOp
@@ -38,6 +49,7 @@ export type ColumnFilterPayload =
     }
   | { type: 'keys'; keys: string[]; negated?: boolean }
   | { type: 'tags'; tags: FilterTag[]; negated?: boolean }
+  | { type: 'color'; colors: number[]; negated?: boolean }
 
 export function resolveNumberColumnFilterTitle(key: string): string {
   const specificKey = `filters.filterBy.${key}`
@@ -120,6 +132,13 @@ export function applyColumnFilter(
       next.filterValue = next.filterActive ? JSON.stringify(payload.tags) : undefined
       next.filterNegated = next.filterActive ? negated : undefined
       break
+    case 'color': {
+      const serialized = serializeTrackColorFilter(payload.colors)
+      next.filterActive = serialized.length > 0
+      next.filterValue = next.filterActive ? serialized : undefined
+      next.filterNegated = next.filterActive ? negated : undefined
+      break
+    }
     case 'keys':
       next.filterValue = payload.keys.length
         ? KEY_FILTER_PREFIX + payload.keys.join(',')
@@ -185,11 +204,13 @@ function polarityPrefix(column: ISongsAreaColumn) {
   if (!column.filterNegated) return ''
   if (column.filterType === 'text') return `${t('filters.polarityDoesNotContain')} `
   if (column.filterType === 'tags') return `${t('filters.polarityDoesNotHave')} `
+  if (column.filterType === 'color') return `${t('filters.polarityColorIsNot')} `
   if (column.key === 'key') return `${t('filters.polarityKeyIsNot')} `
   if (column.filterType === 'date') return `${t('filters.polarityIsNotPeriod')} `
   if (
     column.filterType === 'bpm' ||
     column.filterType === 'number' ||
+    column.filterType === 'rating' ||
     column.filterType === 'duration'
   ) {
     return `${t('filters.polarityNotInRange')} `
@@ -204,6 +225,33 @@ export function describeColumnFilter(column: ISongsAreaColumn, style: 'Classic' 
       .map((tag) => tag.name)
       .join(' + ')
     return prefix + tags
+  }
+  if (column.filterType === 'color') {
+    const colors = parseTrackColorFilter(column.filterValue)
+    if (!colors.length) return ''
+    const labels = colors.map((id) => {
+      const def = getTrackColorDefinition(id)
+      return def ? t(def.i18nKey) : t('trackAttributes.colors.none')
+    })
+    return prefix + labels.join(', ')
+  }
+  if (column.filterType === 'rating') {
+    const formatRatingToken = (raw?: string) => {
+      if (!raw || !raw.trim()) return ''
+      const num = Number(raw)
+      if (!Number.isFinite(num)) return ''
+      const rounded = Math.max(0, Math.min(5, Math.round(num)))
+      return rounded === 0 ? t('trackAttributes.unrated') : `${rounded}★`
+    }
+    const from = formatRatingToken(column.filterNumber)
+    const to = formatRatingToken(column.filterNumberTo)
+    if (!from && !to) return ''
+    const op = column.filterOp
+    const body =
+      op === 'between' && from && to
+        ? `${from}–${to}`
+        : `${op === 'gte' || (!to && op === 'between') ? '≥ ' : op === 'lte' || !from ? '≤ ' : ''}${from || to}`
+    return prefix + body
   }
   const keys = column.key === 'key' ? parseSelectedKeyFilter(column.filterValue || '') : null
   if (keys) {

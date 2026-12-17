@@ -54,7 +54,7 @@ function mergeScanRow(incoming: Row, latest: Row, before?: Row): Row {
   if (!info || !current) return incoming
   const previous = parseInfo(before)
   // 跨文件版本只继承歌单字段，分析结果必须绑定原文件身份。
-  const userFields = ['playlistTrackNumber', 'addedAtMs']
+  const userFields = ['playlistTrackNumber', 'addedAtMs', 'rating', 'colorId', 'colorName']
   const fields =
     previous && matchesFile(latest, incoming)
       ? new Set([...Object.keys(previous), ...Object.keys(current)])

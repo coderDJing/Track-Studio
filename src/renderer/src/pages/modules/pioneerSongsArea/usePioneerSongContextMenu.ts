@@ -26,6 +26,12 @@ import {
   writeFrkbAnalysisToUsb
 } from '@renderer/utils/djFrkbAnalysisWriteBack'
 import { detectAudioQualityForFile } from '@renderer/utils/audioQualityActions'
+import {
+  applyTrackAttributesEdit,
+  createTrackAttributesContextMenuGroup,
+  isEditablePioneerRekordboxUsbSong,
+  resolveTrackAttributeContextMenuPatch
+} from '@renderer/utils/trackAttributesEdit'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { IMenu, ISongInfo } from '../../../../../types/globals'
 import type { PioneerTransferTarget } from './usePioneerTrackCopyDialog'
@@ -58,6 +64,7 @@ type UsePioneerSongContextMenuParams = {
 const buildPioneerSongMenuGroups = (
   canRemoveTracksFromDesktopPlaylist: boolean,
   canEditUsbPlaylist: boolean,
+  canEditTrackAttributes: boolean,
   showCalculateSetDuration: boolean,
   canReanalyze: boolean,
   writeFrkbAnalysisLabelKey: string,
@@ -88,6 +95,9 @@ const buildPioneerSongMenuGroups = (
   groups.push([{ menuName: 'tracks.showInFileExplorer' }])
   groups.push(createMusicSearchMenuItems())
   groups.push([{ menuName: 'similarTracks.menu' }])
+  if (canEditTrackAttributes) {
+    groups.push(createTrackAttributesContextMenuGroup())
+  }
   groups.push([{ menuName: 'fingerprints.analyzeAndAdd' }])
   // U 盘曲目的 FRKB 分析随盘保存在 .frkb/analysis/，写回 U 盘演出库是独立操作；Rekordbox 本机库保持只读不分析。
   if (canReanalyze) {
@@ -158,6 +168,7 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
       : buildPioneerSongMenuGroups(
           params.canRemoveTracksFromDesktopPlaylist.value,
           params.canEditUsbPlaylist.value,
+          selectedTracksForSetDuration.some(isEditablePioneerRekordboxUsbSong),
           selectedTracksForSetDuration.length > 1,
           !selectedTracksForSetDuration.some((item) => isReadOnlyRekordboxDesktopSource(item)),
           selectedTracksForSetDuration.some(canWriteFrkbAnalysisToUsb)
@@ -209,6 +220,11 @@ export const usePioneerSongContextMenu = (params: UsePioneerSongContextMenuParam
 
     const selectedTracks = params.resolveSelectedTracks(song)
     if (!selectedTracks.length) return
+    const trackAttributePatch = resolveTrackAttributeContextMenuPatch(result.menuName)
+    if (trackAttributePatch) {
+      await applyTrackAttributesEdit(selectedTracks, trackAttributePatch)
+      return
+    }
     if (
       params.canEditUsbPlaylist.value &&
       result.menuName === 'rekordboxDesktop.removeTracksFromPlaylistAction'

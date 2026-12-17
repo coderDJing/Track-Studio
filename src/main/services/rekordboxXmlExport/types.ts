@@ -35,6 +35,8 @@ export type RekordboxXmlExportResolvedTrack = {
   discNumber?: number
   bitrate?: number
   duration?: string
+  rating?: number
+  colorId?: number
   hotCues?: ISongHotCue[]
   memoryCues?: ISongMemoryCue[]
   setItemId?: string

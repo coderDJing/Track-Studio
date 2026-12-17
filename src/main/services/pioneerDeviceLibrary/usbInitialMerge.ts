@@ -99,6 +99,28 @@ function importRelated(c: UsbCatalog, source: UsbCatalog) {
     const original = indexes.get(table)!.get(id)
     if (!original) throw new Error('找不到曲目的关联记录 ' + key)
     const row = { ...original }
+    if (table === 'color') {
+      if (
+        id < 1 ||
+        id > 8 ||
+        c.color.some((entry) => {
+          const cid = n(entry, 'color_id')
+          return cid < 1 || cid > 8
+        })
+      ) {
+        throw new Error('曲目颜色编号超出范围')
+      }
+      const existing = c.color.find((entry) => n(entry, 'color_id') === id)
+      if (existing) {
+        if (!s(existing, 'name').trim() && s(row, 'name').trim()) {
+          existing.name = row.name
+        }
+      } else {
+        c.color.push({ ...row, color_id: id })
+      }
+      cache.set(key, id)
+      return id
+    }
     if (table === 'album') {
       row.artist_id = resolve('artist', n(row, 'artist_id'))
       row.image_id = resolve('image', n(row, 'image_id'))
@@ -302,7 +324,7 @@ export function initialUsbMerge(
     'fileSize',
     'fileType',
     'samplingRate',
-    ...Object.keys(related)
+    ...Object.keys(related).filter((key) => key !== 'color_id')
   ]
   const annotated = new Set(one.cue.map((row) => row.content_id))
   for (const row of one.content) {
@@ -401,7 +423,31 @@ export function initialUsbMerge(
     }
     ids.set(original, id)
     paired.add(id)
-    for (const key of ['rating', 'djComment']) {
+    for (const key of ['rating', 'color_id', 'djComment']) {
+      if (key === 'color_id') {
+        const existingColor = n(match, 'color_id')
+        const incomingColor = n(row, 'color_id')
+        if (existingColor < 0 || existingColor > 8 || incomingColor < 0 || incomingColor > 8) {
+          throw new Error('曲目颜色编号超出范围')
+        }
+        if (!incomingColor || incomingColor === existingColor) continue
+        const resolvedColor = resolve('color', incomingColor)
+        if (
+          !existingColor ||
+          choices.pick({
+            key: 'color_id:' + id,
+            subjectId: id,
+            peerId: original,
+            field: 'color',
+            name: s(match, 'title'),
+            device: String(existingColor),
+            one: String(resolvedColor)
+          }) === 'one'
+        ) {
+          match.color_id = resolvedColor
+        }
+        continue
+      }
       if (!row[key] || row[key] === match[key]) continue
       if (
         !match[key] ||

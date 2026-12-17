@@ -30,7 +30,14 @@ const target = computed(() => {
     const song = rows[rowIdx].song
     for (let colIdx = 0; colIdx < columns.length; colIdx++) {
       const colKey = columns[colIdx].key
-      if (colKey === 'cover' || colKey === 'myTags' || colKey === 'waveformPreview') continue
+      if (
+        colKey === 'cover' ||
+        colKey === 'myTags' ||
+        colKey === 'waveformPreview' ||
+        colKey === 'rating' ||
+        colKey === 'color'
+      )
+        continue
       if (props.bridge.getCellKey(song, colKey) !== key) continue
       if (
         props.bridge.hasCuratedArtistBadge(song, colKey) ||

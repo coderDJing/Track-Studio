@@ -9,6 +9,8 @@
     "filterByDuration": "Filter by duration",
     "filterByBpm": "Filter by BPM",
     "filterByDate": "Filter by date added",
+    "filterByRating": "Filter by rating",
+    "filterByColor": "Filter by color",
     "filterByNumber": "Filter by number",
     "filterBy": {
       "energyScore": "Filter by overall energy",
@@ -105,6 +107,8 @@
     "polarityDoesNotHave": "Doesn’t have",
     "polarityKeyIs": "Is",
     "polarityKeyIsNot": "Is not",
+    "polarityColorIs": "Is",
+    "polarityColorIsNot": "Is not",
     "polarityFits": "Is",
     "polarityNotInRange": "Is not in range",
     "polarityIsPeriod": "Is",

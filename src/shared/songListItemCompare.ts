@@ -118,6 +118,11 @@ export function createSongListItemComparator(
     normalizeComparableNumber(left.bitrate) === normalizeComparableNumber(right.bitrate) &&
     normalizeComparableText(left.container).toUpperCase() ===
       normalizeComparableText(right.container).toUpperCase() &&
+    (normalizeComparableNumber(left.rating) ?? 0) ===
+      (normalizeComparableNumber(right.rating) ?? 0) &&
+    (normalizeComparableNumber(left.colorId) ?? 0) ===
+      (normalizeComparableNumber(right.colorId) ?? 0) &&
+    normalizeComparableText(left.colorName) === normalizeComparableText(right.colorName) &&
     normalizeComparableText(left.key) === normalizeComparableText(right.key) &&
     normalizeComparableNumber(left.keyAnalysisAlgorithmVersion) ===
       normalizeComparableNumber(right.keyAnalysisAlgorithmVersion) &&
@@ -264,6 +269,19 @@ export function createSongListItemComparator(
     pushIfTextDiff('label')
     pushIfNumberDiff('bitrate')
     pushIfUpperTextDiff('container')
+    if (
+      (normalizeComparableNumber(left.rating) ?? 0) !==
+      (normalizeComparableNumber(right.rating) ?? 0)
+    ) {
+      fields.push('rating')
+    }
+    if (
+      (normalizeComparableNumber(left.colorId) ?? 0) !==
+      (normalizeComparableNumber(right.colorId) ?? 0)
+    ) {
+      fields.push('colorId')
+    }
+    pushIfTextDiff('colorName')
     pushIfTextDiff('key')
     pushIfNumberDiff('keyAnalysisAlgorithmVersion')
     pushIfNumberDiff('bpm')

@@ -16,6 +16,7 @@ from bridge_runtime import (
     _resolve_album_name,
     _resolve_artist_name,
     _resolve_candidate_path,
+    _resolve_color_name,
     _resolve_content_cues,
     _resolve_dat_anlz_abs_path,
     _resolve_genre_name,
@@ -106,6 +107,13 @@ def _build_track_record(
         "gridFirstBeatLabel": grid_payload.get("gridFirstBeatLabel"),
         "gridBarBeatOffset": grid_payload.get("gridBarBeatOffset"),
         "comment": str(getattr(content, "Commnt", "") or "").strip() or None,
+        "rating": max(0, min(5, _parse_int(getattr(content, "Rating", 0)))) or None,
+        "colorId": (
+            color_id
+            if 1 <= (color_id := _parse_int(getattr(content, "ColorID", 0))) <= 8
+            else None
+        ),
+        "colorName": _resolve_color_name(content) or None,
         "dateAdded": _normalize_date(getattr(content, "StockDate", None)),
         "artworkPath": artwork_path or None,
         "coverPath": artwork_path or None,

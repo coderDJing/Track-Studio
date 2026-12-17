@@ -9,6 +9,12 @@ import {
 import { FIXED_MIXTAPE_STEM_MODE } from '../shared/mixtapeStemMode'
 import { areSongHotCuesEqual, normalizeSongHotCues } from '../shared/hotCues'
 import { areSongMemoryCuesEqual, normalizeSongMemoryCues } from '../shared/memoryCues'
+import {
+  isValidTrackColorId,
+  isValidTrackRating,
+  toOptionalTrackColorId,
+  toOptionalTrackRating
+} from '../shared/trackAttributes'
 import type { ISongHotCue, ISongMemoryCue } from '../types/globals'
 import type { SqliteDatabase } from './libraryDb'
 import { stripMixtapeGridCopies } from './services/mixtapeAnalysisInfo'
@@ -774,6 +780,83 @@ export function upsertMixtapeItemMemoryCuesByFilePath(
     return { updated }
   } catch (error) {
     log.error('[sqlite] mixtape memory cue upsert failed', error)
+    return { updated: 0 }
+  }
+}
+
+export function upsertMixtapeItemTrackAttributesByFilePath(
+  entries: ReadonlyArray<{ filePath: string; rating?: number; colorId?: number }>
+): { updated: number } {
+  if (!Array.isArray(entries) || entries.length === 0) return { updated: 0 }
+  const db = getLibraryDb()
+  if (!db) return { updated: 0 }
+
+  const patchByPath = new Map<string, { rating?: number; colorId?: number }>()
+  for (const item of entries) {
+    const filePath = typeof item?.filePath === 'string' ? item.filePath.trim() : ''
+    if (!filePath) continue
+    const hasRating = item.rating !== undefined && isValidTrackRating(item.rating)
+    const hasColor = item.colorId !== undefined && isValidTrackColorId(item.colorId)
+    if (!hasRating && !hasColor) continue
+    const key = mainFilePathKey(filePath)
+    const prev = patchByPath.get(key)
+    patchByPath.set(key, {
+      ...(prev?.rating !== undefined ? { rating: prev.rating } : {}),
+      ...(prev?.colorId !== undefined ? { colorId: prev.colorId } : {}),
+      ...(hasRating ? { rating: item.rating } : {}),
+      ...(hasColor ? { colorId: item.colorId } : {})
+    })
+  }
+  const filePaths = Array.from(patchByPath.keys())
+  if (!filePaths.length) return { updated: 0 }
+
+  try {
+    let updated = 0
+    const updateStmt = db.prepare(`UPDATE ${TABLE} SET info_json = ? WHERE id = ?`)
+    const tx = db.transaction(() => {
+      const CHUNK_SIZE = 300
+      for (let offset = 0; offset < filePaths.length; offset += CHUNK_SIZE) {
+        const chunk = filePaths.slice(offset, offset + CHUNK_SIZE)
+        if (!chunk.length) continue
+        const placeholders = chunk.map(() => '?').join(',')
+        const rows = db
+          .prepare(
+            `SELECT id, file_path, info_json FROM ${TABLE} WHERE frkb_file_path_key(file_path) IN (${placeholders})`
+          )
+          .all(...chunk) as Array<{ id: string; file_path: string; info_json?: string | null }>
+        for (const row of rows) {
+          const filePath = typeof row?.file_path === 'string' ? row.file_path.trim() : ''
+          const patch = patchByPath.get(mainFilePathKey(filePath))
+          if (!patch) continue
+          const info = parseMixtapeItemInfoJson(row?.info_json)
+          let changed = false
+          if (patch.rating !== undefined) {
+            const nextRating = toOptionalTrackRating(patch.rating)
+            if (info.rating !== nextRating) {
+              if (nextRating !== undefined) info.rating = nextRating
+              else delete info.rating
+              changed = true
+            }
+          }
+          if (patch.colorId !== undefined) {
+            const nextColor = toOptionalTrackColorId(patch.colorId)
+            if (info.colorId !== nextColor || info.colorName !== undefined) {
+              if (nextColor !== undefined) info.colorId = nextColor
+              else delete info.colorId
+              delete info.colorName
+              changed = true
+            }
+          }
+          if (!changed) continue
+          updateStmt.run(JSON.stringify(info), row.id)
+          updated += 1
+        }
+      }
+    })
+    tx()
+    return { updated }
+  } catch (error) {
+    log.error('[sqlite] mixtape track attributes upsert failed', error)
     return { updated: 0 }
   }
 }

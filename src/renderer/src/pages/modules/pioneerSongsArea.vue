@@ -971,6 +971,7 @@ onUnmounted(() => {
         :allow-dblclick-when-read-only="!savedView.usbOffline.value"
         :allow-waveform-preview-when-read-only="!savedView.usbOffline.value"
         :allow-song-drag-when-read-only="!savedView.usbOffline.value"
+        :disable-track-attribute-edit="savedView.usbOffline.value || playlistMutationPending"
         :internal-mouse-drag="canEditUsbPlaylist"
         :reorder-mode="canReorderDesktopTracks ? 'playlist' : 'none'"
         song-list-root-dir="library/PioneerDeviceLibrary"

@@ -3,6 +3,7 @@ import {
   type LibraryTransferActionMode
 } from '@renderer/utils/libraryTransfer'
 import { createMusicSearchMenuItems } from '@renderer/utils/musicSearch'
+import { createTrackAttributesContextMenuGroup } from '@renderer/utils/trackAttributesEdit'
 import type { IMenu } from '../../../../../../types/globals'
 
 const RECORDING_LIBRARY_ANALYSIS_MENU_NAMES = new Set([
@@ -69,6 +70,7 @@ export const createDefaultMenuArr = (
   [{ menuName: 'tracks.showInFileExplorer' }],
   createMusicSearchMenuItems(),
   [{ menuName: 'similarTracks.menu' }],
+  createTrackAttributesContextMenuGroup(),
   [{ menuName: 'metadata.autoFillMenu' }, { menuName: 'tracks.editMetadata' }],
   [{ menuName: 'fingerprints.analyzeAndAdd' }],
   [{ menuName: 'tracks.detectAudioQuality' }, { menuName: 'tracks.convertFormat' }],
@@ -123,6 +125,7 @@ export const createMixtapeMenuArr = (): IMenu[][] => [
   [{ menuName: 'tracks.showInFileExplorer' }],
   createMusicSearchMenuItems(),
   [{ menuName: 'similarTracks.menu' }],
+  createTrackAttributesContextMenuGroup(),
   [{ menuName: 'tracks.editMetadata' }],
   [{ menuName: 'tracks.clearTrackCache' }],
   [{ menuName: 'stemSeparation.menu' }, { menuName: 'bpmFix.menu' }]
@@ -250,7 +253,9 @@ const NETEASE_HIDDEN_MENU_NAMES = new Set([
   'tracks.deleteAllAbove',
   'metadata.autoFillMenu',
   'tracks.editMetadata',
-  'fingerprints.analyzeAndAdd'
+  'fingerprints.analyzeAndAdd',
+  'trackAttributes.setRating',
+  'trackAttributes.setColor'
 ])
 
 export const createNeteaseDownloadedMenuArr = (songListUUID: string): IMenu[][] => {

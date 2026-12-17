@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/pioneerUsbEditing'
 import { upsertSongHotCueDefinition } from '../../../shared/hotCues'
 import { isValidFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
+import { isValidTrackColorId, isValidTrackRating } from '../../../shared/trackAttributes'
 import { resolveCanonicalClassicKey } from '../../../shared/keyDisplay'
 import { upsertSongMemoryCueDefinition } from '../../../shared/memoryCues'
 import {
@@ -16,6 +17,7 @@ import {
 import { emitSongHotCuesUpdated } from '../songHotCueEvents'
 import { emitSongMemoryCuesUpdated } from '../songMemoryCueEvents'
 import { emitSongGridUpdated } from '../songGridEvents'
+import { emitSongTrackAttributesUpdated } from '../songTrackAttributeEvents'
 import { normalizeRequiredPioneerCueDump } from './cues'
 import { readPioneerCuesInWorker } from './workerPool'
 import { resolveUsbFile, usbFileHash } from './usbWriteFiles'
@@ -52,6 +54,20 @@ export const createUsbSongEditResolver =
         trackId: track.id,
         commentTag: request.edit.commentTag
       }
+    if (request.edit.kind === 'set-track-attributes') {
+      if (request.edit.rating !== undefined) result.rating = request.edit.rating
+      if (request.edit.colorId !== undefined) result.colorId = request.edit.colorId
+      return {
+        kind: 'set-track-attributes',
+        updates: [
+          {
+            trackId: track.id,
+            ...(request.edit.rating !== undefined ? { rating: request.edit.rating } : {}),
+            ...(request.edit.colorId !== undefined ? { colorId: request.edit.colorId } : {})
+          }
+        ]
+      }
+    }
     const analyze = resolveUsbFile(root, track.analyzePath)
     onAnalyzePath(analyze)
     if (request.edit.kind === 'replace-grid')
@@ -164,7 +180,8 @@ const runEdit = async (
         'shift-grid',
         'replace-grid',
         'set-key',
-        'set-energy-comment'
+        'set-energy-comment',
+        'set-track-attributes'
       ].includes(request.edit.kind)
     )
       throw new Error('无效 U 盘曲目编辑请求')
@@ -208,6 +225,20 @@ const runEdit = async (
       throw new Error('不支持写入该调性')
     if (edit.kind === 'set-energy-comment' && !isValidFrkbEnergyCommentTag(edit.commentTag))
       throw new Error('无效的能量备注标签')
+    if (edit.kind === 'set-track-attributes') {
+      if (source.libraryType === 'engineLibrary') {
+        throw new Error('当前曲库不支持直接修改评分或颜色标签')
+      }
+      if (edit.rating === undefined && edit.colorId === undefined) {
+        throw new Error('必须提供评分或颜色标签变更')
+      }
+      if (edit.rating !== undefined && !isValidTrackRating(edit.rating)) {
+        throw new Error('评分超出有效范围（0-5）')
+      }
+      if (edit.colorId !== undefined && !isValidTrackColorId(edit.colorId)) {
+        throw new Error('颜色标签编号超出有效范围（0-8）')
+      }
+    }
     const result: PioneerUsbSongEditResult = { filePath: request.filePath }
     let analyze = ''
     const committed = await executePioneerUsbWrite(
@@ -257,6 +288,15 @@ const runEdit = async (
     } else if (result.hotCues || result.memoryCues) {
       emitSongHotCuesUpdated(result)
       emitSongMemoryCuesUpdated(result)
+    } else if (result.rating !== undefined || result.colorId !== undefined) {
+      emitSongTrackAttributesUpdated([
+        {
+          filePath: result.filePath,
+          ...(result.rating !== undefined ? { rating: result.rating } : {}),
+          ...(result.colorId !== undefined ? { colorId: result.colorId } : {}),
+          ...(result.usbScope ? { usbScope: result.usbScope } : {})
+        }
+      ])
     }
     return { ok: true, result }
   } catch (error) {

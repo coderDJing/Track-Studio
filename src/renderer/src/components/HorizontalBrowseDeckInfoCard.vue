@@ -15,6 +15,18 @@ import {
   endPlayerSongDragForOrigin,
   startPlayerSongDrag
 } from '@renderer/utils/songCart/playerSongDrag'
+import TrackRatingInlineControl from '@renderer/components/TrackRatingInlineControl.vue'
+import TrackColorInlinePicker from '@renderer/components/TrackColorInlinePicker.vue'
+import {
+  applyTrackAttributesEdit,
+  canEditSongTrackAttributes
+} from '@renderer/utils/trackAttributesEdit'
+import {
+  normalizeTrackColorId,
+  normalizeTrackRating,
+  type TrackColorId,
+  type TrackRating
+} from '@shared/trackAttributes'
 
 const props = defineProps<{
   deck?: 'top' | 'bottom'
@@ -221,6 +233,23 @@ const handleDeckSongDragStart = (event: DragEvent) => {
 
 const handleDeckSongDragEnd = () => endPlayerSongDrag()
 
+const canEditDeckAttributes = computed(() => canEditSongTrackAttributes(props.song))
+const showDeckAttributes = computed(
+  () =>
+    Boolean(props.song) &&
+    (canEditDeckAttributes.value ||
+      normalizeTrackRating(props.song?.rating) > 0 ||
+      normalizeTrackColorId(props.song?.colorId) > 0)
+)
+const handleDeckRatingChange = (rating: TrackRating) => {
+  if (!props.song || !canEditDeckAttributes.value) return
+  void applyTrackAttributesEdit([props.song], { rating })
+}
+const handleDeckColorChange = (colorId: TrackColorId) => {
+  if (!props.song || !canEditDeckAttributes.value) return
+  void applyTrackAttributesEdit([props.song], { colorId })
+}
+
 onUnmounted(() => {
   endPlayerSongDragForOrigin(props.deck ?? 'top')
   revokeCoverUrl()
@@ -325,6 +354,26 @@ onUnmounted(() => {
               }}</span>
               {{ energyText }}
             </bubbleBoxTrigger>
+          </template>
+          <template v-if="showDeckAttributes">
+            <span class="deck-info-card__meta-separator"></span>
+            <div class="deck-info-card__attributes">
+              <TrackRatingInlineControl
+                v-if="canEditDeckAttributes || normalizeTrackRating(props.song?.rating) > 0"
+                :rating="props.song?.rating"
+                :editable="canEditDeckAttributes"
+                compact
+                @change="handleDeckRatingChange"
+              />
+              <TrackColorInlinePicker
+                v-if="canEditDeckAttributes || normalizeTrackColorId(props.song?.colorId) > 0"
+                :color-id="props.song?.colorId"
+                :color-name="props.song?.colorName"
+                :editable="canEditDeckAttributes"
+                compact
+                @change="handleDeckColorChange"
+              />
+            </div>
           </template>
         </div>
         <slot name="tempo-control" />
@@ -606,6 +655,13 @@ onUnmounted(() => {
 .deck-info-card__clock,
 .deck-info-card__track-meta {
   display: contents;
+}
+
+.deck-info-card__attributes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
 }
 
 .deck-info-card__stats {

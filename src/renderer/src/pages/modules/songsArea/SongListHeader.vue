@@ -420,6 +420,8 @@ function getFilterPrefix(col: ISongsAreaColumn): string {
   if (col.filterType === 'duration') return props.t('filters.filterByDuration')
   if (col.filterType === 'bpm') return props.t('filters.filterByBpm')
   if (col.filterType === 'date') return props.t('filters.filterByDate')
+  if (col.filterType === 'rating') return props.t('filters.filterByRating')
+  if (col.filterType === 'color') return props.t('filters.filterByColor')
   if (col.filterType === 'number') {
     const specificKey = `filters.filterBy.${col.key}`
     const translated = props.t(specificKey)

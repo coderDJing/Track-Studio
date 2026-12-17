@@ -31,7 +31,10 @@ const ANALYSIS_FIELD_KEYS = [
   'keyAnalysisAlgorithmVersion',
   'energyScore',
   'energyAlgorithmVersion',
-  'energyAnalysis'
+  'energyAnalysis',
+  'rating',
+  'colorId',
+  'colorName'
 ] as const
 
 type SongAnalysisFieldKey = (typeof ANALYSIS_FIELD_KEYS)[number]

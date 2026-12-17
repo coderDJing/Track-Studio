@@ -6,6 +6,11 @@ import type { ISongHotCue, ISongInfo, ISongMemoryCue } from '../../../../../../t
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { RECORDING_LIBRARY_CHANGED_EVENT, RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
+import {
+  patchSongWithTrackAttributeUpdate,
+  subscribeTrackAttributesUpdated,
+  type TrackAttributeUpdateBroadcastItem
+} from '@renderer/utils/trackAttributesEdit'
 import { areSongHotCuesEqual, normalizeSongHotCues } from '@shared/hotCues'
 import { areSongMemoryCuesEqual, normalizeSongMemoryCues } from '@shared/memoryCues'
 import { normalizeSongEnergyScore } from '@shared/songEnergy'
@@ -828,6 +833,35 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     patchExternalPlaylistSongByPath(normalizedTargetPath, applyMemoryCuePatch)
   }
 
+  const applyTrackAttributeUpdates = (updates: TrackAttributeUpdateBroadcastItem[]) => {
+    const changedFields = new Set<string>()
+    let anyOriginalTouched = false
+    for (const update of updates) {
+      if (update.usbScope?.source) continue
+      const filePath = typeof update.filePath === 'string' ? update.filePath.trim() : ''
+      if (!filePath) continue
+      const normalizedTargetPath = normalizePath(filePath)
+      const applyPatch = (song: ISongInfo): ISongInfo =>
+        patchSongWithTrackAttributeUpdate(song, update)
+      if (patchOriginalSongByPath(normalizedTargetPath, applyPatch)) {
+        anyOriginalTouched = true
+        if (update.rating !== undefined) changedFields.add('rating')
+        if (update.colorId !== undefined) {
+          changedFields.add('color')
+          changedFields.add('colorId')
+        }
+      }
+      patchSongsAreaSongByPath(normalizedTargetPath, applyPatch)
+      patchPlayingSongByPath(normalizedTargetPath, applyPatch)
+      patchPlayingSongListByPath(normalizedTargetPath, applyPatch)
+      patchExternalPlaylistSongByPath(normalizedTargetPath, applyPatch)
+    }
+    if (anyOriginalTouched && changedFields.size > 0) {
+      scheduleApplyIfNeeded([...changedFields])
+    }
+  }
+  let unsubscribeTrackAttributes: (() => void) | null = null
+
   let importRefreshTimer: ReturnType<typeof setTimeout> | undefined
   let importRefreshRevision = 0
   const cancelImportRefresh = () => {
@@ -968,6 +1002,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     window.electron.ipcRenderer.on('song-grid-updated', onSongGridUpdated)
     window.electron.ipcRenderer.on('song-hot-cues-updated', onSongHotCuesUpdated)
     window.electron.ipcRenderer.on('song-memory-cues-updated', onSongMemoryCuesUpdated)
+    unsubscribeTrackAttributes = subscribeTrackAttributesUpdated(applyTrackAttributeUpdates)
     window.electron.ipcRenderer.on('importFinished', onImportFinished)
     window.electron.ipcRenderer.on('noAudioFileWasScanned', onNoAudioFileWasScanned)
     window.electron.ipcRenderer.on(RECORDING_LIBRARY_CHANGED_EVENT, onRecordingLibraryChanged)
@@ -994,6 +1029,8 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     window.electron.ipcRenderer.removeListener('song-grid-updated', onSongGridUpdated)
     window.electron.ipcRenderer.removeListener('song-hot-cues-updated', onSongHotCuesUpdated)
     window.electron.ipcRenderer.removeListener('song-memory-cues-updated', onSongMemoryCuesUpdated)
+    unsubscribeTrackAttributes?.()
+    unsubscribeTrackAttributes = null
     window.electron.ipcRenderer.removeListener('importFinished', onImportFinished)
     window.electron.ipcRenderer.removeListener('noAudioFileWasScanned', onNoAudioFileWasScanned)
     window.electron.ipcRenderer.removeListener(

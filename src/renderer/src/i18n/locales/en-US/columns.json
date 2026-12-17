@@ -9,6 +9,8 @@
     "genre": "Genre",
     "label": "Label",
     "key": "Key",
+    "rating": "Rating",
+    "color": "Color",
     "bitrate": "Bitrate",
     "fileFormat": "File Format",
     "format": "Format",

@@ -12,9 +12,9 @@ use super::pioneer_export_playlist_entries::{
   collect_raw_playlist_entries_by_playlist, recover_complete_raw_playlist_entries,
 };
 use super::{
-  extract_plain_u32_field, extract_u32_field, parse_artwork_row, parse_history_playlist,
-  parse_named_row, parse_playlist_entry_row, parse_track_row, ParsedTrackRow,
-  PioneerPlaylistTrackDump, PioneerPlaylistTrackRecord,
+  extract_plain_u32_field, extract_u32_field, parse_artwork_row, parse_color_row,
+  parse_history_playlist, parse_named_row, parse_playlist_entry_row, parse_track_row,
+  ParsedTrackRow, PioneerPlaylistTrackDump, PioneerPlaylistTrackRecord,
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -35,6 +35,7 @@ struct CachedPdbLibrary {
   label_map: HashMap<u32, String>,
   genre_map: HashMap<u32, String>,
   key_map: HashMap<u32, String>,
+  color_map: HashMap<u32, String>,
   artwork_map: HashMap<u32, String>,
   track_map: HashMap<u32, ParsedTrackRow>,
 }
@@ -52,6 +53,7 @@ fn build_empty(
     playlist_name: String::new(),
     track_total: 0,
     tracks: Vec::new(),
+    color_names: HashMap::new(),
     error: Some(error.into()),
   }
 }
@@ -85,6 +87,7 @@ fn parse_pdb_library(pdb_path: &Path, identity: PdbIdentity) -> Result<CachedPdb
   let mut label_map: HashMap<u32, String> = HashMap::new();
   let mut genre_map: HashMap<u32, String> = HashMap::new();
   let mut key_map: HashMap<u32, String> = HashMap::new();
+  let mut color_map: HashMap<u32, String> = HashMap::new();
   let mut artwork_map: HashMap<u32, String> = HashMap::new();
   let mut track_map: HashMap<u32, ParsedTrackRow> = HashMap::new();
 
@@ -167,6 +170,12 @@ fn parse_pdb_library(pdb_path: &Path, identity: PdbIdentity) -> Result<CachedPdb
                 key_map.insert(id, name);
               }
             }
+            RekordcrateRow::Color(color) => {
+              let debug = format!("{color:?}");
+              if let Some((id, name)) = parse_color_row(&debug) {
+                color_map.insert(id, name);
+              }
+            }
             RekordcrateRow::Track(track) => {
               let debug = format!("{track:?}");
               let parsed = parse_track_row(&debug);
@@ -211,6 +220,7 @@ fn parse_pdb_library(pdb_path: &Path, identity: PdbIdentity) -> Result<CachedPdb
     label_map,
     genre_map,
     key_map,
+    color_map,
     artwork_map,
     track_map,
   })
@@ -321,8 +331,21 @@ fn assemble_playlist_tracks(
         .get(&track.artwork_id)
         .cloned()
         .unwrap_or_default(),
+      rating: track.rating,
+      color_id: track.color_id,
+      color_name: library
+        .color_map
+        .get(&track.color_id)
+        .cloned()
+        .unwrap_or_default(),
     });
   }
+
+  let color_names = library
+    .color_map
+    .iter()
+    .map(|(id, name)| (id.to_string(), name.clone()))
+    .collect();
 
   PioneerPlaylistTrackDump {
     export_pdb_path,
@@ -330,6 +353,7 @@ fn assemble_playlist_tracks(
     playlist_name: names.get(&playlist_id).cloned().unwrap_or_default(),
     track_total: playlist_entries.len() as u32,
     tracks,
+    color_names,
     error: None,
   }
 }

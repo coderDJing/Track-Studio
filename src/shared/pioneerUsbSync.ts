@@ -31,6 +31,8 @@ export type UsbCompareItem = {
   plays?: number
   added?: string
   rating?: number
+  colorId?: number
+  colorName?: string
   comment?: string
   path?: string
   seconds?: number
@@ -55,6 +57,7 @@ export type UsbSyncConflict = {
     | 'order'
     | 'existence'
     | 'rating'
+    | 'color'
     | 'analysis'
     | 'comment'
     | 'metadata'

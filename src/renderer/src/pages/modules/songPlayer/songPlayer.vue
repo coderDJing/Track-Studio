@@ -813,6 +813,7 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
         <PlayerSongInfoCard
           v-if="songInfoShow"
           class="songInfoPopup"
+          :song="runtime.playingData.playingSong"
           :cover-url="coverBlobUrl"
           :placeholder-src="placeholderLogo"
           :title-text="runtime.playingData.playingSong?.title || ''"

@@ -9,6 +9,8 @@
     "genre": "流派",
     "label": "唱片公司",
     "key": "调性",
+    "rating": "评分",
+    "color": "颜色",
     "bitrate": "码率",
     "fileFormat": "文件格式",
     "format": "编码格式",

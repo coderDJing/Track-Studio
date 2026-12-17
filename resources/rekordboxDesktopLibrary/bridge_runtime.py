@@ -601,23 +601,30 @@ def _with_content_eager_options(query: Any, from_playlist_song: bool) -> Any:
     if SELECTINLOAD is None or tables is None or query is None:
         return query
     try:
+        color_attr = getattr(tables.DjmdContent, "Color", None)
         if from_playlist_song:
-            return query.options(
+            opts = [
                 SELECTINLOAD(tables.DjmdSongPlaylist.Content).selectinload(tables.DjmdContent.Artist),
                 SELECTINLOAD(tables.DjmdSongPlaylist.Content).selectinload(tables.DjmdContent.Album),
                 SELECTINLOAD(tables.DjmdSongPlaylist.Content).selectinload(tables.DjmdContent.Genre),
                 SELECTINLOAD(tables.DjmdSongPlaylist.Content).selectinload(tables.DjmdContent.Label),
                 SELECTINLOAD(tables.DjmdSongPlaylist.Content).selectinload(tables.DjmdContent.Key),
                 SELECTINLOAD(tables.DjmdSongPlaylist.Content).selectinload(tables.DjmdContent.Cues),
-            )
-        return query.options(
+            ]
+            if color_attr is not None:
+                opts.append(SELECTINLOAD(tables.DjmdSongPlaylist.Content).selectinload(color_attr))
+            return query.options(*opts)
+        opts = [
             SELECTINLOAD(tables.DjmdContent.Artist),
             SELECTINLOAD(tables.DjmdContent.Album),
             SELECTINLOAD(tables.DjmdContent.Genre),
             SELECTINLOAD(tables.DjmdContent.Label),
             SELECTINLOAD(tables.DjmdContent.Key),
             SELECTINLOAD(tables.DjmdContent.Cues),
-        )
+        ]
+        if color_attr is not None:
+            opts.append(SELECTINLOAD(color_attr))
+        return query.options(*opts)
     except Exception:
         return query
 
@@ -673,6 +680,16 @@ def _resolve_key_name(content: Any) -> str:
         name = getattr(relation, "ScaleName", None)
         if name:
             return str(name).strip()
+    return ""
+
+
+def _resolve_color_name(content: Any) -> str:
+    relation = getattr(content, "Color", None)
+    if relation is not None:
+        for attr in ("Commnt", "ColorName", "Name"):
+            name = getattr(relation, attr, None)
+            if name:
+                return str(name).strip()
     return ""
 
 

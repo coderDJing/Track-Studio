@@ -103,7 +103,11 @@ onMounted(() => {
                   ? t('filters.filterByBpm')
                   : props.type === 'date'
                     ? t('filters.filterByDate')
-                    : props.numberTitle || t('filters.filterByNumber')
+                    : props.type === 'rating'
+                      ? t('filters.filterByRating')
+                      : props.type === 'color'
+                        ? t('filters.filterByColor')
+                        : props.numberTitle || t('filters.filterByNumber')
         }}</span>
       </div>
       <SongColumnFilterFields

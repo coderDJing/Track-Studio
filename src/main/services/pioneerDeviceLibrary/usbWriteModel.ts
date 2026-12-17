@@ -37,6 +37,7 @@ export type UsbLibraryMutation = {
   gridUpdates: { trackId: number; offsetMs: number; bpm100?: number; advanced?: boolean }[]
   keyUpdates: { trackId: number; key: string; keyId?: number; keyName?: string }[]
   commentUpdates: { trackId: number; commentTag: string }[]
+  attributeUpdates: { trackId: number; rating?: number; colorId?: number }[]
 }
 
 export const emptyUsbMutation = (): UsbLibraryMutation => ({
@@ -48,5 +49,6 @@ export const emptyUsbMutation = (): UsbLibraryMutation => ({
   cueUpdates: [],
   gridUpdates: [],
   keyUpdates: [],
-  commentUpdates: []
+  commentUpdates: [],
+  attributeUpdates: []
 })

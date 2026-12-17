@@ -6,10 +6,13 @@ import { deviceText } from './usbDeviceGeneration'
 import { resolvePioneerUsbKeyAssignment, type UsbKeyTableRow } from './usbKeyResolution'
 import { upsertFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
 import { DJ_USB_MAX_COMMENT_LENGTH } from '../../../shared/djFrkbCommentTags'
+import { isValidTrackColorId, isValidTrackRating } from '../../../shared/trackAttributes'
 import type { UsbLibraryMutation, UsbLibrarySnapshot } from './usbWriteModel'
 
 const TRACKS = 0
 const KEYS = 5
+const COLORS = 6
+const TRACK_INFO_UPDATE_COUNT_SLOT = 2
 const TRACK_COMMENT_SLOT = 16
 
 const alignBuffer4 = (parts: Buffer[]): Buffer => {
@@ -20,19 +23,25 @@ const alignBuffer4 = (parts: Buffer[]): Buffer => {
 const PDB_MAX_SINGLE_ROW_BYTES = 4020
 const PDB_TRACK_STRING_SLOT_COUNT = 21
 
-const rebuildPdbTrackRowWithStringSlot = (
+const rebuildPdbTrackRowWithOverrides = (
   db: UsbPdbContainer,
   row: UsbPdbRow,
-  slotIndex: number,
-  nextValue: string
+  options: {
+    headMutator?: (head: Buffer) => void
+    stringSlots?: ReadonlyMap<number, string>
+  }
 ): Buffer => {
   db.requireRowBytes(row, 0, 136)
-  const head = db.rowBytes(row, 0, 94)
+  const head = Buffer.from(db.rowBytes(row, 0, 94))
+  options.headMutator?.(head)
   let data: Buffer = Buffer.alloc(0)
   const offsets: Buffer[] = []
   for (let i = 0; i < PDB_TRACK_STRING_SLOT_COUNT; i++) {
+    const override = options.stringSlots?.get(i)
     const part =
-      i === slotIndex ? deviceText(nextValue) : db.rawStringBytes(row, db.u16(row, 94 + i * 2))
+      override !== undefined
+        ? deviceText(override)
+        : db.rawStringBytes(row, db.u16(row, 94 + i * 2))
     if (!(part[0] & 1)) data = alignBuffer4([data])
     const stringOffset = 136 + data.length
     if (stringOffset > 0xffff) {
@@ -49,6 +58,16 @@ const rebuildPdbTrackRowWithStringSlot = (
   }
   return rebuilt
 }
+
+const rebuildPdbTrackRowWithStringSlot = (
+  db: UsbPdbContainer,
+  row: UsbPdbRow,
+  slotIndex: number,
+  nextValue: string
+): Buffer =>
+  rebuildPdbTrackRowWithOverrides(db, row, {
+    stringSlots: new Map([[slotIndex, nextValue]])
+  })
 const PLAYLISTS = 7
 const ENTRIES = 8
 const HISTORY_ENTRIES = 12
@@ -182,7 +201,17 @@ export class UsbPdbEditor {
       number,
       { head4To94: Buffer; strings: string[]; expectedComment: string }
     >()
-    this.applyTo(candidate, mutation, expectedCommentRows)
+    const expectedAttributeRows = new Map<
+      number,
+      {
+        head4To94: Buffer
+        strings: string[]
+        expectedRating: number
+        expectedColorId: number
+        expectedInfoCount: string
+      }
+    >()
+    this.applyTo(candidate, mutation, expectedCommentRows, expectedAttributeRows)
     candidate.refresh()
     this.readSnapshot(candidate)
     const verifiedDb = new UsbPdbContainer(candidate.toBuffer())
@@ -227,6 +256,28 @@ export class UsbPdbEditor {
         throw new Error('PDB 曲目备注超出设备安全长度上限')
       }
     }
+    for (const [trackId, snapshot] of expectedAttributeRows) {
+      if (mutation.deleteTrackIds.includes(trackId)) continue
+      const row = verifiedDb.rows(TRACKS).find((item) => verifiedDb.u32(item, 0x48) === trackId)
+      if (!row) throw new Error('PDB 曲目评分或颜色读回失败：曲目记录缺失')
+      if (!verifiedDb.rowBytes(row, 4, 90).equals(snapshot.head4To94)) {
+        throw new Error('PDB 曲目头部字段校验不一致，已取消写入以保护 U 盘')
+      }
+      if (
+        verifiedDb.u8(row, 88) !== snapshot.expectedColorId ||
+        verifiedDb.u8(row, 89) !== snapshot.expectedRating
+      ) {
+        throw new Error('PDB 曲目评分或颜色读回不一致')
+      }
+      for (let i = 0; i < PDB_TRACK_STRING_SLOT_COUNT; i++) {
+        const actual = verifiedDb.string(row, verifiedDb.u16(row, 94 + i * 2))
+        const expected =
+          i === TRACK_INFO_UPDATE_COUNT_SLOT ? snapshot.expectedInfoCount : snapshot.strings[i]
+        if (actual !== expected) {
+          throw new Error('PDB 曲目字符串槽位读回不一致，已取消写入以保护 U 盘')
+        }
+      }
+    }
     this.db = verifiedDb
   }
 
@@ -236,6 +287,16 @@ export class UsbPdbEditor {
     expectedCommentRows: Map<
       number,
       { head4To94: Buffer; strings: string[]; expectedComment: string }
+    >,
+    expectedAttributeRows: Map<
+      number,
+      {
+        head4To94: Buffer
+        strings: string[]
+        expectedRating: number
+        expectedColorId: number
+        expectedInfoCount: string
+      }
     >
   ): void {
     for (const update of mutation.gridUpdates) {
@@ -290,6 +351,75 @@ export class UsbPdbEditor {
       })
       if (nextComment !== currentComment) {
         const rebuilt = rebuildPdbTrackRowWithStringSlot(db, row, TRACK_COMMENT_SLOT, nextComment)
+        db.deleteRow(row)
+        db.appendRow(TRACKS, rebuilt, true)
+      }
+    }
+    if (mutation.attributeUpdates.length) {
+      const definedColors = new Set<number>()
+      if (db.hasTable(COLORS)) {
+        for (const colorRow of db.rows(COLORS)) {
+          const c1 = db.u8(colorRow, 4)
+          const c2 = db.u8(colorRow, 5)
+          if (c1 >= 1 && c1 <= 8) definedColors.add(c1)
+          if (c2 >= 1 && c2 <= 8) definedColors.add(c2)
+        }
+      }
+      for (const update of mutation.attributeUpdates) {
+        if (update.rating !== undefined && !isValidTrackRating(update.rating)) {
+          throw new Error('评分超出有效范围（0-5）')
+        }
+        if (update.colorId !== undefined && !isValidTrackColorId(update.colorId)) {
+          throw new Error('颜色标签编号超出有效范围（0-8）')
+        }
+        const row = db.rows(TRACKS).find((item) => db.u32(item, 0x48) === update.trackId)
+        if (!row) throw new Error('PDB 中未找到目标曲目')
+        const oldColorId = db.u8(row, 88)
+        const oldRating = db.u8(row, 89)
+        const nextColorId = update.colorId !== undefined ? update.colorId : oldColorId
+        const nextRating = update.rating !== undefined ? update.rating : oldRating
+        if (nextColorId > 0 && definedColors.size > 0 && !definedColors.has(nextColorId)) {
+          throw new Error('曲库缺少对应的颜色标签定义')
+        }
+        const strings = Array.from({ length: PDB_TRACK_STRING_SLOT_COUNT }, (_, idx) =>
+          db.string(row, db.u16(row, 94 + idx * 2))
+        )
+        if (nextColorId === oldColorId && nextRating === oldRating) {
+          expectedAttributeRows.set(update.trackId, {
+            head4To94: Buffer.from(db.rowBytes(row, 4, 90)),
+            strings,
+            expectedRating: oldRating,
+            expectedColorId: oldColorId,
+            expectedInfoCount: strings[TRACK_INFO_UPDATE_COUNT_SLOT]
+          })
+          continue
+        }
+        const rawCount = strings[TRACK_INFO_UPDATE_COUNT_SLOT]
+        if (!/^\d*$/.test(rawCount)) {
+          throw new Error('PDB 曲目更新计数无效')
+        }
+        const oldCount = rawCount ? Number(rawCount) : 0
+        if (!Number.isSafeInteger(oldCount) || oldCount < 0 || oldCount >= 0x7fffffff) {
+          throw new Error('PDB 曲目更新计数超出安全范围')
+        }
+        const nextInfoCount = String(oldCount + 1)
+        const expectedHead = Buffer.from(db.rowBytes(row, 4, 90))
+        expectedHead[84] = nextColorId
+        expectedHead[85] = nextRating
+        expectedAttributeRows.set(update.trackId, {
+          head4To94: expectedHead,
+          strings,
+          expectedRating: nextRating,
+          expectedColorId: nextColorId,
+          expectedInfoCount: nextInfoCount
+        })
+        const rebuilt = rebuildPdbTrackRowWithOverrides(db, row, {
+          headMutator: (head) => {
+            head[88] = nextColorId
+            head[89] = nextRating
+          },
+          stringSlots: new Map([[TRACK_INFO_UPDATE_COUNT_SLOT, nextInfoCount]])
+        })
         db.deleteRow(row)
         db.appendRow(TRACKS, rebuilt, true)
       }

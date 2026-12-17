@@ -20,6 +20,8 @@ export type RekordboxXmlExportTrackInput = {
   label?: string
   bitrate?: number
   duration?: string
+  rating?: number
+  colorId?: number
   hotCues?: ISongHotCue[]
   memoryCues?: ISongMemoryCue[]
   setItemId?: string

@@ -93,7 +93,12 @@ function differentReference(a: UsbCatalog, b: UsbCatalog) {
 
 export function synchronizedCatalogs(a: UsbCatalog, b: UsbCatalog) {
   return (
-    compatibleRecords(a, b, 'content', [...trackFields, 'analysisDataFilePath', 'rating']) &&
+    compatibleRecords(a, b, 'content', [
+      ...trackFields,
+      'analysisDataFilePath',
+      'rating',
+      'color_id'
+    ]) &&
     !differentReference(a, b) &&
     compatibleRecords(a, b, 'playlist', playlistFields) &&
     compatibleRecords(a, b, 'history', historyFields) &&
@@ -235,16 +240,19 @@ export function reconcileUsbCatalog(
       audio = s(row, 'path').toLowerCase()
     if (path) owners.set(path, owners.has(path) && owners.get(path) !== audio ? '' : audio)
   }
+  const validColorIds = new Set(
+    catalog.color.map((item) => n(item, 'color_id')).filter((id) => id >= 1 && id <= 8)
+  )
   for (const row of catalog.content) {
     const id = n(row, 'content_id'),
       left = d.get(id)!,
       prior = b.get(id)!
     for (const key of Object.keys(row)) {
-      const l = left[key],
-        r = row[key],
-        before = prior[key]
+      const l = key === 'color_id' ? (left[key] ?? 0) : left[key],
+        r = key === 'color_id' ? (row[key] ?? 0) : row[key],
+        before = key === 'color_id' ? (prior[key] ?? 0) : prior[key]
       if (localTrackFields.has(key)) continue
-      if (key !== 'rating' && key !== 'analysisDataFilePath') {
+      if (key !== 'rating' && key !== 'color_id' && key !== 'analysisDataFilePath') {
         if (r !== before) throw new Error('快照与 OneLibrary 曲目字段不一致 ' + key)
         continue
       }
@@ -263,20 +271,48 @@ export function reconcileUsbCatalog(
         [l, r].some((value) => !Number.isInteger(value) || Number(value) < 0 || Number(value) > 5)
       )
         throw new Error('曲目评分无效')
-      if (l === before) continue
+      if (key === 'color_id') {
+        if (
+          [l, r, before].some(
+            (value) => !Number.isInteger(value) || Number(value) < 0 || Number(value) > 8
+          )
+        ) {
+          throw new Error('曲目颜色标签无效')
+        }
+      }
+      if (l === before) {
+        if (
+          key === 'color_id' &&
+          Number(r) > 0 &&
+          validColorIds.size > 0 &&
+          !validColorIds.has(Number(r))
+        ) {
+          throw new Error('曲库缺少对应的颜色标签定义')
+        }
+        continue
+      }
       if (
         r === before ||
         choices.pick({
           key: key + ':' + id,
           subjectId: id,
           baseline: String(before ?? ''),
-          field: key === 'rating' ? 'rating' : 'analysis',
+          field: key === 'rating' ? 'rating' : key === 'color_id' ? 'color' : 'analysis',
           name: s(row, 'title'),
           device: String(l),
           one: String(r)
         }) === 'device'
-      )
+      ) {
+        if (
+          key === 'color_id' &&
+          Number(l) > 0 &&
+          validColorIds.size > 0 &&
+          !validColorIds.has(Number(l))
+        ) {
+          throw new Error('曲库缺少对应的颜色标签定义')
+        }
         row[key] = l
+      }
     }
   }
   mergeHistory(catalog, device, base, choices)

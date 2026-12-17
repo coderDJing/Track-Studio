@@ -11,6 +11,7 @@ import type {
   ExternalLibrarySnapshot,
   ExternalLibraryTrack
 } from '../../../shared/externalLibrary'
+import { toOptionalTrackColorId, toOptionalTrackRating } from '../../../shared/trackAttributes'
 import type {
   IPioneerPlaylistTrack,
   IPioneerPlaylistTreeNode,
@@ -174,6 +175,8 @@ const toBrowserTrack = (
     timeBasisOffsetMs: track.timeBasisOffsetMs,
     year: track.year,
     comment: track.comment,
+    rating: toOptionalTrackRating(track.rating),
+    colorId: toOptionalTrackColorId(track.colorId),
     dateAdded: track.dateAdded,
     hotCues: buildHotCues(track),
     memoryCues: buildMemoryCues(track),

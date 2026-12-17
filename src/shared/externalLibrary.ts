@@ -43,6 +43,7 @@ export type ExternalLibraryTrack = {
   timeBasisOffsetMs?: number
   fileFormat?: string
   rating?: number
+  colorId?: number
   year?: number
   dateAdded?: string
   missing?: boolean

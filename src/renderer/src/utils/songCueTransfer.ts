@@ -5,7 +5,10 @@ const ANALYSIS_FIELD_KEYS = [
   'keyAnalysisAlgorithmVersion',
   'energyScore',
   'energyAlgorithmVersion',
-  'energyAnalysis'
+  'energyAnalysis',
+  'rating',
+  'colorId',
+  'colorName'
 ] as const
 
 type SongAnalysisFieldKey = (typeof ANALYSIS_FIELD_KEYS)[number]
@@ -122,11 +125,9 @@ export const copySongCueDefinitionsToTargets = async (
       : Promise.resolve(undefined)
   ])
   const cueSummary = cueResult as
-    | Partial<Pick<SongCueCopySummary, 'hotCueUpdated' | 'memoryCueUpdated'>>
-    | undefined
+    Partial<Pick<SongCueCopySummary, 'hotCueUpdated' | 'memoryCueUpdated'>> | undefined
   const analysisSummary = analysisResult as
-    | Partial<Pick<SongCueCopySummary, 'analysisUpdated'>>
-    | undefined
+    Partial<Pick<SongCueCopySummary, 'analysisUpdated'>> | undefined
 
   return {
     ...baseSummary,

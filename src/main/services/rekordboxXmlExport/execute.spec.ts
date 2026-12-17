@@ -495,3 +495,45 @@ it('can cancel before file preparation starts', async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('exports Rekordbox XML Rating and Colour attributes when rating and colorId are present', async () => {
+  const root = await createTestRoot('frkb-xml-attributes-')
+  const first = path.join(root, 'rated.wav')
+  const second = path.join(root, 'plain.wav')
+  try {
+    await writeFile(first, 'audio-1')
+    await writeFile(second, 'audio-2')
+    const result = await runRekordboxXmlExportJob({
+      request: {
+        jobId: 'attrs',
+        targetRootDir: root,
+        exportDirName: 'Out',
+        xmlFileName: 'out.xml',
+        xmlPlaylistName: 'Rated',
+        mode: 'copy',
+        sourceLibraryName: 'FilterLibrary',
+        source: {
+          kind: 'selected-tracks',
+          songListUUID: 'list',
+          tracks: [
+            { filePath: first, displayName: 'Rated Track', rating: 5, colorId: 1 },
+            { filePath: second, displayName: 'Plain Track', rating: 0, colorId: 0 }
+          ]
+        }
+      },
+      control: { cancelled: false }
+    })
+    expect(result.ok).toBe(true)
+    const xml = await readFile(path.join(root, 'Out', 'out.xml'), 'utf8')
+    const doc = new DOMParser().parseFromString(xml, 'text/xml')
+    const tracks = Array.from(doc.getElementsByTagName('TRACK'))
+    const ratedNode = tracks.find((node) => node.getAttribute('Name') === 'Rated Track')
+    const plainNode = tracks.find((node) => node.getAttribute('Name') === 'Plain Track')
+    expect(ratedNode?.getAttribute('Rating')).toBe('255')
+    expect(ratedNode?.getAttribute('Colour')).toBe('0xFF007F')
+    expect(plainNode?.hasAttribute('Rating')).toBe(false)
+    expect(plainNode?.hasAttribute('Colour')).toBe(false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

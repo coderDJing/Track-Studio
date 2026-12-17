@@ -9,8 +9,16 @@ import {
   type useRuntimeStore
 } from '@renderer/stores/runtime'
 import emitter from '@renderer/utils/mitt'
+import {
+  patchRuntimePlaybackTrackAttributes,
+  subscribeTrackAttributesUpdated
+} from '@renderer/utils/trackAttributesEdit'
 
 export function useSpecialLibraryPanes(runtime: ReturnType<typeof useRuntimeStore>) {
+  const unsubscribeTrackAttributes = subscribeTrackAttributesUpdated((updates) => {
+    patchRuntimePlaybackTrackAttributes(runtime, updates)
+  })
+  onScopeDispose(unsubscribeTrackAttributes)
   const panels = runtime.songsAreaPanels
   let suspended: { single: ISongsAreaPaneRuntimeState; activePane: SongsAreaPaneKey } | null = null
 

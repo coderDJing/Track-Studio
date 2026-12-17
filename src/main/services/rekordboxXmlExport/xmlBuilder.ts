@@ -7,6 +7,7 @@ import {
   resolveSongHotCueLabel
 } from '../../../shared/hotCues'
 import { normalizeSongMemoryCues } from '../../../shared/memoryCues'
+import { toRekordboxXmlColour, toRekordboxXmlRating } from '../../../shared/trackAttributes'
 import type { ISongHotCue, ISongMemoryCue } from '../../../types/globals'
 import type { RekordboxXmlExportStagedTrack } from './types'
 import {
@@ -198,6 +199,8 @@ export const buildRekordboxXml = (params: {
     pushTrackAttribute(attrs, 'Year', normalizeYearValue(track.year))
     pushTrackAttribute(attrs, 'BitRate', normalizeBitRateKbps(track.bitrate))
     pushTrackAttribute(attrs, 'Comments', track.comment)
+    pushTrackAttribute(attrs, 'Rating', toRekordboxXmlRating(track.rating))
+    pushTrackAttribute(attrs, 'Colour', toRekordboxXmlColour(track.colorId))
     pushTrackAttribute(attrs, 'Location', toRekordboxLocation(track.outputPath))
     const marks = buildTrackMarks(track)
     if (marks.length === 0) {

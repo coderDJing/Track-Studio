@@ -11,6 +11,15 @@ import {
 } from '@renderer/utils/recycleBinDisplay'
 import { t } from '@renderer/utils/translate'
 import { getSongEnergyAnalysisScore, hasUsableSongEnergyAnalysis } from '@shared/songEnergy'
+import {
+  formatTrackRatingStars,
+  normalizeTrackColorId,
+  normalizeTrackRating
+} from '@shared/trackAttributes'
+import {
+  getTrackColorDisplayLabel,
+  getTrackColorTooltipLabel
+} from '@renderer/utils/trackAttributesEdit'
 
 export type SongListFieldDisplayOptions = {
   keyDisplayStyle: 'Classic' | 'Camelot'
@@ -25,6 +34,12 @@ const EMPTY_PLACEHOLDER = '-'
 export const getSongListFieldRawValue = (song: ISongInfo, colKey: string): unknown => {
   if (colKey === 'energyScore') {
     return hasUsableSongEnergyAnalysis(song) ? song.energyScore : undefined
+  }
+  if (colKey === 'rating') {
+    return normalizeTrackRating(song.rating)
+  }
+  if (colKey === 'color') {
+    return normalizeTrackColorId(song.colorId)
   }
   return getSongEnergyAnalysisScore(song.energyAnalysis, colKey) ?? song[colKey as keyof ISongInfo]
 }
@@ -80,6 +95,12 @@ export const getSongListFieldDisplayValue = (
     return typeof song.mixtapeStartSec === 'number'
       ? formatMixtapeChapterTimestamp(song.mixtapeStartSec)
       : '—'
+  }
+  if (colKey === 'rating') {
+    return formatTrackRatingStars(song.rating)
+  }
+  if (colKey === 'color') {
+    return getTrackColorDisplayLabel(song.colorId, song.colorName)
   }
   const raw = getSongListFieldRawValue(song, colKey)
   if (colKey === 'bpm') {
@@ -138,6 +159,12 @@ export const getSongListFieldDisplayTitle = (
   if (colKey === 'bpm') {
     const bpmSummary = summarizeSongBeatGridV2Bpm(song.beatGridMap, song.bpm)
     baseTitle = bpmSummary.titleText || String(getSongListFieldDisplayValue(song, colKey, options))
+  } else if (colKey === 'rating') {
+    const stars = normalizeTrackRating(song.rating)
+    baseTitle = stars > 0 ? t('trackAttributes.starsCount', { count: stars }) : ''
+  } else if (colKey === 'color') {
+    const colorId = normalizeTrackColorId(song.colorId)
+    baseTitle = colorId > 0 ? getTrackColorTooltipLabel(colorId, song.colorName) : ''
   } else {
     baseTitle = String(getSongListFieldDisplayValue(song, colKey, options))
   }
