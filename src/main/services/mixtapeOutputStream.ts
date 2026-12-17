@@ -13,8 +13,8 @@ import {
 } from '../../shared/mixtapeExportBuses'
 import {
   buildMixtapeVideoAssSubtitles,
-  buildMixtapeVideoFilterComplex,
-  type MixtapeVideoCoverSegment
+  buildMixtapeVideoCoverSegments,
+  buildMixtapeVideoFilterComplex
 } from '../../shared/mixtapeVideoExport'
 import { extractCoverOffMainThread } from './coverExtractionWorker'
 import { basename, join, isAbsolute } from 'node:path'
@@ -348,10 +348,24 @@ export async function startOutputStream(
         const visualizer = destination.videoOptions?.visualizer ?? 'waveform'
         const theme = destination.videoOptions?.theme ?? 'cyberBlue'
         const watermark = destination.videoOptions?.watermark ?? ''
+        const showCountdown = destination.videoOptions?.showCountdown !== false
+        const customCoverRaw = String(destination.videoOptions?.customCoverPath || '').trim()
+        const customCoverMode =
+          destination.videoOptions?.customCoverMode === 'override' ? 'override' : 'fallback'
 
         const coverInputs: string[] = []
         const coverIndexByPath = new Map<string, number>()
-        const coverSegments: MixtapeVideoCoverSegment[] = []
+        let customInputIndex: number | undefined
+        if (
+          customCoverRaw &&
+          /\.(png|jpe?g|webp)$/i.test(customCoverRaw) &&
+          existsSync(customCoverRaw)
+        ) {
+          customInputIndex = coverInputs.length + 1
+          coverInputs.push(customCoverRaw)
+          coverIndexByPath.set(customCoverRaw, customInputIndex)
+        }
+
         const rawSources = (destination.videoCoverSources ?? [])
           .filter(
             (src) =>
@@ -363,39 +377,43 @@ export async function startOutputStream(
           )
           .sort((a, b) => a.startSec - b.startSec)
 
-        for (let i = 0; i < rawSources.length; i += 1) {
-          check()
-          const src = rawSources[i]
-          let inputIndex = coverIndexByPath.get(src.filePath)
-          if (inputIndex === undefined && existsSync(src.filePath)) {
-            if (/\.(png|jpe?g|webp)$/i.test(src.filePath)) {
-              inputIndex = coverInputs.length + 1
-              coverInputs.push(src.filePath)
-              coverIndexByPath.set(src.filePath, inputIndex)
-            } else {
-              try {
-                const extracted = await extractCoverOffMainThread(src.filePath)
-                if (extracted?.data?.length) {
-                  const ext = /png/i.test(extracted.format) ? 'png' : 'jpg'
-                  const coverPath = join(dir, `cover-${coverInputs.length}.${ext}`)
-                  await writeFile(coverPath, extracted.data)
-                  inputIndex = coverInputs.length + 1
-                  coverInputs.push(coverPath)
-                  coverIndexByPath.set(src.filePath, inputIndex)
+        const trackInputs: { startSec: number; inputIndex?: number }[] = []
+        if (!(customInputIndex !== undefined && customCoverMode === 'override')) {
+          for (let i = 0; i < rawSources.length; i += 1) {
+            check()
+            const src = rawSources[i]
+            let inputIndex = coverIndexByPath.get(src.filePath)
+            if (inputIndex === undefined && existsSync(src.filePath)) {
+              if (/\.(png|jpe?g|webp)$/i.test(src.filePath)) {
+                inputIndex = coverInputs.length + 1
+                coverInputs.push(src.filePath)
+                coverIndexByPath.set(src.filePath, inputIndex)
+              } else {
+                try {
+                  const extracted = await extractCoverOffMainThread(src.filePath)
+                  if (extracted?.data?.length) {
+                    const ext = /png/i.test(extracted.format) ? 'png' : 'jpg'
+                    const coverPath = join(dir, `cover-${coverInputs.length}.${ext}`)
+                    await writeFile(coverPath, extracted.data)
+                    inputIndex = coverInputs.length + 1
+                    coverInputs.push(coverPath)
+                    coverIndexByPath.set(src.filePath, inputIndex)
+                  }
+                } catch {
+                  // Skip unreadable embedded cover without blocking export
                 }
-              } catch {
-                // Skip unreadable embedded cover without blocking export
               }
             }
-          }
-          if (inputIndex !== undefined) {
-            const segStart = i === 0 ? 0 : Math.max(0, src.startSec)
-            const nextStart = rawSources[i + 1]?.startSec
-            const segEnd =
-              nextStart !== undefined ? Math.max(segStart + 0.1, nextStart) : totalDurationSec
-            coverSegments.push({ inputIndex, startSec: segStart, endSec: segEnd })
+            trackInputs.push({ startSec: src.startSec, inputIndex })
           }
         }
+
+        const coverSegments = buildMixtapeVideoCoverSegments({
+          totalDurationSec,
+          trackInputs,
+          customInputIndex,
+          customMode: customCoverMode
+        })
 
         const assContent = buildMixtapeVideoAssSubtitles({
           mixTitle,
@@ -404,7 +422,8 @@ export async function startOutputStream(
           aspect,
           theme,
           watermark,
-          hasCovers: coverSegments.length > 0
+          hasCovers: coverSegments.length > 0,
+          showCountdown
         })
         await writeFile(assPath, assContent, 'utf8')
         const filterComplex = buildMixtapeVideoFilterComplex({

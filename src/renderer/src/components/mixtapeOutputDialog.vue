@@ -12,14 +12,13 @@ import {
   masterGainRange,
   type MixtapeMixFormat
 } from '@shared/mixtapeStudioExport'
-import {
-  MIXTAPE_VIDEO_THEME_IDS,
-  MIXTAPE_VIDEO_THEMES,
-  type MixtapeVideoAspect,
-  type MixtapeVideoTheme,
-  type MixtapeVideoVisualizer
+import type {
+  MixtapeVideoAspect,
+  MixtapeVideoCoverMode,
+  MixtapeVideoTheme,
+  MixtapeVideoVisualizer
 } from '@shared/mixtapeVideoExport'
-import MixtapeVideoPreviewCard from './mixtape/MixtapeVideoPreviewCard.vue'
+import MixtapeVideoExportSection from './mixtape/MixtapeVideoExportSection.vue'
 import {
   readExportPreferences,
   isExportTail,
@@ -123,6 +122,9 @@ const videoAspect = ref<MixtapeVideoAspect>(preferences.videoAspect)
 const videoVisualizer = ref<MixtapeVideoVisualizer>(preferences.videoVisualizer)
 const videoTheme = ref<MixtapeVideoTheme>(preferences.videoTheme)
 const videoWatermark = ref(preferences.videoWatermark)
+const videoShowCountdown = ref(preferences.videoShowCountdown)
+const videoCustomCoverPath = ref(preferences.videoCustomCoverPath)
+const videoCustomCoverMode = ref<MixtapeVideoCoverMode>(preferences.videoCustomCoverMode)
 const fixedTail = ref(preferences.tailSec === undefined ? 'auto' : 'fixed')
 const tail = ref<number | string>(preferences.tailSec ?? 2)
 const tailValid = computed(
@@ -247,30 +249,6 @@ const onTailModeWheel = (event: WheelEvent) => {
   if (next) fixedTail.value = next
 }
 
-const onVideoAspectWheel = (event: WheelEvent) => {
-  const next = stepByWheel(['16:9', '9:16'] as const, videoAspect.value, event)
-  if (next) videoAspect.value = next
-}
-
-const onVideoVisualizerWheel = (event: WheelEvent) => {
-  const next = stepByWheel(
-    ['waveform', 'spectrum', 'minimal'] as const,
-    videoVisualizer.value,
-    event
-  )
-  if (next) videoVisualizer.value = next
-}
-
-const onVideoThemeWheel = (event: WheelEvent) => {
-  const next = stepByWheel(MIXTAPE_VIDEO_THEME_IDS, videoTheme.value, event)
-  if (next) videoTheme.value = next
-}
-
-const cycleVideoVisualizer = () => {
-  const list = ['waveform', 'spectrum', 'minimal'] as const
-  videoVisualizer.value = list[(list.indexOf(videoVisualizer.value) + 1) % list.length]
-}
-
 const handlePickOutputPath = async () => {
   const result = (await window.electron.ipcRenderer.invoke('select-folder', false)) as
     string[] | null
@@ -302,7 +280,10 @@ const confirm = () => {
           aspect: videoAspect.value,
           visualizer: videoVisualizer.value,
           theme: videoTheme.value,
-          watermark: videoWatermark.value.trim().slice(0, 60)
+          watermark: videoWatermark.value.trim().slice(0, 60),
+          showCountdown: videoShowCountdown.value,
+          customCoverPath: videoCustomCoverPath.value.trim(),
+          customCoverMode: videoCustomCoverMode.value
         }
       }),
     ...(!props.sample &&
@@ -672,113 +653,17 @@ onUnmounted(() => {
             </singleCheckbox>
           </bubbleBoxTrigger>
         </div>
-        <template v-if="!sample && draftFormat === 'mp4'">
-          <MixtapeVideoPreviewCard
-            :aspect="videoAspect"
-            :visualizer="videoVisualizer"
-            :theme="videoTheme"
-            :watermark="videoWatermark"
-            :mix-title="draftFilename.replace(/\.(wav|mp3|flac|mp4)$/i, '')"
-            @cycle-visualizer="cycleVideoVisualizer"
-            @cycle-aspect="videoAspect = videoAspect === '16:9' ? '9:16' : '16:9'"
-            @wheel-theme="onVideoThemeWheel"
-          />
-          <div class="form-row">
-            <div class="form-label">{{ tLabel('mixtape.studio.videoAspect.label') }}</div>
-            <div class="form-control">
-              <div
-                class="range-options"
-                role="group"
-                @wheel.prevent="onVideoAspectWheel"
-                @keydown="onRangeGroupKeydown"
-              >
-                <button
-                  v-for="ratio in ['16:9', '9:16'] as const"
-                  :key="ratio"
-                  type="button"
-                  :data-video-aspect="ratio"
-                  :aria-pressed="videoAspect === ratio"
-                  @click="videoAspect = ratio"
-                  @keydown.enter.stop
-                >
-                  {{
-                    t('mixtape.studio.videoAspect.' + (ratio === '16:9' ? 'landscape' : 'portrait'))
-                  }}
-                </button>
-              </div>
-            </div>
-          </div>
-          <div class="form-row">
-            <div class="form-label">{{ tLabel('mixtape.studio.videoVisualizer.label') }}</div>
-            <div class="form-control">
-              <div
-                class="range-options"
-                role="group"
-                @wheel.prevent="onVideoVisualizerWheel"
-                @keydown="onRangeGroupKeydown"
-              >
-                <button
-                  v-for="vis in ['waveform', 'spectrum', 'minimal'] as const"
-                  :key="vis"
-                  type="button"
-                  :data-video-visualizer="vis"
-                  :aria-pressed="videoVisualizer === vis"
-                  @click="videoVisualizer = vis"
-                  @keydown.enter.stop
-                >
-                  {{ t('mixtape.studio.videoVisualizer.' + vis) }}
-                </button>
-              </div>
-            </div>
-          </div>
-          <div class="form-row">
-            <div class="form-label">{{ tLabel('mixtape.studio.videoTheme.label') }}</div>
-            <div class="form-control">
-              <div
-                class="range-options"
-                role="group"
-                @wheel.prevent="onVideoThemeWheel"
-                @keydown="onRangeGroupKeydown"
-              >
-                <button
-                  v-for="themeId in MIXTAPE_VIDEO_THEME_IDS"
-                  :key="themeId"
-                  type="button"
-                  :data-video-theme="themeId"
-                  :aria-pressed="videoTheme === themeId"
-                  @click="videoTheme = themeId"
-                  @keydown.enter.stop
-                >
-                  <span
-                    class="theme-swatch"
-                    :style="{ background: MIXTAPE_VIDEO_THEMES[themeId].accent }"
-                    aria-hidden="true"
-                  />
-                  {{ t('mixtape.studio.videoTheme.' + themeId) }}
-                </button>
-              </div>
-            </div>
-          </div>
-          <div class="form-row">
-            <div class="form-label">{{ tLabel('mixtape.studio.videoWatermark.label') }}</div>
-            <div class="form-control">
-              <input
-                v-model="videoWatermark"
-                class="text-input"
-                type="text"
-                maxlength="60"
-                data-video-watermark
-                :placeholder="t('mixtape.studio.videoWatermark.placeholder')"
-                @keydown.stop
-              />
-            </div>
-          </div>
-          <div class="limit-option">
-            <small class="tail-hint" data-export-video-hint>{{
-              t('mixtape.studio.videoExportHint')
-            }}</small>
-          </div>
-        </template>
+        <MixtapeVideoExportSection
+          v-if="!sample && draftFormat === 'mp4'"
+          v-model:aspect="videoAspect"
+          v-model:visualizer="videoVisualizer"
+          v-model:theme="videoTheme"
+          v-model:watermark="videoWatermark"
+          v-model:show-countdown="videoShowCountdown"
+          v-model:custom-cover-path="videoCustomCoverPath"
+          v-model:custom-cover-mode="videoCustomCoverMode"
+          :mix-title="draftFilename.replace(/\.(wav|mp3|flac|mp4)$/i, '')"
+        />
       </div>
       <DialogActionFooter
         :action-label="t('mixtape.outputAction')"
@@ -957,13 +842,5 @@ onUnmounted(() => {
   &:focus {
     border-color: var(--accent);
   }
-}
-.theme-swatch {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 4px;
-  border-radius: 50%;
-  vertical-align: middle;
 }
 </style>

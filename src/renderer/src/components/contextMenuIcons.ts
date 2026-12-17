@@ -208,6 +208,8 @@ const actions = {
   'mixtape.audition.bassSwap': 'convert',
   'mixtape.audition.stemBlend': 'layers',
   'mixtape.audition.stemSwap': 'convert',
+  'mixtape.studio.advisor.genreBridgeMenu': 'tempo',
+  'mixtape.studio.advisor.genreBridgeSpinbackMenu': 'convert',
   'mixtape.lockPairShort': 'lock',
   'mixtape.pairLocked': 'unlock',
   'mixtape.review.mark': 'tag',

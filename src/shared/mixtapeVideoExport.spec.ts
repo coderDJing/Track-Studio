@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildMixtapeVideoAssSubtitles,
+  buildMixtapeVideoCoverSegments,
   buildMixtapeVideoFilterComplex,
   escapeFfmpegFilterPath,
   formatAssTimestamp,
@@ -35,6 +36,50 @@ describe('mixtapeVideoExport', () => {
     expect(ass).toContain('Dialogue: 0,0:00:00.00,0:03:00.00,MixHeader,,0,0,0,,Friday Night Set')
     expect(ass).toContain('TRACK 01 / 02')
     expect(ass).toContain('NEXT · DJ Beta - Peak Hour \\{VIP\\}')
+    expect(ass).toContain('NextCountdown,,0,0,0,,NEXT IN 15s · DJ Beta - Peak Hour \\{VIP\\}')
+    expect(ass).toContain(
+      'NextCountdown,,0,0,0,,{\\fad(0,180)}NEXT IN 1s · DJ Beta - Peak Hour \\{VIP\\}'
+    )
+
+    const noCountdownAss = buildMixtapeVideoAssSubtitles({
+      mixTitle: 'Friday Night Set',
+      totalDurationSec: 180,
+      showCountdown: false,
+      chapters: [
+        { title: 'Intro Anthem', artist: 'DJ Alpha', startSec: 0 },
+        { title: 'Peak Hour {VIP}', artist: 'DJ Beta', startSec: 95.5 }
+      ]
+    })
+    expect(noCountdownAss).toContain('NEXT · DJ Beta - Peak Hour \\{VIP\\}')
+    expect(noCountdownAss).not.toContain('NEXT IN ')
+  })
+
+  it('resolves custom poster fallback and override cover timelines with contiguous segment merging', () => {
+    const fallbackSegments = buildMixtapeVideoCoverSegments({
+      totalDurationSec: 180,
+      customInputIndex: 1,
+      customMode: 'fallback',
+      trackInputs: [
+        { startSec: 0, inputIndex: undefined },
+        { startSec: 60, inputIndex: undefined },
+        { startSec: 120, inputIndex: 2 }
+      ]
+    })
+    expect(fallbackSegments).toEqual([
+      { inputIndex: 1, startSec: 0, endSec: 120 },
+      { inputIndex: 2, startSec: 120, endSec: 180 }
+    ])
+
+    const overrideSegments = buildMixtapeVideoCoverSegments({
+      totalDurationSec: 180,
+      customInputIndex: 1,
+      customMode: 'override',
+      trackInputs: [
+        { startSec: 0, inputIndex: 2 },
+        { startSec: 90, inputIndex: 3 }
+      ]
+    })
+    expect(overrideSegments).toEqual([{ inputIndex: 1, startSec: 0, endSec: 180 }])
   })
 
   it('builds ffmpeg filter_complex for waveform, spectrum, minimal, and timed cover overlays', () => {

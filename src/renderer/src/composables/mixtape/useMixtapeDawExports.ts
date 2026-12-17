@@ -450,6 +450,45 @@ export function useMixtapeDawExports({
     }
   }
 
+  const importExternalPlaylist = async () => {
+    if (busy.value) return
+    const res = (await window.electron.ipcRenderer.invoke('mixtape:import-external-playlist', {
+      referencePlaylistId: mixtape.mixtapePlaylistId.value
+    })) as
+      | {
+          ok?: boolean
+          canceled?: boolean
+          error?: string
+          playlistName?: string
+          trackCount?: number
+          skippedCount?: number
+        }
+      | undefined
+    if (res?.ok) {
+      const skipped = res.skippedCount ?? 0
+      onToast?.(
+        mixtape.t(
+          skipped > 0
+            ? 'mixtape.studio.externalPlaylistImportDoneWithSkipped'
+            : 'mixtape.studio.externalPlaylistImportDone',
+          {
+            name: res.playlistName ?? 'Mixtape',
+            count: res.trackCount ?? 0,
+            skipped
+          }
+        )
+      )
+    } else if (res && !res.canceled) {
+      onToast?.(
+        mixtape.t(
+          res.error === 'MIXTAPE_EXTERNAL_PLAYLIST_NO_VALID_TRACKS'
+            ? 'mixtape.studio.externalPlaylistEmpty'
+            : 'mixtape.studio.externalPlaylistFailed'
+        )
+      )
+    }
+  }
+
   const projectExportSubMenu = computed(() => {
     const exportDisabled = !canExport.value || busy.value
     return [
@@ -476,7 +515,8 @@ export function useMixtapeDawExports({
       ],
       [
         { name: 'mixtape.studio.exportPortableProject', disabled: exportDisabled },
-        { name: 'mixtape.studio.importPortableProject', disabled: busy.value }
+        { name: 'mixtape.studio.importPortableProject', disabled: busy.value },
+        { name: 'mixtape.studio.importExternalPlaylist', disabled: busy.value }
       ]
     ]
   })
@@ -537,6 +577,10 @@ export function useMixtapeDawExports({
       void importPortableProject()
       return true
     }
+    if (key === 'mixtape.studio.importExternalPlaylist') {
+      void importExternalPlaylist()
+      return true
+    }
     return false
   }
 
@@ -556,6 +600,7 @@ export function useMixtapeDawExports({
     exportTracklistTxt,
     exportSetReportCsv,
     exportPortableProject,
-    importPortableProject
+    importPortableProject,
+    importExternalPlaylist
   }
 }

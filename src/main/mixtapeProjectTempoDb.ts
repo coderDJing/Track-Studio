@@ -118,6 +118,7 @@ export function accessMixtapeStudioMaster(
     ...current,
     ...(change.vst !== undefined ? { vst: change.vst } : {}),
     ...(typeof change.autoGain === 'boolean' ? { autoGain: change.autoGain } : {}),
+    ...(Number.isFinite(change.targetLufs) ? { targetLufs: change.targetLufs } : {}),
     ...(typeof change.limiter === 'boolean' ? { limiter: change.limiter } : {}),
     ...(Number.isFinite(change.limitGain) ? { limitGain: change.limitGain } : {}),
     ...(Number.isFinite(change.ceiling) ? { ceiling: change.ceiling } : {}),

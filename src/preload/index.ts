@@ -74,6 +74,8 @@ const exactInvokeChannels = new Set([
   'mixtape:export-set-csv',
   'mixtape:export-portable-project',
   'mixtape:import-portable-project',
+  'mixtape:import-external-playlist',
+  'mixtape:pick-video-cover-image',
   'mixtape:suggest-next-tracks',
   'mixtape:store-mashup-part',
   'pioneer-device-library:import-history',

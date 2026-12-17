@@ -3,6 +3,7 @@ import type { IMenu } from 'src/types/globals'
 import type { TransitionDirectoryRow } from './transitionDirectory'
 import type { StudioTransitionPreset } from './clubCraftTransitionPresets'
 import { hasStudioStemAssets } from './mixtapeStudioStem'
+import { computeTransitionBpmGapRatio } from './studioTransitionAdvisor'
 
 type TransitionContextMenuOptions = {
   row: TransitionDirectoryRow
@@ -17,6 +18,7 @@ type TransitionContextMenuOptions = {
   onStems: (row: TransitionDirectoryRow) => void
   onEffects: (row: TransitionDirectoryRow) => void
   onPreset: (row: TransitionDirectoryRow, preset: StudioTransitionPreset) => void
+  onGenreBridge?: (row: TransitionDirectoryRow, spinback: boolean) => void
   onCopy?: (row: TransitionDirectoryRow) => void
   onPaste?: (row: TransitionDirectoryRow) => void
   canPaste?: boolean
@@ -36,6 +38,7 @@ export async function openStudioTransitionContextMenu({
   onStems,
   onEffects,
   onPreset,
+  onGenreBridge,
   onCopy,
   onPaste,
   canPaste,
@@ -65,6 +68,12 @@ export async function openStudioTransitionContextMenu({
         { menuName: 'mixtape.audition.bassSwap' },
         ...stemItems
       ])
+      if (onGenreBridge && computeTransitionBpmGapRatio(row.bpms) >= 0.1) {
+        menuArr.push([
+          { menuName: 'mixtape.studio.advisor.genreBridgeMenu' },
+          { menuName: 'mixtape.studio.advisor.genreBridgeSpinbackMenu' }
+        ])
+      }
     }
     if (!busy && (onCopy || (onPaste && canPaste && !locked))) {
       menuArr.push([
@@ -103,6 +112,10 @@ export async function openStudioTransitionContextMenu({
     onPaste?.(row)
   } else if (action === 'mixtape.pairLocked' || action === 'mixtape.lockPairShort') {
     onToggleLock(row)
+  } else if (action === 'mixtape.studio.advisor.genreBridgeMenu') {
+    onGenreBridge?.(row, false)
+  } else if (action === 'mixtape.studio.advisor.genreBridgeSpinbackMenu') {
+    onGenreBridge?.(row, true)
   } else if (action.startsWith('mixtape.audition.')) {
     const preset = action.slice('mixtape.audition.'.length) as StudioTransitionPreset
     onPreset(row, preset)

@@ -674,11 +674,10 @@ export function useMixtapeStudioUi(
       selectStudioCurve(
         preset === 'bassSwap' ? 'low' : isStemMixPreset(preset) ? 'drums' : 'volume'
       )
-      void applyBuiltIn(preset, target.pair, key)
-      return
+      return applyBuiltIn(preset, target.pair, key)
     }
     selectStudioCurve(preset === 'crossfade' ? 'volume' : preset)
-    ui.applyTrackPreset(preset, target.pair, key)
+    return ui.applyTrackPreset(preset, target.pair, key)
   }
   const selectedPair = computed(() => {
     const row = studioTransition.value
@@ -745,7 +744,13 @@ export function useMixtapeStudioUi(
     activePresetKey,
     presetBusy,
     isStudioPairLocked,
+    studioCategory,
+    selectStudioCategory,
     selectStudioCurve,
+    tempo,
+    previewOverlap,
+    applyOverlap,
+    applyStudioPreset,
     applyChanges,
     applyBuiltInToAll
   })

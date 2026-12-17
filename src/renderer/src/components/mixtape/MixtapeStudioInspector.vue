@@ -87,6 +87,8 @@ const props = defineProps<{
   canResetCurve: boolean
   effects?: StudioTransitionFxControls
   volumeSwap: boolean
+  tempoIndependent?: boolean
+  canToggleTempoSync?: boolean
   previewOverlap: (bars: number | null, fade: OverlapFade) => OverlapPreview
 }>()
 const emit = defineEmits<{
@@ -117,6 +119,8 @@ const emit = defineEmits<{
   toggleMuteTail: [tail: TransitionTailState]
   toggleMuteIntro: [intro: TransitionTailState]
   pasteTransition: [changes: AutomationChange[], fx?: StudioFxSetChange]
+  applyAdvisor: [rec: TransitionPrescription, presetOnly: boolean]
+  genreBridge: [spinback: boolean]
 }>()
 const { t } = useI18n()
 const heading = ref<HTMLElement>()
@@ -391,12 +395,13 @@ const advisorReport = computed(() =>
 )
 function applyAdvisorPrescription(rec: TransitionPrescription, presetOnly: boolean) {
   if (props.presetBusy || props.lockBusy || props.locked) return
-  if (props.category !== rec.category) emit('category', rec.category)
-  if (!presetOnly) {
-    const overlapCheck = props.previewOverlap(rec.bars, 'keep')
-    if (!overlapCheck.reason) emit('applyOverlap', rec.bars, 'keep')
-  }
-  choosePreset(rec.preset)
+  lastAppliedPreset.value = rec.preset
+  emit('applyAdvisor', rec, presetOnly)
+}
+function applyGenreBridge(spinback: boolean) {
+  if (props.presetBusy || props.lockBusy || props.locked) return
+  lastAppliedPreset.value = spinback ? 'backspinEcho' : 'brakeStop'
+  emit('genreBridge', spinback)
 }
 </script>
 
@@ -669,8 +674,11 @@ function applyAdvisorPrescription(rec: TransitionPrescription, presetOnly: boole
       :bpm-gap-pct="advisorReport.bpmGapPct"
       :tone="advisorReport.tone"
       :active-preset="lastAppliedPreset"
+      :unsynced="tempoIndependent"
+      :can-unsync="canToggleTempoSync"
       :disabled="presetBusy || lockBusy || locked"
       @apply="applyAdvisorPrescription"
+      @genre-bridge="applyGenreBridge"
     />
     <MixtapeStudioFxEditor
       v-if="category === 'effects' && effects"

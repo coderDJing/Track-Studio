@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import {
   resolveVideoThemeSpec,
   type MixtapeVideoAspect,
+  type MixtapeVideoCoverMode,
   type MixtapeVideoTheme,
   type MixtapeVideoVisualizer
 } from '@shared/mixtapeVideoExport'
@@ -17,6 +18,9 @@ const props = defineProps<{
   trackArtist?: string
   nextTrack?: string
   trackCount?: number
+  showCountdown?: boolean
+  hasCustomCover?: boolean
+  customCoverMode?: MixtapeVideoCoverMode
 }>()
 const emit = defineEmits<{
   cycleVisualizer: []
@@ -81,11 +85,14 @@ function onFrameKeydown(event: KeyboardEvent) {
         <span v-if="watermark.trim()" class="vp-watermark">{{ watermark.trim() }}</span>
       </div>
       <div class="vp-body">
-        <div class="vp-cover" aria-hidden="true">
+        <div class="vp-cover" :class="{ 'has-poster': hasCustomCover }" aria-hidden="true">
           <svg viewBox="0 0 32 32">
             <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="1.5" />
             <circle cx="16" cy="16" r="4" fill="currentColor" />
           </svg>
+          <span v-if="hasCustomCover" class="vp-poster-tag">{{
+            customCoverMode === 'override' ? '★' : '◆'
+          }}</span>
         </div>
         <div class="vp-meta">
           <span class="vp-index"
@@ -113,7 +120,13 @@ function onFrameKeydown(event: KeyboardEvent) {
           />
         </div>
       </div>
-      <div v-if="nextTrack" class="vp-next">NEXT · {{ nextTrack }}</div>
+      <div
+        v-if="nextTrack || showCountdown !== undefined"
+        class="vp-next"
+        :class="{ 'is-countdown': showCountdown !== false }"
+      >
+        {{ showCountdown !== false ? 'NEXT IN 15s' : 'NEXT' }} · {{ nextTrack || 'Track 02' }}
+      </div>
       <div class="vp-progress-track">
         <div class="vp-progress-fill" />
       </div>
@@ -206,6 +219,7 @@ function onFrameKeydown(event: KeyboardEvent) {
   gap: 4px;
 }
 .vp-cover {
+  position: relative;
   flex: 0 0 auto;
   display: grid;
   place-items: center;
@@ -215,6 +229,18 @@ function onFrameKeydown(event: KeyboardEvent) {
   border: 1px solid color-mix(in srgb, var(--vp-accent) 45%, transparent);
   background: color-mix(in srgb, var(--vp-panel) 88%, var(--vp-accent) 12%);
   color: var(--vp-accent);
+}
+.vp-cover.has-poster {
+  border-color: var(--vp-accent);
+  background: color-mix(in srgb, var(--vp-panel) 72%, var(--vp-accent) 28%);
+}
+.vp-poster-tag {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  font-size: 7px;
+  line-height: 1;
+  color: #f8fafc;
 }
 .is-portrait .vp-cover {
   width: 40px;
@@ -285,6 +311,10 @@ function onFrameKeydown(event: KeyboardEvent) {
   font-size: 7px;
   text-align: center;
   color: rgba(148, 163, 184, 0.9);
+}
+.vp-next.is-countdown {
+  color: var(--vp-accent);
+  font-weight: 600;
 }
 .vp-progress-track {
   position: absolute;

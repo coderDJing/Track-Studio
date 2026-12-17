@@ -1394,6 +1394,7 @@
     "tag_vocalClashFilter": "人声冲突",
     "tag_bassClash": "低频叠加",
     "tag_largeBpmGap": "速度差 {pct}%",
+    "tag_extremeBpmBridge": "跨风格 {pct}%",
     "tag_keyClash": "异调衔接",
     "tag_energyLift": "能量抬升 ↑",
     "tag_energyCool": "能量回落 ↓",
@@ -1402,10 +1403,18 @@
     "reason_vocalClashFilter": "检测到双曲人声重叠：推荐「{preset}」· {bars} 小节滤波/回声退场避让（按 Shift 仅应用曲线）",
     "reason_bassClash": "检测到双低频叠加：推荐「{preset}」· {bars} 小节干净低频交接（按 Shift 仅应用曲线）",
     "reason_largeBpmGap": "前后曲速度跨度超过 8%：推荐「{preset}」· {bars} 小节短促利落切歌（按 Shift 仅应用曲线）",
+    "reason_extremeBpmBridge": "大跨度跨风格速度差超过 12%：推荐「{preset}」· {bars} 小节回拉回声并自动解除 BPM 同步原速切入（按 Shift 仅应用曲线）",
     "reason_keyClash": "前后曲调性不兼容：推荐「{preset}」· {bars} 小节弱化旋律碰撞（按 Shift 仅应用曲线）",
     "reason_energyLift": "后曲能量明显抬升：推荐「{preset}」· {bars} 小节推进式衔接（按 Shift 仅应用曲线）",
     "reason_energyCool": "后曲能量回落舒缓：推荐「{preset}」· {bars} 小节空间氛围退场（按 Shift 仅应用曲线）",
-    "reason_smoothHarmonic": "调性与速度高度契合：推荐「{preset}」· {bars} 小节长线丝滑叠歌（按 Shift 仅应用曲线）"
+    "reason_smoothHarmonic": "调性与速度高度契合：推荐「{preset}」· {bars} 小节长线丝滑叠歌（按 Shift 仅应用曲线）",
+    "autoReleaseSyncHint": "同时自动释放 BPM 同步以避免超幅拉伸失真",
+    "genreBridge": "原速刹停切入",
+    "genreBridgeHint": "一键解除当前转场 BPM 同步，收敛为 2 小节黑胶刹停原速切入（按住 Shift 改用回拉回声桥接）",
+    "genreBridgeApplied": "已启用跨风格原速刹停桥接（已释放 BPM 同步 · 2 小节黑胶刹停）",
+    "genreBridgeSpinbackApplied": "已启用跨风格原速回拉桥接（已释放 BPM 同步 · 2 小节回拉回声）",
+    "genreBridgeMenu": "原速刹停桥接（解除 BPM 同步）",
+    "genreBridgeSpinbackMenu": "原速回拉回声桥接（解除 BPM 同步）"
   },
   "voiceoverAutoFit": "口播自动撑开铺垫",
   "voiceoverAutoFitHint": "将采样设为闪避口播（−9 dB），对齐后曲前奏并自动顺移后续编排（A，支持撤销）",
@@ -1468,5 +1477,29 @@
   "importPortableProject": "导入便携工程包 (.frkbmix)",
   "portableExportDone": "已导出自包含便携工程包（含 {count} 首曲目与采样素材）",
   "portableImportDone": "已导入便携工程「{name}」（{count} 首曲目）",
-  "portableArchiveFailed": "便携工程包读写失败，请检查磁盘空间与文件完整性"
+  "portableArchiveFailed": "便携工程包读写失败，请检查磁盘空间与文件完整性",
+  "targetLufs": {
+    "label": "自动增益目标响度档位",
+    "clubHint": "−7.5 LUFS · 俱乐部与现场演出大声压标准",
+    "streamingHint": "−10.5 LUFS · Mixcloud / SoundCloud / 电台混音集标准",
+    "youtubeHint": "−14 LUFS · YouTube / Spotify / Bilibili 视频流媒体响度标准",
+    "podcastHint": "−16 LUFS · 播客节目与口播电台舒适响度标准"
+  },
+  "videoPoster": {
+    "label": "节目海报",
+    "placeholder": "默认读取曲目内嵌封面（点击选择自定义图片）",
+    "pickHint": "选择 PNG / JPG / WebP 图像作为视频主海报或缺失封面兜底背景",
+    "clear": "清除自定义节目海报",
+    "fallback": "缺失封面兜底",
+    "fallbackHint": "优先展示每首曲目的内嵌封面，仅在曲目无封面时切换为该节目海报",
+    "override": "全程固定主海报",
+    "overrideHint": "整段视频全程使用该自定义海报作为封面与高斯模糊动态背景"
+  },
+  "videoCountdown": "切歌前 15 秒显示下一首倒计时高亮提示",
+  "videoCountdownHint": "在每次曲目交接前 15 秒将底部预告切换为逐秒高亮倒计时（NEXT IN 15s -> 1s）",
+  "importExternalPlaylist": "从外部歌单创建混音 (.m3u8 / .xml / .nml)",
+  "externalPlaylistImportDone": "已从外部歌单创建混音工程「{name}」（共 {count} 首曲目）",
+  "externalPlaylistImportDoneWithSkipped": "已从外部歌单创建混音工程「{name}」（导入 {count} 首，跳过 {skipped} 项缺失或在线条目）",
+  "externalPlaylistEmpty": "歌单内未找到可用的本地音频文件，请确认曲目路径有效",
+  "externalPlaylistFailed": "外部歌单解析或创建工程失败，请检查文件格式完整性"
 }

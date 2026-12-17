@@ -32,6 +32,7 @@ const props = defineProps<{
     | 'selectStudioTransition'
     | 'selectStudioCategory'
     | 'applyStudioPreset'
+    | 'applyStudioGenreBridge'
     | 'applySavedCurves'
   >
   busy: boolean
@@ -287,7 +288,11 @@ function openMenu(row: TransitionDirectoryRow, event: MouseEvent) {
     },
     onPreset: (target, preset) => {
       props.studio.selectStudioTransition(target)
-      props.studio.applyStudioPreset(preset)
+      void props.studio.applyStudioPreset(preset)
+    },
+    onGenreBridge: (target, spinback) => {
+      props.studio.selectStudioTransition(target)
+      void props.studio.applyStudioGenreBridge(spinback)
     },
     onCopy: canCopyStudioTransition(row, props.sourceDurationOf)
       ? (target) => {

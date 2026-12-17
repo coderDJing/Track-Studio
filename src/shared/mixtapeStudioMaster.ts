@@ -53,10 +53,15 @@ function normalizeChannels(raw: unknown) {
   return channels
 }
 
+export const STUDIO_LOUDNESS_TARGET_LUFS = -7.5
+export const STUDIO_TARGET_LUFS_CHOICES = [-7.5, -10.5, -14, -16] as const
+export type StudioTargetLufs = (typeof STUDIO_TARGET_LUFS_CHOICES)[number]
+
 export type MixtapeStudioMaster = {
   vst?: VstSlot[]
   tracks?: Record<string, TrackChannel>
   autoGain: boolean
+  targetLufs?: number
   limiter: boolean
   compressor?: StudioCompressor
   limitGain?: number
@@ -68,6 +73,12 @@ export const STUDIO_MASTER_DEFAULTS: Readonly<MixtapeStudioMaster> = {
   limiter: true
 }
 
+export function normalizeStudioTargetLufs(value: unknown): number {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return STUDIO_LOUDNESS_TARGET_LUFS
+  return Math.max(-24, Math.min(-5, Math.round(num * 2) / 2))
+}
+
 export function normalizeStudioMaster(value: unknown): MixtapeStudioMaster {
   const data = value && typeof value === 'object' ? (value as Partial<MixtapeStudioMaster>) : {}
   const tracks = normalizeChannels(data.tracks)
@@ -75,6 +86,9 @@ export function normalizeStudioMaster(value: unknown): MixtapeStudioMaster {
   return {
     ...(vst.length ? { vst } : {}),
     ...(Object.keys(tracks).length ? { tracks } : {}),
+    ...(Number.isFinite(data.targetLufs)
+      ? { targetLufs: normalizeStudioTargetLufs(data.targetLufs) }
+      : {}),
     ...(Number.isFinite(data.limitGain)
       ? { limitGain: Math.max(-12, Math.min(24, Number(data.limitGain))) }
       : {}),
@@ -87,11 +101,16 @@ export function normalizeStudioMaster(value: unknown): MixtapeStudioMaster {
   }
 }
 
-export const STUDIO_LOUDNESS_TARGET_LUFS = -7.5
-
-export function studioLoudnessGain(lufs: number | null | undefined) {
+export function studioLoudnessGain(
+  lufs: number | null | undefined,
+  targetLufs: number | null | undefined = STUDIO_LOUDNESS_TARGET_LUFS
+) {
   if (typeof lufs !== 'number' || !Number.isFinite(lufs)) return 1
-  const db = Math.min(12, Math.max(-12, STUDIO_LOUDNESS_TARGET_LUFS - lufs))
+  const resolvedTarget =
+    typeof targetLufs === 'number' && Number.isFinite(targetLufs)
+      ? normalizeStudioTargetLufs(targetLufs)
+      : STUDIO_LOUDNESS_TARGET_LUFS
+  const db = Math.min(12, Math.max(-12, resolvedTarget - lufs))
   return 10 ** (db / 20)
 }
 
@@ -99,6 +118,7 @@ export type StudioMasterPresetId = 'club' | 'streaming' | 'warm' | 'flat'
 
 export type StudioMasterPresetValues = {
   autoGain: boolean
+  targetLufs: StudioTargetLufs
   limiter: boolean
   limitGain: number
   ceiling: number
@@ -110,6 +130,7 @@ export const STUDIO_MASTER_PRESETS: Readonly<
 > = {
   club: {
     autoGain: true,
+    targetLufs: -7.5,
     limiter: true,
     limitGain: 2.5,
     ceiling: -0.3,
@@ -124,6 +145,7 @@ export const STUDIO_MASTER_PRESETS: Readonly<
   },
   streaming: {
     autoGain: true,
+    targetLufs: -10.5,
     limiter: true,
     limitGain: 0.5,
     ceiling: -1,
@@ -138,6 +160,7 @@ export const STUDIO_MASTER_PRESETS: Readonly<
   },
   warm: {
     autoGain: true,
+    targetLufs: -10.5,
     limiter: true,
     limitGain: 0,
     ceiling: -0.5,
@@ -152,6 +175,7 @@ export const STUDIO_MASTER_PRESETS: Readonly<
   },
   flat: {
     autoGain: true,
+    targetLufs: -7.5,
     limiter: true,
     limitGain: 0,
     ceiling: STUDIO_LIMITER_CEILING_DB,
@@ -178,12 +202,14 @@ export function matchStudioMasterPreset(
 ): StudioMasterPresetId | null {
   if (!master) return null
   const comp = normalizeCompressor(master.compressor)
+  const targetLufs = normalizeStudioTargetLufs(master.targetLufs)
   const limitGain = master.limitGain ?? 0
   const ceiling = master.ceiling ?? STUDIO_LIMITER_CEILING_DB
   for (const id of studioMasterPresetIds) {
     const preset = STUDIO_MASTER_PRESETS[id]
     if (
       master.autoGain === preset.autoGain &&
+      Math.abs(targetLufs - preset.targetLufs) < 0.01 &&
       master.limiter === preset.limiter &&
       Math.abs(limitGain - preset.limitGain) < 0.01 &&
       Math.abs(ceiling - preset.ceiling) < 0.01 &&

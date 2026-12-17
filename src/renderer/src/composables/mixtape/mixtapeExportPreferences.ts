@@ -3,6 +3,7 @@ import type { MixtapeWavDepth } from '@shared/mixtapeWav'
 import {
   MIXTAPE_VIDEO_THEME_IDS,
   type MixtapeVideoAspect,
+  type MixtapeVideoCoverMode,
   type MixtapeVideoExportSettings,
   type MixtapeVideoTheme,
   type MixtapeVideoVisualizer
@@ -57,6 +58,11 @@ export function readExportPreferences(clip: boolean, initial: MixtapeMixFormat) 
     : 'cyberBlue'
   const videoWatermark =
     typeof stored.videoWatermark === 'string' ? stored.videoWatermark.slice(0, 60) : ''
+  const videoShowCountdown = stored.videoShowCountdown !== false
+  const videoCustomCoverPath =
+    typeof stored.videoCustomCoverPath === 'string' ? stored.videoCustomCoverPath.trim() : ''
+  const videoCustomCoverMode: MixtapeVideoCoverMode =
+    stored.videoCustomCoverMode === 'override' ? 'override' : 'fallback'
   return {
     format,
     cueSheet: !clip && stored.cueSheet === true,
@@ -65,7 +71,10 @@ export function readExportPreferences(clip: boolean, initial: MixtapeMixFormat) 
     videoAspect,
     videoVisualizer,
     videoTheme,
-    videoWatermark
+    videoWatermark,
+    videoShowCountdown,
+    videoCustomCoverPath,
+    videoCustomCoverMode
   }
 }
 export function rememberExportPreferences(clip: boolean, settings: MixtapeExportSettings) {
@@ -88,6 +97,12 @@ export function rememberExportPreferences(clip: boolean, settings: MixtapeExport
     settings.videoOptions?.watermark !== undefined
       ? settings.videoOptions.watermark.slice(0, 60)
       : saved.videoWatermark
+  const videoShowCountdown = settings.videoOptions?.showCountdown ?? saved.videoShowCountdown
+  const videoCustomCoverPath =
+    settings.videoOptions?.customCoverPath !== undefined
+      ? settings.videoOptions.customCoverPath.trim()
+      : saved.videoCustomCoverPath
+  const videoCustomCoverMode = settings.videoOptions?.customCoverMode ?? saved.videoCustomCoverMode
   try {
     localStorage.setItem(
       prefKey(clip),
@@ -102,7 +117,10 @@ export function rememberExportPreferences(clip: boolean, settings: MixtapeExport
               videoAspect,
               videoVisualizer,
               videoTheme,
-              videoWatermark
+              videoWatermark,
+              videoShowCountdown,
+              videoCustomCoverPath,
+              videoCustomCoverMode
             }
       )
     )

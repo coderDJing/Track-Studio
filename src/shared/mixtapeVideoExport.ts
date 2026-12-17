@@ -3,6 +3,7 @@ import type { MixtapeChapterTrackInput } from './mixtapeChapterText'
 export type MixtapeVideoAspect = '16:9' | '9:16'
 export type MixtapeVideoVisualizer = 'waveform' | 'spectrum' | 'minimal'
 export type MixtapeVideoTheme = 'cyberBlue' | 'clubGold' | 'neonPurple' | 'emerald'
+export type MixtapeVideoCoverMode = 'fallback' | 'override'
 
 export type MixtapeVideoThemeSpec = {
   id: MixtapeVideoTheme
@@ -77,6 +78,9 @@ export type MixtapeVideoExportSettings = {
   visualizer?: MixtapeVideoVisualizer
   theme?: MixtapeVideoTheme
   watermark?: string
+  showCountdown?: boolean
+  customCoverPath?: string
+  customCoverMode?: MixtapeVideoCoverMode
 }
 
 export type MixtapeVideoCoverSegment = {
@@ -93,6 +97,7 @@ export type MixtapeVideoOverlayOptions = {
   theme?: MixtapeVideoTheme
   watermark?: string
   hasCovers?: boolean
+  showCountdown?: boolean
 }
 
 export type MixtapeVideoFilterOptions = {
@@ -177,6 +182,7 @@ export function buildMixtapeVideoAssSubtitles(options: MixtapeVideoOverlayOption
     `Style: TrackTitle,Arial,${titleSize},&H00FFFFFF,&H000000FF,&H000B1020,&H80000000,-1,0,0,0,100,100,0,0,1,2,2,${alignMain},${marginL},${marginR},${titleY},1`,
     `Style: TrackArtist,Arial,${artistSize},&H00B8C4D4,&H000000FF,&H000B1020,&H00000000,0,0,0,0,100,100,0.5,0,1,1,0,${alignMain},${marginL},${marginR},${artistY},1`,
     `Style: NextTrack,Arial,${portrait ? 26 : 28},&H0094A3B8,&H000000FF,&H000B1020,&H00000000,0,0,0,0,100,100,0.5,0,1,1,0,2,${portrait ? 80 : 120},${marginR},${portrait ? 120 : 68},1`,
+    `Style: NextCountdown,Arial,${portrait ? 26 : 28},${themeSpec.assAccentBgr},&H000000FF,&H000B1020,&H00000000,-1,0,0,0,100,100,0.5,0,1,1.5,0,2,${portrait ? 80 : 120},${marginR},${portrait ? 120 : 68},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -227,9 +233,28 @@ export function buildMixtapeVideoAssSubtitles(options: MixtapeVideoOverlayOption
     }
     if (next) {
       const nextText = next.artist ? `${next.artist} - ${next.title}` : next.title
-      header.push(
-        `Dialogue: 1,${startStr},${stopStr},NextTrack,,0,0,0,,{\\fad(250,250)}NEXT · ${nextText}`
-      )
+      const spanSec = stopSec - startSec
+      const showCountdown = options.showCountdown !== false && spanSec >= 5
+      if (!showCountdown) {
+        header.push(
+          `Dialogue: 1,${startStr},${stopStr},NextTrack,,0,0,0,,{\\fad(250,250)}NEXT · ${nextText}`
+        )
+      } else {
+        const countdownSec = Math.min(15, Math.max(3, Math.floor(spanSec - 2)))
+        const staticStopSec = Math.max(startSec + 0.1, stopSec - countdownSec)
+        header.push(
+          `Dialogue: 1,${startStr},${formatAssTimestamp(staticStopSec)},NextTrack,,0,0,0,,{\\fad(250,0)}NEXT · ${nextText}`
+        )
+        for (let rem = countdownSec; rem >= 1; rem -= 1) {
+          const tickStart = Math.max(staticStopSec, stopSec - rem)
+          const tickEnd = rem === 1 ? stopSec : Math.min(stopSec, stopSec - rem + 1)
+          if (tickEnd <= tickStart) continue
+          const fadeTag = rem === 1 ? '{\\fad(0,180)}' : ''
+          header.push(
+            `Dialogue: 2,${formatAssTimestamp(tickStart)},${formatAssTimestamp(tickEnd)},NextCountdown,,0,0,0,,${fadeTag}NEXT IN ${rem}s · ${nextText}`
+          )
+        }
+      }
     }
   }
 
@@ -329,4 +354,39 @@ export function buildMixtapeVideoFilterComplex(options: MixtapeVideoFilterOption
   const escapedAss = escapeFfmpegFilterPath(options.assFilePath)
   parts.push(`[with_bar]ass=filename='${escapedAss}'[vout]`)
   return parts.join(';')
+}
+
+export function buildMixtapeVideoCoverSegments(options: {
+  totalDurationSec: number
+  trackInputs: readonly { startSec: number; inputIndex?: number }[]
+  customInputIndex?: number
+  customMode?: MixtapeVideoCoverMode
+}): MixtapeVideoCoverSegment[] {
+  const durationSec = Math.max(0.5, Number(options.totalDurationSec) || 0.5)
+  if (options.customInputIndex !== undefined && options.customMode === 'override') {
+    return [{ inputIndex: options.customInputIndex, startSec: 0, endSec: durationSec }]
+  }
+  const ordered = [...options.trackInputs]
+    .filter((item) => Number.isFinite(item.startSec) && item.startSec < durationSec)
+    .sort((a, b) => a.startSec - b.startSec)
+
+  const rawSegments: MixtapeVideoCoverSegment[] = []
+  for (let i = 0; i < ordered.length; i += 1) {
+    const item = ordered[i]
+    const resolvedIndex = item.inputIndex ?? options.customInputIndex
+    if (resolvedIndex === undefined) continue
+    const segStart = i === 0 ? 0 : Math.max(0, item.startSec)
+    const nextStart = ordered[i + 1]?.startSec
+    const segEnd = nextStart !== undefined ? Math.max(segStart + 0.1, nextStart) : durationSec
+    const prev = rawSegments[rawSegments.length - 1]
+    if (prev && prev.inputIndex === resolvedIndex && Math.abs(prev.endSec - segStart) < 1e-3) {
+      prev.endSec = segEnd
+    } else {
+      rawSegments.push({ inputIndex: resolvedIndex, startSec: segStart, endSec: segEnd })
+    }
+  }
+  if (rawSegments.length === 0 && options.customInputIndex !== undefined) {
+    return [{ inputIndex: options.customInputIndex, startSec: 0, endSec: durationSec }]
+  }
+  return rawSegments
 }

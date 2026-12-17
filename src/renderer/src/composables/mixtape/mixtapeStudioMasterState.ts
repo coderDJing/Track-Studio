@@ -65,7 +65,10 @@ export async function prepareStudioLoudness(
       filePaths
     })
   const byPath = new Map(
-    measurements.map(({ filePath, lufs }) => [filePath, studioLoudnessGain(lufs)])
+    measurements.map(({ filePath, lufs }) => [
+      filePath,
+      studioLoudnessGain(lufs, settings.targetLufs)
+    ])
   )
   for (const entry of songs) {
     const gain = byPath.get(entry.filePath)

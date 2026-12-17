@@ -121,14 +121,13 @@ const activeAdvisorReport = computed(() =>
 )
 function applyCarouselAdvisor(rec: TransitionPrescription, presetOnly: boolean) {
   if (disabled.value) return
-  if (props.studio.studioCategory.value !== rec.category) {
-    props.studio.selectStudioCategory(rec.category)
-  }
-  if (!presetOnly && !props.studio.previewOverlap(rec.bars, 'keep').reason) {
-    void props.studio.applyOverlap(rec.bars, 'keep')
-  }
   lastCarouselPreset.value = rec.preset
-  void props.studio.applyStudioPreset(rec.preset)
+  void props.studio.applyStudioAdvisorPrescription(rec, presetOnly)
+}
+function applyCarouselGenreBridge(spinback: boolean) {
+  if (disabled.value) return
+  lastCarouselPreset.value = spinback ? 'backspinEcho' : 'brakeStop'
+  void props.studio.applyStudioGenreBridge(spinback)
 }
 const songs = computed(() =>
   order.value.map(({ item }) => ({ filePath: item.track.mashupSourcePath || item.track.filePath }))
@@ -388,6 +387,11 @@ function openTransitionMenu(row: TransitionDirectoryRow, incoming: string, event
     onPreset: (target, preset) => {
       props.studio.selectStudioTransition(target, incoming)
       void props.studio.applyStudioPreset(preset)
+    },
+    onGenreBridge: (target, spinback) => {
+      props.studio.selectStudioTransition(target, incoming)
+      lastCarouselPreset.value = spinback ? 'backspinEcho' : 'brakeStop'
+      void props.studio.applyStudioGenreBridge(spinback)
     },
     onCopy: canCopyStudioTransition(row, props.mix.resolveTrackSourceDurationSeconds)
       ? (target) => {
@@ -1005,8 +1009,11 @@ async function navigate(event: KeyboardEvent) {
       :bpm-gap-pct="activeAdvisorReport.bpmGapPct"
       :tone="activeAdvisorReport.tone"
       :active-preset="lastCarouselPreset"
+      :unsynced="!!active && studio.tempo.independent(active)"
+      :can-unsync="!!studio.tempo.model.value?.pair"
       :disabled="disabled"
       @apply="applyCarouselAdvisor"
+      @genre-bridge="applyCarouselGenreBridge"
     />
     <MixtapeCoverAutomation
       :key="pairId(active)"

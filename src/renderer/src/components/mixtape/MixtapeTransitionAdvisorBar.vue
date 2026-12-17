@@ -15,11 +15,14 @@ const props = defineProps<{
   bpmGapPct?: number
   tone?: TransitionAdvisorTone
   activePreset: StudioTransitionPreset | null
+  unsynced?: boolean
+  canUnsync?: boolean
   disabled: boolean
 }>()
 
 const emit = defineEmits<{
   apply: [prescription: TransitionPrescription, presetOnly: boolean]
+  genreBridge: [spinback: boolean]
 }>()
 
 const { t } = useI18n()
@@ -117,16 +120,39 @@ function onChipKeydown(rec: TransitionPrescription, event: KeyboardEvent) {
       :disabled="disabled"
       :shortcut="String(idx + 1)"
       :title="
-        t('mixtape.studio.advisor.reason_' + rec.reason, {
-          preset: t('mixtape.audition.' + rec.preset),
-          bars: rec.bars
-        })
+        [
+          t('mixtape.studio.advisor.reason_' + rec.reason, {
+            preset: t('mixtape.audition.' + rec.preset),
+            bars: rec.bars
+          }),
+          rec.releaseSync && canUnsync && !unsynced
+            ? t('mixtape.studio.advisor.autoReleaseSyncHint')
+            : ''
+        ]
+          .filter(Boolean)
+          .join(' · ')
       "
       @click="emit('apply', rec, $event.shiftKey)"
       @keydown="onChipKeydown(rec, $event)"
     >
+      <span v-if="rec.releaseSync" class="advisor-chip__unsync" aria-hidden="true">⚡</span>
       <span class="advisor-chip__name">{{ t('mixtape.audition.' + rec.preset) }}</span>
       <em class="advisor-chip__bars">{{ t('mixtape.transitionSize.bars', { n: rec.bars }) }}</em>
+    </BubbleBoxTrigger>
+    <BubbleBoxTrigger
+      v-if="(bpmGapPct ?? 0) >= 10 && canUnsync"
+      tag="button"
+      wrapper-tag="span"
+      type="button"
+      class="advisor-chip advisor-chip--bridge"
+      data-advisor-genre-bridge
+      :aria-pressed="Boolean(unsynced)"
+      :disabled="disabled"
+      :title="t('mixtape.studio.advisor.genreBridgeHint')"
+      @click="emit('genreBridge', $event.shiftKey)"
+    >
+      <span class="advisor-chip__unsync" aria-hidden="true">{{ unsynced ? '✓' : '⚡' }}</span>
+      <span class="advisor-chip__name">{{ t('mixtape.studio.advisor.genreBridge') }}</span>
     </BubbleBoxTrigger>
   </div>
 </template>
@@ -211,5 +237,17 @@ function onChipKeydown(rec: TransitionPrescription, event: KeyboardEvent) {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+}
+.advisor-chip__unsync {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--studio-amber);
+}
+.advisor-chip--bridge {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--studio-amber) 52%, var(--border));
+}
+.advisor-chip--bridge[aria-pressed='true'] {
+  border-style: solid;
 }
 </style>

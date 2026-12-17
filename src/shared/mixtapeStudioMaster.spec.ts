@@ -6,6 +6,7 @@ import {
   matchStudioMasterPreset,
   normalizeStudioMaster,
   STUDIO_MASTER_PRESETS,
+  STUDIO_TARGET_LUFS_CHOICES,
   studioLoudnessGain,
   studioMasterPresetIds
 } from './mixtapeStudioMaster'
@@ -117,10 +118,16 @@ describe('Studio master', () => {
       limitGain: -12
     })
   })
-  it('targets −7.5 LUFS within the trim range and leaves silence at unity', () => {
+  it('targets configurable LUFS tiers within the trim range and leaves silence at unity', () => {
     expect(normalizeStudioMaster(null)).toEqual({ autoGain: true, limiter: true })
     expect(normalizeStudioMaster({ autoGain: false })).toEqual({ autoGain: false, limiter: true })
+    expect(normalizeStudioMaster({ targetLufs: -14 }).targetLufs).toBe(-14)
+    expect(normalizeStudioMaster({ targetLufs: -40 }).targetLufs).toBe(-24)
+    expect(normalizeStudioMaster({ targetLufs: 0 }).targetLufs).toBe(-5)
+    expect(STUDIO_TARGET_LUFS_CHOICES).toEqual([-7.5, -10.5, -14, -16])
     expect(studioLoudnessGain(-7.5)).toBeCloseTo(1)
+    expect(studioLoudnessGain(-14, -14)).toBeCloseTo(1)
+    expect(studioLoudnessGain(-10, -16)).toBeCloseTo(10 ** (-6 / 20))
     expect(studioLoudnessGain(-17.5)).toBeCloseTo(10 ** 0.5)
     expect(studioLoudnessGain(-40)).toBeCloseTo(10 ** 0.6)
     expect(studioLoudnessGain(5)).toBeCloseTo(10 ** -0.6)
@@ -162,6 +169,14 @@ describe('Studio master', () => {
         normalizeStudioMaster({
           ...STUDIO_MASTER_PRESETS.club,
           limitGain: 6
+        })
+      )
+    ).toBeNull()
+    expect(
+      matchStudioMasterPreset(
+        normalizeStudioMaster({
+          ...STUDIO_MASTER_PRESETS.club,
+          targetLufs: -14
         })
       )
     ).toBeNull()

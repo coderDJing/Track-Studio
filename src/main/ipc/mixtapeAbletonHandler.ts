@@ -36,6 +36,7 @@ import {
   importMixtapePortableArchive,
   MIXTAPE_PORTABLE_ARCHIVE_EXT
 } from '../services/mixtapePortableArchive'
+import { importExternalPlaylistAsMixtapeProject } from '../services/mixtapeExternalPlaylistImport'
 import { queueUnifiedDisplayWaveforms } from '../services/unifiedDisplayWaveformQueue'
 import { getLibrary } from '../utils'
 import mainWindow from '../window/mainWindow'
@@ -433,6 +434,75 @@ export function registerMixtapeAbletonHandler() {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         log.error('[mixtape-portable-import] import failed', { archiveFilePath, error: message })
+        return { ok: false, error: message }
+      }
+    }
+  )
+
+  ipcMain.handle('mixtape:pick-video-cover-image', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+    const openResult = await dialog.showOpenDialog(win as BrowserWindow, {
+      title: 'Select Video Poster / Cover Image',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: 'Images (*.png, *.jpg, *.jpeg, *.webp)',
+          extensions: ['png', 'jpg', 'jpeg', 'webp']
+        }
+      ]
+    })
+    if (openResult.canceled || !openResult.filePaths[0]) {
+      return { ok: false, canceled: true }
+    }
+    return { ok: true, filePath: openResult.filePaths[0] }
+  })
+
+  ipcMain.handle(
+    'mixtape:import-external-playlist',
+    async (event, payload?: { referencePlaylistId?: string }) => {
+      const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
+      const openResult = await dialog.showOpenDialog(win as BrowserWindow, {
+        title: 'Import External Playlist (.m3u8 / Rekordbox .xml / Traktor .nml)',
+        properties: ['openFile'],
+        filters: [
+          {
+            name: 'DJ Playlists (*.m3u, *.m3u8, *.xml, *.nml)',
+            extensions: ['m3u', 'm3u8', 'xml', 'nml']
+          }
+        ]
+      })
+      if (openResult.canceled || !openResult.filePaths[0]) {
+        return { ok: false, canceled: true }
+      }
+      const playlistFilePath = openResult.filePaths[0]
+      try {
+        const imported = await importExternalPlaylistAsMixtapeProject({
+          playlistFilePath,
+          referencePlaylistId: payload?.referencePlaylistId
+        })
+        const importedFiles = listMixtapeItems(imported.playlistId)
+          .map((item) => item.filePath)
+          .filter(Boolean)
+        if (importedFiles.length > 0) {
+          queueUnifiedDisplayWaveforms(importedFiles)
+        }
+        try {
+          const libraryTree = await getLibrary({ skipSync: true })
+          mainWindow.instance?.webContents.send('library-tree-updated', libraryTree)
+        } catch {}
+        mixtapeWindow.open({
+          playlistId: imported.playlistId,
+          playlistName: imported.playlistName,
+          playlistPath: imported.playlistPath,
+          fitArrangement: true
+        })
+        return { ok: true, ...imported }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        log.error('[mixtape-external-playlist] import failed', {
+          playlistFilePath,
+          error: message
+        })
         return { ok: false, error: message }
       }
     }

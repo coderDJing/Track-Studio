@@ -1394,6 +1394,7 @@
     "tag_vocalClashFilter": "Vocal clash",
     "tag_bassClash": "Double bass",
     "tag_largeBpmGap": "BPM Δ{pct}%",
+    "tag_extremeBpmBridge": "Genre Δ{pct}%",
     "tag_keyClash": "Off-key",
     "tag_energyLift": "Energy ↑",
     "tag_energyCool": "Energy ↓",
@@ -1402,10 +1403,18 @@
     "reason_vocalClashFilter": "Vocal clash detected: apply '{preset}' · {bars} bars to clear mid/vocal overlap (Shift-click for preset only)",
     "reason_bassClash": "Double-bass overlap detected: apply '{preset}' · {bars} bars for clean low-end swap (Shift-click for preset only)",
     "reason_largeBpmGap": "BPM gap exceeds 8%: apply '{preset}' · {bars} bars for a tight tempo jump (Shift-click for preset only)",
+    "reason_extremeBpmBridge": "Genre BPM gap exceeds 12%: apply '{preset}' · {bars} bars and auto-release BPM sync for native-tempo drop-in (Shift-click for preset only)",
     "reason_keyClash": "Incompatible keys: apply '{preset}' · {bars} bars to avoid harmonic dissonance (Shift-click for preset only)",
     "reason_energyLift": "Rising energy handoff: apply '{preset}' · {bars} bars to build momentum (Shift-click for preset only)",
     "reason_energyCool": "Cooling energy handoff: apply '{preset}' · {bars} bars for a spacious wash-out (Shift-click for preset only)",
-    "reason_smoothHarmonic": "Harmonic & tempo match: apply '{preset}' · {bars} bars for a long seamless blend (Shift-click for preset only)"
+    "reason_smoothHarmonic": "Harmonic & tempo match: apply '{preset}' · {bars} bars for a long seamless blend (Shift-click for preset only)",
+    "autoReleaseSyncHint": "Also releases BPM sync automatically to avoid extreme time-stretch artifacts",
+    "genreBridge": "Unsync Brake Drop",
+    "genreBridgeHint": "Release BPM sync on this transition and apply a 2-bar Vinyl Brake native-tempo drop-in (Shift-click for Spinback Echo)",
+    "genreBridgeApplied": "Applied Genre-Switch Brake Drop (BPM sync released · 2-bar Vinyl Brake)",
+    "genreBridgeSpinbackApplied": "Applied Genre-Switch Spinback Bridge (BPM sync released · 2-bar Backspin Echo)",
+    "genreBridgeMenu": "Genre-Switch Brake Drop (Release Sync)",
+    "genreBridgeSpinbackMenu": "Genre-Switch Spinback Bridge (Release Sync)"
   },
   "voiceoverAutoFit": "Auto-Fit Voiceover Bed",
   "voiceoverAutoFitHint": "Route clip to −9 dB ducked voiceover lane, align incoming intro bed, and ripple-shift later tracks (A, undoable)",
@@ -1468,5 +1477,29 @@
   "importPortableProject": "Import Portable Archive (.frkbmix)",
   "portableExportDone": "Exported self-contained portable project archive ({count} tracks & sample assets)",
   "portableImportDone": "Imported portable project '{name}' ({count} tracks)",
-  "portableArchiveFailed": "Could not export or import portable project archive. Check disk space and archive integrity"
+  "portableArchiveFailed": "Could not export or import portable project archive. Check disk space and archive integrity",
+  "targetLufs": {
+    "label": "Auto-gain target loudness tier",
+    "clubHint": "−7.5 LUFS · Club & live sound system loudness target",
+    "streamingHint": "−10.5 LUFS · Mixcloud / SoundCloud / DJ radio set standard",
+    "youtubeHint": "−14 LUFS · YouTube / Spotify video & streaming loudness target",
+    "podcastHint": "−16 LUFS · Podcast & spoken-word broadcast loudness target"
+  },
+  "videoPoster": {
+    "label": "Show Poster",
+    "placeholder": "Embedded track artwork (click to choose custom poster)",
+    "pickHint": "Choose a PNG / JPG / WebP image as full-show poster or missing-artwork fallback",
+    "clear": "Clear custom show poster",
+    "fallback": "Missing Cover Fallback",
+    "fallbackHint": "Use embedded track artwork when present and fall back to this poster only for tracks without covers",
+    "override": "Full-Show Poster",
+    "overrideHint": "Display this custom poster and blurred backdrop continuously across the entire video"
+  },
+  "videoCountdown": "Show 15 s next-track countdown highlight before transitions",
+  "videoCountdownHint": "Switch the bottom preview line to an accent-highlighted second-by-second countdown (NEXT IN 15s -> 1s) before each track change",
+  "importExternalPlaylist": "New Mix from Playlist (.m3u8 / .xml / .nml)",
+  "externalPlaylistImportDone": "Created mix project '{name}' from playlist ({count} tracks)",
+  "externalPlaylistImportDoneWithSkipped": "Created mix project '{name}' ({count} tracks imported, {skipped} missing or online entries skipped)",
+  "externalPlaylistEmpty": "No valid local audio files were found in the selected playlist",
+  "externalPlaylistFailed": "Could not parse playlist or create mix project. Check file format integrity"
 }

@@ -10,7 +10,10 @@ import {
 } from './clubCraftTransitionPresets'
 import type { TransitionDirectoryRow } from './transitionDirectory'
 import type { TransitionPair } from './transitionPresets'
-import type { OverlapFade } from './transitionLengthFade'
+import type { OverlapFade, OverlapPreview } from './transitionLengthFade'
+import type { StudioTransitionCategory } from './studioTransitionControls'
+import type { TransitionPrescription } from './studioTransitionAdvisor'
+import type { useHandoffTempo } from './useHandoffTempo'
 import {
   buildBatchTransitionClashResolutionChanges,
   buildTransitionBassSwapChanges,
@@ -29,12 +32,18 @@ import type { MixtapeEnvelopeParamId } from './types'
 type UseStudioTransitionActionsOptions = {
   mix: ReturnType<typeof useMixtape>
   ui: ReturnType<typeof useMixtapePageUi>
-  studioTransition: ComputedRef<TransitionDirectoryRow | undefined>
+  studioTransition: ComputedRef<TransitionDirectoryRow | null | undefined>
   studioRows: ComputedRef<TransitionDirectoryRow[]>
   activePresetKey: ComputedRef<string | undefined>
   presetBusy: Ref<boolean>
   isStudioPairLocked: (row?: TransitionDirectoryRow) => boolean
+  studioCategory: ComputedRef<StudioTransitionCategory>
+  selectStudioCategory: (category: StudioTransitionCategory) => void
   selectStudioCurve: (param: MixtapeEnvelopeParamId) => void
+  tempo: ReturnType<typeof useHandoffTempo>
+  previewOverlap: (bars: number | null, fade: OverlapFade) => OverlapPreview
+  applyOverlap: (bars: number | null, fade: OverlapFade) => Promise<unknown> | unknown
+  applyStudioPreset: (preset: StudioTransitionPreset) => Promise<unknown> | unknown
   applyChanges: (changes: AutomationChange[], key?: string) => Promise<boolean | undefined>
   applyBuiltInToAll: (
     preset: ClubCraftMixPreset,
@@ -50,7 +59,13 @@ export function useStudioTransitionActions({
   activePresetKey,
   presetBusy,
   isStudioPairLocked,
+  studioCategory,
+  selectStudioCategory,
   selectStudioCurve,
+  tempo,
+  previewOverlap,
+  applyOverlap,
+  applyStudioPreset,
   applyChanges,
   applyBuiltInToAll
 }: UseStudioTransitionActionsOptions) {
@@ -411,6 +426,49 @@ export function useStudioTransitionActions({
     }
   }
 
+  async function applyStudioAdvisorPrescription(
+    rec: TransitionPrescription,
+    presetOnly: boolean
+  ): Promise<boolean> {
+    const row = studioTransition.value
+    if (!row || presetBusy.value || ui.savingPositionLock.value || isStudioPairLocked(row)) {
+      return false
+    }
+    if (studioCategory.value !== rec.category) selectStudioCategory(rec.category)
+    if (!presetOnly) {
+      if (rec.releaseSync && !tempo.independent(row) && tempo.model.value?.pair) {
+        await tempo.apply('sync')
+      }
+      if (!previewOverlap(rec.bars, 'keep').reason) {
+        await applyOverlap(rec.bars, 'keep')
+      }
+    }
+    await applyStudioPreset(rec.preset)
+    return true
+  }
+
+  async function applyStudioGenreBridge(spinback = false) {
+    const applied = await applyStudioAdvisorPrescription(
+      {
+        preset: spinback ? 'backspinEcho' : 'brakeStop',
+        category: 'curves',
+        bars: 2,
+        reason: 'extremeBpmBridge',
+        releaseSync: true
+      },
+      false
+    )
+    if (applied) {
+      ui.showToast(
+        mix.t(
+          spinback
+            ? 'mixtape.studio.advisor.genreBridgeSpinbackApplied'
+            : 'mixtape.studio.advisor.genreBridgeApplied'
+        )
+      )
+    }
+  }
+
   return {
     toggleStudioTransitionLoop,
     resolveStudioTransitionClash,
@@ -425,6 +483,8 @@ export function useStudioTransitionActions({
     mirrorStudioTransitionCurve,
     batchSetMasterTempo,
     batchClearTrackLoops,
-    batchClearTrackMutes
+    batchClearTrackMutes,
+    applyStudioAdvisorPrescription,
+    applyStudioGenreBridge
   }
 }

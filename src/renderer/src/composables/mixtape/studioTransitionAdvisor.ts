@@ -7,6 +7,7 @@ export type TransitionAdviceReason =
   | 'vocalClashFilter'
   | 'bassClash'
   | 'largeBpmGap'
+  | 'extremeBpmBridge'
   | 'keyClash'
   | 'energyLift'
   | 'energyCool'
@@ -19,6 +20,7 @@ export type TransitionPrescription = {
   category: Extract<StudioTransitionCategory, 'curves' | 'stems'>
   bars: 2 | 4 | 8 | 16
   reason: TransitionAdviceReason
+  releaseSync?: boolean
 }
 
 export type TransitionAdvisorInput = {
@@ -66,6 +68,7 @@ function resolveTone(reason: TransitionAdviceReason): TransitionAdvisorTone {
     reason === 'vocalClashFilter' ||
     reason === 'bassClash' ||
     reason === 'largeBpmGap' ||
+    reason === 'extremeBpmBridge' ||
     reason === 'keyClash'
   ) {
     return 'warn'
@@ -98,8 +101,24 @@ export function diagnoseTransitionAdvisor(input: TransitionAdvisorInput): Transi
   }
 
   if (bpmGap > 0.08) {
+    const extremeBridge = bpmGap > 0.12
     push({ preset: 'echoOut', category: 'curves', bars: 4, reason: 'largeBpmGap' })
-    push({ preset: 'brakeStop', category: 'curves', bars: 2, reason: 'largeBpmGap' })
+    push({
+      preset: 'brakeStop',
+      category: 'curves',
+      bars: 2,
+      reason: 'largeBpmGap',
+      ...(extremeBridge ? { releaseSync: true } : {})
+    })
+    if (extremeBridge) {
+      push({
+        preset: 'backspinEcho',
+        category: 'curves',
+        bars: 2,
+        reason: 'extremeBpmBridge',
+        releaseSync: true
+      })
+    }
   }
 
   if (input.compatible === false) {

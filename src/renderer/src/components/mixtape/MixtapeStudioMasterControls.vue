@@ -6,11 +6,15 @@ import {
   matchStudioMasterPreset,
   neutralChannel,
   normalizeCompressor,
+  normalizeStudioTargetLufs,
   compressorParams,
   compressorRanges,
+  STUDIO_LOUDNESS_TARGET_LUFS,
   STUDIO_MASTER_PRESETS,
+  STUDIO_TARGET_LUFS_CHOICES,
   studioMasterPresetIds,
   type StudioMasterPresetId,
+  type StudioTargetLufs,
   type TrackChannel,
   type MixtapeStudioMaster
 } from '@shared/mixtapeStudioMaster'
@@ -305,6 +309,42 @@ function toggleMasterBypass() {
   })
 }
 const activePreset = computed(() => matchStudioMasterPreset(studioMaster.value))
+const activeTargetLufs = computed(() =>
+  normalizeStudioTargetLufs(studioMaster.value?.targetLufs ?? STUDIO_LOUDNESS_TARGET_LUFS)
+)
+const targetLufsTierKey: Record<StudioTargetLufs, string> = {
+  '-7.5': 'club',
+  '-10.5': 'streaming',
+  '-14': 'youtube',
+  '-16': 'podcast'
+}
+function formatTargetLufs(value: number) {
+  return `${value < 0 ? '−' : ''}${Math.abs(value)}`
+}
+function selectTargetLufs(targetLufs: StudioTargetLufs) {
+  if (disabled.value) return
+  bypassedSnapshot.value = null
+  void save({
+    targetLufs,
+    ...(enabled('autoGain') ? {} : { autoGain: true })
+  })
+}
+function wheelTargetLufs(event: WheelEvent) {
+  if (disabled.value) return
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!delta) return
+  const idx = STUDIO_TARGET_LUFS_CHOICES.findIndex(
+    (choice) => Math.abs(choice - activeTargetLufs.value) < 0.01
+  )
+  const nextIdx =
+    idx < 0
+      ? 0
+      : Math.max(0, Math.min(STUDIO_TARGET_LUFS_CHOICES.length - 1, idx + (delta > 0 ? 1 : -1)))
+  const next = STUDIO_TARGET_LUFS_CHOICES[nextIdx]
+  if (next !== undefined && Math.abs(next - activeTargetLufs.value) >= 0.01) {
+    selectTargetLufs(next)
+  }
+}
 function applyPreset(id: StudioMasterPresetId) {
   if (disabled.value) return
   bypassedSnapshot.value = null
@@ -316,6 +356,7 @@ function applyPreset(id: StudioMasterPresetId) {
   }
   void save({
     autoGain: preset.autoGain,
+    targetLufs: preset.targetLufs,
     limiter: preset.limiter,
     limitGain: preset.limitGain,
     ceiling: preset.ceiling,
@@ -544,22 +585,46 @@ function text(param: Param) {
             text(key)
           }}</output>
         </label>
-        <bubbleBoxTrigger
-          v-if="bank === 'limiter'"
-          tag="button"
-          wrapper-tag="span"
-          type="button"
-          class="studio-master-toggle"
-          data-studio-master="autoGain"
-          :disabled="disabled"
-          :aria-pressed="enabled('autoGain')"
-          :title="t('mixtape.studio.autoGainHint')"
-          @click="toggle('autoGain')"
-        >
-          <span class="master-switch" aria-hidden="true"></span>
-          <strong>{{ t('mixtape.studio.autoGain') }}</strong>
-          <small>−7.5 LUFS</small>
-        </bubbleBoxTrigger>
+        <div v-if="bank === 'limiter'" class="auto-gain-row">
+          <bubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="studio-master-toggle"
+            data-studio-master="autoGain"
+            :disabled="disabled"
+            :aria-pressed="enabled('autoGain')"
+            :title="t('mixtape.studio.autoGainHint')"
+            @click="toggle('autoGain')"
+          >
+            <span class="master-switch" aria-hidden="true"></span>
+            <strong>{{ t('mixtape.studio.autoGain') }}</strong>
+            <small>{{ formatTargetLufs(activeTargetLufs) }} LUFS</small>
+          </bubbleBoxTrigger>
+          <div
+            class="target-lufs-pills"
+            role="group"
+            data-studio-target-lufs
+            :aria-label="t('mixtape.studio.targetLufs.label')"
+            @wheel.prevent="wheelTargetLufs"
+          >
+            <bubbleBoxTrigger
+              v-for="lufs in STUDIO_TARGET_LUFS_CHOICES"
+              :key="lufs"
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="target-lufs-pill"
+              :data-target-lufs="lufs"
+              :disabled="disabled"
+              :aria-pressed="enabled('autoGain') && Math.abs(activeTargetLufs - lufs) < 0.01"
+              :title="t('mixtape.studio.targetLufs.' + targetLufsTierKey[lufs] + 'Hint')"
+              @click="selectTargetLufs(lufs)"
+            >
+              {{ formatTargetLufs(lufs) }}
+            </bubbleBoxTrigger>
+          </div>
+        </div>
       </section>
       <MixtapeMasterSpectrum v-if="monitor && !mixer && !plugins" :mix="mix" :running="running" />
     </div>
@@ -790,5 +855,41 @@ output {
   color: var(--studio-amber);
   border-color: var(--studio-amber);
   background: color-mix(in srgb, var(--studio-amber) 14%, var(--bg));
+}
+.auto-gain-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.target-lufs-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.target-lufs-pill {
+  cursor: pointer;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--text-secondary);
+  font: 10px var(--font-mono, monospace);
+  line-height: 1.4;
+}
+.target-lufs-pill:enabled:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.target-lufs-pill[aria-pressed='true'] {
+  color: var(--studio-sample);
+  border-color: var(--studio-sample);
+  background: color-mix(in srgb, var(--studio-sample) 14%, var(--bg));
+  font-weight: 600;
+}
+.target-lufs-pill:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 </style>
