@@ -1,4 +1,4 @@
-export const CURRENT_SONG_ENERGY_ALGORITHM_VERSION = 17
+export const CURRENT_SONG_ENERGY_ALGORITHM_VERSION = 18
 export const CURRENT_SONG_GROOVE_ALGORITHM_VERSION = 3
 
 export const SONG_ENERGY_MODELS = {
@@ -14,10 +14,18 @@ export const SONG_ENERGY_MODELS = {
   14: 'musicnn-deam-emomusic-structure-v14',
   15: 'musicnn-deam-emomusic-structure-v15',
   16: 'musicnn-deam-emomusic-structure-v16',
-  17: 'psychoacoustic-beatgrid-v17'
+  17: 'psychoacoustic-beatgrid-v17',
+  18: 'psychoacoustic-beatgrid-v18'
 } as const
 
 export const CURRENT_SONG_ENERGY_MODEL = SONG_ENERGY_MODELS[CURRENT_SONG_ENERGY_ALGORITHM_VERSION]
+
+const RETIRED_SONG_ENERGY_ALGORITHM_VERSIONS: ReadonlySet<number> = new Set([17])
+
+export const isRetiredSongEnergyVersion = (version: unknown): boolean => {
+  const numeric = Number(version)
+  return Number.isFinite(numeric) && RETIRED_SONG_ENERGY_ALGORITHM_VERSIONS.has(Math.floor(numeric))
+}
 
 export const SONG_ENERGY_AROUSAL_MIN = 1
 export const SONG_ENERGY_AROUSAL_MAX = 9
@@ -89,7 +97,13 @@ export const getSongEnergyAnalysisScore = (
   analysis: SongEnergyAnalysisV5 | null | undefined,
   key: string
 ): number | undefined => {
-  if (!analysis || !isSongEnergyAnalysisScoreKey(key)) return undefined
+  if (
+    !analysis ||
+    isRetiredSongEnergyVersion(analysis.version) ||
+    !isSongEnergyAnalysisScoreKey(key)
+  ) {
+    return undefined
+  }
   const value = analysis[key]
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
@@ -261,5 +275,23 @@ export const hasCurrentSongEnergyAnalysis = (
   normalizeSongEnergyScore(info?.energyScore) !== undefined &&
   Number(info?.energyAlgorithmVersion) === CURRENT_SONG_ENERGY_ALGORITHM_VERSION
 
-export const hasUsableSongEnergyAnalysis = (info: { energyScore?: unknown } | null | undefined) =>
-  normalizeSongEnergyScore(info?.energyScore) !== undefined
+export const hasUsableSongEnergyAnalysis = (
+  info:
+    | {
+        energyScore?: unknown
+        energyAlgorithmVersion?: unknown
+        energyAnalysis?: unknown
+      }
+    | null
+    | undefined
+) => {
+  const analysisVersion =
+    info?.energyAnalysis && typeof info.energyAnalysis === 'object'
+      ? (info.energyAnalysis as { version?: unknown }).version
+      : undefined
+  return (
+    normalizeSongEnergyScore(info?.energyScore) !== undefined &&
+    !isRetiredSongEnergyVersion(info?.energyAlgorithmVersion) &&
+    !isRetiredSongEnergyVersion(analysisVersion)
+  )
+}

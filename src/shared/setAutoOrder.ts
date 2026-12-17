@@ -35,7 +35,8 @@ export type SetAutoOrderMode = (typeof SET_AUTO_ORDER_MODES)[number]
 export const SET_AUTO_ORDER_PRIORITIES = ['balanced', 'harmonic', 'tempoEnergy'] as const
 export type SetAutoOrderPriority = (typeof SET_AUTO_ORDER_PRIORITIES)[number]
 
-export type SetAutoOrderHarmonyOption = HarmonyMode | 'auto'
+export const SET_AUTO_ORDER_HARMONY_OPTIONS = ['auto', 'fuzzy', 'mood'] as const
+export type SetAutoOrderHarmonyOption = (typeof SET_AUTO_ORDER_HARMONY_OPTIONS)[number]
 
 export type SetAutoOrderOptions = {
   priority?: SetAutoOrderPriority
@@ -49,7 +50,7 @@ export const isSetAutoOrderPriority = (value: unknown): value is SetAutoOrderPri
   typeof value === 'string' && (SET_AUTO_ORDER_PRIORITIES as readonly string[]).includes(value)
 
 export const isSetAutoOrderHarmonyOption = (value: unknown): value is SetAutoOrderHarmonyOption =>
-  value === 'auto' || value === 'fuzzy' || value === 'mood'
+  typeof value === 'string' && (SET_AUTO_ORDER_HARMONY_OPTIONS as readonly string[]).includes(value)
 
 export type SetAutoOrderView = {
   mode: SetAutoOrderMode
@@ -84,7 +85,7 @@ export type SetAutoOrderRequest =
   | {
       playlistUuid: string
       action: 'preview'
-      options?: Pick<SetAutoOrderOptions, 'priority' | 'keepLast' | 'harmonyMode'>
+      options?: SetAutoOrderOptions
       draftBlocks?: SetOrderBlock[]
     }
   | { playlistUuid: string; action: 'cancel-preview' }
@@ -284,24 +285,31 @@ function orderLockedTracks(
     if (pinLast) seeded.push(lastUnitIdx)
     return seeded
   })
+  const slotToTrackSlot = slots.map((allIdx) => trackIndexByAll[allIdx])
+  const resolveTrackSlot = (unitSlot?: number) => {
+    if (unitSlot === undefined) return undefined
+    const clamped = Math.max(0, Math.min(slotToTrackSlot.length - 1, unitSlot))
+    return slotToTrackSlot[clamped]
+  }
   const unitSlotRegimes = new Uint8Array(slots.length + 1)
   const unitRepSlot = new Int32Array(3).fill(-1)
   for (let s = 0; s <= slots.length; s += 1) {
-    const clamped = Math.min(slotTrends.length - 1, Math.max(0, s))
+    const trackSlot = resolveTrackSlot(s) ?? 0
+    const clamped = Math.min(slotTrends.length - 1, Math.max(0, trackSlot))
     const trend = slotTrends[clamped] ?? 'flat'
     const r = trend === 'rise' ? 0 : trend === 'fall' ? 1 : 2
     unitSlotRegimes[s] = r
-    if (unitRepSlot[r] < 0) unitRepSlot[r] = clamped
+    if (unitRepSlot[r] < 0) unitRepSlot[r] = s
   }
   const unitOrder = searchUnitOrder(
     widths,
     {
       fits,
       edge: (from, to, toSlot) =>
-        edge(units[from].trackIndexes.at(-1)!, units[to].trackIndexes[0], toSlot),
+        edge(units[from].trackIndexes.at(-1)!, units[to].trackIndexes[0], resolveTrackSlot(toSlot)),
       position: (unit, start) =>
         units[unit].trackIndexes.reduce(
-          (sum, track, offset) => sum + position(track, start + offset),
+          (sum, track, offset) => sum + position(track, resolveTrackSlot(start + offset) ?? 0),
           0
         ),
       movement: (unit, start) =>

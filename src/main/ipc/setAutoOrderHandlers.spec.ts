@@ -394,6 +394,20 @@ describe('SET auto-order IPC', () => {
       status: 'preview',
       savedView: view
     })
+
+    const moodPreview = await run({
+      playlistUuid: 'set',
+      action: 'preview',
+      options: { priority: 'harmonic', keepLast: true, harmonyMode: 'mood' }
+    })
+    expect(moodPreview).toMatchObject({ status: 'preview' })
+    const invalidHarmony = await run({
+      playlistUuid: 'set',
+      action: 'preview',
+      options: { harmonyMode: 'invalid' as unknown as 'auto' }
+    })
+    expect(invalidHarmony).toEqual({ status: 'failed' })
+
     delete energyById.build
     delete energyById.closer
   })

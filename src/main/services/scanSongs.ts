@@ -185,6 +185,7 @@ export const discardStaleAnalysisFields = (info: ISongInfo): ISongInfo => {
     delete next.energyScore
     delete next.energyAlgorithmVersion
     delete next.energyAnalysis
+    delete next.energySourceGridSignature
   }
   if (grid.kind !== 'grid') discardIncompatibleSongStructure(next)
   return next

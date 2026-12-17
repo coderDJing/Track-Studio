@@ -17,11 +17,13 @@ import {
   SONG_GROOVE_WINDOW_BEATS,
   buildAlignedSongGrooveBeats,
   buildGroovePcenSpectrum,
+  buildSongGrooveBeats,
   measureSongGroovePattern,
   prepareConditionalKickPatternFromEnvelope,
   scoreKickDriveFromEnvelope,
   scoreWeakKickGrooveFromPattern,
   summarizeAlignedSongGroove,
+  type RhythmBeat,
   type SongEnergyKickDrive,
   type SongEnergyKickPowerEnvelope,
   type SongEnergyMelSpectrum
@@ -90,7 +92,7 @@ export type SongEnergyFeatureSequence = {
 }
 
 export type ScoreSongEnergyOptions = {
-  version?: 12 | 14 | 15 | 16 | typeof CURRENT_SONG_ENERGY_ALGORITHM_VERSION
+  version?: 12 | 14 | 15 | 16 | 17 | typeof CURRENT_SONG_ENERGY_ALGORITHM_VERSION
   interpolateCoverage?: boolean
   onLowFrequencyEvidence?: (frameRatios: readonly number[], score: number) => void
   onKickDriveEvidence?: (drive: SongEnergyKickDrive) => void
@@ -194,6 +196,11 @@ type EvaluatedPsychoacousticWindow = SongEnergyTemporalSegment & {
   tensionScore: number
   grooveLocal: number
   kickLocal: number
+  rhythmEstimator: number
+  timbralEstimator: number
+  kMean: number
+  lowRms: number
+  fullLevel: number
 }
 
 const evaluatePsychoacousticWindow = (params: {
@@ -218,6 +225,7 @@ const evaluatePsychoacousticWindow = (params: {
   if (meanNumbers(rmsSlice) < 0.0008) return null
 
   const kSlice = sliceNumbers(features.kWeightedRms, f0, f1)
+  const lowRatioSlice = sliceNumbers(features.lowBandRatios, f0, f1)
   const fullSlice = sliceNumbers(features.spectralFullness, f0, f1)
   const fluxSlice = sliceNumbers(features.onsetFlux, f0, f1)
   const hiFluxSlice = sliceNumbers(features.highBandFlux, f0, f1)
@@ -226,24 +234,31 @@ const evaluatePsychoacousticWindow = (params: {
   const roughSlice = sliceNumbers(features.roughness, f0, f1)
 
   const kMean = meanNumbers(kSlice)
+  let lowPowerSum = 0
+  for (let i = 0; i < rmsSlice.length; i += 1) {
+    const r = rmsSlice[i]
+    lowPowerSum += r * r * clampUnit(lowRatioSlice[i] ?? 0, 0, 1)
+  }
+  const lowRms = Math.sqrt(lowPowerSum / Math.max(1, rmsSlice.length))
+  const fullLevel = percentileNumber(fullSlice, 0.7)
   const kStd = Math.sqrt(meanNumbers(kSlice.map((v) => (v - kMean) ** 2)))
   const envMod = kMean > 1e-4 ? kStd / kMean : 0
 
-  const kLoud = 100 * saturateCurve(Math.max(0, kMean - 0.012), 0.088)
-  const fullness = 100 * saturateCurve(Math.max(0, percentileNumber(fullSlice, 0.7) - 0.28), 1.05)
+  const kLoud = 100 * saturateCurve(Math.max(0, kMean - 0.01), 0.062)
+  const fullness = 100 * saturateCurve(Math.max(0, fullLevel - 0.22), 0.78)
   const bodyActivity = 0.58 * kLoud + 0.42 * fullness
 
-  const fluxScore = 100 * saturateCurve(Math.max(0, topTailMean(fluxSlice, 0.88) - 0.03), 0.24)
+  const fluxScore = 100 * saturateCurve(Math.max(0, topTailMean(fluxSlice, 0.88) - 0.03), 0.26)
   const hiAirScore =
     100 *
-    (0.55 * saturateCurve(Math.max(0, topTailMean(hiFluxSlice, 0.9) - 0.03), 0.28) +
-      0.45 * saturateCurve(Math.max(0, topTailMean(airSlice, 0.75) - 0.1), 1.75))
+    (0.55 * saturateCurve(Math.max(0, topTailMean(hiFluxSlice, 0.9) - 0.03), 0.3) +
+      0.45 * saturateCurve(Math.max(0, topTailMean(airSlice, 0.75) - 0.1), 1.65))
   const modScore = 100 * saturateCurve(Math.max(0, envMod - 0.12), 0.34)
   const transientDrive = 0.46 * fluxScore + 0.36 * hiAirScore + 0.18 * modScore
 
   const roughScore =
-    100 * saturateCurve(Math.max(0, percentileNumber(roughSlice, 0.75) - 0.06), 0.44)
-  const presScore = 100 * saturateCurve(Math.max(0, percentileNumber(presSlice, 0.75) - 0.35), 1.35)
+    100 * saturateCurve(Math.max(0, percentileNumber(roughSlice, 0.75) - 0.05), 0.33)
+  const presScore = 100 * saturateCurve(Math.max(0, percentileNumber(presSlice, 0.75) - 0.28), 0.98)
   const tensionScore = 0.6 * roughScore + 0.4 * presScore
 
   const localKicks: number[] = []
@@ -251,11 +266,21 @@ const evaluatePsychoacousticWindow = (params: {
     const ks = params.kickByBeatIndex.get(bi)
     if (ks !== undefined) localKicks.push(ks)
   }
-  const kickLocal = localKicks.length > 0 ? meanNumbers(localKicks) : params.fallbackKickScore
+  const rawKickLocal = localKicks.length > 0 ? meanNumbers(localKicks) : params.fallbackKickScore
   const grooveLocal =
     params.grooveByBeatWindow.get(params.beatStartIdx - (params.beatStartIdx % 16)) ??
     params.fallbackGrooveScore ??
     clampUnit(0.55 * fluxScore + 0.45 * modScore, 0, 100) * 0.75
+  const gridSupport =
+    params.grooveByBeatWindow.size > 0 || localKicks.length > 0
+      ? clampUnit(Math.max(grooveLocal, rawKickLocal * 1.25) / 42, 0, 1)
+      : 0.5
+  const rollingBassScore =
+    100 *
+    saturateCurve(Math.max(0, lowRms - 0.022), 0.055) *
+    clampUnit(Math.max(modScore, fluxScore * 0.72) / 72, 0, 1) *
+    gridSupport
+  const kickLocal = Math.max(rawKickLocal, rollingBassScore * 0.75)
 
   const clubDrive = 0.4 * kickLocal + 0.34 * grooveLocal + 0.26 * hiAirScore
   const bandDrive = 0.54 * tensionScore + 0.46 * transientDrive
@@ -268,21 +293,85 @@ const evaluatePsychoacousticWindow = (params: {
 
   const rawPsycho =
     0.31 * gatedActivity + 0.24 * transientDrive + 0.28 * primaryDrive + 0.17 * synergyBonus
-  const psychoScore =
-    motionEvidence < 3 && bodyActivity < 15 ? rawPsycho : clampUnit(10 + 0.9 * rawPsycho, 0, 100)
+  const mapCurve = (raw: number) =>
+    motionEvidence < 3 && bodyActivity < 15 ? raw : clampUnit(10 + 0.9 * raw, 0, 100)
+  const psychoScore = mapCurve(rawPsycho)
+  const rhythmEstimator = mapCurve(0.54 * primaryDrive + 0.46 * transientDrive)
+  const timbralEstimator = mapCurve(
+    0.62 * gatedActivity + 0.38 * Math.max(clubDrive * 0.85, bandDrive * 0.85, synergyBonus)
+  )
 
   return {
     startSeconds: startSec,
     endSeconds: endSec,
     modelScore: psychoScore,
     activityScore: bodyActivity,
-    rhythmicScore: clampUnit(0.66 * fluxScore + 0.34 * hiAirScore, 0, 100),
+    rhythmicScore: clampUnit(
+      100 *
+        (0.54 * saturateCurve(Math.max(0, topTailMean(fluxSlice, 0.88) - 0.035), 0.38) +
+          0.3 * saturateCurve(Math.max(0, topTailMean(hiFluxSlice, 0.9) - 0.03), 0.36) +
+          0.16 * (modScore / 100)) *
+        clampUnit(0.55 + 0.43 * (bodyActivity / 65), 0.55, 0.98),
+      0,
+      100
+    ),
     lowFrequencyScore: kickLocal,
     directPsychoacoustic: true,
     highAirScore: hiAirScore,
     tensionScore,
     grooveLocal,
-    kickLocal
+    kickLocal,
+    rhythmEstimator,
+    timbralEstimator,
+    kMean,
+    lowRms,
+    fullLevel
+  }
+}
+
+const applyTrackSectionDynamicEnvelope = (
+  targetWindows: EvaluatedPsychoacousticWindow[],
+  referenceWindows: readonly EvaluatedPsychoacousticWindow[],
+  durationSec: number
+) => {
+  if (durationSec < 24 || referenceWindows.length < 4) return
+  const refK = Math.max(
+    0.035,
+    percentileNumber(
+      referenceWindows.map((w) => w.kMean),
+      0.85
+    )
+  )
+  const refFull = Math.max(
+    0.45,
+    percentileNumber(
+      referenceWindows.map((w) => w.fullLevel),
+      0.85
+    )
+  )
+  const rawRefLow = percentileNumber(
+    referenceWindows.map((w) => w.lowRms),
+    0.85
+  )
+  const hasBassRef = rawRefLow >= 0.025
+
+  for (const w of targetWindows) {
+    const kRatio = clampUnit(w.kMean / refK, 0, 1.05)
+    const fullRatio = clampUnit(w.fullLevel / refFull, 0, 1.05)
+    const lowRatio = hasBassRef ? clampUnit(w.lowRms / rawRefLow, 0, 1.05) : kRatio
+    const bodyIntensity = 0.52 * kRatio + 0.28 * fullRatio + 0.2 * lowRatio
+    const bassGate = hasBassRef && lowRatio < 0.65 ? 0.58 + 0.42 * (lowRatio / 0.65) : 1
+    const sectionScale = clampUnit(
+      Math.pow(clampUnit(bodyIntensity, 0.15, 1.04), 1.25) * bassGate,
+      0.14,
+      1.04
+    )
+    w.modelScore = clampUnit(w.modelScore * sectionScale, 0, 100)
+    w.activityScore = clampUnit(w.activityScore * clampUnit(kRatio, 0.1, 1.05), 0, 100)
+    if (hasBassRef) {
+      w.lowFrequencyScore = clampUnit(w.lowFrequencyScore * clampUnit(lowRatio, 0.08, 1.05), 0, 100)
+      w.kickLocal = w.lowFrequencyScore
+    }
   }
 }
 
@@ -295,8 +384,15 @@ export const scoreSongEnergyFeatures = (
   options: ScoreSongEnergyOptions = {}
 ): SongEnergyModelResult | null => {
   const version = options.version ?? CURRENT_SONG_ENERGY_ALGORITHM_VERSION
-  if (!Number.isFinite(features.durationSec) || features.durationSec < 3 || features.frameCount < 8)
+  if (
+    !Number.isFinite(features.durationSec) ||
+    features.durationSec < 3 ||
+    !Number.isFinite(features.frameIntervalSec) ||
+    features.frameIntervalSec <= 0 ||
+    features.frameCount < 8
+  ) {
     return null
+  }
 
   const timeline = resolveSongEnergyBeatTimeline(
     timelineInput,
@@ -334,11 +430,11 @@ export const scoreSongEnergyFeatures = (
         ? buildAlignedSongGrooveBeats(mel, beatTimes)
         : null
     grooveScore = aligned ? summarizeAlignedSongGroove(aligned) : undefined
+    let pcenCells: RhythmBeat[] | undefined
     if (aligned) {
-      const pcenCells = buildAlignedSongGrooveBeats(
-        buildGroovePcenSpectrum(mel),
-        aligned.beatTimes
-      ).cells
+      pcenCells = Array.from(
+        buildSongGrooveBeats(buildGroovePcenSpectrum(mel), aligned.beatTimes).values()
+      )
       for (
         let idx = 0;
         idx + SONG_GROOVE_WINDOW_BEATS <= aligned.cells.length;
@@ -364,7 +460,14 @@ export const scoreSongEnergyFeatures = (
       patternIndices = pattern?.indices ?? null
       kick =
         version >= 16 && pattern && aligned
-          ? scoreWeakKickGrooveFromPattern(pattern, mel, aligned.beatTimes, aligned.cells)
+          ? scoreWeakKickGrooveFromPattern(
+              pattern,
+              mel,
+              aligned.beatTimes,
+              aligned.cells,
+              true,
+              pcenCells
+            )
           : (pattern?.relaxed ?? null)
     }
     kickDriveScore = kick?.score ?? 0
@@ -405,24 +508,6 @@ export const scoreSongEnergyFeatures = (
   }
   if (patchWindows.length <= 0) return null
 
-  const patchScores = patchWindows.map((w) => clampEnergyScore(w.modelScore))
-  const windowPatches = getSustainedWindowPatches(features.frameIntervalSec)
-  const possiblePatches = Math.max(
-    1,
-    1 + Math.floor((features.frameCount - DEFAULT_PATCH_FRAME_COUNT) / DEFAULT_PATCH_HOP_FRAMES)
-  )
-  const effectiveWindowPatches = Math.min(windowPatches, possiblePatches)
-  const patchArousals = patchScores.map(
-    (s) => SONG_ENERGY_AROUSAL_MIN + (s / 100) * (SONG_ENERGY_AROUSAL_MAX - SONG_ENERGY_AROUSAL_MIN)
-  )
-  const basePredictionSummary = summarizeSongEnergyPredictions({
-    deam: patchArousals,
-    emomusic: patchArousals,
-    patchStarts: patchStarts.slice(0, patchArousals.length),
-    effectiveWindowPatches
-  })
-  if (!basePredictionSummary) return null
-
   const evaluatedSegments: EvaluatedPsychoacousticWindow[] = []
   const pushSegment = (startSec: number, endSec: number, b0: number, b1: number) => {
     const w = evaluatePsychoacousticWindow({
@@ -462,6 +547,38 @@ export const scoreSongEnergyFeatures = (
       pushSegment(s, Math.min(features.durationSec, s + step), 0, beatTimes.length)
     }
   }
+
+  const envelopeReference = evaluatedSegments.length >= 4 ? evaluatedSegments : patchWindows
+  applyTrackSectionDynamicEnvelope(evaluatedSegments, envelopeReference, features.durationSec)
+  applyTrackSectionDynamicEnvelope(patchWindows, envelopeReference, features.durationSec)
+
+  const patchScores = patchWindows.map((w) => clampEnergyScore(w.modelScore))
+  const windowPatches = getSustainedWindowPatches(features.frameIntervalSec)
+  const possiblePatches = Math.max(
+    1,
+    1 + Math.floor((features.frameCount - DEFAULT_PATCH_FRAME_COUNT) / DEFAULT_PATCH_HOP_FRAMES)
+  )
+  const effectiveWindowPatches = Math.min(windowPatches, possiblePatches)
+  const arousalSpan = SONG_ENERGY_AROUSAL_MAX - SONG_ENERGY_AROUSAL_MIN
+  const patchArousals = patchScores.map((s) => SONG_ENERGY_AROUSAL_MIN + (s / 100) * arousalSpan)
+  const rhythmArousals = patchWindows.map((w, idx) => {
+    const center = patchArousals[idx]
+    const maxHalf = Math.min(center - SONG_ENERGY_AROUSAL_MIN, SONG_ENERGY_AROUSAL_MAX - center)
+    const half = Math.min(
+      maxHalf,
+      (((Math.abs(w.rhythmEstimator - w.timbralEstimator) * 0.55) / 100) * arousalSpan) / 2
+    )
+    const sign = w.rhythmEstimator >= w.timbralEstimator ? 1 : -1
+    return center + sign * half
+  })
+  const timbralArousals = patchWindows.map((_, idx) => 2 * patchArousals[idx] - rhythmArousals[idx])
+  const basePredictionSummary = summarizeSongEnergyPredictions({
+    deam: rhythmArousals,
+    emomusic: timbralArousals,
+    patchStarts: patchStarts.slice(0, patchArousals.length),
+    effectiveWindowPatches
+  })
+  if (!basePredictionSummary) return null
 
   const adaptiveIntroOutro = version >= 17
   const temporal = summarizeSongEnergyTemporalSegments(
@@ -525,14 +642,18 @@ export const scoreSongEnergyFeatures = (
         )
       : scoreSongDanceability(bpmFit, rhythmicScore, activeRatio, phraseStability)
 
+  const phraseDynamicGate =
+    version >= 17
+      ? clampUnit(((temporal?.peakScore ?? basePredictionSummary.peakScore) - 38) / 20, 0, 1)
+      : 1
+  const phraseDrop = (phrase16?.dropScore ?? 0) * phraseDynamicGate
+  const phraseBreakdown = (phrase16?.breakdownScore ?? 0) * phraseDynamicGate
   const dropScore = temporal
-    ? clampEnergyScore(temporal.dropScore * 0.8 + (phrase16?.dropScore ?? temporal.dropScore) * 0.2)
-    : (phrase16?.dropScore ?? 0)
+    ? clampEnergyScore(temporal.dropScore * 0.8 + phraseDrop * 0.2)
+    : clampEnergyScore(phraseDrop)
   const breakdownScore = temporal
-    ? clampEnergyScore(
-        temporal.breakdownScore * 0.8 + (phrase16?.breakdownScore ?? temporal.breakdownScore) * 0.2
-      )
-    : (phrase16?.breakdownScore ?? 0)
+    ? clampEnergyScore(temporal.breakdownScore * 0.8 + phraseBreakdown * 0.2)
+    : clampEnergyScore(phraseBreakdown)
 
   const coverageForTotal =
     temporal?.coverageForTotal ?? (basePredictionSummary.sustainedScore >= 55 ? 80 : 0)
@@ -596,14 +717,72 @@ export const scoreSongEnergyFeatures = (
     typicalScore: Math.min(basePredictionSummary.averageScore, basePredictionSummary.medianScore)
   })
 
-  const durationConfidence = Math.min(100, (features.durationSec / 36) * 72 + 28)
-  const combinedConfidence = clampEnergyScore(
-    durationConfidence * 0.52 +
-      basePredictionSummary.confidence * 0.2 +
-      activeRatio * 100 * 0.16 +
-      (temporal?.confidence ?? 50) * 0.12 -
-      Math.max(0, 35 - danceabilityScore) * 0.12
+  const patchCoverage = clampUnit(patchStarts.length / Math.max(1, possiblePatches), 0, 1)
+  const activeSeconds = features.durationSec * patchCoverage
+  const spanEvidence = 34 + 61 * (1 - Math.exp(-activeSeconds / 32))
+  const durationAndPatchEvidence = spanEvidence * (0.45 + 0.55 * patchCoverage)
+
+  const rawGridKick = kickDriveScore ?? lowFrequencyScore * 0.5
+  const gridLock = Math.max(coreGroove, rawGridKick * 0.9)
+  const gridCorroboration =
+    rhythmicScore >= 20
+      ? clampUnit(
+          93 - Math.max(0, rhythmicScore * 0.9 - gridLock) * 0.62 + Math.min(4, gridLock * 0.04),
+          28,
+          95
+        )
+      : 62
+
+  const coreModelScores = coreSegs.map((s) => s.modelScore)
+  const coreModelMean = meanNumbers(coreModelScores)
+  const coreModelStd = Math.sqrt(
+    meanNumbers(coreModelScores.map((value) => (value - coreModelMean) ** 2))
   )
+  const effectiveRange = temporal?.rangeScore ?? basePredictionSummary.rangeScore
+  const structuralCoherence = clampUnit(94 - coreModelStd * 0.9 - effectiveRange * 0.1, 45, 94)
+  const meanEstimatorSpread = meanNumbers(
+    patchWindows.map((w) => Math.abs(w.rhythmEstimator - w.timbralEstimator))
+  )
+  const estimatorSpreadPenalty = Math.max(0, meanEstimatorSpread - 12) * 0.22
+  const shortDurationPenalty = Math.max(0, 32 - activeSeconds) * 1.05
+  const featureFallbackPenalty = (!features.melFrames ? 4 : 0) + (!features.kickEnvelope ? 3 : 0)
+  const lowDanceabilityPenalty = Math.max(0, 45 - danceabilityScore) * 0.18
+
+  const combinedConfidence = clampEnergyScore(
+    Math.min(
+      96,
+      basePredictionSummary.confidence * 0.38 +
+        gridCorroboration * 0.24 +
+        durationAndPatchEvidence * 0.22 +
+        structuralCoherence * 0.16 -
+        estimatorSpreadPenalty -
+        shortDurationPenalty -
+        featureFallbackPenalty -
+        lowDanceabilityPenalty
+    )
+  )
+
+  const resolvedMainSectionScore = temporal
+    ? version >= 17
+      ? clampEnergyScore(
+          Math.max(
+            combinedScore,
+            temporal.mainSectionScore * 0.68 + dancefloorScore * 0.18 + drivingScore * 0.14
+          )
+        )
+      : clampEnergyScore(temporal.mainSectionScore)
+    : undefined
+  const resolvedPeakScore = temporal
+    ? version >= 17
+      ? clampEnergyScore(
+          Math.max(
+            resolvedMainSectionScore ?? combinedScore,
+            (basePredictionSummary.peakScore * 0.35 + temporal.peakScore * 0.65) * 0.76 +
+              Math.max(dancefloorScore, drivingScore, rhythmicScore) * 0.24
+          )
+        )
+      : clampEnergyScore(basePredictionSummary.peakScore * 0.4 + temporal.peakScore * 0.6)
+    : undefined
 
   const enrichedAnalysis: SongEnergyAnalysisV5 = {
     ...basePredictionSummary,
@@ -620,13 +799,11 @@ export const scoreSongEnergyFeatures = (
     ...(grooveScore === undefined ? {} : { grooveScore }),
     ...(temporal
       ? {
-          peakScore: clampEnergyScore(
-            basePredictionSummary.peakScore * 0.4 + temporal.peakScore * 0.6
-          ),
+          peakScore: resolvedPeakScore ?? basePredictionSummary.peakScore,
           rangeScore: clampEnergyScore(
             basePredictionSummary.rangeScore * 0.35 + temporal.rangeScore * 0.65
           ),
-          mainSectionScore: clampEnergyScore(temporal.mainSectionScore),
+          mainSectionScore: resolvedMainSectionScore,
           highEnergyCoverageScore: temporal.highEnergyCoverageScore,
           dropCount: temporal.dropCount,
           breakdownCount: temporal.breakdownCount,

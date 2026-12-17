@@ -1,6 +1,10 @@
 import type { ISongInfo } from 'src/types/globals'
 import { isHarmonicMixCompatible, normalizeCamelotKey } from '@shared/keyDisplay'
-import { normalizeSongEnergyScore } from '@shared/songEnergy'
+import {
+  getSongEnergyAnalysisScore,
+  hasUsableSongEnergyAnalysis,
+  normalizeSongEnergyScore
+} from '@shared/songEnergy'
 import { isQqVirtualTrackPath } from '@shared/qqMusic'
 import { hasUsableSongStructureAnalysis } from '@shared/songStructure'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
@@ -111,6 +115,7 @@ const tempoVaries = (song: ISongInfo, { startSec, endSec, bpm }: TrackWindow) =>
   )
 
 const readEnergy = (song: ISongInfo) => {
+  if (!hasUsableSongEnergyAnalysis(song)) return {}
   if (
     song.energySourceGridSignature &&
     song.energySourceGridSignature !== song.beatGridMap?.signature
@@ -118,7 +123,9 @@ const readEnergy = (song: ISongInfo) => {
     return {}
   }
   return {
-    main: normalizeSongEnergyScore(song.energyAnalysis?.mainSectionScore ?? song.energyScore),
+    main: normalizeSongEnergyScore(
+      getSongEnergyAnalysisScore(song.energyAnalysis, 'mainSectionScore') ?? song.energyScore
+    ),
     curve: song.energyAnalysis?.energyCurve
   }
 }

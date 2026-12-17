@@ -19,6 +19,7 @@ import {
 import { loadSongCacheFileStats } from '../libraryCacheDb/songCacheFileStats'
 import { normalizePath, resolveCacheListRootAbs } from '../libraryCacheDb/pathResolvers'
 import { createSongListItemComparator } from '../../shared/songListItemCompare'
+import { isRetiredSongEnergyVersion } from '../../shared/songEnergy'
 import { planSongListMerge } from '../../shared/playlistViewMerge'
 import { computePlaylistIdentityDigest } from './playlistIdentitySignature'
 import { needsMetadataRetry } from './songMetadataRetry'
@@ -215,13 +216,18 @@ export function openPlaylistViewFast(input: {
     }
   }
 
+  const hasRetiredEnergy = snapshot.items.some(
+    (item) =>
+      isRetiredSongEnergyVersion(item.energyAlgorithmVersion) ||
+      isRetiredSongEnergyVersion(item.energyAnalysis?.version)
+  )
   const listRootAbs = resolveVerificationRoot(uuid, input?.songListPath, snapshot.listRoot)
   if (listRootAbs) {
     schedulePlaylistViewVerification({
       songListUUID: uuid,
       listRootAbs,
       reason:
-        snapshot.verifiedAtMs > 0 && !snapshot.items.some(needsMetadataRetry)
+        snapshot.verifiedAtMs > 0 && !hasRetiredEnergy && !snapshot.items.some(needsMetadataRetry)
           ? 'verify-mismatch'
           : 'content-stale',
       delayMs: VERIFY_AFTER_OPEN_DELAY_MS

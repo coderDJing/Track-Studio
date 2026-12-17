@@ -11,6 +11,8 @@ export type SongAnalysisCompletenessInfo = {
   beatGridStatus?: unknown
   beatGridMap?: unknown
   energyScore?: unknown
+  energyAlgorithmVersion?: unknown
+  energyAnalysis?: unknown
   songStructure?: unknown
   structureAttempt?: unknown
   timeBasisOffsetMs?: unknown

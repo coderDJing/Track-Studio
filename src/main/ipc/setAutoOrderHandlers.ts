@@ -16,6 +16,7 @@ import {
 } from '../../shared/setAutoOrder'
 import { normalizeSetOrderBlocks, type SetOrderBlock } from '../../shared/setOrderBlocks'
 import { summarizeSongBeatGridV2Bpm } from '../../shared/songBeatGridMapV2'
+import { hasUsableSongEnergyAnalysis } from '../../shared/songEnergy'
 import { normalizeFilePathForComparison } from '../../shared/filePathComparison'
 import type { ISongInfo } from '../../types/globals'
 import { loadLibraryNodes } from '../libraryTreeDb'
@@ -75,10 +76,14 @@ const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong =>
     dynamicBpms: tempo.isDynamic ? tempo.values : undefined,
     bpmDisplay: tempo.displayText,
     key: song.key,
-    energyScore: song.energyScore,
-    energyAlgorithmVersion: song.energyAlgorithmVersion,
+    energyScore: hasUsableSongEnergyAnalysis(song) ? song.energyScore : undefined,
+    energyAlgorithmVersion: hasUsableSongEnergyAnalysis(song)
+      ? song.energyAlgorithmVersion
+      : undefined,
     energyAnalysis:
-      song.energyAnalysis && song.energyAnalysis.version === song.energyAlgorithmVersion
+      hasUsableSongEnergyAnalysis(song) &&
+      song.energyAnalysis &&
+      song.energyAnalysis.version === song.energyAlgorithmVersion
         ? {
             highEnergyCoverageScore: song.energyAnalysis.highEnergyCoverageScore,
             drivingScore: song.energyAnalysis.drivingScore,

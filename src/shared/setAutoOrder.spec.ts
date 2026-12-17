@@ -399,16 +399,16 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
   it('shapes all 5 energy arcs (steady, raise, lower, peak, wave) deterministically from plain JSON vectors', () => {
     const rawVector: Song[] = JSON.parse(
       JSON.stringify([
-        track('t-open', { bpm: 126, key: '8A', energyScore: 42, energyAlgorithmVersion: 17 }),
-        track('t-94', { bpm: 126, key: '8A', energyScore: 94, energyAlgorithmVersion: 17 }),
-        track('t-36', { bpm: 126, key: '8A', energyScore: 36, energyAlgorithmVersion: 17 }),
-        track('t-86', { bpm: 126, key: '8A', energyScore: 86, energyAlgorithmVersion: 17 }),
-        track('t-48', { bpm: 126, key: '8A', energyScore: 48, energyAlgorithmVersion: 17 }),
-        track('t-78', { bpm: 126, key: '8A', energyScore: 78, energyAlgorithmVersion: 17 }),
-        track('t-54', { bpm: 126, key: '8A', energyScore: 54, energyAlgorithmVersion: 17 }),
-        track('t-72', { bpm: 126, key: '8A', energyScore: 72, energyAlgorithmVersion: 17 }),
-        track('t-60', { bpm: 126, key: '8A', energyScore: 60, energyAlgorithmVersion: 17 }),
-        track('t-66', { bpm: 126, key: '8A', energyScore: 66, energyAlgorithmVersion: 17 })
+        track('t-open', { bpm: 126, key: '8A', energyScore: 42, energyAlgorithmVersion: 18 }),
+        track('t-94', { bpm: 126, key: '8A', energyScore: 94, energyAlgorithmVersion: 18 }),
+        track('t-36', { bpm: 126, key: '8A', energyScore: 36, energyAlgorithmVersion: 18 }),
+        track('t-86', { bpm: 126, key: '8A', energyScore: 86, energyAlgorithmVersion: 18 }),
+        track('t-48', { bpm: 126, key: '8A', energyScore: 48, energyAlgorithmVersion: 18 }),
+        track('t-78', { bpm: 126, key: '8A', energyScore: 78, energyAlgorithmVersion: 18 }),
+        track('t-54', { bpm: 126, key: '8A', energyScore: 54, energyAlgorithmVersion: 18 }),
+        track('t-72', { bpm: 126, key: '8A', energyScore: 72, energyAlgorithmVersion: 18 }),
+        track('t-60', { bpm: 126, key: '8A', energyScore: 60, energyAlgorithmVersion: 18 }),
+        track('t-66', { bpm: 126, key: '8A', energyScore: 66, energyAlgorithmVersion: 18 })
       ])
     )
     const energyById = new Map(rawVector.map((s) => [s.setItemId, s.energyScore!]))
@@ -497,7 +497,7 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
         bpm: 122 + (i % 9),
         key: `${(i % 12) + 1}A`,
         energyScore: 38 + ((i * 13) % 55),
-        energyAlgorithmVersion: 17
+        energyAlgorithmVersion: 18
       })
     )
     const blocks = [
@@ -568,7 +568,7 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
         bpm: 126,
         key: '8A',
         energyScore: 68,
-        energyAlgorithmVersion: 17,
+        energyAlgorithmVersion: 18,
         energyAnalysis: {
           energyCurve: [curvePoint(0, 65), curvePoint(30000, 72), curvePoint(180000, 32)]
         }
@@ -577,7 +577,7 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
         bpm: 126,
         key: '8A',
         energyScore: 70,
-        energyAlgorithmVersion: 17,
+        energyAlgorithmVersion: 18,
         energyAnalysis: {
           energyCurve: [curvePoint(0, 92), curvePoint(30000, 88), curvePoint(180000, 70)]
         }
@@ -586,7 +586,7 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
         bpm: 126,
         key: '8A',
         energyScore: 70,
-        energyAlgorithmVersion: 17,
+        energyAlgorithmVersion: 18,
         energyAnalysis: {
           energyCurve: [curvePoint(0, 34), curvePoint(30000, 38), curvePoint(180000, 88)]
         }
@@ -605,7 +605,7 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
         bpm: 110 + i,
         key: '8A',
         energyScore: 30 + i * 2,
-        energyAlgorithmVersion: 17
+        energyAlgorithmVersion: 18
       })
     )
     const displaced = [...ideal]

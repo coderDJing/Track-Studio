@@ -1,6 +1,10 @@
 import { normalizeCamelotKey } from './keyDisplay'
 import { summarizeSongBeatGridV2Bpm, type SongBeatGridMapV2 } from './songBeatGridMapV2'
-import { getSongEnergyAnalysisScore, type SongEnergyAnalysisV5 } from './songEnergy'
+import {
+  getSongEnergyAnalysisScore,
+  hasUsableSongEnergyAnalysis,
+  type SongEnergyAnalysisV5
+} from './songEnergy'
 import type { SongStructureAnalysis } from './songStructure'
 
 export type DjFrkbCommentTagId =
@@ -228,6 +232,7 @@ export type CommentTagSourceSong = {
   comment?: string
   beatGridMap?: SongBeatGridMapV2 | null
   energyScore?: number
+  energyAlgorithmVersion?: number
   energyAnalysis?: SongEnergyAnalysisV5 | null
   songStructure?: SongStructureAnalysis | null
 }
@@ -260,9 +265,7 @@ const resolveTagRawValue = (song: CommentTagSourceSong, id: DjFrkbCommentTagId):
       return camelot || null
     }
     case 'energy': {
-      const score = roundScore(
-        getSongEnergyAnalysisScore(song.energyAnalysis, 'energyScore') ?? song.energyScore
-      )
+      const score = hasUsableSongEnergyAnalysis(song) ? roundScore(song.energyScore) : null
       return score !== null ? String(score) : null
     }
     case 'dancefloor': {

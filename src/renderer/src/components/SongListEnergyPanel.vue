@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import {
   getSongEnergyAnalysisScore,
+  hasUsableSongEnergyAnalysis,
   isSongEnergyAnalysisScoreKey,
   normalizeSongEnergyScore
 } from '@shared/songEnergy'
@@ -20,7 +21,9 @@ const scores = computed(() =>
   columns.map(({ key, columnName }) => {
     const value =
       key === 'energyScore'
-        ? song?.energyScore
+        ? hasUsableSongEnergyAnalysis(song)
+          ? song?.energyScore
+          : undefined
         : getSongEnergyAnalysisScore(song?.energyAnalysis, key)
     return {
       key,

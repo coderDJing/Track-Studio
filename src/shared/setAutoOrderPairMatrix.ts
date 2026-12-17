@@ -1,10 +1,14 @@
 import { normalizeCamelotKey } from './keyDisplay'
 import { harmonyDistance, harmonyMove, type HarmonyMode } from './mixtapeHarmony'
-import { normalizeSongEnergyScore, type SongEnergyAnalysisV5 } from './songEnergy'
+import {
+  hasUsableSongEnergyAnalysis,
+  normalizeSongEnergyScore,
+  type SongEnergyAnalysisV5
+} from './songEnergy'
 import type { SetAutoOrderSong } from './setAutoOrder'
 
 export const getSetAutoOrderEnergy = (song: SetAutoOrderSong) => {
-  if (song.fileMissing || song.neteasePendingDownload || !Number.isFinite(song.energyScore)) return
+  if (song.fileMissing || song.neteasePendingDownload || !hasUsableSongEnergyAnalysis(song)) return
   if (
     song.energySourceGridSignature &&
     song.energySourceGridSignature !== song.beatGridMap?.signature

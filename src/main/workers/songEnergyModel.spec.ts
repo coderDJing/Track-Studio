@@ -261,8 +261,8 @@ describe('songEnergyModel', () => {
       firstBeatMs: 0
     })
     expect(result?.analysis.patchCount).toBeGreaterThan(0)
-    expect(result?.energyAlgorithmVersion).toBe(17)
-    expect(result?.analysis.model).toBe('psychoacoustic-beatgrid-v17')
+    expect(result?.energyAlgorithmVersion).toBe(18)
+    expect(result?.analysis.model).toBe('psychoacoustic-beatgrid-v18')
     expect(normalizeSongEnergyAnalysis(result?.analysis)).toEqual(result?.analysis)
     expect(result?.analysis.grooveAlgorithmVersion).toBe(3)
     expect(result?.analysis.grooveScore).toBeUndefined()
@@ -367,10 +367,13 @@ describe('songEnergyModel', () => {
     const previous = vi.fn()
     const current = vi.fn()
     const v15 = await analyzeSongEnergyV15ForBenchmark({ ...params, onKickDriveEvidence: previous })
-    const v17 = await analyzeSongEnergyWithModel({ ...params, onKickDriveEvidence: current })
-    expect(v17?.energyAlgorithmVersion).toBe(17)
+    const currentResult = await analyzeSongEnergyWithModel({
+      ...params,
+      onKickDriveEvidence: current
+    })
+    expect(currentResult?.energyAlgorithmVersion).toBe(18)
     expect(current.mock.calls[0][0].score).toBeGreaterThan(previous.mock.calls[0][0].score)
-    expect(v17?.analysis.grooveScore).toEqual(v15?.analysis.grooveScore)
+    expect(currentResult?.analysis.grooveScore).toEqual(v15?.analysis.grooveScore)
   })
 
   it('preserves four-on-the-floor kick scores on a variable-tempo audio grid', async () => {
@@ -406,7 +409,7 @@ describe('songEnergyModel', () => {
     const expected = analyzeSongEnergyKickDrive(samples, beatTimes)?.score
     expect(expected).toBeGreaterThan(80)
     expect(kickDrive).toHaveBeenCalledWith(expect.any(Array), expected)
-    expect(result?.energyAlgorithmVersion).toBe(17)
+    expect(result?.energyAlgorithmVersion).toBe(18)
     expect(result?.analysis.grooveAlgorithmVersion).toBe(3)
     expect(result?.analysis.grooveScore).toEqual(expect.any(Number))
     expect(normalizeSongEnergyAnalysis(result?.analysis)?.grooveScore).toBe(

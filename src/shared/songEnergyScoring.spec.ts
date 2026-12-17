@@ -1,6 +1,12 @@
 // Run: pnpm exec vitest run src/shared/songEnergyScoring.spec.ts
 import { describe, expect, it } from 'vitest'
-import { CURRENT_SONG_ENERGY_ALGORITHM_VERSION } from './songEnergy'
+import {
+  CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  getSongEnergyAnalysisScore,
+  hasUsableSongEnergyAnalysis,
+  isRetiredSongEnergyVersion
+} from './songEnergy'
+import { hasRequiredSongEnergyAnalysis } from './songAnalysisCompleteness'
 import type { SongEnergyBeatTimeline } from './songEnergyBeatGrid'
 import { scoreSongEnergyFeatures, type SongEnergyFeatureSequence } from './songEnergyScoring'
 import {
@@ -333,8 +339,8 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
     const jsonResult = scoreSongEnergyFeatures(plainFeatures, plainTimeline)
     expect(jsonResult).not.toBeNull()
     expect(jsonResult!.energyAlgorithmVersion).toBe(CURRENT_SONG_ENERGY_ALGORITHM_VERSION)
-    expect(jsonResult!.energyAlgorithmVersion).toBe(17)
-    expect(jsonResult!.analysis.model).toBe('psychoacoustic-beatgrid-v17')
+    expect(jsonResult!.energyAlgorithmVersion).toBe(18)
+    expect(jsonResult!.analysis.model).toBe('psychoacoustic-beatgrid-v18')
 
     // TypedArray input must yield 1:1 identical JSON output for cross-platform parity
     const typedFeatures: SongEnergyFeatureSequence = {
@@ -356,8 +362,13 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
     expect(Math.abs(typedResult!.energyScore - jsonResult!.energyScore)).toBeLessThanOrEqual(1)
     expect(scoreSongEnergyFeatures(plainFeatures, plainTimeline)).toEqual(jsonResult)
     expect(JSON.parse(JSON.stringify(jsonResult))).toEqual(jsonResult)
-    expect(jsonResult!.energyScore).toBe(64)
-    expect(jsonResult!.analysis.highEnergyCoverageScore).toBeGreaterThanOrEqual(80)
+    expect(jsonResult!.energyScore).toBe(60)
+    expect(jsonResult!.analysis.peakScore).toBeGreaterThanOrEqual(
+      jsonResult!.analysis.mainSectionScore ?? 0
+    )
+    expect(jsonResult!.analysis.mainSectionScore).toBeGreaterThanOrEqual(jsonResult!.energyScore)
+    // A moderate 55-60 energy clip must NOT falsely saturate highEnergyCoverageScore to 95-100
+    expect(jsonResult!.analysis.highEnergyCoverageScore).toBeLessThan(60)
   })
 
   it('recovers 8-16 kHz hi-hat/ride propulsion in Minimal/Hypnotic Techno compared to an 8 kHz band-limited control', () => {
@@ -373,7 +384,12 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
     expect(full32k.energyScore).toBeGreaterThanOrEqual(80)
     expect(full32k.analysis.grooveScore).toBeGreaterThanOrEqual(80)
     expect(full32k.analysis.dancefloorScore).toBeGreaterThanOrEqual(85)
+    expect(full32k.analysis.rhythmicScore).toBeLessThanOrEqual(96)
     expect(full32k.analysis.highEnergyCoverageScore).toBe(100)
+    expect(full32k.analysis.peakScore).toBeGreaterThanOrEqual(
+      full32k.analysis.mainSectionScore ?? 0
+    )
+    expect(full32k.analysis.mainSectionScore).toBeGreaterThanOrEqual(full32k.energyScore)
     expect(full32k.energyScore - noHighs.energyScore).toBeGreaterThanOrEqual(20)
   })
 
@@ -382,10 +398,16 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
       bpm: 128,
       firstBeatMs: 0
     })!
-    expect(peakDrop.energyScore).toBeGreaterThanOrEqual(78)
+    expect(peakDrop.energyScore).toBeGreaterThanOrEqual(76)
     expect(peakDrop.analysis.dropScore).toBeGreaterThanOrEqual(80)
     expect(peakDrop.analysis.breakdownScore).toBeGreaterThanOrEqual(80)
-    expect(peakDrop.analysis.mainSectionScore).toBeGreaterThanOrEqual(78)
+    expect(peakDrop.analysis.mainSectionScore).toBeGreaterThanOrEqual(peakDrop.energyScore)
+    expect(peakDrop.analysis.peakScore).toBeGreaterThanOrEqual(
+      peakDrop.analysis.mainSectionScore ?? 0
+    )
+    // Track with intro + breakdown + drop + outro must report realistic mid-range high-energy coverage (not 97-100)
+    expect(peakDrop.analysis.highEnergyCoverageScore).toBeGreaterThanOrEqual(35)
+    expect(peakDrop.analysis.highEnergyCoverageScore).toBeLessThanOrEqual(75)
 
     const breakbeat = scoreSongEnergyFeatures(extractFeatures(buildBreakbeatSparseKick(40, 140)), {
       bpm: 140,
@@ -414,8 +436,13 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
     expect(vocalRock.analysis.highEnergyCoverageScore).toBeGreaterThanOrEqual(80)
     expect(warmAmbient.energyScore).toBeLessThanOrEqual(22)
     expect(warmAmbient.analysis.highEnergyCoverageScore).toBe(0)
+    expect(warmAmbient.analysis.dropScore).toBe(0)
+    expect(warmAmbient.analysis.breakdownScore).toBe(0)
     expect(brightAmbient.energyScore).toBeLessThanOrEqual(22)
     expect(brightAmbient.analysis.highEnergyCoverageScore).toBe(0)
+    expect(brightAmbient.analysis.dropScore).toBe(0)
+    expect(brightAmbient.analysis.breakdownScore).toBe(0)
+    expect(vocalRock.analysis.confidence).toBeGreaterThan(brightAmbient.analysis.confidence)
     expect(vocalRock.energyScore - brightAmbient.energyScore).toBeGreaterThanOrEqual(45)
   })
 
@@ -425,7 +452,10 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
       firstBeatMs: 0
     })!
     expect(extendedMix.energyScore).toBeGreaterThanOrEqual(64)
-    expect(extendedMix.analysis.highEnergyCoverageScore).toBeGreaterThanOrEqual(75)
+    expect(extendedMix.analysis.mainSectionScore).toBeGreaterThanOrEqual(72)
+    // 40s high-energy body inside a 96s Extended Mix (~42% active peak span) must report ~35-60% coverage, not 95-100%
+    expect(extendedMix.analysis.highEnergyCoverageScore).toBeGreaterThanOrEqual(35)
+    expect(extendedMix.analysis.highEnergyCoverageScore).toBeLessThanOrEqual(60)
     expect(extendedMix.analysis.dropScore).toBeGreaterThanOrEqual(80)
     expect(extendedMix.analysis.breakdownScore).toBeGreaterThanOrEqual(80)
     expect(extendedMix.analysis.energyCurve?.[0]?.role).toBe('intro')
@@ -442,12 +472,15 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
       firstBeatMs: 0
     })!
 
-    expect(shortHigh.energyScore).toBeGreaterThanOrEqual(70)
-    expect(shortHigh.analysis.confidence).toBeLessThan(extendedMix.analysis.confidence)
+    expect(shortHigh.energyScore).toBeGreaterThanOrEqual(68)
+    expect(shortHigh.analysis.confidence).toBeLessThanOrEqual(62)
+    expect(shortHigh.analysis.confidence).toBeLessThan(extendedMix.analysis.confidence - 15)
+    expect(extendedMix.analysis.confidence).toBeLessThan(97)
     expect(shortAmbient.energyScore).toBeLessThanOrEqual(20)
     expect(shortHigh.energyScore - shortAmbient.energyScore).toBeGreaterThanOrEqual(50)
 
     // Long mostly-silent track with only one 3s loud burst must NOT get short-clip denominator boost
+    // and must carry low confidence due to sparse active coverage
     const isolatedBurst = new Float32Array(Math.floor(45 * SR))
     isolatedBurst.set(shortDropClip.slice(0, Math.floor(3 * SR)), Math.floor(15 * SR))
     const burstResult = scoreSongEnergyFeatures(
@@ -459,5 +492,73 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
       { bpm: 128, firstBeatMs: 0 }
     )!
     expect(shortHigh.energyScore - burstResult.energyScore).toBeGreaterThanOrEqual(14)
+    expect(burstResult.analysis.confidence).toBeLessThanOrEqual(50)
+
+    // Full-length track (~180s) must never saturate to fake 100 confidence, and a misaligned beat grid
+    // must report lower confidence than an aligned beat grid on the same audio
+    const fullLengthTechno = buildMinimalTechno(180, 130, true)
+    const fullFeatures = extractFeatures(fullLengthTechno)
+    const alignedFull = scoreSongEnergyFeatures(fullFeatures, { bpm: 130, firstBeatMs: 0 })!
+    const misalignedFull = scoreSongEnergyFeatures(fullFeatures, { bpm: 117, firstBeatMs: 180 })!
+    expect(alignedFull.analysis.confidence).toBeGreaterThanOrEqual(80)
+    expect(alignedFull.analysis.confidence).toBeLessThanOrEqual(96)
+    expect(
+      alignedFull.analysis.confidence - misalignedFull.analysis.confidence
+    ).toBeGreaterThanOrEqual(8)
+  })
+
+  it('retires defective v17 cached energy while preserving historical v16 and current v18 caches, and rejects invalid frameIntervalSec', () => {
+    expect(isRetiredSongEnergyVersion(17)).toBe(true)
+    expect(isRetiredSongEnergyVersion(16)).toBe(false)
+    expect(isRetiredSongEnergyVersion(CURRENT_SONG_ENERGY_ALGORITHM_VERSION)).toBe(false)
+
+    expect(hasUsableSongEnergyAnalysis({ energyScore: 78, energyAlgorithmVersion: 17 })).toBe(false)
+    expect(
+      hasRequiredSongEnergyAnalysis({
+        energyScore: 78,
+        energyAlgorithmVersion: 17
+      })
+    ).toBe(false)
+    expect(
+      getSongEnergyAnalysisScore(
+        {
+          version: 17,
+          model: 'psychoacoustic-beatgrid-v17',
+          sustainedScore: 78,
+          averageScore: 78,
+          medianScore: 78,
+          peakScore: 80,
+          rangeScore: 20,
+          confidence: 100,
+          patchCount: 40,
+          highEnergyCoverageScore: 100
+        },
+        'confidence'
+      )
+    ).toBeUndefined()
+
+    expect(hasUsableSongEnergyAnalysis({ energyScore: 74, energyAlgorithmVersion: 16 })).toBe(true)
+    expect(
+      hasUsableSongEnergyAnalysis({
+        energyScore: 74,
+        energyAlgorithmVersion: CURRENT_SONG_ENERGY_ALGORITHM_VERSION
+      })
+    ).toBe(true)
+
+    const malformed: SongEnergyFeatureSequence = {
+      durationSec: 12,
+      frameIntervalSec: 0,
+      frameCount: 100,
+      frameRms: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1],
+      kWeightedRms: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1],
+      spectralFullness: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+      lowBandRatios: [0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3],
+      presenceLevel: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+      airLevel: [0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3],
+      onsetFlux: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1],
+      highBandFlux: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1],
+      roughness: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]
+    }
+    expect(scoreSongEnergyFeatures(malformed, { bpm: 128, firstBeatMs: 0 })).toBeNull()
   })
 })

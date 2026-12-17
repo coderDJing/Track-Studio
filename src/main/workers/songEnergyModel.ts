@@ -331,9 +331,10 @@ const analyzeSongEnergy = async (
   }
   const rawSamples = toFloat32Samples(params.pcmData)
   params.onDiagnosticPhase?.('energy:normalize-input')
+  const normGainBounds: [number, number] = version >= 17 ? [0.22, 2.5] : [0.5, 2.5]
   const { samples } = normalizeInput
     ? normalizeInput(rawSamples)
-    : normalizeEnergyInputLevel(rawSamples, [0.5, 2.5], params.sampleRate)
+    : normalizeEnergyInputLevel(rawSamples, normGainBounds, params.sampleRate)
   if (samples.length < params.sampleRate * 3) return null
 
   const frameCount = getSongEnergyMelFrameCount(samples.length, params.sampleRate)

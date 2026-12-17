@@ -530,7 +530,8 @@ export function scoreWeakKickGrooveFromPattern(
   mel: SongEnergyMelSpectrum,
   alignedTimes: readonly number[],
   cells: readonly RhythmBeat[],
-  includePcen = true
+  includePcen = true,
+  precomputedPcenCells?: readonly RhythmBeat[]
 ): SongEnergyKickDrive {
   const baseline = pattern.relaxed
   if (pattern.offbeatWeight < 0.5) return baseline
@@ -544,7 +545,7 @@ export function scoreWeakKickGrooveFromPattern(
     windows.set(start, window)
   })
   const combined = baseline.beats.slice()
-  let normalized: RhythmBeat[] | undefined
+  let normalized: readonly RhythmBeat[] | undefined = precomputedPcenCells
   for (const [start, window] of windows) {
     if (window.indices.length !== SONG_GROOVE_WINDOW_BEATS) continue
     const headroom = 1 - window.sum / (SONG_GROOVE_WINDOW_BEATS * 50)

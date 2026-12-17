@@ -5,12 +5,12 @@ import {
   type SongEnergyKickDrive,
   type SongEnergyKickPowerEnvelope
 } from '../../shared/songEnergyRhythm'
-import { SONG_ENERGY_MODEL_SAMPLE_RATE } from './songEnergyMel'
 
 export type { SongEnergyKickDrive }
 
+const DEFAULT_KICK_SAMPLE_RATE = 16000
 export const KICK_FRAME_MS = DEFAULT_KICK_ENVELOPE_FRAME_MS
-export const KICK_FRAME_SAMPLES = (SONG_ENERGY_MODEL_SAMPLE_RATE * KICK_FRAME_MS) / 1000
+export const KICK_FRAME_SAMPLES = (DEFAULT_KICK_SAMPLE_RATE * KICK_FRAME_MS) / 1000
 
 const butterworthCoefficients = (
   kind: 'highpass' | 'lowpass',
@@ -30,7 +30,7 @@ const butterworthCoefficients = (
 
 export const buildKickPowerEnvelope = (
   samples: Float32Array,
-  sampleRate = SONG_ENERGY_MODEL_SAMPLE_RATE
+  sampleRate = DEFAULT_KICK_SAMPLE_RATE
 ): SongEnergyKickPowerEnvelope => {
   const frameSamples = Math.max(1, Math.round((sampleRate * KICK_FRAME_MS) / 1000))
   const highpass = butterworthCoefficients('highpass', 35, sampleRate)
@@ -72,7 +72,7 @@ const toFrame = (seconds: number) => Math.round((seconds * 1000) / KICK_FRAME_MS
 export const analyzeSongEnergyKickDrive = (
   samples: Float32Array,
   beatTimesSeconds: readonly number[],
-  sampleRate = SONG_ENERGY_MODEL_SAMPLE_RATE
+  sampleRate = DEFAULT_KICK_SAMPLE_RATE
 ) => {
   if (beatTimesSeconds.length < 2) return null
   return scoreKickDriveFromEnvelope(beatTimesSeconds, buildKickPowerEnvelope(samples, sampleRate))
@@ -81,7 +81,7 @@ export const analyzeSongEnergyKickDrive = (
 export const prepareSongEnergyKickDrive = (
   samples: Float32Array,
   beatTimesSeconds: readonly number[],
-  sampleRate = SONG_ENERGY_MODEL_SAMPLE_RATE
+  sampleRate = DEFAULT_KICK_SAMPLE_RATE
 ) => {
   if (beatTimesSeconds.length < 2) return null
   const envelope = buildKickPowerEnvelope(samples, sampleRate)

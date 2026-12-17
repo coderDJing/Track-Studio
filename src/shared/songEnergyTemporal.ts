@@ -307,18 +307,19 @@ export const summarizeSongEnergyTemporalSegments = (
   const lowBoundary = Math.min(100, percentileOfSortedNumbers(sortedScores, 0.35) + 4)
   const highBoundary = Math.max(0, percentileOfSortedNumbers(sortedScores, 0.65) - 4)
 
+  const baseEdgeCount =
+    validSegments.length >= 4
+      ? Math.max(1, Math.floor(validSegments.length * SEGMENT_EDGE_RATIO))
+      : 0
+  const baseStart = baseEdgeCount
+  const baseEnd = Math.max(baseStart + 1, validSegments.length - baseEdgeCount)
+
   const { coreStart, coreEnd } = adaptiveIntroOutro
     ? resolveAdaptiveCoreBounds(scores)
-    : (() => {
-        const edgeCount =
-          validSegments.length >= 4
-            ? Math.max(1, Math.floor(validSegments.length * SEGMENT_EDGE_RATIO))
-            : 0
-        return {
-          coreStart: edgeCount,
-          coreEnd: Math.max(edgeCount + 1, validSegments.length - edgeCount)
-        }
-      })()
+    : {
+        coreStart: baseStart,
+        coreEnd: baseEnd
+      }
 
   const coreScores = scores.slice(coreStart, coreEnd)
   const sortedCore = sortedFiniteNumbers(coreScores)
@@ -340,27 +341,33 @@ export const summarizeSongEnergyTemporalSegments = (
     : percentileOfSortedNumbers(sortedCore, 0.1)
   const rangeScore = clampEnergyScore(((peakScore - lowRef) / (adaptiveIntroOutro ? 55 : 65)) * 100)
 
-  let coreSeconds = 0
+  let coverageSpanSeconds = 0
   let highEnergySeconds = 0
   let fractionalSeconds = 0
-  for (let index = coreStart; index < coreEnd; index += 1) {
+  for (let index = baseStart; index < baseEnd; index += 1) {
     const segment = validSegments[index]
     const seconds = segment.endSeconds - segment.startSeconds
-    coreSeconds += seconds
-    if (scores[index] >= HIGH_ENERGY_SCORE_THRESHOLD) highEnergySeconds += seconds
-    if (interpolateCoverage) {
-      const fraction = Math.min(
-        1,
-        Math.max(0, segmentScore(segment) - (HIGH_ENERGY_SCORE_THRESHOLD - 1))
-      )
-      fractionalSeconds += seconds * fraction
+    coverageSpanSeconds += seconds
+    if (adaptiveIntroOutro) {
+      const progressiveWeight = clampUnit((segmentScore(segment) - 54) / 16, 0, 1)
+      highEnergySeconds += seconds * progressiveWeight
+      fractionalSeconds += seconds * progressiveWeight
+    } else {
+      if (scores[index] >= HIGH_ENERGY_SCORE_THRESHOLD) highEnergySeconds += seconds
+      if (interpolateCoverage) {
+        const fraction = Math.min(
+          1,
+          Math.max(0, segmentScore(segment) - (HIGH_ENERGY_SCORE_THRESHOLD - 1))
+        )
+        fractionalSeconds += seconds * fraction
+      }
     }
   }
   const highEnergyCoverageScore = clampEnergyScore(
-    (highEnergySeconds / Math.max(1e-6, coreSeconds)) * 100
+    (highEnergySeconds / Math.max(1e-6, coverageSpanSeconds)) * 100
   )
   const coverageForTotal = interpolateCoverage
-    ? (100 * fractionalSeconds) / Math.max(1e-6, coreSeconds)
+    ? (100 * fractionalSeconds) / Math.max(1e-6, coverageSpanSeconds)
     : highEnergyCoverageScore
 
   const curve: SongEnergyCurvePoint[] = validSegments.map((segment, index) => {
@@ -418,16 +425,17 @@ export const summarizeSongEnergyTemporalSegments = (
         evidenceStrengths.push(Math.abs(evidenceRise))
       }
       const discount = step === 2 ? 0.88 : 1
+      const effectiveHighBoundary = adaptiveIntroOutro ? Math.max(highBoundary, 46) : highBoundary
       if (
         previousScore <= lowBoundary &&
-        currentScore >= highBoundary &&
+        currentScore >= effectiveHighBoundary &&
         transition >= 8 &&
         (evidenceRise >= 5 || transition >= 18)
       ) {
         bestDrop = Math.max(bestDrop, (transition + Math.max(0, evidenceRise) * 0.5) * discount)
       }
       if (
-        previousScore >= highBoundary &&
+        previousScore >= effectiveHighBoundary &&
         currentScore <= lowBoundary &&
         transition <= -8 &&
         (evidenceFall >= 5 || transition <= -18)
@@ -461,12 +469,19 @@ export const summarizeSongEnergyTemporalSegments = (
     clampEnergyScore(sustainedScore * 0.35 + coverage * 0.35 + slopeContribution)
   const drivingScore = drivingWithCoverage(highEnergyCoverageScore)
   const structureEvidenceScore = clampEnergyScore(meanNumbers(evidenceStrengths) * 2.5)
-  const representativeScore = clampEnergyScore(
-    coreMedian * (0.42 - dynamicWeight * 0.12) +
-      upperMean * (0.34 + dynamicWeight * 0.18) +
-      sustainedScore * 0.24 +
-      Math.min(12, coverageForTotal * 0.08)
-  )
+  const representativeScore = adaptiveIntroOutro
+    ? clampEnergyScore(
+        coreMedian * (0.39 - dynamicWeight * 0.13) +
+          upperMean * (0.37 + dynamicWeight * 0.15) +
+          sustainedScore * 0.24 +
+          Math.min(5, coverageForTotal * 0.05)
+      )
+    : clampEnergyScore(
+        coreMedian * (0.42 - dynamicWeight * 0.12) +
+          upperMean * (0.34 + dynamicWeight * 0.18) +
+          sustainedScore * 0.24 +
+          Math.min(12, coverageForTotal * 0.08)
+      )
   const confidence = clampEnergyScore(
     Math.min(100, validSegments.length * 8) -
       (validSegments.length < 3 ? 18 : 0) -

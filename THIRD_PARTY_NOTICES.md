@@ -159,7 +159,7 @@ DEALINGS IN THE SOFTWARE.
 - Project: ONNX Runtime (`onnxruntime-node`)
 - Source: https://github.com/microsoft/onnxruntime
 - License: MIT
-- Current use: local CPU runtime support bundled with the desktop package (no CC BY-NC song-energy weights are bundled; song energy v17 uses first-party 32 kHz psychoacoustic DSP).
+- Current use: local CPU runtime support bundled with the desktop package (no CC BY-NC song-energy weights are bundled; song energy v17+ uses first-party 32 kHz psychoacoustic DSP).
 
 ## MSAF Spectral Clustering Derived Logic
 

@@ -8,6 +8,11 @@ on:
 
 permissions:
   contents: write
+  actions: write
+
+concurrency:
+  group: release-${{ startsWith(github.ref, 'refs/tags/') && (contains(github.ref_name, '-') && 'rc' || 'stable') || format('dispatch-{0}', github.ref_name) }}
+  cancel-in-progress: true
 
 jobs:
   validate_release_tag:
@@ -21,8 +26,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Validate release tag matches package version
+      - name: Validate release tag matches package version and cancel stale channel retries
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -36,6 +43,7 @@ jobs:
             exit 1
           fi
           echo "Validated release tag: $TAG_NAME"
+          bash .github/scripts/cancel-superseded-retry.sh
 
   typecheck:
     needs: [validate_release_tag]

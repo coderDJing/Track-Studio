@@ -1,6 +1,6 @@
 # Song energy analyzer architecture & model asset history
 
-As of algorithm version 17 (`psychoacoustic-beatgrid-v17`), Track Studio computes song energy
+As of algorithm version 17+ (current: version 18, `psychoacoustic-beatgrid-v18`), Track Studio computes song energy
 exclusively through a zero-training, first-party 32 kHz psychoacoustic and beat-grid structural
 DSP pipeline (`src/main/workers/songEnergyMel.ts` + `src/shared/songEnergyScoring.ts`), with
 **zero bundled neural network weights** and **zero non-commercial (CC BY-NC) assets**.
@@ -19,8 +19,8 @@ the repository and packaged distributions to permit cross-platform and commercia
   drive (`35–150 Hz`), recurring sparse kick recovery, and Groove v3 + PCEN repetition.
   Historical version identifiers remain recognized in `src/shared/songEnergy.ts` solely so
   cached database entries can be validated, displayed on version-isolated SET scales, and
-  lazily upgraded to v17 upon reanalysis.
-- **Version 17 (`psychoacoustic-beatgrid-v17`, Current)**:
+  lazily upgraded to the current version upon reanalysis.
+- **Versions 17–18 (`psychoacoustic-beatgrid-v18`, Current)**:
   - **Full-Band 32 kHz Feature Extraction (`0–16 kHz`)**: Captures `8–16 kHz` open hi-hats,
     rides, cymbals, and white-noise risers alongside ITU-R BS.1770-inspired K-weighted loudness,
     96-band Slaney log-mel + PCEN onset flux, Plomp-Levelt / Vassilakis critical-band

@@ -3,11 +3,15 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { HarmonyMode } from '@shared/mixtapeHarmony'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+const props = withDefaults(defineProps<{ disabled?: boolean }>(), {
+  disabled: false
+})
 const mode = defineModel<HarmonyMode>({ required: true })
 const choices = ['fuzzy', 'mood'] as const
 const { t } = useI18n()
 const rootRef = ref<HTMLElement>()
 function selectChoice(next: HarmonyMode, focus = false) {
+  if (props.disabled) return
   mode.value = next
   if (focus) {
     rootRef.value
@@ -16,12 +20,13 @@ function selectChoice(next: HarmonyMode, focus = false) {
   }
 }
 function onWheel(event: WheelEvent) {
+  if (props.disabled) return
   const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
   if (!delta) return
   mode.value = delta > 0 ? 'mood' : 'fuzzy'
 }
 function onKeydown(event: KeyboardEvent) {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (props.disabled || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
   if (event.key === '1' || event.key === '2') {
     event.preventDefault()
     event.stopPropagation()
@@ -53,11 +58,13 @@ function onKeydown(event: KeyboardEvent) {
       v-for="key in choices"
       :key="key"
       tag="button"
+      wrapper-tag="span"
       type="button"
+      :disabled="disabled"
       :title="t('mixtape.studio.harmonyHint_' + key)"
       :aria-pressed="mode === key"
       :data-harmony-mode="key"
-      @click="mode = key"
+      @click="selectChoice(key)"
       >{{ t('mixtape.studio.harmony_' + key) }}</BubbleBoxTrigger
     >
   </div>
@@ -81,15 +88,19 @@ button {
   padding: 0 6px;
   cursor: pointer;
 }
-button:hover {
-  background: var(--bg-hover);
+button:enabled:hover {
+  background: var(--bg-hover, var(--hover));
 }
 button[aria-pressed='true'] {
-  color: var(--studio-transition);
-  background: color-mix(in srgb, var(--studio-transition) 16%, var(--bg));
+  color: var(--studio-transition, var(--accent));
+  background: color-mix(in srgb, var(--studio-transition, var(--accent)) 16%, var(--bg));
 }
 button:focus-visible {
-  outline: 1px solid var(--studio-transition);
+  outline: 1px solid var(--studio-transition, var(--accent));
   outline-offset: -1px;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 </style>

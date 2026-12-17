@@ -10,7 +10,7 @@ import {
   getOriginalPlaylistDisplay
 } from '@renderer/utils/recycleBinDisplay'
 import { t } from '@renderer/utils/translate'
-import { getSongEnergyAnalysisScore } from '@shared/songEnergy'
+import { getSongEnergyAnalysisScore, hasUsableSongEnergyAnalysis } from '@shared/songEnergy'
 
 export type SongListFieldDisplayOptions = {
   keyDisplayStyle: 'Classic' | 'Camelot'
@@ -22,8 +22,12 @@ export const resolveSongListKeyDisplayStyle = (value: unknown): 'Classic' | 'Cam
 
 const EMPTY_PLACEHOLDER = '-'
 
-export const getSongListFieldRawValue = (song: ISongInfo, colKey: string): unknown =>
-  getSongEnergyAnalysisScore(song.energyAnalysis, colKey) ?? song[colKey as keyof ISongInfo]
+export const getSongListFieldRawValue = (song: ISongInfo, colKey: string): unknown => {
+  if (colKey === 'energyScore') {
+    return hasUsableSongEnergyAnalysis(song) ? song.energyScore : undefined
+  }
+  return getSongEnergyAnalysisScore(song.energyAnalysis, colKey) ?? song[colKey as keyof ISongInfo]
+}
 
 const formatKeyText = (value: unknown, style: 'Classic' | 'Camelot'): string => {
   const text = typeof value === 'string' ? value.trim() : ''
