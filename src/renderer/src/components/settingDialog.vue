@@ -24,6 +24,10 @@ import {
 } from './settingDialog/settingsCatalog'
 import { searchSettings } from './settingDialog/useSettingsSearch'
 import { useRecentSettings } from './settingDialog/useRecentSettings'
+import {
+  createSettingLeaveController,
+  type SettingLeaveIntent
+} from './settingDialog/settingLeaveController'
 import SettingsSidebar from './settingDialog/SettingsSidebar.vue'
 import SettingsSearchResults from './settingDialog/SettingsSearchResults.vue'
 import CommonSettingsPage from './settingDialog/CommonSettingsPage.vue'
@@ -118,44 +122,7 @@ const setSetting: SettingPersist = (settingId, changes) => {
   return save
 }
 
-type PendingLeaveIntent =
-  { kind: 'close' } | { kind: 'page'; page: SettingsPageId } | { kind: 'setting'; id: SettingId }
-
-const beforeLeaveGuards = new Set<() => Promise<boolean> | boolean>()
-let disposed = false
-let inFlightFlush: Promise<boolean> | null = null
-let flushForceOnError = false
-let pendingIntent: PendingLeaveIntent | null = null
-
-const registerBeforeLeaveGuard = (guard: () => Promise<boolean> | boolean) => {
-  beforeLeaveGuards.add(guard)
-  return () => {
-    beforeLeaveGuards.delete(guard)
-  }
-}
-
-const flushActiveSettingPage = async (options?: { forceOnError?: boolean }) => {
-  if (options?.forceOnError) flushForceOnError = true
-  if (inFlightFlush) return inFlightFlush
-  inFlightFlush = (async () => {
-    try {
-      for (const guard of Array.from(beforeLeaveGuards)) {
-        const ok = await guard()
-        if (!ok) return false
-      }
-      return true
-    } catch (error) {
-      console.error('Failed to flush active setting page before leaving', error)
-      return flushForceOnError
-    } finally {
-      inFlightFlush = null
-      flushForceOnError = false
-    }
-  })()
-  return inFlightFlush
-}
-
-const applyPendingIntent = (intent: PendingLeaveIntent) => {
+const applyPendingIntent = (intent: SettingLeaveIntent<SettingsPageId, SettingId>) => {
   if (intent.kind === 'close') {
     closeWithAnimation(() => {
       emits('cancel')
@@ -175,27 +142,15 @@ const applyPendingIntent = (intent: PendingLeaveIntent) => {
   scheduleScrollToSetting(intent.id)
 }
 
-const requestLeaveIntent = (intent: PendingLeaveIntent) => {
-  pendingIntent = intent
-  const forceOnError = intent.kind === 'close'
-  if (inFlightFlush) {
-    if (forceOnError) flushForceOnError = true
-    return
-  }
-  void flushActiveSettingPage({ forceOnError }).then((canLeave) => {
-    const latest = pendingIntent
-    pendingIntent = null
-    if (disposed || !canLeave || !latest) return
-    applyPendingIntent(latest)
-  })
-}
+const leaveController = createSettingLeaveController<SettingsPageId, SettingId>(applyPendingIntent)
+const registerBeforeLeaveGuard = leaveController.registerGuard
 
 const cancel = () => {
-  requestLeaveIntent({ kind: 'close' })
+  leaveController.request({ kind: 'close' })
 }
 
 const closeImmediately = () => {
-  pendingIntent = null
+  leaveController.reset()
   emits('cancel')
 }
 
@@ -253,10 +208,10 @@ const scrollToContentTop = () => {
 
 const openPage = (page: SettingsPageId) => {
   if (page === activePage.value && !searchQuery.value) {
-    if (inFlightFlush) pendingIntent = null
+    if (leaveController.isFlushing()) leaveController.clearPending()
     return
   }
-  requestLeaveIntent({ kind: 'page', page })
+  leaveController.request({ kind: 'page', page })
 }
 
 // 设置页滚动条是延迟初始化的。直接 scrollIntoView 会滚在它接管之前，随后被重置回顶部。
@@ -331,8 +286,8 @@ const navigateToSetting = (settingId: SettingId) => {
   const meta = SETTINGS_BY_ID[targetId]
   if (!meta) return
 
-  if (meta.page !== activePage.value || inFlightFlush) {
-    requestLeaveIntent({ kind: 'setting', id: targetId })
+  if (meta.page !== activePage.value || leaveController.isFlushing()) {
+    leaveController.request({ kind: 'setting', id: targetId })
     return
   }
   applyPendingIntent({ kind: 'setting', id: targetId })
@@ -363,8 +318,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  disposed = true
-  pendingIntent = null
+  leaveController.dispose()
   pendingScrollId = null
   if (highlightTimer !== null) {
     window.clearTimeout(highlightTimer)
