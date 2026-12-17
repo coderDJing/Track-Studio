@@ -40,6 +40,20 @@ function resolveLocalSources(entry: SavedSongFilter, runtime: ReturnType<typeof 
   })
 }
 
+export async function loadLocalSavedFilterMatchedTracks(
+  entry: SavedSongFilter,
+  runtime: ReturnType<typeof useRuntimeStore>
+): Promise<ISongInfo[]> {
+  if (!isLocalSavedFilterLibrary(entry.sourceLibrary)) return []
+  const sources = resolveLocalSources(entry, runtime)
+  const tracks = await loadSavedFilterTracks(sources, () => true, entry.sourceLibrary)
+  return filterSongsBySavedFilter(
+    tracks,
+    entry,
+    buildSavedFilterConditionColumns(entry.sourceLibrary)
+  ) as ISongInfo[]
+}
+
 export async function exportLocalSavedFilterToFolder(
   entry: SavedSongFilter,
   runtime: ReturnType<typeof useRuntimeStore>
@@ -60,13 +74,7 @@ export async function exportLocalSavedFilterToFolder(
   if (choice === 'cancel') return
   runtime.isProgressing = true
   try {
-    const sources = resolveLocalSources(entry, runtime)
-    const tracks = await loadSavedFilterTracks(sources, () => true, entry.sourceLibrary)
-    const filtered = filterSongsBySavedFilter(
-      tracks,
-      entry,
-      buildSavedFilterConditionColumns(entry.sourceLibrary)
-    )
+    const filtered = await loadLocalSavedFilterMatchedTracks(entry, runtime)
     if (!filtered.length) {
       await confirm({
         title: t('savedFilters.exportToFolder'),
@@ -75,15 +83,10 @@ export async function exportLocalSavedFilterToFolder(
       })
       return
     }
-    const summary = await exportTracksToFolder(
-      choice.folderPathVal,
-      false,
-      filtered as ISongInfo[],
-      {
-        fileNameStyle: choice.useSetOrderFileNames ? 'setOrder' : 'original',
-        generateM3u8: choice.generateM3u8
-      }
-    )
+    const summary = await exportTracksToFolder(choice.folderPathVal, false, filtered, {
+      fileNameStyle: choice.useSetOrderFileNames ? 'setOrder' : 'original',
+      generateM3u8: choice.generateM3u8
+    })
     await showFolderExportSummary(summary)
   } catch (error) {
     await confirm({

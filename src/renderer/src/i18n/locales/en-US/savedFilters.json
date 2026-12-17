@@ -15,6 +15,8 @@
     "name": "Name",
     "save": "Save",
     "edit": "Edit smart playlist",
+    "duplicate": "Duplicate smart playlist",
+    "duplicateSuffix": "Copy",
     "editNamed": "Edit smart playlist “{name}”",
     "independentOnHint": "This smart playlist saves its own column layout and sorting. Uncheck to use the shared layout. Column filters will stay in place.",
     "independentOffHint": "This smart playlist uses the shared column layout and sorting. Check to customize them for this playlist.",

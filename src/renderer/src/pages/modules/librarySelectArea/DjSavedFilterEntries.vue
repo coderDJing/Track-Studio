@@ -12,8 +12,10 @@ import { captureDjPlaylist } from '@renderer/utils/djPlaylist'
 import {
   activateSongsAreaPane,
   replaceSongsAreaPaneSongList,
-  resolveSongsAreaPaneForLibraryClick
+  resolveSongsAreaPaneForLibraryClick,
+  showSongListInPane
 } from '@renderer/utils/songsAreaSplit'
+import type { SplitSongsAreaPaneKey } from '@renderer/stores/runtime'
 import emitter from '@renderer/utils/mitt'
 
 const runtime = useRuntimeStore()
@@ -54,6 +56,19 @@ function openFilter(entry: SavedSongFilter) {
   runtime.selectedPlaylistIds = []
   activateSongsAreaPane(runtime, pane)
 }
+
+function openFilterInPane(entry: SavedSongFilter, pane: SplitSongsAreaPaneKey) {
+  if (
+    browser.loading ||
+    !sourceKey.value ||
+    entry.sourceLibrary !== sourceLibrary.value ||
+    entry.sourceKey !== sourceKey.value
+  )
+    return
+  browser.selectedPlaylistId = 0
+  runtime.selectedPlaylistIds = []
+  showSongListInPane(runtime, pane, entry.id, captureDjPlaylist(runtime, 0))
+}
 </script>
 
 <template>
@@ -64,5 +79,6 @@ function openFilter(entry: SavedSongFilter) {
     :source-key="sourceKey"
     :external-scope-options="browser.loading ? undefined : scopeOptions"
     :open-external-entry="openFilter"
+    :open-external-entry-in-pane="openFilterInPane"
   />
 </template>
