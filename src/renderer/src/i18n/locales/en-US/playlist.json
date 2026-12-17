@@ -70,13 +70,40 @@
     "setAutoOrder": "Auto-Order Tracks",
     "undoSetAutoOrder": "Undo Last Auto-Order",
     "setAutoOrderEnergy": "Energy flow",
-    "setAutoOrderModes": { "steady": "Steady", "raise": "Build", "lower": "Wind down" },
+    "setAutoOrderModes": {
+      "steady": "Steady",
+      "raise": "Build",
+      "lower": "Wind down",
+      "peak": "Peak",
+      "wave": "Wave"
+    },
+    "setAutoOrderModeHints": {
+      "steady": "Keep energy smooth and consistent with tight tempo and key joins",
+      "raise": "Build energy steadily from warm-up to climax with harmonic lifts",
+      "lower": "Ease energy down gradually for cool-down sets",
+      "peak": "Arch from warm-up into a late main climax, then ease into the outro",
+      "wave": "Progress across multiple rising waves with breathing valleys between crests"
+    },
+    "setAutoOrderPriorityLabel": "Priority",
+    "setAutoOrderPriorities": {
+      "balanced": "Balanced",
+      "harmonic": "Key focus",
+      "tempoEnergy": "BPM & energy"
+    },
+    "setAutoOrderPriorityHints": {
+      "balanced": "Balance tempo continuity, harmonic compatibility and the energy arc",
+      "harmonic": "Prioritize harmonic joins and rising-slope key lifts over minor BPM steps",
+      "tempoEnergy": "Track the target energy arc closely with tighter neighbor tempo matching"
+    },
+    "setAutoOrderKeepLast": "Lock closer",
+    "setAutoOrderKeepLastHint": "Keep the current last track (or closing block) at the end and bridge smoothly into it",
     "setAutoOrderPreview": "Track order preview",
     "setAutoOrderViewSaveFailed": "Could not save the auto-order view for this SET.",
     "setAutoOrderLocateMiss": "This entry could not be found in the current SET.",
     "setAutoOrderCoverageHint": "Higher scores indicate that more of the track stays at high energy.",
     "setAutoOrderDriveHint": "Higher scores indicate a stronger sustained sense of forward motion.",
     "setAutoOrderOpener": "Opener",
+    "setAutoOrderCloser": "Closer",
     "setAutoOrderApply": "Apply Order",
     "setAutoOrderEmpty": "This SET has no tracks yet.",
     "setAutoOrderMixedEnergy": "Energy scores are compared only among tracks analyzed with the same version.",
@@ -112,7 +139,7 @@
     "setAutoOrderSelectedUnlockHint": "Right-click to unlock this order block.",
     "setAutoOrderDiscardTitle": "Discard unapplied adjustments",
     "setAutoOrderDiscardLeaveContent": "You have unapplied manual order or order block changes. Leaving now will discard them.",
-    "setAutoOrderDiscardModeContent": "Switching the energy curve mode recalculates the preview and discards your manual drag order (locked order blocks are kept).",
+    "setAutoOrderDiscardModeContent": "Changing auto-order options recalculates the preview and discards your manual drag order (locked order blocks are kept).",
     "setAutoOrderDiscardConfirm": "Discard changes",
     "setAutoOrderContinueEdit": "Keep editing",
     "setDurationTitle": "Calculate SET Duration",

@@ -3,8 +3,12 @@ import { describe, expect, it } from 'vitest'
 import {
   buildSetAutoOrder,
   buildSetAutoOrderPlans,
+  compareOrderPair,
   orderKeyDistance,
-  SET_AUTO_ORDER_MODES
+  readOrderTrack,
+  resolveOrderTrackTempos,
+  SET_AUTO_ORDER_MODES,
+  SET_AUTO_ORDER_PRIORITIES
 } from './setAutoOrder'
 
 import { searchSetOrder } from './setAutoOrderSearch'
@@ -388,5 +392,266 @@ describe('order blocks', () => {
       'energy-boost',
       'distant'
     ])
+  })
+})
+
+describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
+  it('shapes all 5 energy arcs (steady, raise, lower, peak, wave) deterministically from plain JSON vectors', () => {
+    const rawVector: Song[] = JSON.parse(
+      JSON.stringify([
+        track('t-open', { bpm: 126, key: '8A', energyScore: 42, energyAlgorithmVersion: 17 }),
+        track('t-94', { bpm: 126, key: '8A', energyScore: 94, energyAlgorithmVersion: 17 }),
+        track('t-36', { bpm: 126, key: '8A', energyScore: 36, energyAlgorithmVersion: 17 }),
+        track('t-86', { bpm: 126, key: '8A', energyScore: 86, energyAlgorithmVersion: 17 }),
+        track('t-48', { bpm: 126, key: '8A', energyScore: 48, energyAlgorithmVersion: 17 }),
+        track('t-78', { bpm: 126, key: '8A', energyScore: 78, energyAlgorithmVersion: 17 }),
+        track('t-54', { bpm: 126, key: '8A', energyScore: 54, energyAlgorithmVersion: 17 }),
+        track('t-72', { bpm: 126, key: '8A', energyScore: 72, energyAlgorithmVersion: 17 }),
+        track('t-60', { bpm: 126, key: '8A', energyScore: 60, energyAlgorithmVersion: 17 }),
+        track('t-66', { bpm: 126, key: '8A', energyScore: 66, energyAlgorithmVersion: 17 })
+      ])
+    )
+    const energyById = new Map(rawVector.map((s) => [s.setItemId, s.energyScore!]))
+    const plans = JSON.parse(JSON.stringify(buildSetAutoOrderPlans(rawVector)))
+
+    expect(Object.keys(plans.modes).sort()).toEqual([...SET_AUTO_ORDER_MODES].sort())
+    for (const mode of SET_AUTO_ORDER_MODES) {
+      const ids: string[] = plans.modes[mode].orderedIds
+      expect(ids[0]).toBe('t-open')
+      expect(ids).toHaveLength(rawVector.length)
+      // Strict idempotence on every mode
+      const reordered = ids.map((id) => rawVector.find((s) => s.setItemId === id)!)
+      expect(buildSetAutoOrder(reordered, mode)).toEqual(ids)
+    }
+
+    // Exact golden outputs for cross-platform 1:1 portability verification
+    expect(plans.modes.raise.orderedIds).toEqual([
+      't-open',
+      't-36',
+      't-48',
+      't-54',
+      't-60',
+      't-66',
+      't-72',
+      't-78',
+      't-86',
+      't-94'
+    ])
+    expect(plans.modes.peak.orderedIds).toEqual([
+      't-open',
+      't-36',
+      't-54',
+      't-60',
+      't-78',
+      't-86',
+      't-94',
+      't-72',
+      't-66',
+      't-48'
+    ])
+    expect(plans.modes.wave.orderedIds).toEqual([
+      't-open',
+      't-36',
+      't-48',
+      't-54',
+      't-60',
+      't-78',
+      't-86',
+      't-66',
+      't-72',
+      't-94'
+    ])
+
+    // lower descends from high body down to cool-down
+    const lowerEnergies = plans.modes.lower.orderedIds
+      .slice(1)
+      .map((id: string) => energyById.get(id)!)
+    expect(lowerEnergies[lowerEnergies.length - 1]).toBe(36)
+
+    // wave creates an interior crest (86), a breathing valley (66), and a final surge (94)
+    const waveEnergies = plans.modes.wave.orderedIds.map((id: string) => energyById.get(id)!)
+    const firstCrestIdx = waveEnergies.indexOf(86)
+    const valleyAfterCrest = Math.min(...waveEnergies.slice(firstCrestIdx + 1))
+    const finalPeak = waveEnergies[waveEnergies.length - 1]
+    expect(valleyAfterCrest).toBeLessThanOrEqual(86 - 15)
+    expect(finalPeak).toBeGreaterThanOrEqual(valleyAfterCrest + 20)
+  })
+
+  it('locks the closer track or closing block with keepLast across exact and heuristic paths and optimizes its incoming join', () => {
+    const exactSet = [
+      track('open', { bpm: 124, key: '8A', energyScore: 45 }),
+      track('mid-high', { bpm: 128, key: '10A', energyScore: 84 }),
+      track('bridge-to-closer', { bpm: 132, key: '4A', energyScore: 68 }),
+      track('warm', { bpm: 125, key: '9A', energyScore: 55 }),
+      track('closer', { bpm: 133, key: '4A', energyScore: 62 })
+    ]
+    const lockedExact = buildSetAutoOrder(exactSet, 'peak', [], { keepLast: true })
+    expect(lockedExact[0]).toBe('open')
+    expect(lockedExact[lockedExact.length - 1]).toBe('closer')
+    expect(lockedExact[lockedExact.length - 2]).toBe('bridge-to-closer')
+
+    // Large-set heuristic path (N = 18 > 13) + opening block + closing block
+    const largeSet = Array.from({ length: 18 }, (_, i) =>
+      track(` item-${i}`, {
+        setItemId: `t-${String(i).padStart(2, '0')}`,
+        bpm: 122 + (i % 9),
+        key: `${(i % 12) + 1}A`,
+        energyScore: 38 + ((i * 13) % 55),
+        energyAlgorithmVersion: 17
+      })
+    )
+    const blocks = [
+      block('open-pair', ['t-00', 't-01']),
+      block('mid-pair', ['t-06', 't-07']),
+      block('close-pair', ['t-16', 't-17'])
+    ]
+    const lockedLarge = buildSetAutoOrder(largeSet, 'peak', blocks, {
+      keepLast: true,
+      priority: 'balanced'
+    })
+    expect(lockedLarge.slice(0, 2)).toEqual(['t-00', 't-01'])
+    expect(lockedLarge.slice(-2)).toEqual(['t-16', 't-17'])
+    together(lockedLarge, ['t-06', 't-07'])
+    const reorderedLarge = lockedLarge.map((id) => largeSet.find((s) => s.setItemId === id)!)
+    expect(
+      buildSetAutoOrder(reorderedLarge, 'peak', blocks, {
+        keepLast: true,
+        priority: 'balanced'
+      })
+    ).toEqual(lockedLarge)
+  })
+
+  it('bridges dynamic BPM transition tracks via beatGridMap entryBpm/exitBpm while filtering micro-pickup jitter', () => {
+    const transitionSong = track('trans-128-to-100', {
+      bpm: undefined,
+      durationSec: 180,
+      dynamicBpms: [100, 128],
+      energySourceGridSignature: 'sig-trans',
+      beatGridMap: {
+        signature: 'sig-trans',
+        clips: [
+          { startSec: 0, bpm: 134 }, // 1.2s intro pickup jitter (< minStableSpanSec)
+          { startSec: 1.2, bpm: 128 }, // stable 78.8s intro at 128 BPM
+          { startSec: 80, bpm: 100 }, // stable 99s outro at 100 BPM
+          { startSec: 179, bpm: 95 } // 1.0s tail jitter (< minStableSpanSec)
+        ]
+      },
+      energyScore: 66
+    })
+    expect(resolveOrderTrackTempos(transitionSong)).toEqual({
+      entryBpm: 128,
+      exitBpm: 100,
+      dynamic: true,
+      exactEndpoints: true
+    })
+
+    const songs = [
+      track('open-128', { bpm: 128, key: '8A', energyScore: 64 }),
+      track('hiphop-100', { bpm: 100, key: '8A', energyScore: 68 }),
+      transitionSong,
+      track('outro-101', { bpm: 101, key: '8A', energyScore: 70 })
+    ]
+    const plan = buildSetAutoOrderPlans(songs).modes.raise
+    expect(plan.orderedIds).toEqual(['open-128', 'trans-128-to-100', 'hiphop-100', 'outro-101'])
+    // 128 -> (128..100) -> 100 -> 101 has zero abrupt tempo jumps
+    expect(plan.tempoHintBefore).toEqual([])
+  })
+
+  it('uses energyCurve tail-to-head boundary smoothness as a fine tie-breaker when energy versions match', () => {
+    const curvePoint = (timeMs: number, score: number) => ({
+      timeMs,
+      score,
+      role: 'steady' as const
+    })
+    const songs = [
+      track('opener', {
+        bpm: 126,
+        key: '8A',
+        energyScore: 68,
+        energyAlgorithmVersion: 17,
+        energyAnalysis: {
+          energyCurve: [curvePoint(0, 65), curvePoint(30000, 72), curvePoint(180000, 32)]
+        }
+      }),
+      track('abrupt-intro', {
+        bpm: 126,
+        key: '8A',
+        energyScore: 70,
+        energyAlgorithmVersion: 17,
+        energyAnalysis: {
+          energyCurve: [curvePoint(0, 92), curvePoint(30000, 88), curvePoint(180000, 70)]
+        }
+      }),
+      track('smooth-intro', {
+        bpm: 126,
+        key: '8A',
+        energyScore: 70,
+        energyAlgorithmVersion: 17,
+        energyAnalysis: {
+          energyCurve: [curvePoint(0, 34), curvePoint(30000, 38), curvePoint(180000, 88)]
+        }
+      })
+    ]
+    expect(buildSetAutoOrder(songs, 'steady')).toEqual(['opener', 'smooth-intro', 'abrupt-intro'])
+  })
+
+  it('escapes >25-slot 2-Swap local optima via global Relocate & controlled 2-opt on large playlists within lightweight runtime', () => {
+    // 32-track chain with monotonically stepping BPM (110..141) & energy (30..92).
+    // Move track #2 to slot #30 (distance 28 > old 25-slot cutoff! Any single 2-Swap with #30
+    // would dump a 140 BPM / 90-energy track back into slot #2, incurring massive neighbor penalties,
+    // whereas global Relocate extracts #2 from slot #30 and inserts it cleanly back at slot #2!)
+    const ideal = Array.from({ length: 32 }, (_, i) =>
+      track(`c-${String(i).padStart(2, '0')}`, {
+        bpm: 110 + i,
+        key: '8A',
+        energyScore: 30 + i * 2,
+        energyAlgorithmVersion: 17
+      })
+    )
+    const displaced = [...ideal]
+    const [movedTrack] = displaced.splice(2, 1)
+    displaced.splice(30, 0, movedTrack)
+    // Also reverse an interior 5-track sub-segment [10..14] to exercise 2-opt / Or-opt recovery
+    const reversedSub = displaced.slice(10, 15).reverse()
+    displaced.splice(10, 5, ...reversedSub)
+
+    const recovered = buildSetAutoOrder(displaced, 'raise', [], { priority: 'tempoEnergy' })
+    expect(recovered).toEqual(ideal.map((s) => s.setItemId))
+    // Re-running on the optimal order moves 0 tracks (idempotent & fewest moves)
+    expect(buildSetAutoOrder(ideal, 'raise', [], { priority: 'tempoEnergy' })).toEqual(
+      ideal.map((s) => s.setItemId)
+    )
+  })
+
+  it('applies directed mood harmony on rising slopes (asymmetric pair cost) and respects priority presets', () => {
+    const from8A = readOrderTrack(track('a', { key: '8A', bpm: 126, energyScore: 60 }))
+    const to10A = readOrderTrack(track('b', { key: '10A', bpm: 126, energyScore: 62 }))
+    // Under directed mood rules: 8A -> 10A (+2 energy boost) costs less than 10A -> 8A (-2 distant)
+    expect(compareOrderPair(from8A, to10A, 0.5, 0.5, 'mood').base).toBeLessThan(
+      compareOrderPair(to10A, from8A, 0.5, 0.5, 'mood').base
+    )
+
+    // In default 'auto' harmony: 'raise' enables directed 'mood' (+2 boost 10A beats distant 6A),
+    // whereas 'lower' uses symmetric 'fuzzy' (both 10A and 6A are distance 3)
+    const risingCandidates = [
+      track('open-8A', { bpm: 126, key: '8A', energyScore: 55 }),
+      track('minus2-6A', { bpm: 126, key: '6A', energyScore: 65 }),
+      track('plus2-10A', { bpm: 126, key: '10A', energyScore: 65 })
+    ]
+    expect(buildSetAutoOrder(risingCandidates, 'raise')[1]).toBe('plus2-10A')
+
+    // Priority presets shift the trade-off between harmonic compatibility and BPM/energy continuity
+    expect(SET_AUTO_ORDER_PRIORITIES).toEqual(['balanced', 'harmonic', 'tempoEnergy'])
+    const tradeOffSet = [
+      track('open', { bpm: 125, key: '8A', energyScore: 55 }),
+      track('exact-tempo-clash-key', { bpm: 125, key: '2B', energyScore: 56 }),
+      track('same-key-tempo-step', { bpm: 131, key: '8A', energyScore: 66 })
+    ]
+    expect(buildSetAutoOrder(tradeOffSet, 'steady', [], { priority: 'harmonic' })[1]).toBe(
+      'same-key-tempo-step'
+    )
+    expect(buildSetAutoOrder(tradeOffSet, 'steady', [], { priority: 'tempoEnergy' })[1]).toBe(
+      'exact-tempo-clash-key'
+    )
   })
 })

@@ -131,10 +131,11 @@ export function resolveEnergyArcPositionRatio(
 ): number | null {
   if (count <= 1) return null
   const u = Math.max(0, Math.min(1, slot / (count - 1)))
-  if (arc === 'peak') {
+  const effectiveArc = arc !== 'auto' ? arc : mode === 'peak' || mode === 'wave' ? mode : 'auto'
+  if (effectiveArc === 'peak') {
     return Math.max(0, Math.min(1, 0.18 + 0.82 * Math.sin(Math.PI * u ** 1.15)))
   }
-  if (arc === 'wave') {
+  if (effectiveArc === 'wave') {
     const wave = Math.sin(2.5 * Math.PI * u)
     return Math.max(0, Math.min(1, 0.15 + 0.45 * u + 0.4 * wave * wave))
   }

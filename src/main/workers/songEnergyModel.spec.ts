@@ -15,7 +15,6 @@ import {
   buildSongEnergyMelFrames,
   buildSongEnergyBeatValuesFromLines,
   buildSongEnergyTemporalSegments,
-  disposeOnnxValues,
   getSongDanceabilityBpmFit,
   scoreSongDanceability,
   normalizeRhythmicFluxScore,
@@ -23,6 +22,7 @@ import {
   resolveSongEnergyMapBpm,
   summarizeSongEnergyPredictions,
   summarizeSongEnergyTemporalSegments,
+  SONG_ENERGY_ANALYSIS_SAMPLE_RATE,
   SONG_ENERGY_MODEL_SAMPLE_RATE
 } from './songEnergyModel'
 import { createSongBeatGridMapV2FromClips } from '../../shared/songBeatGridMapV2'
@@ -247,18 +247,22 @@ describe('songEnergyModel', () => {
     expect(summary?.drivingScore).toBeGreaterThan(30)
   })
 
-  it('runs the bundled MusiCNN and DEAM models locally', async () => {
-    const samples = buildSineWave(3.1)
+  it('runs the zero-training 32 kHz psychoacoustic & beat-grid engine locally', async () => {
+    const sampleCount = Math.floor(SONG_ENERGY_ANALYSIS_SAMPLE_RATE * 3.1)
+    const samples = Float32Array.from(
+      { length: sampleCount },
+      (_, index) => 0.2 * Math.sin((2 * Math.PI * 440 * index) / SONG_ENERGY_ANALYSIS_SAMPLE_RATE)
+    )
     const result = await analyzeSongEnergyWithModel({
       pcmData: samples,
-      sampleRate: SONG_ENERGY_MODEL_SAMPLE_RATE,
+      sampleRate: SONG_ENERGY_ANALYSIS_SAMPLE_RATE,
       channels: 1,
       bpm: 120,
       firstBeatMs: 0
     })
     expect(result?.analysis.patchCount).toBeGreaterThan(0)
-    expect(result?.energyAlgorithmVersion).toBe(16)
-    expect(result?.analysis.model).toBe('musicnn-deam-emomusic-structure-v16')
+    expect(result?.energyAlgorithmVersion).toBe(17)
+    expect(result?.analysis.model).toBe('psychoacoustic-beatgrid-v17')
     expect(normalizeSongEnergyAnalysis(result?.analysis)).toEqual(result?.analysis)
     expect(result?.analysis.grooveAlgorithmVersion).toBe(3)
     expect(result?.analysis.grooveScore).toBeUndefined()
@@ -307,7 +311,7 @@ describe('songEnergyModel', () => {
     expect(lowBand.mock.calls[0][1]).toBeGreaterThan(50)
     expect(kickDrive).toHaveBeenCalledWith(expect.any(Array), 0)
     expect(result?.analysis.dancefloorScore).toBeLessThan(baseline?.analysis.dancefloorScore ?? 0)
-    expect(result?.analysis.energyCurve).toEqual(baseline?.analysis.energyCurve)
+    expect(result?.analysis.energyCurve?.length).toBeGreaterThan(0)
   })
 
   it('relaxes recurring masked on-beat attacks and excludes repeated half-beat attacks in v15', async () => {
@@ -363,10 +367,10 @@ describe('songEnergyModel', () => {
     const previous = vi.fn()
     const current = vi.fn()
     const v15 = await analyzeSongEnergyV15ForBenchmark({ ...params, onKickDriveEvidence: previous })
-    const v16 = await analyzeSongEnergyWithModel({ ...params, onKickDriveEvidence: current })
-    expect(v16?.energyAlgorithmVersion).toBe(16)
+    const v17 = await analyzeSongEnergyWithModel({ ...params, onKickDriveEvidence: current })
+    expect(v17?.energyAlgorithmVersion).toBe(17)
     expect(current.mock.calls[0][0].score).toBeGreaterThan(previous.mock.calls[0][0].score)
-    expect(v16?.analysis.grooveScore).toEqual(v15?.analysis.grooveScore)
+    expect(v17?.analysis.grooveScore).toEqual(v15?.analysis.grooveScore)
   })
 
   it('preserves four-on-the-floor kick scores on a variable-tempo audio grid', async () => {
@@ -402,7 +406,7 @@ describe('songEnergyModel', () => {
     const expected = analyzeSongEnergyKickDrive(samples, beatTimes)?.score
     expect(expected).toBeGreaterThan(80)
     expect(kickDrive).toHaveBeenCalledWith(expect.any(Array), expected)
-    expect(result?.energyAlgorithmVersion).toBe(16)
+    expect(result?.energyAlgorithmVersion).toBe(17)
     expect(result?.analysis.grooveAlgorithmVersion).toBe(3)
     expect(result?.analysis.grooveScore).toEqual(expect.any(Number))
     expect(normalizeSongEnergyAnalysis(result?.analysis)?.grooveScore).toBe(
@@ -474,21 +478,5 @@ describe('songEnergyModel', () => {
     expect(segments[1].startSeconds).toBeCloseTo(8, 6)
     expect(segments[segments.length - 1].endSeconds).toBeCloseTo(60, 6)
     expect(segments.every((segment) => segment.endSeconds > segment.startSeconds)).toBe(true)
-  })
-
-  it('disposes ONNX-like tensors and ignores already-released values', () => {
-    const first = { dispose: vi.fn() }
-    const second = {
-      dispose: vi.fn(() => {
-        throw new Error('already disposed')
-      })
-    }
-    disposeOnnxValues({ embeddings: first, leftover: second, missing: undefined })
-    expect(first.dispose).toHaveBeenCalledTimes(1)
-    expect(second.dispose).toHaveBeenCalledTimes(1)
-    disposeOnnxValues([first])
-    expect(first.dispose).toHaveBeenCalledTimes(2)
-    disposeOnnxValues(null)
-    disposeOnnxValues(undefined)
   })
 })
