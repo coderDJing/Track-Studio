@@ -25,6 +25,8 @@ import {
   detectTransitionBassClash,
   detectTransitionClash
 } from '../../composables/mixtape/studioTransitionClash'
+import { findUncoveredSilenceGaps } from '../../composables/mixtape/mixtapeExportFlightCheck'
+import { computeTimelineSampleSpans } from '../../composables/mixtape/coverCarouselMetrics'
 import {
   collectUnmutedTransitionTrimTargets,
   type TransitionTailState
@@ -88,6 +90,13 @@ watch(mix.mixtapePlaylistId, () => {
   match.value = undefined
 })
 const entrances = computed(() => indexTrackEntrances(rows))
+const sampleSpans = computed(() =>
+  computeTimelineSampleSpans(
+    mix.tracks.value,
+    mix.sampleClips.clips.value,
+    mix.resolveTrackDurationSeconds
+  )
+)
 const entries = computed(() => {
   const all = order.rows.value
   return all.map(({ item, group, linked, end, start }, i) => {
@@ -134,8 +143,14 @@ const entries = computed(() => {
       (clash && !clash.resolved) || (bassClash && !bassClash.resolved)
     )
     const prevRow = all[i - 1]
-    const gapSec = prevRow ? Number(Math.max(0, start - prevRow.end).toFixed(1)) : 0
+    const rawGapSec = prevRow ? Math.max(0, start - prevRow.end) : 0
+    const uncovered =
+      prevRow && rawGapSec >= 0.2
+        ? findUncoveredSilenceGaps(prevRow.end, start, sampleSpans.value, 0.2)
+        : []
+    const gapSec = Number(uncovered.reduce((sum, g) => sum + (g.end - g.start), 0).toFixed(1))
     const hasGap = i > 0 && !entrance && gapSec >= 0.2
+    const sampleBridge = i > 0 && !entrance && rawGapSec >= 0.2 && !hasGap
     const hasAlert = move === 'distant' || bpmJump || hasGap || hasUnresolvedClash
     const gainBadge = summarizeTrackGainBadge(item.track)
     return {
@@ -151,6 +166,7 @@ const entries = computed(() => {
       hasUnresolvedClash,
       gapSec,
       hasGap,
+      sampleBridge,
       gainBadge,
       group,
       linked,
@@ -893,6 +909,17 @@ function onGripKeydown(event: KeyboardEvent, group: string) {
             @click.stop="emit('locate', item.track.id)"
           >
             {{ t('mixtape.studio.trackGapBadge', { sec: item.gapSec.toFixed(1) }) }}
+          </BubbleBoxTrigger>
+          <BubbleBoxTrigger
+            v-else-if="item.sampleBridge"
+            tag="button"
+            type="button"
+            class="track-transition is-bridge"
+            data-track-sample-bridge
+            :title="t('mixtape.studio.sampleBridgeHint')"
+            @click.stop="emit('locate', item.track.id)"
+          >
+            {{ t('mixtape.studio.sampleBridgeBadge') }}
           </BubbleBoxTrigger>
           <span v-else>—</span>
         </td>

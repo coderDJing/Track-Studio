@@ -20,7 +20,9 @@ import {
   type ClashResolveMode
 } from './studioTransitionClash'
 import { createStudioTransitionLoopActions, type TransitionLoopSide } from './studioTransitionLoop'
+import { reverseArrangementChange } from './arrangementMove'
 import { planCloseArrangementGaps } from './studioCloseGaps'
+import { sampleClipLength, sampleSourceDuration } from './timelineSampleClips'
 import { buildTransitionCurveMirrorChanges } from './studioTransitionMirror'
 import type { MixtapeEnvelopeParamId } from './types'
 
@@ -178,28 +180,30 @@ export function useStudioTransitionActions({
       startSec: item.startSec,
       endSec: item.startSec + mix.resolveTrackDurationSeconds(item.track)
     }))
-    const plan = planCloseArrangementGaps(layout)
+    const trackById = new Map(mix.tracks.value.map((track) => [track.id, track]))
+    const sampleSpans = mix.sampleClips.clips.value.flatMap((clip) => {
+      const srcTrack = trackById.get(clip.trackId)
+      const dur =
+        clip.externalSource?.durationSec ??
+        (srcTrack ? sampleSourceDuration(srcTrack, mix.resolveTrackDurationSeconds, clip) : 0)
+      const len = sampleClipLength(clip, dur)
+      return len > 0 ? [{ startSec: clip.startSec, endSec: clip.startSec + len }] : []
+    })
+    const plan = planCloseArrangementGaps(layout, {
+      sampleSpans,
+      rawClips: mix.sampleClips.rawClips.value
+    })
     if (!plan) return
     const playlistId = mix.mixtapePlaylistId.value
+    const forwardChange = plan.arrangementChange
+    const backwardChange = reverseArrangementChange(forwardChange)
     const applyEntries = async (useAfter: boolean) => {
-      if (mix.mixtapePlaylistId.value !== playlistId) return false
-      const targetById = new Map(
-        plan.entries.map((entry) => [
-          entry.trackId,
-          useAfter ? entry.afterStartSec : entry.beforeStartSec
-        ])
-      )
-      await window.electron.ipcRenderer.invoke('mixtape:update-track-start-sec', {
-        entries: plan.entries.map((entry) => ({
-          itemId: entry.trackId,
-          startSec: useAfter ? entry.afterStartSec : entry.beforeStartSec
-        }))
-      })
-      if (mix.mixtapePlaylistId.value !== playlistId) return false
-      mix.tracks.value = mix.tracks.value.map((track) => {
-        const nextStart = targetById.get(track.id)
-        return nextStart === undefined ? track : { ...track, startSec: nextStart }
-      })
+      if (mix.mixtapePlaylistId.value !== playlistId || mix.sampleClips.busy.value) return false
+      const ok = await mix.sampleClips.apply(useAfter ? forwardChange : backwardChange)
+      if (!ok || mix.mixtapePlaylistId.value !== playlistId) return false
+      mix.clearTimelineLayoutCache()
+      mix.updateTimelineWidth(false)
+      mix.scheduleTimelineDraw()
       if (mix.transportPlaying.value || mix.transportDecoding.value) {
         void mix.startTransportFrom(mix.playheadSec.value)
       }

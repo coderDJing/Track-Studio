@@ -1370,6 +1370,7 @@
   "workspace": {
     "view": "Workspace view",
     "viewShortcut": "Switch workspace view (Studio / Tracklist / Cover)",
+    "cycleViewShortcut": "Cycle workspace views backward / forward",
     "dockTabShortcut": "Switch bottom editor panel (Timeline / Tracks / Track / Transition / FX / Samples / Master)",
     "studio": "Studio",
     "studioHint": "Arrange tracks and edit transitions on the timeline",
@@ -1388,6 +1389,7 @@
   "exportEngineSet": "Engine DJ Set",
   "advisor": {
     "label": "Smart Rx",
+    "shortcut": "Apply Smart Rx transition prescription (Shift for preset only)",
     "tag_vocalClashStem": "Vocal clash",
     "tag_vocalClashFilter": "Vocal clash",
     "tag_bassClash": "Double bass",
@@ -1428,5 +1430,12 @@
   "flightIssueGap": "Timeline gap ({gap}): {first} → {second}",
   "flightIssueStretch": "Extreme tempo stretch ({stretch}): {title}",
   "flightIssueUnreadyStem": "Stems not separated yet: {title}",
-  "flightIssueReview": "Flagged for review: {first} → {second}"
+  "flightIssueReview": "Flagged for review: {first} → {second}",
+  "sampleBridgeBadge": "Sample bridge",
+  "sampleBridgeHint": "Bridged continuously by a voiceover or sample clip. Click to locate",
+  "transportHealthOkHint": "Mix flight check passed · no clashes, gaps, or missing files. Click to export",
+  "transportHealthWarnHint": "Mix check: {items} (Click/wheel to locate, Alt-click to audition, right-click for flight check)",
+  "sampleCycleClips": "Step focus across timeline sample clips",
+  "sampleCycleCurve": "Cycle selected sample automation curve",
+  "transportQuickToggles": "Quick-toggle Loop / Follow Playhead / Beat Grid / Metronome"
 }

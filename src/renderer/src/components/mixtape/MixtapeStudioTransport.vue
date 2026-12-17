@@ -9,6 +9,7 @@ import MixtapeStudioSourceGridControls from './MixtapeStudioSourceGridControls.v
 import { useMixtapeShortcutLabels } from '../../composables/mixtape/useMixtapeShortcutLabels'
 import MixtapeInsertTime from './MixtapeInsertTime.vue'
 import MixtapeStudioPlaybackTools from './MixtapeStudioPlaybackTools.vue'
+import MixtapeTransportHealthBadge from './MixtapeTransportHealthBadge.vue'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import type { useMixtape } from '../../composables/useMixtape'
 import type { useMixtapePageUi } from '../../composables/mixtape/useMixtapePageUi'
@@ -538,6 +539,13 @@ const musicalTotalBarsLabel = computed(() => {
         :focused-id="focusedId"
         :blocked="isRecording || studio.inputRecorder.active.value || recorder.busy.value"
         @error="emit('error', $event)"
+      />
+      <MixtapeTransportHealthBadge
+        :mix="mix"
+        :page-ui="pageUi"
+        :studio="studio"
+        :disabled="exportDisabled || recorder.busy.value || studio.inputRecorder.active.value"
+        @output="emit('output')"
       />
       <BubbleBoxTrigger
         tag="button"

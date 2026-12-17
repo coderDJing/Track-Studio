@@ -10,8 +10,6 @@ import { studioHandoffStyle, type SwapTiming } from '../../composables/mixtape/s
 import { transitionAtTime } from '../../composables/mixtape/transitionDirectory'
 import { useI18n } from 'vue-i18n'
 import { formatTransitionTime } from '@shared/playerTime'
-import { harmonyMove, keyRelation } from '@shared/mixtapeHarmony'
-import { pairKeys } from '@shared/mixtapeKeyChange'
 import MixtapeStudioKeyBadge from './MixtapeStudioKeyBadge.vue'
 import MixtapeTransitionKey from './MixtapeTransitionKey.vue'
 import type { useMixtape } from '../../composables/useMixtape'
@@ -20,13 +18,23 @@ import {
   indexTrackEntrances,
   type TransitionDirectoryRow
 } from '../../composables/mixtape/transitionDirectory'
-import { transitionMusicalClock } from '../../composables/mixtape/timelineBeatNavigation'
 import { useCoverThumbnails } from '../../pages/modules/songsArea/SongListRows/useCoverThumbnails'
 import { openStudioTransitionContextMenu } from '../../composables/mixtape/useStudioTransitionContextMenu'
 import {
   detectTransitionBassClash,
   detectTransitionClash
 } from '../../composables/mixtape/studioTransitionClash'
+import type { StudioTransitionPreset } from '../../composables/mixtape/clubCraftTransitionPresets'
+import type { TransitionPrescription } from '../../composables/mixtape/studioTransitionAdvisor'
+import {
+  buildCoverAdvisorReport,
+  computeCoverJoinGapState,
+  computeCoverPairMetrics,
+  computeCoverTransitionBars,
+  computeTimelineSampleSpans,
+  coverPairId as pairId,
+  describeCoverPairKeys
+} from '../../composables/mixtape/coverCarouselMetrics'
 import {
   canCopyStudioTransition,
   canPasteStudioTransition,
@@ -35,6 +43,7 @@ import {
 } from '../../composables/mixtape/studioTransitionClipboard'
 import { useRuntimeStore } from '../../stores/runtime'
 import BubbleBoxTrigger from '../bubbleBoxTrigger.vue'
+import MixtapeTransitionAdvisorBar from './MixtapeTransitionAdvisorBar.vue'
 
 const props = defineProps<{
   mix: ReturnType<typeof useMixtape>
@@ -90,6 +99,37 @@ function switchVolume(timing?: SwapTiming) {
   void props.studio.applySwap('volume', timing)
 }
 const entrances = computed(() => indexTrackEntrances(props.studio.studioRows.value))
+const sampleSpans = computed(() =>
+  computeTimelineSampleSpans(
+    props.mix.tracks.value,
+    props.mix.sampleClips.clips.value,
+    props.mix.resolveTrackDurationSeconds
+  )
+)
+const lastCarouselPreset = ref<StudioTransitionPreset | null>(null)
+watch(active, () => {
+  lastCarouselPreset.value = null
+})
+const activeAdvisorReport = computed(() =>
+  buildCoverAdvisorReport({
+    row: active.value,
+    stemsBusy: Boolean(props.studio.stemPreparation.value),
+    canOverlapBars: (bars) => !props.studio.previewOverlap(bars, 'keep').reason,
+    resolveTrackSourceDurationSeconds: props.mix.resolveTrackSourceDurationSeconds,
+    resolveTrackDurationSeconds: props.mix.resolveTrackDurationSeconds
+  })
+)
+function applyCarouselAdvisor(rec: TransitionPrescription, presetOnly: boolean) {
+  if (disabled.value) return
+  if (props.studio.studioCategory.value !== rec.category) {
+    props.studio.selectStudioCategory(rec.category)
+  }
+  if (!presetOnly && !props.studio.previewOverlap(rec.bars, 'keep').reason) {
+    void props.studio.applyOverlap(rec.bars, 'keep')
+  }
+  lastCarouselPreset.value = rec.preset
+  void props.studio.applyStudioPreset(rec.preset)
+}
 const songs = computed(() =>
   order.value.map(({ item }) => ({ filePath: item.track.mashupSourcePath || item.track.filePath }))
 )
@@ -118,9 +158,6 @@ const covers = useCoverThumbnails({
 })
 const keyTarget = shallowRef<{ id: string; anchor: HTMLElement }>()
 const effects = props.studio.transitionEffects
-function pairId(row: TransitionDirectoryRow) {
-  return JSON.stringify(row.items.map(({ track }) => track.id))
-}
 watch(
   () => active.value && pairId(active.value),
   (id) => {
@@ -137,27 +174,9 @@ function editKeys(event: MouseEvent, row: TransitionDirectoryRow) {
   props.studio.selectStudioTransition(row, row.items[1].track.id)
   keyTarget.value = { id: pairId(row), anchor }
 }
-function describeKeys(row: TransitionDirectoryRow) {
-  const [a, b] = row.items.map((item) => item.track)
-  const { first, second } = pairKeys(a, b)
-  const mode = a.studioKeyChanges?.[b.id]?.mode
-  const rules = props.studio.trackOrder.harmony.value
-  const match = keyRelation(first, second, rules)
-  const state = mode ?? match ?? 'unknown'
-  const description = mode
-    ? t(mode === 'swap' ? 'mixtape.studio.keySwap' : 'mixtape.studio.keyManual')
-    : match
-      ? t('mixtape.studio.move_' + harmonyMove(first, second, rules))
-      : t('mixtape.studio.keyMissing')
-  const label = [
-    t('mixtape.studio.keyControl'),
-    [a, b].map((track) => props.mix.formatArrangementKey(track) || '—').join(' → '),
-    description
-  ].join(' · ')
-  return { id: pairId(row), state, label, mode }
-}
 const cards = computed(() => {
   const start = Math.max(0, first.value - 1)
+  const energyPrefix = t('mixtape.studio.setJourneyEnergy')
   return order.value.slice(start, last.value + 1).map((song, offset) => {
     const i = start + offset,
       next = order.value[i + 1]
@@ -166,46 +185,12 @@ const cards = computed(() => {
     const title = props.mix.resolveTrackTitle(song.item.track)
     const handoff = link && studioHandoffStyle(link, props.mix.resolveTrackSourceDurationSeconds)
     const flat = handoff?.untouched()
-    let bars = 0
-    if (link) {
-      const clock = transitionMusicalClock(
-        link.items[0],
-        props.mix.resolveTrackSourceDurationSeconds
-      )
-      const rawBars = (clock.beatAt(link.end) - clock.beatAt(link.start)) / 4
-      bars =
-        rawBars >= 100
-          ? Math.round(rawBars)
-          : rawBars >= 10
-            ? Number(rawBars.toFixed(1))
-            : Number(rawBars.toFixed(2))
-    }
-    const firstBpm = Number(song.item.track.originalBpm ?? song.item.track.bpm)
-    const nextBpm = next ? Number(next.item.track.originalBpm ?? next.item.track.bpm) : NaN
-    const bpmDiff =
-      Number.isFinite(firstBpm) && firstBpm > 0 && Number.isFinite(nextBpm) && nextBpm > 0
-        ? Number((nextBpm - firstBpm).toFixed(1))
-        : null
-    const bpmWarn = bpmDiff !== null && Math.abs(bpmDiff) / firstBpm > 0.08
-    const outEnergy = song.item.track.energyScore
-    const inEnergy = next?.item.track.energyScore
-    const energyLabel =
-      typeof outEnergy === 'number' && Number.isFinite(outEnergy)
-        ? `${t('mixtape.studio.setJourneyEnergy')} ${Math.round(outEnergy * 100)}%`
-        : ''
-    const energyTransition =
-      typeof outEnergy === 'number' &&
-      Number.isFinite(outEnergy) &&
-      typeof inEnergy === 'number' &&
-      Number.isFinite(inEnergy)
-        ? (() => {
-            const outPct = Math.round(outEnergy * 100)
-            const inPct = Math.round(inEnergy * 100)
-            const diff = inPct - outPct
-            const arrow = diff >= 8 ? '↑' : diff <= -8 ? '↓' : '→'
-            return `${t('mixtape.studio.setJourneyEnergy')} ${outPct}% → ${inPct}% ${arrow}`
-          })()
-        : ''
+    const bars = computeCoverTransitionBars(link, props.mix.resolveTrackSourceDurationSeconds)
+    const { bpmDiff, bpmWarn, energyLabel, energyTransition } = computeCoverPairMetrics(
+      song.item.track,
+      next?.item.track,
+      energyPrefix
+    )
     const clash = link
       ? detectTransitionClash(
           link,
@@ -216,11 +201,19 @@ const cards = computed(() => {
     const bassClash = link
       ? detectTransitionBassClash(link, props.mix.resolveTrackDurationSeconds)
       : null
+    const { uncoveredGapSec, sampleBridge } = computeCoverJoinGapState(
+      song.end,
+      next?.start,
+      Boolean(link),
+      sampleSpans.value
+    )
     return {
       song,
       i,
       next,
       link,
+      uncoveredGapSec,
+      sampleBridge,
       method: flat ? null : handoff?.identify(),
       swap: handoff?.volumeSwap,
       flat,
@@ -234,7 +227,15 @@ const cards = computed(() => {
       title,
       path: songs.value[i].filePath,
       key: props.mix.formatArrangementKey(song.item.track),
-      harmony: link?.items.length === 2 ? describeKeys(link) : undefined,
+      harmony:
+        link?.items.length === 2
+          ? describeCoverPairKeys(
+              link,
+              props.studio.trackOrder.harmony.value,
+              props.mix.formatArrangementKey,
+              t
+            )
+          : undefined,
       independent: link && props.studio.tempo.independent(link),
       locked: link && props.studio.isStudioPairLocked(link),
       names: link?.items.map(({ track }) => props.mix.resolveTrackTitle(track)).join(' → ')
@@ -789,7 +790,7 @@ async function navigate(event: KeyboardEvent) {
             :class="{
               independent: card.independent,
               locked: card.locked,
-              broken: !card.link,
+              broken: !card.link && !card.sampleBridge,
               sounding: card.link && playingRow === card.link,
               current: card.link && (active === card.link || playingRow === card.link)
             }"
@@ -916,7 +917,7 @@ async function navigate(event: KeyboardEvent) {
               </BubbleBoxTrigger>
             </template>
             <BubbleBoxTrigger
-              v-else-if="card.next.start > card.song.end + 0.15"
+              v-else-if="card.uncoveredGapSec >= 0.15"
               tag="button"
               wrapper-tag="span"
               type="button"
@@ -925,16 +926,28 @@ async function navigate(event: KeyboardEvent) {
               :disabled="studio.presetBusy.value || mix.outputRunning.value"
               :title="
                 t('mixtape.studio.coverCloseGapHint', {
-                  time: formatTransitionTime(card.next.start - card.song.end)
+                  time: formatTransitionTime(card.uncoveredGapSec)
                 })
               "
               @click.stop="studio.closeArrangementGaps()"
             >
               {{
                 t('mixtape.studio.carousel.gap', {
-                  time: formatTransitionTime(card.next.start - card.song.end)
+                  time: formatTransitionTime(card.uncoveredGapSec)
                 })
               }}
+            </BubbleBoxTrigger>
+            <BubbleBoxTrigger
+              v-else-if="card.sampleBridge"
+              tag="button"
+              wrapper-tag="span"
+              type="button"
+              class="join-bridge"
+              :data-cover-sample-bridge="card.next.id"
+              :title="t('mixtape.studio.sampleBridgeHint')"
+              @click.stop="playFromCard(card.song.id, card.song.end)"
+            >
+              {{ t('mixtape.studio.sampleBridgeBadge') }}
             </BubbleBoxTrigger>
             <span v-else class="join-caption">{{ t('mixtape.studio.carousel.noOverlap') }}</span>
           </div>
@@ -984,6 +997,17 @@ async function navigate(event: KeyboardEvent) {
     @apply="studio.applyQuickStyle"
     @listen="studio.auditionStudioTransition(active)"
   >
+    <MixtapeTransitionAdvisorBar
+      v-if="activeAdvisorReport"
+      class="cover-advisor-bar"
+      :prescriptions="activeAdvisorReport.prescriptions"
+      :primary-reason="activeAdvisorReport.primaryReason"
+      :bpm-gap-pct="activeAdvisorReport.bpmGapPct"
+      :tone="activeAdvisorReport.tone"
+      :active-preset="lastCarouselPreset"
+      :disabled="disabled"
+      @apply="applyCarouselAdvisor"
+    />
     <MixtapeCoverAutomation
       :key="pairId(active)"
       :editor="editor"

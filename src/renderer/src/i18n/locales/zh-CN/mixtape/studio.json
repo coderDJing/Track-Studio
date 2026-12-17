@@ -1370,6 +1370,7 @@
   "workspace": {
     "view": "工作区视图",
     "viewShortcut": "切换工作区视图（时间线 / 曲目表 / 封面）",
+    "cycleViewShortcut": "前后循环切换工作区视图",
     "dockTabShortcut": "直接切换底部编辑面板（时间线 / 曲目 / 单曲 / 转场 / 效果器 / 采样 / 母带）",
     "studio": "工作台",
     "studioHint": "在时间线上编排并详细编辑曲目和交接",
@@ -1388,6 +1389,7 @@
   "exportEngineSet": "Engine DJ 演出歌单",
   "advisor": {
     "label": "处方推荐",
+    "shortcut": "一键应用智能转场处方（按住 Shift 仅套用曲线）",
     "tag_vocalClashStem": "人声冲突",
     "tag_vocalClashFilter": "人声冲突",
     "tag_bassClash": "低频叠加",
@@ -1428,5 +1430,12 @@
   "flightIssueGap": "静音空隙（{gap}）：{first} → {second}",
   "flightIssueStretch": "变速幅度过大（{stretch}）：{title}",
   "flightIssueUnreadyStem": "分轨尚未分离完成：{title}",
-  "flightIssueReview": "已标记待复查转场：{first} → {second}"
+  "flightIssueReview": "已标记待复查转场：{first} → {second}",
+  "sampleBridgeBadge": "采样桥接",
+  "sampleBridgeHint": "前后曲之间由口播或采样无缝桥接铺垫，点击定位试听",
+  "transportHealthOkHint": "全工程混音体检通过 · 无冲突、空隙或缺失文件，点击打开导出",
+  "transportHealthWarnHint": "混音体检提醒：{items}（点击/滚轮循环定位，Alt+点击试听，右键打开体检面板）",
+  "sampleCycleClips": "在时间线采样块之间前后切换焦点",
+  "sampleCycleCurve": "循环切换选中采样包络通道",
+  "transportQuickToggles": "快捷切换循环区间 / 跟随播放头 / 网格线 / 节拍器"
 }

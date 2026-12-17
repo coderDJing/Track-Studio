@@ -232,7 +232,7 @@
   color: var(--studio-transition);
 }
 .join-key:is(:hover, [aria-expanded='true']) {
-  background: var(--bg-hover);
+  background: var(--hover);
   color: var(--text);
 }
 .connection::before {
@@ -329,6 +329,27 @@
 }
 .join-clash:hover:enabled {
   background: color-mix(in srgb, var(--studio-amber) 26%, var(--bg-elev));
+}
+.join-bridge {
+  position: absolute;
+  top: calc(100% + 28px);
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--studio-sample) 55%, var(--border));
+  background: color-mix(in srgb, var(--studio-sample) 14%, var(--bg-elev));
+  color: var(--studio-sample);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.join-bridge:hover {
+  background: color-mix(in srgb, var(--studio-sample) 24%, var(--bg-elev));
+}
+.cover-advisor-bar {
+  margin: 0 12px 6px;
 }
 .page-arrow {
   width: 22px;

@@ -17,6 +17,8 @@ import {
   sampleClipLength,
   sampleSourceDuration
 } from '@renderer/composables/mixtape/timelineSampleClips'
+import { findUncoveredSilenceGaps } from '@renderer/composables/mixtape/mixtapeExportFlightCheck'
+import { STUDIO_INPUT_LANE } from '@shared/mixtapeSampleClips'
 import type { StudioMarker } from '@shared/mixtapeStudioMarkers'
 import { formatPlayerTime } from '@shared/playerTime'
 import { listTransitionRanges } from '@renderer/composables/mixtape/transitionDirectory'
@@ -136,14 +138,52 @@ const sampleBlocks = computed(() => {
       ? [
           {
             id: clip.id,
+            startSec: clip.startSec,
+            endSec: clip.startSec + length,
+            isInput: clip.laneIndex === STUDIO_INPUT_LANE,
+            label:
+              clip.externalSource?.label ||
+              (track ? mix.resolveTrackTitle(track) : t('mixtape.studio.inputLane')),
             style: mix.resolveOverviewTrackStyle({
               startX: TIMELINE_SIDE_PADDING_PX + clip.startSec * scale,
-              width: length * scale
+              width: Math.max(2, length * scale)
             })
           }
         ]
       : []
   })
+})
+const gapZones = computed(() => {
+  if (!hasArrangement.value) return []
+  const spans = mix.laneTracks.value
+    .flat()
+    .filter((item) => !item.track.fileMissing)
+    .map((item) => ({
+      start: item.startSec,
+      end: item.startSec + Math.max(0, mix.resolveTrackDurationSeconds(item.track))
+    }))
+    .sort((a, b) => a.start - b.start || a.end - b.end)
+  if (spans.length < 2) return []
+  const scale = mix.resolveSampleTimelineScale()
+  const result: Array<{ key: string; style: Record<string, string> }> = []
+  let maxEnd = spans[0].end
+  for (let i = 1; i < spans.length; i++) {
+    const cur = spans[i]
+    if (cur.start - maxEnd >= 0.2) {
+      const uncovered = findUncoveredSilenceGaps(maxEnd, cur.start, sampleBlocks.value, 0.2)
+      for (const sub of uncovered) {
+        result.push({
+          key: `gap:${sub.start.toFixed(2)}`,
+          style: mix.resolveOverviewTrackStyle({
+            startX: TIMELINE_SIDE_PADDING_PX + sub.start * scale,
+            width: Math.max(2, (sub.end - sub.start) * scale)
+          })
+        })
+      }
+    }
+    if (cur.end > maxEnd) maxEnd = cur.end
+  }
+  return result
 })
 
 const navigation = useStudioOverviewNavigation(mix)
@@ -157,9 +197,19 @@ function resolveOverviewTrackSummary(sec: number) {
       return sec >= start && sec <= end
     })
     .sort((a, b) => a.startSec - b.startSec)
-  if (!active.length) return ''
-  if (active.length === 1) return mix.resolveTrackTitle(active[0].track)
-  return `${mix.resolveTrackTitle(active[0].track)} → ${mix.resolveTrackTitle(active[1].track)}`
+  const activeInput = sampleBlocks.value.find(
+    (s) => s.isInput && sec >= s.startSec && sec <= s.endSec
+  )
+  if (!active.length) {
+    const anySample =
+      activeInput ?? sampleBlocks.value.find((s) => sec >= s.startSec && sec <= s.endSec)
+    return anySample ? anySample.label : ''
+  }
+  const trackText =
+    active.length === 1
+      ? mix.resolveTrackTitle(active[0].track)
+      : `${mix.resolveTrackTitle(active[0].track)} → ${mix.resolveTrackTitle(active[1].track)}`
+  return activeInput ? `${trackText} · ${activeInput.label}` : trackText
 }
 function handleOverviewPointerDown(event: PointerEvent) {
   if (hasArrangement.value && event.shiftKey && event.button === 0) {
@@ -466,11 +516,23 @@ function wheelLaneSize(event: WheelEvent) {
             v-for="sample in sampleBlocks"
             :key="sample.id"
             class="studio-overview-clip"
+            :class="{
+              'is-input': sample.isInput,
+              'is-selected': mix.arrangementSelection.value.has('sample:' + sample.id)
+            }"
             :style="sample.style"
           />
         </div>
       </div>
       <template v-if="hasArrangement">
+        <i
+          v-for="gap in gapZones"
+          :key="gap.key"
+          class="overview-gap-zone"
+          data-overview-gap
+          :style="gap.style"
+          aria-hidden="true"
+        />
         <i
           v-for="zone in transitionZones"
           :key="zone.key"
@@ -777,6 +839,22 @@ function wheelLaneSize(event: WheelEvent) {
 
 .studio-overview-clip.is-muted {
   opacity: 0.3;
+}
+
+.studio-overview-clip.is-input {
+  --clip-color: var(--studio-amber);
+}
+
+.overview-gap-zone {
+  position: absolute;
+  inset-block: 1px;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--danger-text) 28%, transparent) 0 3px,
+    transparent 3px 6px
+  );
+  border-inline: 1px dashed color-mix(in srgb, var(--danger-text) 65%, transparent);
 }
 
 .studio-overview-window {

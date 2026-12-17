@@ -9,11 +9,71 @@ import {
   type MixtapeFlightCheckIssue
 } from './mixtapeExportFlightCheck'
 import { mixtapeGlobalTempoEnvelope, mixtapeGlobalTempoPlaylistId } from './mixtapeGlobalTempoState'
-import { sampleClipLength, sampleSourceDuration } from './timelineSampleClips'
+import { computeTimelineSampleSpans } from './coverCarouselMetrics'
 import { zoomToTimelineRange } from './timelineRangeZoom'
 import { transitionAtTime } from './transitionDirectory'
 
 export type { MixtapeExportPreflight, MixtapeFlightCheckIssue }
+
+export function evaluateLiveMixtapeFlightCheck(
+  mixtape: ReturnType<typeof useMixtape>,
+  pageUi: ReturnType<typeof useMixtapePageUi>,
+  studio: ReturnType<typeof useMixtapeStudioUi>
+): MixtapeExportPreflight {
+  const sampleSpans = computeTimelineSampleSpans(
+    mixtape.tracks.value,
+    mixtape.sampleClips.clips.value,
+    mixtape.resolveTrackDurationSeconds
+  )
+  const activeEnvelope =
+    mixtapeGlobalTempoPlaylistId.value === mixtape.mixtapePlaylistId.value
+      ? mixtapeGlobalTempoEnvelope.value
+      : undefined
+  return buildMixtapeExportFlightCheck({
+    tracks: mixtape.tracks.value,
+    layoutItems: mixtape.laneTracks.value.flat(),
+    studioRows: studio.studioRows.value,
+    sampleSpans,
+    globalBpmEnvelope: activeEnvelope,
+    isStemMixMode: mixtape.mixtapeMixMode.value === 'stem',
+    resolveTrackDurationSeconds: mixtape.resolveTrackDurationSeconds,
+    resolveTrackSourceDurationSeconds: mixtape.resolveTrackSourceDurationSeconds,
+    resolveTrackTitle: mixtape.resolveTrackTitle,
+    hasReviewFlag: (ids) => pageUi.reviews.ready.value && pageUi.reviews.has(ids)
+  })
+}
+
+export function locateMixtapeFlightCheckIssue(
+  mixtape: ReturnType<typeof useMixtape>,
+  studio: ReturnType<typeof useMixtapeStudioUi>,
+  issue: MixtapeFlightCheckIssue,
+  play = false
+) {
+  if (issue.kind === 'clash' || issue.kind === 'reviewFlag') {
+    const row =
+      studio.studioRows.value.find(
+        (item) =>
+          Math.abs(item.start - issue.startSec) < 0.05 && Math.abs(item.end - issue.endSec) < 0.05
+      ) ?? transitionAtTime(studio.studioRows.value, (issue.startSec + issue.endSec) / 2)
+    if (row) studio.selectStudioTransition(row)
+  } else if (issue.kind === 'gap') {
+    mixtape.suspendFollowPlayhead()
+    void zoomToTimelineRange(
+      mixtape,
+      Math.max(0, issue.startSec - 4),
+      Math.max(issue.startSec + 4, issue.endSec + 4),
+      0.65
+    )
+    mixtape.transitionAudio.seek(Math.max(0, issue.startSec))
+  } else if (issue.trackId) {
+    mixtape.locateTrackOnTimeline(issue.trackId)
+    mixtape.arrangementSelection.value = new Set([issue.trackId])
+    studio.selectStudioPanel(issue.kind === 'missing' ? 'tracks' : 'track')
+  }
+  if (play && issue.kind !== 'missing') {
+    void mixtape.startTransportFrom(Math.max(0, issue.startSec - 2))
+  }
+}
 
 export function useMixtapeDialogsLayerBindings(
   mixtape: ReturnType<typeof useMixtape>,
@@ -24,31 +84,7 @@ export function useMixtapeDialogsLayerBindings(
   const preparingPreflightStems = ref(false)
   const exportPreflight = computed<MixtapeExportPreflight | null>(() => {
     if (!mixtape.outputDialogVisible.value || mixtape.sampleOutput.value) return null
-    const trackById = new Map(mixtape.tracks.value.map((track) => [track.id, track]))
-    const sampleSpans = mixtape.sampleClips.clips.value.flatMap((clip) => {
-      const srcTrack = trackById.get(clip.trackId)
-      const dur =
-        clip.externalSource?.durationSec ??
-        (srcTrack ? sampleSourceDuration(srcTrack, mixtape.resolveTrackDurationSeconds, clip) : 0)
-      const len = sampleClipLength(clip, dur)
-      return len > 0 ? [{ startSec: clip.startSec, endSec: clip.startSec + len }] : []
-    })
-    const activeEnvelope =
-      mixtapeGlobalTempoPlaylistId.value === mixtape.mixtapePlaylistId.value
-        ? mixtapeGlobalTempoEnvelope.value
-        : undefined
-    return buildMixtapeExportFlightCheck({
-      tracks: mixtape.tracks.value,
-      layoutItems: mixtape.laneTracks.value.flat(),
-      studioRows: studio.studioRows.value,
-      sampleSpans,
-      globalBpmEnvelope: activeEnvelope,
-      isStemMixMode: mixtape.mixtapeMixMode.value === 'stem',
-      resolveTrackDurationSeconds: mixtape.resolveTrackDurationSeconds,
-      resolveTrackSourceDurationSeconds: mixtape.resolveTrackSourceDurationSeconds,
-      resolveTrackTitle: mixtape.resolveTrackTitle,
-      hasReviewFlag: (ids) => pageUi.reviews.ready.value && pageUi.reviews.has(ids)
-    })
+    return evaluateLiveMixtapeFlightCheck(mixtape, pageUi, studio)
   })
 
   async function handleExportPrepareStems() {
@@ -79,30 +115,7 @@ export function useMixtapeDialogsLayerBindings(
 
   function handleExportLocateIssue(issue: MixtapeFlightCheckIssue, play = false) {
     mixtape.handleOutputDialogCancel()
-    if (issue.kind === 'clash' || issue.kind === 'reviewFlag') {
-      const row =
-        studio.studioRows.value.find(
-          (item) =>
-            Math.abs(item.start - issue.startSec) < 0.05 && Math.abs(item.end - issue.endSec) < 0.05
-        ) ?? transitionAtTime(studio.studioRows.value, (issue.startSec + issue.endSec) / 2)
-      if (row) studio.selectStudioTransition(row)
-    } else if (issue.kind === 'gap') {
-      mixtape.suspendFollowPlayhead()
-      void zoomToTimelineRange(
-        mixtape,
-        Math.max(0, issue.startSec - 4),
-        Math.max(issue.startSec + 4, issue.endSec + 4),
-        0.65
-      )
-      mixtape.transitionAudio.seek(Math.max(0, issue.startSec))
-    } else if (issue.trackId) {
-      mixtape.locateTrackOnTimeline(issue.trackId)
-      mixtape.arrangementSelection.value = new Set([issue.trackId])
-      studio.selectStudioPanel(issue.kind === 'missing' ? 'tracks' : 'track')
-    }
-    if (play && issue.kind !== 'missing') {
-      void mixtape.startTransportFrom(Math.max(0, issue.startSec - 2))
-    }
+    locateMixtapeFlightCheckIssue(mixtape, studio, issue, play)
   }
 
   return computed(() => ({
