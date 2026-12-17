@@ -5,6 +5,7 @@ import {
   DEFAULT_SET_AUTO_ORDER_PRIORITY,
   SET_AUTO_ORDER_MODES,
   buildSetAutoOrderPlans,
+  isSetAutoOrderHarmonyOption,
   isSetAutoOrderPriority,
   isSetAutoOrderView,
   type SetAutoOrderOptions,
@@ -99,21 +100,72 @@ const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong =>
   }
 }
 
+const activeWorkers = new WeakMap<Electron.WebContents, { worker: Worker; cancel: () => void }>()
+const destroyedSenders = new WeakSet<Electron.WebContents>()
+
+const terminateActiveWorker = (sender: Electron.WebContents) => {
+  const current = activeWorkers.get(sender)
+  if (!current) return
+  activeWorkers.delete(sender)
+  current.cancel()
+}
+
+const isValidBlockPayload = (value: unknown): value is SetOrderBlock[] =>
+  Array.isArray(value) &&
+  value.every(
+    (block) =>
+      block &&
+      typeof block === 'object' &&
+      typeof (block as SetOrderBlock).id === 'string' &&
+      Array.isArray((block as SetOrderBlock).itemIds) &&
+      (block as SetOrderBlock).itemIds.every((id) => typeof id === 'string')
+  )
+
 function calculatePlans(
+  sender: Electron.WebContents,
   songs: SetAutoOrderSong[],
   blocks: SetOrderBlock[],
   options: SetAutoOrderOptions
-): Promise<SetAutoOrderPlans> {
+): Promise<SetAutoOrderPlans | null> {
+  terminateActiveWorker(sender)
   if (songs.length <= 9) return Promise.resolve(buildSetAutoOrderPlans(songs, blocks, options))
+  if (!destroyedSenders.has(sender) && typeof sender.once === 'function') {
+    destroyedSenders.add(sender)
+    sender.once('destroyed', () => terminateActiveWorker(sender))
+  }
   return new Promise((resolve, reject) => {
     const worker = new Worker(resolveMainWorkerPath(__dirname, 'setAutoOrderWorker.js'), {
       workerData: { songs, blocks, options }
     })
-    worker.once('message', resolve)
-    worker.once('error', reject)
-    worker.once('exit', (code) =>
+    let settled = false
+    const clearIfCurrent = () => {
+      if (activeWorkers.get(sender)?.worker === worker) activeWorkers.delete(sender)
+    }
+    const cancel = () => {
+      if (settled) return
+      settled = true
+      void worker.terminate().catch(() => {})
+      resolve(null)
+    }
+    activeWorkers.set(sender, { worker, cancel })
+    worker.once('message', (plans: SetAutoOrderPlans) => {
+      clearIfCurrent()
+      if (settled) return
+      settled = true
+      resolve(plans)
+    })
+    worker.once('error', (error) => {
+      clearIfCurrent()
+      if (settled) return
+      settled = true
+      reject(error)
+    })
+    worker.once('exit', (code) => {
+      clearIfCurrent()
+      if (settled) return
+      settled = true
       reject(new Error(`SET ordering worker exited before returning a plan (${code})`))
-    )
+    })
   })
 }
 
@@ -135,6 +187,10 @@ export function registerSetAutoOrderHandlers(
     'setList:auto-order',
     async (_event, payload: SetAutoOrderRequest | undefined): Promise<SetAutoOrderResult> => {
       if (!payload || typeof payload.playlistUuid !== 'string') return { status: 'failed' }
+      if (payload.action === 'cancel-preview') {
+        terminateActiveWorker(_event.sender)
+        return { status: 'canceled' }
+      }
       const { playlistUuid } = payload
       const databaseDir = store.databaseDir
       const isSet = () =>
@@ -172,13 +228,16 @@ export function registerSetAutoOrderHandlers(
         }
         if (
           payload.action === 'preview' &&
-          payload.options !== undefined &&
-          (!payload.options ||
-            typeof payload.options !== 'object' ||
-            (payload.options.priority !== undefined &&
-              !isSetAutoOrderPriority(payload.options.priority)) ||
-            (payload.options.keepLast !== undefined &&
-              typeof payload.options.keepLast !== 'boolean'))
+          ((payload.options !== undefined &&
+            (!payload.options ||
+              typeof payload.options !== 'object' ||
+              (payload.options.priority !== undefined &&
+                !isSetAutoOrderPriority(payload.options.priority)) ||
+              (payload.options.keepLast !== undefined &&
+                typeof payload.options.keepLast !== 'boolean') ||
+              (payload.options.harmonyMode !== undefined &&
+                !isSetAutoOrderHarmonyOption(payload.options.harmonyMode)))) ||
+            (payload.draftBlocks !== undefined && !isValidBlockPayload(payload.draftBlocks)))
         ) {
           return { status: 'failed' }
         }
@@ -203,7 +262,7 @@ export function registerSetAutoOrderHandlers(
           if (
             !Array.isArray(undo?.orderedIds) ||
             !Array.isArray(undo?.previousIds) ||
-            undo.previousIds[0] !== previousIds[0] ||
+            !isSameMembers(previousIds, undo.previousIds) ||
             !isSameOrder(previousIds, undo.orderedIds)
           ) {
             return { status: 'conflict' }
@@ -265,13 +324,25 @@ export function registerSetAutoOrderHandlers(
           const planOptions: SetAutoOrderOptions = {
             priority:
               payload.options?.priority ?? savedView?.priority ?? DEFAULT_SET_AUTO_ORDER_PRIORITY,
-            keepLast: payload.options?.keepLast ?? savedView?.keepLast ?? false
+            keepLast: payload.options?.keepLast ?? savedView?.keepLast ?? false,
+            harmonyMode: payload.options?.harmonyMode ?? 'auto'
           }
-          const planCacheKey = JSON.stringify([inputs, planOptions.priority, planOptions.keepLast])
+          const planBlocks =
+            payload.draftBlocks !== undefined
+              ? normalizeSetOrderBlocks(previousIds, payload.draftBlocks)
+              : blocks
+          const planCacheKey = JSON.stringify([
+            inputs,
+            planOptions.priority,
+            planOptions.keepLast,
+            planOptions.harmonyMode,
+            planBlocks
+          ])
           const plans =
             previousPreview?.planCacheKey === planCacheKey && previousPreview.plans
               ? previousPreview.plans
-              : await calculatePlans(songs, blocks, planOptions)
+              : await calculatePlans(_event.sender, songs, planBlocks, planOptions)
+          if (!plans || previews.get(_event.sender) !== session) return { status: 'canceled' }
           Object.assign(session, { inputs, planCacheKey, plans })
           if (!isSet()) return { status: 'conflict' }
           return {

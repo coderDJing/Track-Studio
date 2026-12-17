@@ -153,5 +153,7 @@ export const cloneMiniPlayerHostState = (state: MiniPlayerHostState): MiniPlayer
   aboveRevision: state.aboveRevision,
   canDeleteAllAbove: !!state.canDeleteAllAbove,
   deleteAllAboveCount: Math.max(0, Math.floor(Number(state.deleteAllAboveCount) || 0)),
+  hasPrev: !!state.hasPrev,
+  hasNext: !!state.hasNext,
   taskProgress: cloneMiniPlayerTaskProgress(state.taskProgress)
 })

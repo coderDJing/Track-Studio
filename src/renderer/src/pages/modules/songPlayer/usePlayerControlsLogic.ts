@@ -166,11 +166,11 @@ export function usePlayerControlsLogic({
       .map((item, index) => ({ song: { ...item }, index }))
       .filter((item) => pathSet.has(normalizePath(item.song.filePath)))
   }
-  const resolvePlaybackAfterRemovingSong = (filePath: string) => {
+  const resolvePlaybackAfterRemovingSong = (filePath: string, itemId?: string) => {
     const currentList = [...runtime.playingData.playingSongListData]
-    const currentIndex = currentList.findIndex((song) =>
-      sameRendererFilePath(song.filePath, filePath)
-    )
+    const currentIndex = itemId
+      ? currentList.findIndex((song) => (song.setItemId || song.mixtapeItemId || '') === itemId)
+      : currentList.findIndex((song) => sameRendererFilePath(song.filePath, filePath))
     if (currentIndex === -1) {
       return {
         nextList: currentList,
@@ -382,7 +382,9 @@ export function usePlayerControlsLogic({
         ? { ...runtime.playingData.playingSong }
         : null
       const currentPlayingListSnapshot = [...runtime.playingData.playingSongListData]
-      const playbackAfterDelete = resolvePlaybackAfterRemovingSong(filePathToDelete)
+      const targetItemId =
+        currentPlayingSongSnapshot?.setItemId || currentPlayingSongSnapshot?.mixtapeItemId || ''
+      const playbackAfterDelete = resolvePlaybackAfterRemovingSong(filePathToDelete, targetItemId)
       const stillOriginalTarget = capturePlaybackTarget()
       let stillStaged: (() => boolean) | undefined
       let shouldFinalizeDestroyedPlayerState = false
@@ -394,24 +396,25 @@ export function usePlayerControlsLogic({
           ? await removePlayingSavedFilterVirtualItem(
               runtime,
               currentSongListUUID,
-              currentPlayingSongSnapshot
+              currentPlayingSongSnapshot,
+              {
+                beforeEmit: () => {
+                  if (!stillOriginalTarget()) return
+                  if (playbackAfterDelete.nextSong?.filePath) {
+                    switchPlaybackToSong({
+                      listUUID: currentSongListUUID,
+                      listData: playbackAfterDelete.nextList,
+                      song: playbackAfterDelete.nextSong
+                    })
+                  } else {
+                    clearPlayerStateForDelete()
+                    finalizeDestroyedPlayerState()
+                  }
+                }
+              }
             )
           : { handled: false }
-        if (virtualRemove.handled) {
-          if (virtualRemove.itemId) {
-            if (playbackAfterDelete.nextSong?.filePath) {
-              switchPlaybackToSong({
-                listUUID: currentSongListUUID,
-                listData: playbackAfterDelete.nextList,
-                song: playbackAfterDelete.nextSong
-              })
-            } else {
-              clearPlayerStateForDelete()
-              finalizeDestroyedPlayerState()
-            }
-          }
-          return
-        }
+        if (virtualRemove.handled) return
         // 检查是否在回收站
         const isInRecycleBin = currentSongListUUID === RECYCLE_BIN_UUID
 

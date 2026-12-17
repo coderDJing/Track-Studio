@@ -9,6 +9,7 @@ import type { useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { NETEASE_DOWNLOADED_UUID } from '@shared/netease'
 import { isQqPlaylistUuid } from '@shared/qqMusic'
+import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 
 type RuntimeStore = ReturnType<typeof useRuntimeStore>
 
@@ -57,7 +58,8 @@ const buildPaneStateWithSongList = (
 })
 
 const isPanePlaylistUUID = (uuid: string) => {
-  if (uuid === NETEASE_DOWNLOADED_UUID || isQqPlaylistUuid(uuid)) return true
+  if (uuid === NETEASE_DOWNLOADED_UUID || isQqPlaylistUuid(uuid) || isSavedSongFilterUuid(uuid))
+    return true
   if (/^(usb|desktop|serato|traktor|engineDj):/.test(uuid)) return true
   const type = libraryUtils.getLibraryTreeByUUID(uuid)?.type
   return type === 'songList' || type === 'setList' || type === 'mixtapeList'

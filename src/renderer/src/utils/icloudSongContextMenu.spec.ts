@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import type { ISongInfo } from 'src/types/globals'
 
 const invoke = vi.fn()
@@ -111,6 +112,7 @@ const song = (name: string): ISongInfo =>
   }) as ISongInfo
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   invoke.mockReset().mockImplementation(async (channel: string, relative: string) => {
     if (channel === 'icloud:prepare-local')
       return { ok: true, value: { relative, filePath: `/tmp/icloud/${relative}` } }

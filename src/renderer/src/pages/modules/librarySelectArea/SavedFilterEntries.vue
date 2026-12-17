@@ -21,10 +21,15 @@ import {
   activateSongsAreaPane,
   clearSongsAreaPaneBySongListUUID,
   replaceSongsAreaPaneSongList,
-  resolveSongsAreaPaneForLibraryClick
+  resolveSongsAreaPaneForLibraryClick,
+  showSongListInPane
 } from '@renderer/utils/songsAreaSplit'
+import type { SplitSongsAreaPaneKey } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
-import { exportLocalSavedFilterToFolder } from '../songsArea/composables/exportSavedFilter'
+import {
+  buildSavedFilterContextMenuArr,
+  runLocalSavedFilterMenuAction
+} from './savedFilterContextMenu'
 
 const filterIconStyle = { '--saved-filter-icon': `url("${filterIcon}")` }
 const props = defineProps<{
@@ -32,6 +37,7 @@ const props = defineProps<{
   sourceKey?: string
   externalScopeOptions?: SavedFilterScopeOption[]
   openExternalEntry?: (entry: SavedSongFilter) => void
+  openExternalEntryInPane?: (entry: SavedSongFilter, pane: SplitSongsAreaPaneKey) => void
 }>()
 const expansionKey =
   props.sourceLibrary === 'CuratedLibrary'
@@ -116,13 +122,7 @@ function startCreation() {
 async function showMenu(event: MouseEvent, entryId: string) {
   const libraryUuid = runtime.libraryTree.uuid
   const anchor = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
-  const menuArr = [
-    [{ menuName: 'savedFilters.edit' as const }],
-    ...(isDjSavedFilterLibrary(props.sourceLibrary)
-      ? []
-      : [[{ menuName: 'savedFilters.exportToFolder' as const }]]),
-    [{ menuName: 'savedFilters.remove' as const }]
-  ]
+  const menuArr = buildSavedFilterContextMenuArr(props.sourceLibrary)
   const result = await rightClickMenu({
     menuArr,
     clickEvent: event
@@ -130,14 +130,56 @@ async function showMenu(event: MouseEvent, entryId: string) {
   if (result === 'cancel' || libraryUuid !== runtime.libraryTree.uuid) return
   const entry = saved.get(libraryUuid, entryId)
   if (!entry) return
+  if (
+    result.menuName === 'playlist.showInLeftPane' ||
+    result.menuName === 'playlist.showInRightPane'
+  ) {
+    const pane: SplitSongsAreaPaneKey =
+      result.menuName === 'playlist.showInLeftPane' ? 'left' : 'right'
+    if (props.openExternalEntryInPane) {
+      props.openExternalEntryInPane(entry, pane)
+    } else {
+      runtime.selectedPlaylistIds = []
+      showSongListInPane(runtime, pane, entry.id)
+    }
+    return
+  }
   if (result.menuName === 'savedFilters.edit') {
     openEditor({ kind: 'edit', entryId, anchor })
     return
   }
-  if (result.menuName === 'savedFilters.exportToFolder') {
-    await exportLocalSavedFilterToFolder(entry, runtime)
+  if (result.menuName === 'savedFilters.duplicate') {
+    const duplicateName = `${entry.name} ${t('savedFilters.duplicateSuffix')}`.trim()
+    try {
+      const created = saved.save(
+        libraryUuid,
+        entry.sourceLibrary,
+        duplicateName,
+        {
+          scope: entry.scope,
+          targets: [...entry.targets],
+          filters: entry.filters,
+          groups: entry.groups
+        },
+        entry.sourceKey
+      )
+      setExpanded(true)
+      open(created)
+      await nextTick()
+      options.value?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus()
+    } catch {
+      await confirm({
+        title: t('common.error'),
+        content: [t('savedFilters.saveFailed')],
+        confirmShow: false
+      })
+    }
     return
   }
+  if (await runLocalSavedFilterMenuAction(result.menuName, entry, runtime)) {
+    return
+  }
+  if (result.menuName !== 'savedFilters.remove') return
   const decision = await confirm({
     confirmText: t('savedFilters.remove'),
     title: t('savedFilters.remove'),

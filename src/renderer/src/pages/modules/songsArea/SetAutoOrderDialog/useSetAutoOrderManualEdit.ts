@@ -2,15 +2,12 @@ import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import { t } from '@renderer/utils/translate'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import type { IMenu } from '../../../../../../types/globals'
-import {
-  buildSetAutoOrderPlans,
-  type SetAutoOrderOptions,
-  type SetAutoOrderPlans,
-  type SetAutoOrderSong
-} from '@shared/setAutoOrder'
+import type { SetAutoOrderPlans, SetAutoOrderSong } from '@shared/setAutoOrder'
+import { v4 as uuidV4 } from 'uuid'
 import {
   applySetOrderBlockEdit,
   expandBlockMemberIds,
+  normalizeSetOrderBlocks,
   setOrderBlockActionForOrderedIds,
   snapBlockInsertIndex,
   type SetOrderBlock
@@ -43,6 +40,7 @@ export function useSetAutoOrderManualEdit(params: {
   plans: ShallowRef<SetAutoOrderPlans | undefined>
   selectedIds: Ref<string[]>
   selectionAnchor: Ref<number>
+  selectionFocus: Ref<number>
   previewOrderIds: Ref<string[] | null>
   draggingIds: Ref<string[]>
   blocksDirty: Ref<boolean>
@@ -56,7 +54,7 @@ export function useSetAutoOrderManualEdit(params: {
   blockByItem: ComputedRef<Map<string, string>>
   rowsRoot: Readonly<Ref<HTMLElement | null>>
   viewportElement: Readonly<Ref<HTMLElement | null>>
-  resolveOrderOptions: () => SetAutoOrderOptions
+  onRecalculatePlans: () => void
 }) {
   const {
     tracks,
@@ -64,6 +62,7 @@ export function useSetAutoOrderManualEdit(params: {
     plans,
     selectedIds,
     selectionAnchor,
+    selectionFocus,
     previewOrderIds,
     draggingIds,
     blocksDirty,
@@ -77,7 +76,7 @@ export function useSetAutoOrderManualEdit(params: {
     blockByItem,
     rowsRoot,
     viewportElement,
-    resolveOrderOptions
+    onRecalculatePlans
   } = params
 
   function currentPreviewIds() {
@@ -89,6 +88,7 @@ export function useSetAutoOrderManualEdit(params: {
     const end = Math.max(from, to)
     selectedIds.value = ids.slice(start, end + 1)
     selectionAnchor.value = from
+    selectionFocus.value = to
   }
 
   function selectPreviewRow(event: MouseEvent, position: number) {
@@ -102,6 +102,7 @@ export function useSetAutoOrderManualEdit(params: {
       return
     }
     selectionAnchor.value = position
+    selectionFocus.value = position
     if (event.metaKey || event.ctrlKey) {
       const next = new Set(selectedIds.value)
       if (next.has(id)) next.delete(id)
@@ -201,6 +202,7 @@ export function useSetAutoOrderManualEdit(params: {
     draggingIds.value = moving
     selectedIds.value = moving.filter((itemId) => ids.includes(itemId))
     selectionAnchor.value = position
+    selectionFocus.value = position
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', moving.join(','))
     startGhostDrag(event, {
@@ -229,10 +231,26 @@ export function useSetAutoOrderManualEdit(params: {
       )
       return
     }
-    blocks.value = next
+    const nextWithIds = next.map((block) => (block.id.trim() ? block : { ...block, id: uuidV4() }))
+    blocks.value = nextWithIds
     blocksDirty.value = true
     if (previewOrderIds.value === null && tracks.value.length) {
-      plans.value = buildSetAutoOrderPlans(tracks.value, next, resolveOrderOptions())
+      const originalIds = tracks.value.map((song) => song.setItemId)
+      const normalizedOriginal = normalizeSetOrderBlocks(originalIds, nextWithIds)
+      const preservedInOriginal =
+        normalizedOriginal.length === nextWithIds.length &&
+        nextWithIds.every((block) =>
+          normalizedOriginal.some(
+            (item) =>
+              item.itemIds.length === block.itemIds.length &&
+              item.itemIds.every((id, idx) => id === block.itemIds[idx])
+          )
+        )
+      if (preservedInOriginal) {
+        onRecalculatePlans()
+      } else {
+        previewOrderIds.value = [...orderedPreviewIds.value]
+      }
     }
     if (op === 'lock') selectedIds.value = [...itemIds]
     notice.value = t(
@@ -250,6 +268,7 @@ export function useSetAutoOrderManualEdit(params: {
     if (!selectedIds.value.includes(id)) {
       selectedIds.value = [id]
       selectionAnchor.value = position
+      selectionFocus.value = position
     }
     const op = setOrderBlockActionForOrderedIds(
       orderedPreviewIds.value,

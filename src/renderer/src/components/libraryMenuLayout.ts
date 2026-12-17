@@ -41,6 +41,8 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
           ...section('common.menuPane', 'playlist.showInLeftPane', 'playlist.showInRightPane'),
           ...take(
             'playlist.autoMix',
+            'savedFilters.edit',
+            'savedFilters.duplicate',
             'library.createPlaylist',
             'library.createSetPlaylist',
             'library.pasteSet',
@@ -63,6 +65,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
     ...section(
       'common.menuExport',
       'tracks.exportTracks',
+      'savedFilters.exportToFolder',
       'library.exportSetPackage',
       'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks',
       'rekordboxXmlExport.menuExportSelectedTracks',
@@ -110,6 +113,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
     'tracks.deleteAllAbove',
     'playlist.emptyPlaylist',
     'playlist.deletePlaylist',
+    'savedFilters.remove',
     'common.delete',
     'recycleBin.permanentlyDelete'
   )

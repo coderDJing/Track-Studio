@@ -95,9 +95,7 @@ const verifyingSetDestination = ref(false)
 const creatingPlaylist = ref(false)
 const confirmBusy = computed(
   () =>
-    creatingPlaylist.value ||
-    verifyingSetDestination.value ||
-    (isSetDialog.value && Boolean(runtime.creatingSongListUUID))
+    creatingPlaylist.value || verifyingSetDestination.value || Boolean(runtime.creatingSongListUUID)
 )
 let flashTimer: ReturnType<typeof setInterval> | null = null
 // 歌单筛选关键词（仅匹配歌单名）
@@ -341,7 +339,7 @@ const contextmenuEvent = async (event: MouseEvent) => {
         type: result.menuName == 'library.createSetPlaylist' ? 'setList' : 'songList',
         dirName: ''
       })
-      runtime.dialogSelectedSongListUUID = isSetDialog.value ? '' : newUuid
+      runtime.dialogSelectedSongListUUID = ''
       selectedArea.value = 'tree'
     } else if (result.menuName == 'library.createMixtape') {
       const newUuid = uuidV4()
@@ -601,7 +599,8 @@ const confirmHandle = async () => {
     !selectedUuid ||
     !selectionVisible ||
     !selected ||
-    (isSetDialog.value && (selected.type !== 'setList' || !selected.dirName))
+    !isDialogListType(selected) ||
+    !selected.dirName
   ) {
     if (!flashArea.value) {
       flashBorder('selectSongList')

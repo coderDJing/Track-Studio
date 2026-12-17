@@ -747,6 +747,8 @@ onUnmounted(() => {
           variant="mini"
           :mini-more-menu-open="activeOverlay?.kind === 'menu'"
           :playing="isPlaying"
+          :has-prev="!!hostState?.hasPrev"
+          :has-next="!!hostState?.hasNext"
           :hide-playback-controls="runtime.setting.hiddenPlayControlArea"
           @pause="sendCommand({ type: 'pause' })"
           @play="sendCommand({ type: 'play' })"

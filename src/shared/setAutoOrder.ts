@@ -48,6 +48,9 @@ export const DEFAULT_SET_AUTO_ORDER_PRIORITY: SetAutoOrderPriority = 'balanced'
 export const isSetAutoOrderPriority = (value: unknown): value is SetAutoOrderPriority =>
   typeof value === 'string' && (SET_AUTO_ORDER_PRIORITIES as readonly string[]).includes(value)
 
+export const isSetAutoOrderHarmonyOption = (value: unknown): value is SetAutoOrderHarmonyOption =>
+  value === 'auto' || value === 'fuzzy' || value === 'mood'
+
 export type SetAutoOrderView = {
   mode: SetAutoOrderMode
   rowKey: string
@@ -81,8 +84,10 @@ export type SetAutoOrderRequest =
   | {
       playlistUuid: string
       action: 'preview'
-      options?: Pick<SetAutoOrderOptions, 'priority' | 'keepLast'>
+      options?: Pick<SetAutoOrderOptions, 'priority' | 'keepLast' | 'harmonyMode'>
+      draftBlocks?: SetOrderBlock[]
     }
+  | { playlistUuid: string; action: 'cancel-preview' }
   | { playlistUuid: string; action: 'remember-view'; view: SetAutoOrderView }
   | { playlistUuid: string; action: 'set-blocks'; op: 'lock' | 'unlock'; itemIds: string[] }
   | {
@@ -107,7 +112,10 @@ export type SetAutoOrderResult =
     }
   | { status: 'ordered'; undo: SetAutoOrderUndo }
   | { status: 'blocks-updated'; blocks: SetOrderBlock[] }
-  | { status: 'remembered' | 'restored' | 'unchanged' | 'conflict' | 'failed' | 'rejected' }
+  | {
+      status:
+        'remembered' | 'restored' | 'unchanged' | 'conflict' | 'failed' | 'rejected' | 'canceled'
+    }
 
 export type SetAutoOrderGridClip = {
   startSec: number

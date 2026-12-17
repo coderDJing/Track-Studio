@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
-import MixtapeHarmonyMode from '@renderer/components/mixtape/MixtapeHarmonyMode.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { t } from '@renderer/utils/translate'
 import type { HarmonyMode } from '@shared/mixtapeHarmony'
@@ -30,6 +29,8 @@ const emit = defineEmits<{
   chooseHarmonyMode: [harmonyMode: HarmonyMode]
 }>()
 
+const HARMONY_MODES: readonly HarmonyMode[] = ['fuzzy', 'mood']
+
 const effectiveHarmonyMode = computed<HarmonyMode>(() => {
   if (props.harmonyMode === 'fuzzy' || props.harmonyMode === 'mood') return props.harmonyMode
   return props.mode === 'steady' || props.mode === 'lower' ? 'fuzzy' : 'mood'
@@ -51,6 +52,12 @@ function onPrioritiesWheel(event: WheelEvent) {
   if (props.disabled) return
   const step = resolveWheelStep(event)
   if (step) emit('choosePriority', stepSetAutoOrderPriority(props.priority, step))
+}
+
+function onHarmonyWheel(event: WheelEvent) {
+  if (props.disabled) return
+  const step = resolveWheelStep(event)
+  if (step) emit('chooseHarmonyMode', step > 0 ? 'mood' : 'fuzzy')
 }
 </script>
 
@@ -87,10 +94,27 @@ function onPrioritiesWheel(event: WheelEvent) {
             {{ t(`playlist.setAutoOrderModes.${option}`) }}
           </bubbleBoxTrigger>
         </div>
-        <MixtapeHarmonyMode
-          :model-value="effectiveHarmonyMode"
-          @update:model-value="emit('chooseHarmonyMode', $event)"
-        />
+        <div
+          class="set-auto-order-segmented"
+          role="group"
+          :aria-label="t('mixtape.studio.harmonyMode')"
+          @wheel.prevent="onHarmonyWheel"
+        >
+          <bubbleBoxTrigger
+            v-for="option in HARMONY_MODES"
+            :key="option"
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            :data-harmony-mode="option"
+            :aria-pressed="effectiveHarmonyMode === option"
+            :disabled="disabled"
+            :title="t(`mixtape.studio.harmonyHint_${option}`)"
+            @click="emit('chooseHarmonyMode', option)"
+          >
+            {{ t(`mixtape.studio.harmony_${option}`) }}
+          </bubbleBoxTrigger>
+        </div>
       </div>
     </div>
 

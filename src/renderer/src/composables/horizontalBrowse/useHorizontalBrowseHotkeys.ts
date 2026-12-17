@@ -117,8 +117,9 @@ export const useHorizontalBrowseHotkeys = (params: UseHorizontalBrowseHotkeysPar
   const isEditModeActive = () => params.runtime.mainWindowBrowseMode === 'edit'
 
   const isHotkeysContextActive = (event: KeyboardEvent) => {
+    if (event.isComposing || event.keyCode === 229) return false
     if (!isDeckBrowseModeActive()) return false
-    if (resolveCurrentScope() !== WINDOW_GLOBAL_SCOPE) return false
+    if (params.runtime.confirmShow || resolveCurrentScope() !== WINDOW_GLOBAL_SCOPE) return false
     if (isHorizontalBrowseEditableTarget(event.target)) return false
     if (
       event.code === 'Space' &&
@@ -235,8 +236,11 @@ export const useHorizontalBrowseHotkeys = (params: UseHorizontalBrowseHotkeysPar
         emitPreviewMoveRequest('CuratedLibrary')
         return
       }
-      if (!isHorizontalBrowsePlayerControlHotkey(event)) {
+      if (code === 'KeyF') {
         stopKeyboardEvent(event)
+        return
+      }
+      if (!isHorizontalBrowsePlayerControlHotkey(event)) {
         return
       }
     }

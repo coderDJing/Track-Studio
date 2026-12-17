@@ -41,6 +41,7 @@ export function useSetAutoOrderSession(options: {
   blocks: ShallowRef<SetOrderBlock[]>
   selectedIds: Ref<string[]>
   selectionAnchor: Ref<number>
+  selectionFocus: Ref<number>
   previewOrderIds: Ref<string[] | null>
   draggingIds: Ref<string[]>
   blocksDirty: Ref<boolean>
@@ -75,6 +76,7 @@ export function useSetAutoOrderSession(options: {
     blocks,
     selectedIds,
     selectionAnchor,
+    selectionFocus,
     previewOrderIds,
     draggingIds,
     blocksDirty,
@@ -99,6 +101,9 @@ export function useSetAutoOrderSession(options: {
   function disposeSession() {
     disposed = true
     previewRequestSeq += 1
+    if (loading.value) {
+      void invoke({ action: 'cancel-preview' }).catch(() => {})
+    }
   }
 
   const currentOrderOptions = (): SetAutoOrderOptions => ({
@@ -110,6 +115,7 @@ export function useSetAutoOrderSession(options: {
   const invoke = (
     request:
       | Omit<Extract<SetAutoOrderRequest, { action: 'preview' }>, 'playlistUuid'>
+      | Omit<Extract<SetAutoOrderRequest, { action: 'cancel-preview' }>, 'playlistUuid'>
       | Omit<Extract<SetAutoOrderRequest, { action: 'set-blocks' }>, 'playlistUuid'>
       | Omit<Extract<SetAutoOrderRequest, { action: 'remember-view' }>, 'playlistUuid'>
       | Omit<Extract<SetAutoOrderRequest, { action: 'apply' }>, 'playlistUuid'>
@@ -162,27 +168,75 @@ export function useSetAutoOrderSession(options: {
     table.querySelector<HTMLButtonElement>(selector + ' button')?.focus({ preventScroll: true })
   }
 
-  function recalculateLocalPlans() {
+  async function recalculateLocalPlans() {
     if (!tracks.value.length) return
-    plans.value = buildSetAutoOrderPlans(tracks.value, blocks.value, currentOrderOptions())
-    previewOrderIds.value = null
+    if (tracks.value.length <= 9) {
+      plans.value = buildSetAutoOrderPlans(tracks.value, blocks.value, currentOrderOptions())
+      previewOrderIds.value = null
+      return
+    }
+    const seq = ++previewRequestSeq
+    loading.value = true
+    previewError.value = null
+    try {
+      const result = await invoke({
+        action: 'preview',
+        options: currentOrderOptions(),
+        ...(blocksDirty.value
+          ? {
+              draftBlocks: blocks.value.map((block) => ({
+                id: block.id,
+                itemIds: [...block.itemIds]
+              }))
+            }
+          : {})
+      })
+      if (disposed || seq !== previewRequestSeq) return
+      if (result.status !== 'preview') {
+        if (result.status === 'canceled') return
+        previewError.value = 'retry'
+        notice.value = t(
+          result.status === 'conflict'
+            ? 'playlist.setAutoOrderPreviewConflict'
+            : 'playlist.setAutoOrderPreviewFailed'
+        )
+        return
+      }
+      plans.value = result.plans
+      previewOrderIds.value = null
+    } catch (error) {
+      if (disposed || seq !== previewRequestSeq) return
+      console.error('[setList] recalculate auto-order plans failed', error)
+      previewError.value = 'retry'
+      notice.value = t('playlist.setAutoOrderPreviewFailed')
+    } finally {
+      if (!disposed && seq === previewRequestSeq) loading.value = false
+    }
   }
 
   async function loadPreview(message = '') {
     const seq = ++previewRequestSeq
     let viewToRestore = captureView()
+    const isReload = Boolean(viewToRestore)
     loading.value = true
     previewError.value = null
     notice.value = message
     try {
       const result = await invoke({
         action: 'preview',
-        ...(viewToRestore
-          ? { options: { priority: priority.value, keepLast: keepLast.value } }
+        ...(isReload
+          ? {
+              options: {
+                priority: priority.value,
+                keepLast: keepLast.value,
+                harmonyMode: harmonyMode.value
+              }
+            }
           : {})
       })
       if (disposed || seq !== previewRequestSeq) return
       if (result.status !== 'preview') {
+        if (result.status === 'canceled') return
         previewError.value = 'retry'
         notice.value = t(
           result.status === 'conflict'
@@ -205,6 +259,11 @@ export function useSetAutoOrderSession(options: {
       selectedIds.value = selectedIds.value.filter((id) =>
         result.tracks.some((song) => song.setItemId === id)
       )
+      if (!selectedIds.value.length) {
+        selectionAnchor.value = -1
+        selectionFocus.value = -1
+      }
+      if (!isReload) harmonyMode.value = 'auto'
       viewToRestore ??= result.savedView ?? undefined
       if (viewToRestore) {
         mode.value = viewToRestore.mode
@@ -369,6 +428,7 @@ export function useSetAutoOrderSession(options: {
     }
     selectedIds.value = []
     selectionAnchor.value = -1
+    selectionFocus.value = -1
   }
 
   async function choosePriority(next: SetAutoOrderPriority) {
@@ -378,6 +438,7 @@ export function useSetAutoOrderSession(options: {
     recalculateLocalPlans()
     selectedIds.value = []
     selectionAnchor.value = -1
+    selectionFocus.value = -1
   }
 
   async function chooseKeepLast(next: boolean) {
@@ -387,6 +448,7 @@ export function useSetAutoOrderSession(options: {
     recalculateLocalPlans()
     selectedIds.value = []
     selectionAnchor.value = -1
+    selectionFocus.value = -1
   }
 
   async function chooseHarmonyMode(next: HarmonyMode) {
@@ -396,11 +458,13 @@ export function useSetAutoOrderSession(options: {
     recalculateLocalPlans()
     selectedIds.value = []
     selectionAnchor.value = -1
+    selectionFocus.value = -1
   }
 
   return {
     undo,
     currentOrderOptions,
+    recalculateLocalPlans,
     loadPreview,
     close,
     locate,

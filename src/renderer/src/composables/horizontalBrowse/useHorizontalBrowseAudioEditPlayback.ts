@@ -88,17 +88,33 @@ export const useHorizontalBrowseAudioEditPlayback = (
   let playRequest = 0
   let playRequested = false
   let positionTimer: number | null = null
+  const handoffTimers = new Set<number>()
   let prepareToken = 0
+  let disposed = false
+
+  const clearHandoffTimers = () => {
+    for (const timer of handoffTimers) window.clearTimeout(timer)
+    handoffTimers.clear()
+  }
 
   let previewGeneration = 0
   let cuePreview: AudioBufferSourceNode | TransportPlayableSource | null = null
   const stopCuePreview = () => {
     previewGeneration++
-    if (!cuePreview) return
-    cuePreview.onended = null
-    cuePreview.stop()
-    cuePreview.disconnect()
+    const current = cuePreview
     cuePreview = null
+    if (!current) return
+    try {
+      current.onended = null
+      current.stop()
+    } catch {
+      /* 已停止或未启动 */
+    }
+    try {
+      current.disconnect()
+    } catch {
+      /* 已断开 */
+    }
   }
 
   const auditionCue = async (startSec: number, durationSec: number) => {
@@ -173,6 +189,7 @@ export const useHorizontalBrowseAudioEditPlayback = (
   }
 
   const ensureContext = (sampleRate?: number) => {
+    if (disposed) throw new Error('disposed')
     if (audioCtx && audioCtx.state !== 'closed') return audioCtx
     audioCtx = new AudioContext(sampleRate ? { sampleRate } : undefined)
     masterGain = audioCtx.createGain()
@@ -223,11 +240,12 @@ export const useHorizontalBrowseAudioEditPlayback = (
     }, 30)
   }
 
-  const decodeFile = async (filePath: string) => {
+  const decodeFile = async (filePath: string, token: number) => {
     const result = await window.electron.ipcRenderer.invoke(
       'mixtape:decode-for-transport',
       filePath
     )
+    if (disposed || token !== prepareToken) return null
     const pcmData = toFloat32Array(result?.pcmData)
     const sampleRate = Number(result?.sampleRate) || 44100
     const channels = Math.max(1, Number(result?.channels) || 1)
@@ -244,6 +262,7 @@ export const useHorizontalBrowseAudioEditPlayback = (
   }
 
   const prepare = async () => {
+    if (disposed) return
     const filePath = params.decodeFilePath.value
     const token = (prepareToken += 1)
     ready.value = false
@@ -255,18 +274,18 @@ export const useHorizontalBrowseAudioEditPlayback = (
     }
     preparing.value = true
     try {
-      const buffer = await decodeFile(filePath)
-      if (token !== prepareToken) return
+      const buffer = await decodeFile(filePath, token)
+      if (!buffer || disposed || token !== prepareToken) return
       sourceBuffer.value = buffer
       await ensureTransportSequencerWorkletModule(ensureContext(buffer.sampleRate))
-      if (token !== prepareToken) return
+      if (disposed || token !== prepareToken) return
       ready.value = true
     } catch {
-      if (token !== prepareToken) return
+      if (disposed || token !== prepareToken) return
       prepareError.value = 'prepare-failed'
       ready.value = false
     } finally {
-      if (token === prepareToken) preparing.value = false
+      if (!disposed && token === prepareToken) preparing.value = false
     }
   }
 
@@ -324,10 +343,16 @@ export const useHorizontalBrowseAudioEditPlayback = (
           previousGain.gain.setValueAtTime(1, startTime)
           previousGain.gain.linearRampToValueAtTime(0, end)
           previous.stop(end)
-          window.setTimeout(() => {
-            previous.disconnect()
-            previousGain.disconnect()
+          const timer = window.setTimeout(() => {
+            handoffTimers.delete(timer)
+            try {
+              previous.disconnect()
+            } catch {}
+            try {
+              previousGain.disconnect()
+            } catch {}
           }, 30)
+          handoffTimers.add(timer)
           gain.gain.setValueAtTime(0, startTime)
           gain.gain.linearRampToValueAtTime(1, end)
         } else {
@@ -448,7 +473,9 @@ export const useHorizontalBrowseAudioEditPlayback = (
   )
 
   onUnmounted(() => {
+    disposed = true
     prepareToken += 1
+    clearHandoffTimers()
     void stopPlayback(false)
     try {
       masterGain?.disconnect()

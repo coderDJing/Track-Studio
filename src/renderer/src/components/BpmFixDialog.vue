@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import hotkeys from 'hotkeys-js'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
@@ -26,6 +27,7 @@ useConfirmDialogPresence()
 const shell = useTemplateRef<HTMLElement>('shell')
 const error = ref('')
 const submitting = ref(false)
+const confirming = ref(false)
 const cancelling = ref(false)
 const applyFactor = ref<0.5 | 1 | 2>(1)
 const applyTarget = ref<number | ''>('')
@@ -129,14 +131,20 @@ const startDisabledHint = computed(() => {
   return ''
 })
 const start = async () => {
-  if (!canConfigure.value) return
+  if (!canConfigure.value || confirming.value) return
   if (isOverwriteAction.value) {
-    const answer = await confirm({
-      title: t('bpmFix.overwriteConfirmTitle'),
-      content: [t('bpmFix.overwriteConfirmBody')],
-      confirmText: t('bpmFix.start'),
-      destructive: true
-    })
+    confirming.value = true
+    let answer: string
+    try {
+      answer = await confirm({
+        title: t('bpmFix.overwriteConfirmTitle'),
+        content: [t('bpmFix.overwriteConfirmBody')],
+        confirmText: t('bpmFix.start'),
+        destructive: true
+      })
+    } finally {
+      confirming.value = false
+    }
     if (answer !== 'confirm' || !canConfigure.value) return
   }
   submitting.value = true
@@ -194,7 +202,16 @@ const onRowTargetWheel = (track: BpmFixTrack, event: WheelEvent) => {
 }
 
 const onWindowKeydown = (event: KeyboardEvent) => {
-  if (!dialogVisible.value || !snapshot.value || event.defaultPrevented || event.isComposing) return
+  if (
+    !dialogVisible.value ||
+    !snapshot.value ||
+    closing.value ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    hotkeys.getScope() !== titleId
+  )
+    return
   const mod = event.ctrlKey || event.metaKey
   if (mod && !event.altKey && !event.shiftKey && event.key === 'Enter') {
     if (

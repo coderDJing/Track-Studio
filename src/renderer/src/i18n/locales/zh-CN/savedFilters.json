@@ -15,6 +15,8 @@
     "name": "名称",
     "save": "保存",
     "edit": "编辑智能歌单",
+    "duplicate": "复制智能歌单",
+    "duplicateSuffix": "副本",
     "editNamed": "编辑智能歌单「{name}」",
     "independentOnHint": "此智能歌单单独保存列布局和排序。取消勾选可切回共用布局，列头筛选会保留。",
     "independentOffHint": "当前使用智能歌单的共用列布局和排序。勾选后可单独调整此歌单的布局和排序。",

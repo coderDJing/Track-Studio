@@ -24,6 +24,7 @@ import {
 } from '@shared/playbackRange'
 import { resolvePlaybackDeleteAllAboveTarget } from '@shared/playbackDeleteAllAbove'
 import { resolvePlaybackDeleteAllAboveLibraryType } from '@renderer/pages/modules/songPlayer/usePlayerDeleteAllAbove'
+import { adjacentPlayableSong } from '@renderer/utils/playbackQueue'
 import { isWindowsPathPlatform } from '@shared/filePathComparison'
 import { isQqDownloadsPlayback } from '@shared/qqMusic'
 import { removeQqPlayerDownloads } from '@renderer/utils/qqMusicSourceActions'
@@ -155,6 +156,22 @@ export function useMiniPlayerHost(params: {
     const keys = aboveKeys.value
     return previous?.keys === keys ? previous : { keys, id: crypto.randomUUID() }
   })
+  const hasPrev = computed(
+    () =>
+      !!adjacentPlayableSong(
+        params.runtime.playingData.playingSongListData,
+        params.runtime.playingData.playingSong,
+        -1
+      )
+  )
+  const hasNext = computed(
+    () =>
+      !!adjacentPlayableSong(
+        params.runtime.playingData.playingSongListData,
+        params.runtime.playingData.playingSong,
+        1
+      )
+  )
   const matchesTrack = (target: string) => {
     const { playingSongListUUID, playingSong } = params.runtime.playingData
     return !!target && target === miniPlayerTrackTarget(playingSongListUUID, playingSong)
@@ -182,6 +199,8 @@ export function useMiniPlayerHost(params: {
       canDeleteAllAbove: aboveCount > 0,
       deleteAllAboveCount: aboveCount,
       aboveRevision: aboveRevision.value.id,
+      hasPrev: hasPrev.value,
+      hasNext: hasNext.value,
       taskProgress: params.runtime.bottomInfoTaskProgress
     })
   }
@@ -401,6 +420,8 @@ export function useMiniPlayerHost(params: {
       currentTrack.value,
       playbackTarget.value,
       isMiniPlayerOpen.value ? aboveRevision.value.id : '',
+      hasPrev.value,
+      hasNext.value,
       params.runtime.playingData.playingSong?.hotCues,
       params.runtime.playingData.playingSong?.memoryCues,
       params.runtime.playingData.playingSong?.songStructure,

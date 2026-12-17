@@ -3,6 +3,8 @@ import type { ISongInfo } from 'src/types/globals'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import type { WebAudioPlayer } from './webAudioPlayer'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
+import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { exportTracksToFolder, showFolderExportSummary } from '@renderer/utils/folderExport'
 import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
@@ -63,7 +65,20 @@ export async function exportPlayingSong(
       ? { listUUID, itemIds: removedSetItemIds }
       : { listUUID, paths: removedPaths }
   )
-  const changedUuids = resolvePlaybackChangedPlaylistUuids(listUUID, song)
+  const savedSourceUuid =
+    removedSetItemIds?.length && isSavedSongFilterUuid(listUUID)
+      ? String(song.savedFilterSourceUuid || '').trim()
+      : ''
+  if (savedSourceUuid && savedSourceUuid !== listUUID && removedSetItemIds?.length) {
+    emitter.emit('songsRemoved', { listUUID: savedSourceUuid, itemIds: removedSetItemIds })
+    emitter.emit('setList/itemsChanged', { uuids: [savedSourceUuid] })
+  }
+  const changedUuids = [
+    ...new Set([
+      ...resolvePlaybackChangedPlaylistUuids(listUUID, song),
+      ...(removedPaths?.length ? [RECYCLE_BIN_UUID] : [])
+    ])
+  ]
   if (changedUuids.length > 0) {
     emitter.emit('playlistContentChanged', { uuids: changedUuids })
   }

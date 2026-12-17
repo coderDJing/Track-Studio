@@ -22,6 +22,8 @@ import { requestBackgroundTaskExecution } from '../backgroundOrchestrator'
 import { log } from '../../log'
 import { resolveAbsoluteFilePath } from '../../libraryCacheDb/pathResolvers'
 import { moveFileToRecycleBin } from '../../recycleBinService'
+import { invalidatePlaylistViewSnapshotsByPaths } from '../playlistViewSnapshotService'
+import { markGlobalSongSearchDirty } from '../globalSongSearch'
 import { enumerateLibraryTracks, type LibraryTrack } from './libraryTracks'
 import {
   DEFAULT_LOW_BITRATE_KBPS,
@@ -728,10 +730,20 @@ const moveTracksToRecycleBin = async (
   refs: CollectionHealthTrackRef[],
   skipTrack?: LibraryTrack,
   verify?: Awaited<ReturnType<typeof applyDuplicateCueReview>>
-): Promise<CollectionHealthActionFailure[]> => {
+): Promise<{
+  failed: CollectionHealthActionFailure[]
+  removed: string[]
+  removedPlaylistUuids: string[]
+}> => {
   const failed: CollectionHealthActionFailure[] = []
+  const removed: string[] = []
+  const removedUuids = new Set<string>()
   const listRootByDirCache = new Map<string, string | null>()
   const seen = new Set<string>()
+  const recordRemoved = (track: LibraryTrack) => {
+    removed.push(track.absFilePath)
+    if (track.songListUuid) removedUuids.add(track.songListUuid)
+  }
   for (const ref of refs) {
     const track = resolveRef(current, ref)
     if (!track) {
@@ -751,11 +763,16 @@ const moveTracksToRecycleBin = async (
       })
       if (result.status === 'failed') {
         failed.push({ filePath: track.absFilePath, error: result.error || 'recycle-bin-failed' })
-        if (result.destPath) removeTrackFromSession(current, runtimeKey)
+        if (result.destPath) {
+          recordRemoved(track)
+          removeTrackFromSession(current, runtimeKey)
+        }
         continue
       }
       if (verify && result.status === 'skipped') {
         failed.push({ filePath: track.absFilePath, error: 'duplicate-file-changed' })
+      } else if (result.status !== 'skipped') {
+        recordRemoved(track)
       }
       removeTrackFromSession(current, runtimeKey)
     } catch (error) {
@@ -765,7 +782,11 @@ const moveTracksToRecycleBin = async (
       })
     }
   }
-  return failed
+  if (removed.length > 0) {
+    invalidatePlaylistViewSnapshotsByPaths(removed)
+    markGlobalSongSearchDirty()
+  }
+  return { failed, removed, removedPlaylistUuids: [...removedUuids] }
 }
 
 function resolveCueMergeGroup(requestId: number, groupId: string, keepFilePath: string) {
@@ -823,14 +844,22 @@ export async function removeDuplicateTracks(
       stillCurrent
     )
     const refs = tracks.slice(1).map((t) => ({ listRoot: t.listRoot, filePath: t.absFilePath }))
-    const failed = await moveTracksToRecycleBin(current, refs, tracks[0], verify)
-    if (session !== current || current.closed) return { snapshot: baseline, failed }
+    const { failed, removed, removedPlaylistUuids } = await moveTracksToRecycleBin(
+      current,
+      refs,
+      tracks[0],
+      verify
+    )
+    const removedPayload = removed.length ? { removed, removedPlaylistUuids } : {}
+    if (session !== current || current.closed) {
+      return { snapshot: baseline, failed, ...removedPayload }
+    }
     recomputeFastChecks(current)
     current.noCoverDirty = true
     current.corruptDirty = true
     recomputeDuplicates(current)
     scheduleEmit(current, true)
-    return { snapshot: latestSnapshot ?? baseline, failed }
+    return { snapshot: latestSnapshot ?? baseline, failed, ...removedPayload }
   } finally {
     mergingGroups.delete(groupId)
   }
@@ -842,14 +871,21 @@ export async function removeCollectionHealthTracks(params: {
 }): Promise<CollectionHealthActionResponse | null> {
   const current = touchSession()
   if (!current || current.requestId !== params.requestId) return null
-  const failed = await moveTracksToRecycleBin(current, params.tracks)
+  const { failed, removed, removedPlaylistUuids } = await moveTracksToRecycleBin(
+    current,
+    params.tracks
+  )
   recomputeFastChecks(current)
   current.noCoverDirty = true
   current.corruptDirty = true
   recomputeDuplicates(current)
   scheduleEmit(current, true)
   if (!latestSnapshot) return null
-  return { snapshot: latestSnapshot, failed }
+  return {
+    snapshot: latestSnapshot,
+    failed,
+    ...(removed.length ? { removed, removedPlaylistUuids } : {})
+  }
 }
 
 /** 动作模块改完磁盘/标签后调用：曲目对象已就地更新，这里只负责重算与广播。 */

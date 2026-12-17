@@ -1,9 +1,15 @@
 import type { IMetadataAutoFillSummary } from 'src/types/globals'
+import { t } from './translate'
+
+let autoFillInFlight = false
 
 export async function invokeMetadataAutoFill(
   filePaths: string[],
   progressId?: string
 ): Promise<IMetadataAutoFillSummary | null> {
+  if (autoFillInFlight) {
+    throw new Error(t('import.waitForTask'))
+  }
   const uniquePaths = Array.from(
     new Set(
       (filePaths || [])
@@ -14,13 +20,18 @@ export async function invokeMetadataAutoFill(
   if (!uniquePaths.length) {
     return null
   }
-  const payload = {
-    filePaths: uniquePaths,
-    progressId: progressId || `metadata_auto_${Date.now()}`
+  autoFillInFlight = true
+  try {
+    const payload = {
+      filePaths: uniquePaths,
+      progressId: progressId || `metadata_auto_${Date.now()}`
+    }
+    const summary = (await window.electron.ipcRenderer.invoke(
+      'metadata:autoFill',
+      payload
+    )) as IMetadataAutoFillSummary
+    return summary
+  } finally {
+    autoFillInFlight = false
   }
-  const summary = (await window.electron.ipcRenderer.invoke(
-    'metadata:autoFill',
-    payload
-  )) as IMetadataAutoFillSummary
-  return summary
 }

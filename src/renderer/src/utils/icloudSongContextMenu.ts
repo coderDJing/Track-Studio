@@ -23,6 +23,7 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import { promptTrackAnalysisSelection } from '@renderer/utils/trackReanalysis'
 import { showTrackReanalysisRuntimeBlockedHint } from '@renderer/utils/trackReanalysisRuntimeGate'
 import { t } from '@renderer/utils/translate'
+import { useRuntimeStore } from '@renderer/stores/runtime'
 import { icloudLocalActionError, prepareIcloudSongsForLocalAction } from './icloudPrepareLocal'
 import type { ConvertOptions } from '@renderer/components/audioConvertDialog.types'
 import type { IMenu, ISongInfo } from '../../../types/globals'
@@ -404,11 +405,21 @@ export async function handleIcloudSongMenuChoice(params: {
   }
 
   if (params.menuName === 'metadata.autoFillMenu') {
+    const runtime = useRuntimeStore()
+    if (runtime.isProgressing) {
+      await showHint(t('import.waitForTask'))
+      return
+    }
     if (!songs.length || !(await acceptRisk('icloud.confirmRewrite', 'metadata.autoFillMenu')))
       return
     const prepared = await prepareSelected(songs, params.onLocalized)
     if (!prepared) return
+    if (runtime.isProgressing) {
+      await showHint(t('import.waitForTask'))
+      return
+    }
     let summary: Awaited<ReturnType<typeof invokeMetadataAutoFill>>
+    runtime.isProgressing = true
     try {
       summary = await invokeMetadataAutoFill(prepared.map((song) => song.filePath))
     } catch (reason) {
@@ -416,6 +427,8 @@ export async function handleIcloudSongMenuChoice(params: {
         reason instanceof Error && reason.message ? reason.message : t('icloud.errors.failed')
       )
       return
+    } finally {
+      runtime.isProgressing = false
     }
     if (!summary) {
       await showHint(t('metadata.autoFillNoEligible'))
@@ -495,13 +508,14 @@ export async function handleIcloudSongMenuChoice(params: {
   }
 
   if (params.menuName === 'tracks.detectAudioQuality') {
-    const prepared = await prepareIcloudSongsForLocalAction(params.songs)
-    if (!prepared?.length) {
-      await reportFailure(params.songs)
-      return
-    }
-    const target = prepared[0]
-    await detectAudioQualityForFile({ filePath: target.filePath, songTitle: target.title })
+    const target = anchorSong(songs, params.anchor)
+    if (!target) return
+    const prepared = await prepareSelected([target], params.onLocalized)
+    if (!prepared?.length) return
+    await detectAudioQualityForFile({
+      filePath: prepared[0].filePath,
+      songTitle: prepared[0].title
+    })
     return
   }
   if (params.menuName === 'tracks.convertFormat') {

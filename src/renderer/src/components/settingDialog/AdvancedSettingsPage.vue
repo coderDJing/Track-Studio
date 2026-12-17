@@ -15,7 +15,7 @@ import BooleanSettingRow from './BooleanSettingRow.vue'
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
 
-const { runtime, setSetting, cancel, isDevOrPrerelease } = ctx
+const { runtime, setSetting, closeImmediately, isDevOrPrerelease } = ctx
 const { songFingerprintListLength, clearingFingerprintLibrary, clearTracksFingerprintLibrary } =
   useFingerprintLibrary(runtime)
 const { clearingDirtyData, clearingAnalysisRuntime, clearLibraryDirtyData, clearAnalysisRuntime } =
@@ -29,7 +29,7 @@ onUnmounted(() => {
 })
 
 const openCloudSyncSettings = () => {
-  cancel()
+  closeImmediately()
   window.dispatchEvent(new CustomEvent('openDialogFromChild', { detail: 'cloudSync.settings' }))
 }
 

@@ -21,6 +21,10 @@ import { probeAudioOffMainThread } from './probeWorker'
 import { moveFileToRecycleBin } from '../../recycleBinService'
 
 vi.mock('../backgroundOrchestrator', () => ({ requestBackgroundTaskExecution: vi.fn() }))
+vi.mock('../playlistViewSnapshotService', () => ({
+  invalidatePlaylistViewSnapshotsByPaths: vi.fn()
+}))
+vi.mock('../globalSongSearch', () => ({ markGlobalSongSearchDirty: vi.fn() }))
 vi.mock('../libraryMerge/runtime', () => ({ isLibraryMergeMutationLocked: () => false }))
 vi.mock('../../recycleBinService', () => ({ moveFileToRecycleBin: vi.fn() }))
 vi.mock('./duplicateCueReview', () => ({ clearDuplicateCueReviews: vi.fn() }))
