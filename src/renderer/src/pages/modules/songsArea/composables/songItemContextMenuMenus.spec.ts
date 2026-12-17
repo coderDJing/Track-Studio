@@ -75,7 +75,7 @@ describe('NetEase song context menus: re-analyze availability', () => {
 
 describe('local smart playlist context menus', () => {
   it.each(['FilterLibrary', 'CuratedLibrary'] as const)(
-    'exposes the full track menu except deleteAllAbove for %s smart playlists',
+    'exposes the full track menu including deleteAllAbove for %s smart playlists',
     (sourceLibrary) => {
       const names = menuNames(createSavedFilterMenuArr(sourceLibrary))
       expect(names).toContain('tracks.exportTracks')
@@ -91,13 +91,13 @@ describe('local smart playlist context menus', () => {
       expect(names).toContain('library.addToSet')
       expect(names).toContain('library.addToMixtape')
       expect(names).toContain('tracks.deleteTracks')
+      expect(names).toContain('tracks.deleteAllAbove')
       expect(names).toContain('tracks.editMetadata')
       expect(names).toContain('metadata.autoFillMenu')
       expect(names).toContain('tracks.convertFormat')
       expect(names).toContain('tracks.clearTrackCache')
       expect(names).toContain('stemSeparation.menu')
       expect(names).toContain('bpmFix.menu')
-      expect(names).not.toContain('tracks.deleteAllAbove')
     }
   )
 

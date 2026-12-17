@@ -107,6 +107,8 @@ const handleCuePanelMemoryCuePress = async (payload: {
   sec: number
   key: string
   engineCue?: EngineMemoryCueAddress
+  isLoop?: boolean
+  loopEndSec?: number
 }) => {
   if (useLocalEditor.value && payload.deck === 'top') {
     if (shift.active) return shift.select('memory-' + payload.key)
@@ -114,7 +116,10 @@ const handleCuePanelMemoryCuePress = async (payload: {
     return
   }
   if (!useLocalEditor.value || payload.deck !== 'top') {
-    await model.handleDeckMemoryCueRecallPress(payload.deck, payload.sec, payload.engineCue)
+    await model.handleDeckMemoryCueRecallPress(payload.deck, payload.sec, payload.engineCue, {
+      isLoop: payload.isLoop,
+      loopEndSec: payload.loopEndSec
+    })
   }
 }
 
@@ -130,12 +135,20 @@ const handleCuePanelMemoryCueDelete = async (payload: {
   deck: DeckKey
   sec: number
   engineCue?: EngineMemoryCueAddress
+  isLoop?: boolean
+  loopEndSec?: number
 }) => {
   if (useLocalEditor.value && payload.deck === 'top') {
-    model.audioEdit.deleteMemoryCue(payload.sec)
+    model.audioEdit.deleteMemoryCue(payload.sec, {
+      isLoop: payload.isLoop,
+      loopEndSec: payload.loopEndSec
+    })
     return
   }
-  await model.handleDeckMemoryCueDelete(payload.deck, payload.sec, payload.engineCue)
+  await model.handleDeckMemoryCueDelete(payload.deck, payload.sec, payload.engineCue, {
+    isLoop: payload.isLoop,
+    loopEndSec: payload.loopEndSec
+  })
 }
 
 const handleTopMemoryCueCreate = () => {

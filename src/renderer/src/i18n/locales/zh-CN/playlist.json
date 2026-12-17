@@ -73,14 +73,37 @@
     "setAutoOrderModes": {
       "steady": "平稳",
       "raise": "渐强",
-      "lower": "渐弱"
+      "lower": "渐弱",
+      "peak": "冲顶",
+      "wave": "波浪"
     },
+    "setAutoOrderModeHints": {
+      "steady": "保持整体能量平稳连贯，优先按速度与调性顺滑衔接",
+      "raise": "从暖场一路递进推高能量，上升沿启用提能换调手法",
+      "lower": "从高能量逐步舒缓回落，适合收场过渡",
+      "peak": "暖场铺垫至中后段冲顶主高峰，尾段自然回落收尾",
+      "wave": "多波次起伏递进推高，波谷留出呼吸感"
+    },
+    "setAutoOrderPriorityLabel": "排歌重心",
+    "setAutoOrderPriorities": {
+      "balanced": "均衡",
+      "harmonic": "调性优先",
+      "tempoEnergy": "速度与能量优先"
+    },
+    "setAutoOrderPriorityHints": {
+      "balanced": "兼顾速度衔接、调性相容与目标能量曲线",
+      "harmonic": "优先保证调性和谐与上升沿情绪升调，放宽微幅速度差",
+      "tempoEnergy": "严格贴合目标能量弧线并收紧相邻曲目速度跨度"
+    },
+    "setAutoOrderKeepLast": "锁定压轴曲",
+    "setAutoOrderKeepLastHint": "固定当前最后一首（或末尾排歌块）作为压轴收尾，并优化前一首向它的速度与调性衔接",
     "setAutoOrderPreview": "排歌顺序预览",
     "setAutoOrderViewSaveFailed": "未能保存这张 SET 的排歌浏览位置。",
     "setAutoOrderLocateMiss": "当前 SET 中找不到这条曲目。",
     "setAutoOrderCoverageHint": "分数越高，高能量状态在整首歌中占得越多。",
     "setAutoOrderDriveHint": "分数越高，整首歌持续向前推进的感觉越强。",
     "setAutoOrderOpener": "开场",
+    "setAutoOrderCloser": "压轴",
     "setAutoOrderApply": "应用顺序",
     "setAutoOrderEmpty": "这个 SET 还没有曲目",
     "setAutoOrderMixedEnergy": "包含多个能量算法版本，能量只在同一版本的曲目之间比较。",
@@ -116,7 +139,7 @@
     "setAutoOrderSelectedUnlockHint": "右键可解除排歌块",
     "setAutoOrderDiscardTitle": "放弃未应用的调整",
     "setAutoOrderDiscardLeaveContent": "当前有尚未应用的手动排序或排歌块调整，离开后会丢失这些修改。",
-    "setAutoOrderDiscardModeContent": "切换能量曲线模式会重新计算预览顺序，当前的手动拖动顺序将会丢失（已锁定的排歌块会保留）。",
+    "setAutoOrderDiscardModeContent": "切换排歌设置会重新计算预览顺序，当前的手动拖动顺序将会丢失（已锁定的排歌块会保留）。",
     "setAutoOrderDiscardConfirm": "放弃调整",
     "setAutoOrderContinueEdit": "继续调整",
     "setDurationTitle": "计算 SET 时长",

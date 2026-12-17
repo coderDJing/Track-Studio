@@ -9,6 +9,7 @@ import {
 import confirm from '@renderer/components/confirmDialog'
 import rekordboxDesktopTargetDialog from '@renderer/components/rekordboxDesktopTargetDialog'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import emitter from '@renderer/utils/mitt'
 import { ensureRekordboxDesktopWriteAvailable } from '@renderer/utils/rekordboxDesktopWriteAvailability'
 import {
   buildRekordboxSourceCacheKey,
@@ -83,28 +84,40 @@ const openTargetDialog = async (params: {
 const refreshDesktopTreeAfterSuccess = async (summary: RekordboxDesktopPlaylistSuccessSummary) => {
   clearRekordboxSourceCachesByKind('desktop')
   const runtime = useRuntimeStore()
-  if (runtime.pioneerDeviceLibrary.selectedSourceKind !== 'desktop') return
+  let activeSourceKey = ''
+  if (runtime.pioneerDeviceLibrary.selectedSourceKind === 'desktop') {
+    activeSourceKey = runtime.pioneerDeviceLibrary.selectedSourceKey
+    try {
+      const result = (await window.electron.ipcRenderer.invoke(
+        buildRekordboxSourceChannel('desktop', 'load-tree')
+      )) as {
+        treeNodes?: IPioneerPlaylistTreeNode[]
+      }
+      if (runtime.pioneerDeviceLibrary.selectedSourceKind === 'desktop') {
+        const treeNodes = Array.isArray(result?.treeNodes) ? result.treeNodes : []
+        const sourceCacheKey = buildRekordboxSourceCacheKey({
+          sourceKind: 'desktop',
+          sourceKey: runtime.pioneerDeviceLibrary.selectedSourceKey,
+          rootPath: runtime.pioneerDeviceLibrary.selectedSourceRootPath,
+          libraryType: runtime.pioneerDeviceLibrary.selectedLibraryType || 'masterDb'
+        })
+        setCachedRekordboxSourceTree(sourceCacheKey, treeNodes, {
+          selectedPlaylistId: summary.playlistId
+        })
+        runtime.pioneerDeviceLibrary.treeNodes = treeNodes
+        runtime.pioneerDeviceLibrary.selectedPlaylistId = summary.playlistId
+        runtime.pioneerDeviceLibrary.loading = false
+      }
+    } catch {}
+  }
 
-  try {
-    const result = (await window.electron.ipcRenderer.invoke(
-      buildRekordboxSourceChannel('desktop', 'load-tree')
-    )) as {
-      treeNodes?: IPioneerPlaylistTreeNode[]
-    }
-    const treeNodes = Array.isArray(result?.treeNodes) ? result.treeNodes : []
-    const sourceCacheKey = buildRekordboxSourceCacheKey({
-      sourceKind: 'desktop',
-      sourceKey: runtime.pioneerDeviceLibrary.selectedSourceKey,
-      rootPath: runtime.pioneerDeviceLibrary.selectedSourceRootPath,
-      libraryType: runtime.pioneerDeviceLibrary.selectedLibraryType || 'masterDb'
-    })
-    setCachedRekordboxSourceTree(sourceCacheKey, treeNodes, {
-      selectedPlaylistId: summary.playlistId
-    })
-    runtime.pioneerDeviceLibrary.treeNodes = treeNodes
-    runtime.pioneerDeviceLibrary.selectedPlaylistId = summary.playlistId
-    runtime.pioneerDeviceLibrary.loading = false
-  } catch {}
+  emitter.emit('rekordbox-desktop:playlist-content-changed', 'desktop::')
+  emitter.emit('dj-library:refresh-selected-playlist', {
+    sourceKind: 'desktop',
+    sourceKey: activeSourceKey || undefined,
+    playlistId: summary.playlistId,
+    skipSavedFilter: true
+  })
 }
 
 const showSuccessSummary = async (
@@ -178,8 +191,14 @@ const cleanupCopiedTracks = async (filePaths: string[]) => {
   } catch {}
 }
 
-const runCreateRequest = async (request: RekordboxDesktopPlaylistRequest) => {
-  if (!(await ensureRekordboxDesktopWriteAvailable('write'))) {
+const runCreateRequest = async (
+  request: RekordboxDesktopPlaylistRequest,
+  options?: { skipWriteAvailabilityCheck?: boolean }
+) => {
+  if (
+    !options?.skipWriteAvailabilityCheck &&
+    !(await ensureRekordboxDesktopWriteAvailable('write'))
+  ) {
     return null
   }
 
@@ -262,15 +281,18 @@ export const openRekordboxDesktopPlaylistForSelectedTracks = async (params: {
     return null
   }
 
-  const summary = await runCreateRequest({
-    jobId: buildJobId(),
-    target,
-    source: {
-      kind: 'selected-tracks',
-      songListUUID: params.songListUUID,
-      tracks: copyResponse.summary.copiedTracks
-    }
-  })
+  const summary = await runCreateRequest(
+    {
+      jobId: buildJobId(),
+      target,
+      source: {
+        kind: 'selected-tracks',
+        songListUUID: params.songListUUID,
+        tracks: copyResponse.summary.copiedTracks
+      }
+    },
+    { skipWriteAvailabilityCheck: true }
+  )
   if (!summary) {
     await cleanupCopiedTracks(copyResponse.summary.copiedTracks.map((item) => item.filePath))
     return null
@@ -346,15 +368,18 @@ export const openRekordboxDesktopPlaylistForPlaylist = async (params: {
     return null
   }
 
-  const summary = await runCreateRequest({
-    jobId: buildJobId(),
-    target,
-    source: {
-      kind: 'selected-tracks',
-      songListUUID: params.songListUUID,
-      tracks: copyResponse.summary.copiedTracks
-    }
-  })
+  const summary = await runCreateRequest(
+    {
+      jobId: buildJobId(),
+      target,
+      source: {
+        kind: 'selected-tracks',
+        songListUUID: params.songListUUID,
+        tracks: copyResponse.summary.copiedTracks
+      }
+    },
+    { skipWriteAvailabilityCheck: true }
+  )
   if (!summary) {
     await cleanupCopiedTracks(copyResponse.summary.copiedTracks.map((item) => item.filePath))
     return null

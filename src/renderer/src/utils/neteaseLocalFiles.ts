@@ -90,16 +90,28 @@ export const deleteNeteaseLocalFiles = async (
     })
     if (answer !== 'confirm') return false
   }
-  const result = await invoke<NeteaseDeleteLocalResult>('netease:delete-local', { songIds: ids })
-  if (result.removed > 0) refreshNeteaseViews()
-  if (result.setProtectionFailed > 0) {
+  try {
+    const result = await invoke<NeteaseDeleteLocalResult>('netease:delete-local', { songIds: ids })
+    if (result.removed > 0) refreshNeteaseViews()
+    if (result.setProtectionFailed > 0) {
+      await confirm({
+        title: t('netease.removeLocalFile'),
+        content: [
+          t('netease.deleteLocalSetProtectionFailed', { count: result.setProtectionFailed })
+        ],
+        confirmShow: false
+      })
+    }
+    return result.removed > 0
+  } catch (error) {
+    const message = error instanceof Error ? error.message : t('common.unknownError')
     await confirm({
       title: t('netease.removeLocalFile'),
-      content: [t('netease.deleteLocalSetProtectionFailed', { count: result.setProtectionFailed })],
+      content: [message],
       confirmShow: false
     })
+    return false
   }
-  return result.removed > 0
 }
 
 type NeteaseDownloadOutcome = {
@@ -121,8 +133,29 @@ export const downloadNeteaseTracks = async (songIds: string[]): Promise<boolean>
     const result = await invoke<NeteaseDownloadOutcome>('netease:ensure-downloaded', {
       songIds: ids
     })
-    refreshNeteaseViews()
+    if ((result?.items?.length ?? 0) > 0) refreshNeteaseViews()
+    const failed = Array.isArray(result?.failed) ? result.failed : []
+    if (failed.length > 0) {
+      const reasons = failed
+        .map((entry) => String(entry?.error || '').trim())
+        .filter(Boolean)
+        .slice(0, 3)
+      await confirm({
+        title: t('netease.downloadFailedTitle'),
+        content: reasons.length > 0 ? reasons : [t('common.unknownError')],
+        confirmShow: false
+      })
+      return false
+    }
     return isFullyDownloaded(result)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : t('common.unknownError')
+    await confirm({
+      title: t('netease.downloadFailedTitle'),
+      content: [message],
+      confirmShow: false
+    })
+    return false
   } finally {
     runtime.isProgressing = false
   }

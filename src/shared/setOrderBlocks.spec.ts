@@ -4,6 +4,7 @@ import {
   applySetOrderBlockEdit,
   expandBlockMemberIds,
   normalizeSetOrderBlocks,
+  searchUnitOrder,
   setOrderBlockActionForOrderedIds,
   setOrderBlockMenuAction,
   snapBlockInsertIndex
@@ -87,5 +88,32 @@ describe('set order blocks', () => {
     expect(snapBlockInsertIndex(songs, ['a'], 3)).toBe(4)
     expect(snapBlockInsertIndex(songs, ['c'], 2)).toBe(2)
     expect(snapBlockInsertIndex(songs, ['a'], 5)).toBe(4)
+  })
+
+  it('relocates variable-width blocks globally and honors pinLast on the large-set unit search path', () => {
+    // 17 units (15 free > EXACT_SET_ORDER_LIMIT = 13), including width-2 and width-3 blocks.
+    // Ideal unit sequence is [0, 1, 2, ..., 16]; seed displaces a width-3 block from index 2 to index 14.
+    const widths = [1, 1, 3, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 2]
+    const totalSlots = widths.reduce((sum, w) => sum + w, 0)
+    const idealStarts = new Array<number>(widths.length)
+    let cursor = 0
+    for (let u = 0; u < widths.length; u += 1) {
+      idealStarts[u] = cursor
+      cursor += widths[u]
+    }
+    const seed = [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 2, 15, 16]
+    const result = searchUnitOrder(
+      widths,
+      {
+        fits: (start, width) => start >= 0 && start + width <= totalSlots,
+        edge: (from, to) => (to === from + 1 ? 0 : 500 + Math.abs(to - from) * 40),
+        position: (unit, start) => Math.abs(start - idealStarts[unit]) * 25,
+        movement: (unit, start) => Number(start !== seed.indexOf(unit))
+      },
+      [seed],
+      true,
+      true
+    )
+    expect(result).toEqual(Array.from({ length: widths.length }, (_, i) => i))
   })
 })

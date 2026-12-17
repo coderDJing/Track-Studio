@@ -327,7 +327,9 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     if (runtime.songsArea.songListUUID !== songListUUID) {
       runtime.songsArea.songListUUID = songListUUID
     }
+    await nextTick()
     emitter.emit('songsArea/focus-song', {
+      pane: runtime.songsAreaPanels.activePane,
       songListUUID,
       filePath: hit.filePath,
       autoPlay: false,

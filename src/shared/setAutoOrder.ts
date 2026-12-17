@@ -1,18 +1,52 @@
-import { normalizeCamelotKey } from './keyDisplay'
-import { harmonyDistance, harmonyMove, type HarmonyMode } from './mixtapeHarmony'
+import type { HarmonyMode } from './mixtapeHarmony'
+import {
+  FUZZY_HARMONIC,
+  KEY_COUNT,
+  MOOD_HARMONIC,
+  compareOrderPair,
+  compileOrderPairMatrices,
+  getSetAutoOrderEnergy,
+  orderKeyDistance,
+  readOrderTrack,
+  resolveOrderTrackTempos,
+  type OrderParsedTrack
+} from './setAutoOrderPairMatrix'
 import { EXACT_SET_ORDER_LIMIT, searchSetOrder } from './setAutoOrderSearch'
 import { normalizeSetOrderBlocks, searchUnitOrder, type SetOrderBlock } from './setOrderBlocks'
-import { normalizeSongEnergyScore } from './songEnergy'
 import type { SongEnergyAnalysisV5 } from './songEnergy'
 import type { ISongInfo } from '../types/globals'
+
+export {
+  compareOrderPair,
+  getSetAutoOrderEnergy,
+  orderKeyDistance,
+  readOrderTrack,
+  resolveOrderTrackTempos
+}
 
 export type SetAutoOrderUndo = {
   previousIds: string[]
   orderedIds: string[]
 }
 
-export const SET_AUTO_ORDER_MODES = ['steady', 'raise', 'lower'] as const
+export const SET_AUTO_ORDER_MODES = ['steady', 'raise', 'lower', 'peak', 'wave'] as const
 export type SetAutoOrderMode = (typeof SET_AUTO_ORDER_MODES)[number]
+
+export const SET_AUTO_ORDER_PRIORITIES = ['balanced', 'harmonic', 'tempoEnergy'] as const
+export type SetAutoOrderPriority = (typeof SET_AUTO_ORDER_PRIORITIES)[number]
+
+export type SetAutoOrderHarmonyOption = HarmonyMode | 'auto'
+
+export type SetAutoOrderOptions = {
+  priority?: SetAutoOrderPriority
+  keepLast?: boolean
+  harmonyMode?: SetAutoOrderHarmonyOption
+}
+
+export const DEFAULT_SET_AUTO_ORDER_PRIORITY: SetAutoOrderPriority = 'balanced'
+
+export const isSetAutoOrderPriority = (value: unknown): value is SetAutoOrderPriority =>
+  typeof value === 'string' && (SET_AUTO_ORDER_PRIORITIES as readonly string[]).includes(value)
 
 export type SetAutoOrderView = {
   mode: SetAutoOrderMode
@@ -20,6 +54,8 @@ export type SetAutoOrderView = {
   rowOffset: number
   scrollTop: number
   scrollLeft: number
+  priority?: SetAutoOrderPriority
+  keepLast?: boolean
 }
 
 export function isSetAutoOrderView(view: unknown): view is SetAutoOrderView {
@@ -28,6 +64,8 @@ export function isSetAutoOrderView(view: unknown): view is SetAutoOrderView {
   return (
     v.mode !== undefined &&
     SET_AUTO_ORDER_MODES.includes(v.mode) &&
+    (v.priority === undefined || isSetAutoOrderPriority(v.priority)) &&
+    (v.keepLast === undefined || typeof v.keepLast === 'boolean') &&
     typeof v.rowKey === 'string' &&
     Number.isFinite(v.rowOffset) &&
     typeof v.scrollTop === 'number' &&
@@ -40,13 +78,19 @@ export function isSetAutoOrderView(view: unknown): view is SetAutoOrderView {
 }
 
 export type SetAutoOrderRequest =
-  | { playlistUuid: string; action: 'preview' }
+  | {
+      playlistUuid: string
+      action: 'preview'
+      options?: Pick<SetAutoOrderOptions, 'priority' | 'keepLast'>
+    }
   | { playlistUuid: string; action: 'remember-view'; view: SetAutoOrderView }
   | { playlistUuid: string; action: 'set-blocks'; op: 'lock' | 'unlock'; itemIds: string[] }
   | {
       playlistUuid: string
       action: 'apply'
       mode: SetAutoOrderMode
+      priority?: SetAutoOrderPriority
+      keepLast?: boolean
       order: SetAutoOrderUndo
       blocks?: SetOrderBlock[]
       view?: SetAutoOrderView
@@ -65,6 +109,11 @@ export type SetAutoOrderResult =
   | { status: 'blocks-updated'; blocks: SetOrderBlock[] }
   | { status: 'remembered' | 'restored' | 'unchanged' | 'conflict' | 'failed' | 'rejected' }
 
+export type SetAutoOrderGridClip = {
+  startSec: number
+  bpm: number
+}
+
 export type SetAutoOrderSong = Pick<
   ISongInfo,
   | 'title'
@@ -80,9 +129,15 @@ export type SetAutoOrderSong = Pick<
 > & {
   setItemId: string
   bpmDisplay?: string
+  durationSec?: number
   dynamicBpms?: number[]
-  beatGridMap?: Pick<NonNullable<ISongInfo['beatGridMap']>, 'signature'>
-  energyAnalysis?: Pick<SongEnergyAnalysisV5, 'highEnergyCoverageScore' | 'drivingScore'>
+  beatGridMap?: Pick<NonNullable<ISongInfo['beatGridMap']>, 'signature'> & {
+    clips?: readonly SetAutoOrderGridClip[]
+  }
+  energyAnalysis?: Pick<
+    SongEnergyAnalysisV5,
+    'highEnergyCoverageScore' | 'drivingScore' | 'energyCurve'
+  >
 }
 
 export type SetAutoOrderPlan = { orderedIds: string[]; tempoHintBefore: string[] }
@@ -91,136 +146,35 @@ export type SetAutoOrderPlans = {
   comparableEnergyCount: number
 }
 
-export const getSetAutoOrderEnergy = (song: SetAutoOrderSong) => {
-  if (song.fileMissing || song.neteasePendingDownload || !Number.isFinite(song.energyScore)) return
-  if (
-    song.energySourceGridSignature &&
-    song.energySourceGridSignature !== song.beatGridMap?.signature
-  )
-    return
-  if (song.dynamicBpms && !song.energySourceGridSignature) return
-  return normalizeSongEnergyScore(song.energyScore)
+type Track = OrderParsedTrack
+
+const resolvePriorityWeights = (priority: SetAutoOrderPriority = 'balanced') => {
+  if (priority === 'harmonic') {
+    return { keyPriority: 0.8, energyWeight: 0.35, slotScale: 0.82 }
+  }
+  if (priority === 'tempoEnergy') {
+    return { keyPriority: 0.2, energyWeight: 0.85, slotScale: 1.35 }
+  }
+  return { keyPriority: 0.5, energyWeight: 0.5, slotScale: 1 }
 }
 
-const normalizeTag = (s: string) =>
-  s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\s_–—-]+/gu, ' ')
-    .trim()
-const validTempo = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
-
-export function readOrderTrack(song: SetAutoOrderSong) {
-  const available = !song.fileMissing && !song.neteasePendingDownload
-  const bpms = available ? (song.dynamicBpms ?? [song.bpm]).filter(validTempo) : []
-  const low = bpms.reduce((a, b) => Math.min(a, b), Infinity)
-  const high = bpms.reduce((a, b) => Math.max(a, b), 0)
-  const energy = getSetAutoOrderEnergy(song)
-  return {
-    id: song.setItemId,
-    logBpm: bpms.length ? (Math.log2(low) + Math.log2(high)) / 2 : undefined,
-    dynamic: !!song.dynamicBpms,
-    key: available ? normalizeCamelotKey(song.key || '') : '',
-    energy,
-    version:
-      energy !== undefined &&
-      Number.isInteger(song.energyAlgorithmVersion) &&
-      song.energyAlgorithmVersion! > 0
-        ? song.energyAlgorithmVersion
-        : undefined,
-    coverage: song.energyAnalysis?.highEnergyCoverageScore,
-    drive: song.energyAnalysis?.drivingScore,
-    genres: available
-      ? (song.genre || '')
-          .split(/[,;/|]/u)
-          .map(normalizeTag)
-          .filter(Boolean)
-      : [],
-    artist: available ? normalizeTag(song.artist || '') : ''
+const resolveSetArcFractionRatio = (fraction: number, mode: SetAutoOrderMode): number => {
+  const u = Math.max(0, Math.min(1, fraction))
+  if (mode === 'lower') return 1 - u
+  if (mode === 'peak') {
+    return Math.max(0, Math.min(1, 0.18 + 0.82 * Math.sin(Math.PI * u ** 1.15)))
   }
-}
-type Track = ReturnType<typeof readOrderTrack>
-
-export function orderKeyDistance(a: string, b: string, harmonyMode: HarmonyMode = 'fuzzy') {
-  return harmonyDistance(a, b, harmonyMode)
+  if (mode === 'wave') {
+    const wave = Math.sin(2.5 * Math.PI * u)
+    return Math.max(0, Math.min(1, 0.15 + 0.45 * u + 0.4 * wave * wave))
+  }
+  return u
 }
 
-export function compareOrderPair(
-  a: Track,
-  b: Track,
-  keyPriority = 0.5,
-  energyWeight = 0.5,
-  harmonyMode: HarmonyMode = 'fuzzy'
-) {
-  const sameScale = a.version !== undefined && a.version === b.version
-  const energyGap = sameScale ? Math.abs(a.energy! - b.energy!) : undefined
-  const knownKey = !!(a.key && b.key)
-  const move = knownKey ? harmonyMove(a.key, b.key, harmonyMode) : undefined
-  const harmonic = !!move && move !== 'distant'
-  const key = orderKeyDistance(a.key, b.key, harmonyMode)
-  let tempo = 1.5
-  let hintGap = 0
-  let closeTempo = false
-  if (a.logBpm !== undefined && b.logBpm !== undefined) {
-    const gap = Math.abs(a.logBpm - b.logBpm)
-    const direct = gap * 24
-    const octaveDistance = Math.abs(gap - 1)
-    const octave = octaveDistance <= Math.log2(1.08) ? octaveDistance * 24 + 1.25 : Infinity
-    tempo = Math.min(12, direct, octave)
-    if (a.dynamic || b.dynamic) {
-      tempo = (tempo + 1.5) / 2
-    } else {
-      closeTempo = direct <= 1.1
-      if (direct <= octave && gap >= Math.log2(1.08)) hintGap = gap
-    }
-  }
-  const genre =
-    !a.genres.length || !b.genres.length
-      ? 0.35
-      : a.genres.some((g) => b.genres.includes(g))
-        ? 0
-        : 0.7
-  // A large tempo discontinuity costs disproportionately more than several
-  // small steps. A remote key alone never triggers an audition hint.
-  const base =
-    (tempo + 0.2 * Math.max(0, tempo - 2) ** 2) * (2 * (1 - keyPriority)) +
-    key * (2 * keyPriority) +
-    (energyGap === undefined ? 1 : energyGap / 16) * (2 * energyWeight) +
-    genre +
-    (a.artist && a.artist === b.artist ? 0.45 : 0)
-  let variation = 0
-  let slope = 0
-  if (closeTempo && harmonic && energyGap !== undefined && energyGap <= 5) {
-    for (const [left, right] of [
-      [a.coverage, b.coverage],
-      [a.drive, b.drive]
-    ]) {
-      if (
-        left === undefined ||
-        right === undefined ||
-        !Number.isFinite(left) ||
-        !Number.isFinite(right)
-      )
-        continue
-      variation += Math.abs(right - left)
-      slope += right - left
-    }
-  }
-  return {
-    base: Math.round(1000 * base),
-    variation: Math.round(variation),
-    slope: Math.round(slope),
-    hintGap
-  }
-}
-
-function finishOrder(
-  ordered: readonly Track[],
-  harmonyMode: HarmonyMode = 'fuzzy'
-): SetAutoOrderPlan {
+function finishOrder(ordered: readonly Track[]): SetAutoOrderPlan {
   const hints: { id: string; gap: number }[] = []
   for (let index = 1; index < ordered.length; index += 1) {
-    const gap = compareOrderPair(ordered[index - 1], ordered[index], 0.5, 0.5, harmonyMode).hintGap
+    const gap = compareOrderPair(ordered[index - 1], ordered[index]).hintGap
     if (gap) hints.push({ id: ordered[index].id, gap })
   }
   return {
@@ -241,48 +195,65 @@ function orderLockedTracks(
   tracks: readonly Track[],
   movable: (track: Track) => boolean,
   locked: readonly SetOrderBlock[],
-  edge: (from: number, to: number) => number,
+  keepLast: boolean,
+  edge: (from: number, to: number, toSlot?: number) => number,
   position: (track: number, slot: number) => number,
-  comparators: Array<(a: Track, b: Track) => number>
+  comparators: Array<(a: Track, b: Track) => number>,
+  slotTrends: readonly ('rise' | 'fall' | 'flat')[]
 ) {
+  const lastAllIndex = all.length - 1
+  const isParticipatory = (allIndex: number) =>
+    allIndex === 0 || (keepLast && allIndex === lastAllIndex) || movable(all[allIndex])
+
   const indexOf = new Map(all.map((track, index) => [track.id, index]))
   const trackIndexByAll = new Array<number>(all.length).fill(-1)
   let trackCursor = 0
   for (let index = 0; index < all.length; index += 1) {
-    if (index === 0 || movable(all[index])) trackIndexByAll[index] = trackCursor++
+    if (isParticipatory(index)) trackIndexByAll[index] = trackCursor++
   }
   const frozen = new Set<number>()
   const ranges: number[][] = []
   for (const block of locked) {
     const indices = block.itemIds.map((id) => indexOf.get(id)!)
-    if (indices.some((index) => index !== 0 && !movable(all[index]))) {
+    if (indices.some((index) => !isParticipatory(index))) {
       for (const index of indices) frozen.add(index)
     } else ranges.push(indices)
   }
   const slots: number[] = []
   for (let index = 0; index < all.length; index += 1) {
-    if ((index === 0 || movable(all[index])) && !frozen.has(index)) slots.push(index)
+    if (isParticipatory(index) && !frozen.has(index)) slots.push(index)
   }
+  if (slots.length < 2) return all.slice()
+
   const blockAt = new Map<number, number>()
   ranges.forEach((range, rangeIndex) => {
     for (const index of range) blockAt.set(index, rangeIndex)
   })
-  const units: { trackIndexes: number[]; originStart: number }[] = []
+  const units: { trackIndexes: number[]; originStart: number; canonicalId: string }[] = []
   const seenRanges = new Set<number>()
   for (const allIndex of slots) {
     const rangeIndex = blockAt.get(allIndex)
     if (rangeIndex !== undefined) {
       if (seenRanges.has(rangeIndex)) continue
       seenRanges.add(rangeIndex)
+      const trackIndexes = ranges[rangeIndex].map((index) => trackIndexByAll[index])
       units.push({
-        trackIndexes: ranges[rangeIndex].map((index) => trackIndexByAll[index]),
-        originStart: slots.indexOf(ranges[rangeIndex][0])
+        trackIndexes,
+        originStart: slots.indexOf(ranges[rangeIndex][0]),
+        canonicalId: tracks[trackIndexes[0]].id
       })
       continue
     }
-    units.push({ trackIndexes: [trackIndexByAll[allIndex]], originStart: slots.indexOf(allIndex) })
+    const trackIdx = trackIndexByAll[allIndex]
+    units.push({
+      trackIndexes: [trackIdx],
+      originStart: slots.indexOf(allIndex),
+      canonicalId: tracks[trackIdx].id
+    })
   }
   const pinFirst = !frozen.has(0)
+  const pinLast = keepLast && !frozen.has(lastAllIndex) && units.length > 1
+  const lastUnitIdx = units.length - 1
   const widths = units.map((unit) => unit.trackIndexes.length)
   const fits = (start: number, width: number) => {
     if (start < 0 || start + width > slots.length) return false
@@ -293,17 +264,33 @@ function orderLockedTracks(
   }
   const seeds = comparators.map((compare) => {
     const rest = units
-      .map((unit, index) => ({ index, track: tracks[unit.trackIndexes[0]] }))
-      .filter((unit) => !pinFirst || unit.index !== 0)
-      .sort((a, b) => compare(a.track, b.track) || a.index - b.index)
+      .map((unit, index) => ({
+        index,
+        track: tracks[unit.trackIndexes[0]],
+        canonicalId: unit.canonicalId
+      }))
+      .filter((unit) => (!pinFirst || unit.index !== 0) && (!pinLast || unit.index !== lastUnitIdx))
+      .sort((a, b) => compare(a.track, b.track) || (a.canonicalId < b.canonicalId ? -1 : 1))
       .map((unit) => unit.index)
-    return pinFirst ? [0, ...rest] : rest
+    const seeded = pinFirst ? [0, ...rest] : rest
+    if (pinLast) seeded.push(lastUnitIdx)
+    return seeded
   })
+  const unitSlotRegimes = new Uint8Array(slots.length + 1)
+  const unitRepSlot = new Int32Array(3).fill(-1)
+  for (let s = 0; s <= slots.length; s += 1) {
+    const clamped = Math.min(slotTrends.length - 1, Math.max(0, s))
+    const trend = slotTrends[clamped] ?? 'flat'
+    const r = trend === 'rise' ? 0 : trend === 'fall' ? 1 : 2
+    unitSlotRegimes[s] = r
+    if (unitRepSlot[r] < 0) unitRepSlot[r] = clamped
+  }
   const unitOrder = searchUnitOrder(
     widths,
     {
       fits,
-      edge: (from, to) => edge(units[from].trackIndexes.at(-1)!, units[to].trackIndexes[0]),
+      edge: (from, to, toSlot) =>
+        edge(units[from].trackIndexes.at(-1)!, units[to].trackIndexes[0], toSlot),
       position: (unit, start) =>
         units[unit].trackIndexes.reduce(
           (sum, track, offset) => sum + position(track, start + offset),
@@ -314,10 +301,14 @@ function orderLockedTracks(
           (sum, _track, offset) =>
             sum + Number(units[unit].originStart + offset !== start + offset),
           0
-        )
+        ),
+      slotRegimes: unitSlotRegimes,
+      slotRegimeCount: 3,
+      representativeSlotForRegime: unitRepSlot
     },
     seeds,
-    pinFirst
+    pinFirst,
+    pinLast
   )
   const ordered = all.slice()
   let cursor = 0
@@ -333,11 +324,33 @@ function orderLockedTracks(
   return ordered
 }
 
+const normalizeOrderOptions = (
+  optionsOrHarmony?: SetAutoOrderOptions | HarmonyMode
+): Required<SetAutoOrderOptions> => {
+  if (typeof optionsOrHarmony === 'string') {
+    return {
+      priority: 'balanced',
+      keepLast: false,
+      harmonyMode: optionsOrHarmony
+    }
+  }
+  return {
+    priority: isSetAutoOrderPriority(optionsOrHarmony?.priority)
+      ? optionsOrHarmony.priority
+      : 'balanced',
+    keepLast: Boolean(optionsOrHarmony?.keepLast),
+    harmonyMode: optionsOrHarmony?.harmonyMode ?? 'auto'
+  }
+}
+
 function prepareOrder(
   songs: readonly SetAutoOrderSong[],
   blocks: readonly { id?: string; itemIds: readonly string[] }[] = [],
-  harmonyMode: HarmonyMode = 'fuzzy'
+  optionsOrHarmony?: SetAutoOrderOptions | HarmonyMode
 ) {
+  const options = normalizeOrderOptions(optionsOrHarmony)
+  const { keyPriority, energyWeight, slotScale } = resolvePriorityWeights(options.priority)
+  const keepLast = options.keepLast
   const all = songs.map(readOrderTrack)
   const scales = new Map<number, number[]>()
   for (const t of all) {
@@ -353,109 +366,264 @@ function prepareOrder(
   const hasScale = (t: Track) => t.version !== undefined && scales.has(t.version)
   const movable = (t: Track) =>
     t.logBpm !== undefined || !!t.key || hasScale(t) || !!t.genres.length
-  const tracks = all.filter((t, i) => i === 0 || movable(t))
+  const lastAllIndex = all.length - 1
+  const tracks = all.filter((t, i) => i === 0 || (keepLast && i === lastAllIndex) || movable(t))
   const n = tracks.length
   const locked = normalizeSetOrderBlocks(
     songs.map((song) => song.setItemId),
     blocks
   )
-  const pairs = new Map<number, ReturnType<typeof compareOrderPair>>()
-  const directed = harmonyMode === 'mood'
-  const pair = (a: number, b: number) => {
-    const first = directed ? a : Math.min(a, b)
-    const second = directed ? b : Math.max(a, b)
-    const key = first * n + second
-    let p = pairs.get(key)
-    if (!p) {
-      p = compareOrderPair(tracks[first], tracks[second], 0.5, 0.5, harmonyMode)
-      if (pairs.size >= 180000) pairs.clear()
-      pairs.set(key, p)
-    }
-    return p
-  }
-  const canonical = (compare: (a: Track, b: Track) => number) => [
+
+  const { fuzzyBaseTable, moodBaseTable, variationTable, slopeTable } = compileOrderPairMatrices(
+    tracks,
+    keyPriority,
+    energyWeight
+  )
+
+  const freeTrackIndices = tracks
+    .map((_, i) => i)
+    .filter((i) => i !== 0 && (!keepLast || i !== n - 1))
+
+  const canonicalFree = (compare: (a: Track, b: Track) => number) => [
     0,
-    ...tracks
-      .map((_, i) => i)
-      .slice(1)
+    ...freeTrackIndices
+      .slice()
       .sort((a, b) => compare(tracks[a], tracks[b]) || (tracks[a].id < tracks[b].id ? -1 : 1))
   ]
 
   function plan(mode: SetAutoOrderMode): SetAutoOrderPlan {
+    if (n <= 1) {
+      return finishOrder(all)
+    }
+    const freeLastSlot = keepLast && n > 2 ? n - 2 : n - 1
+    const slotRatios =
+      mode === 'steady'
+        ? null
+        : Array.from({ length: n }, (_, slot) => {
+            if (slot === 0) return mode === 'lower' ? 1 : 0.1
+            if (keepLast && slot === n - 1) {
+              return mode === 'raise' || mode === 'wave' ? 1 : 0.18
+            }
+            const fraction = Math.max(0, slot - 1) / Math.max(1, freeLastSlot - 1)
+            return resolveSetArcFractionRatio(fraction, mode)
+          })
+
     const targets = new Map<number, number[]>()
     if (mode !== 'steady') {
       for (const [version, scale] of scales) {
         const values = [...scale]
         const opener = tracks[0]
-        if (opener.version === version) values.splice(values.indexOf(opener.energy!), 1)
-        if (mode === 'lower') values.reverse()
+        if (opener.version === version) {
+          const idx = values.indexOf(opener.energy!)
+          if (idx >= 0) values.splice(idx, 1)
+        }
+        const closer = keepLast && n > 1 ? tracks[n - 1] : undefined
+        if (closer && closer !== opener && closer.version === version && values.length > 1) {
+          const idx = values.indexOf(closer.energy!)
+          if (idx >= 0) values.splice(idx, 1)
+        }
+        if (!values.length) continue
         targets.set(
           version,
-          Array.from({ length: n }, (_, i) => {
-            const fraction = Math.max(0, i - 1) / Math.max(1, n - 2)
-            const target = values[Math.round(fraction * (values.length - 1))]
-            if (opener.version !== version) return target
-            return target + (opener.energy! - target) * Math.max(0, 0.7 - fraction * 2.8)
+          Array.from({ length: n }, (_, slot) => {
+            if (slot === 0 && opener.version === version) return opener.energy!
+            if (keepLast && slot === n - 1 && closer?.version === version) return closer.energy!
+            const fraction = Math.max(0, slot - 1) / Math.max(1, freeLastSlot - 1)
+            const ratio = resolveSetArcFractionRatio(fraction, mode)
+            let target = values[Math.round(ratio * (values.length - 1))]
+            if (opener.version === version) {
+              target += (opener.energy! - target) * Math.max(0, 0.7 - fraction * 2.8)
+            }
+            if (closer && closer.version === version) {
+              target += (closer.energy! - target) * Math.max(0, 0.7 - (1 - fraction) * 2.8)
+            }
+            return target
           })
         )
       }
     }
+
+    const slotTrends: Array<'rise' | 'fall' | 'flat'> = Array.from({ length: n }, (_, toSlot) => {
+      if (mode === 'steady' || toSlot <= 0) return 'flat'
+      if (mode === 'raise') return 'rise'
+      if (mode === 'lower') return 'fall'
+      const prevRatio = slotRatios![Math.max(0, toSlot - 1)]
+      const curRatio = slotRatios![Math.min(n - 1, toSlot)]
+      if (curRatio > prevRatio + 1e-4) return 'rise'
+      if (curRatio < prevRatio - 1e-4) return 'fall'
+      return 'flat'
+    })
+
+    const resolveSlotHarmony = (toSlot?: number): HarmonyMode => {
+      if (options.harmonyMode === 'fuzzy' || options.harmonyMode === 'mood') {
+        return options.harmonyMode
+      }
+      const trend =
+        toSlot !== undefined && toSlot >= 0 && toSlot < n
+          ? slotTrends[toSlot]
+          : mode === 'raise'
+            ? 'rise'
+            : 'flat'
+      return trend === 'rise' ? 'mood' : 'fuzzy'
+    }
+
     const position = (track: number, slot: number) => {
       const t = tracks[track]
       const curve = t.version !== undefined && targets.get(t.version)
-      return curve ? Math.round((1000 * Math.abs(t.energy! - curve[slot])) / 14) : 0
+      const clampedSlot = Math.max(0, Math.min(n - 1, slot))
+      return curve
+        ? Math.round((1000 * slotScale * Math.abs(t.energy! - curve[clampedSlot])) / 14)
+        : 0
     }
-    const edge = (a: number, b: number) => {
-      const p = pair(a, b)
-      if (mode === 'steady') return p.base + p.variation
-      if (a === 0) return p.base
-      const slope = directed || a < b ? p.slope : -p.slope
-      return p.base + Math.max(0, mode === 'raise' ? -slope : slope)
+
+    const edge = (a: number, b: number, toSlot?: number) => {
+      if (a === b) return 0
+      const harmony = resolveSlotHarmony(toSlot)
+      const idx = a * n + b
+      const base = harmony === 'mood' ? moodBaseTable[idx] : fuzzyBaseTable[idx]
+      const kIdx = tracks[a].keyId * KEY_COUNT + tracks[b].keyId
+      const isHarm = harmony === 'mood' ? MOOD_HARMONIC[kIdx] : FUZZY_HARMONIC[kIdx]
+      if (mode === 'steady') return base + (isHarm ? variationTable[idx] : 0)
+      if (a === 0 || !isHarm) return base
+      const trend =
+        toSlot !== undefined && toSlot >= 0 && toSlot < n
+          ? slotTrends[toSlot]
+          : mode === 'lower'
+            ? 'fall'
+            : 'rise'
+      if (trend === 'flat') return base + variationTable[idx]
+      const sl = slopeTable[idx]
+      return base + Math.max(0, trend === 'rise' ? -sl : sl)
     }
+
     const byTempo = (a: Track, b: Track) => (a.logBpm ?? 0) - (b.logBpm ?? 0)
-    // Centre each cohort independently so that a seed never orders raw
-    // scores from different energy algorithms against one another.
     const relativeEnergy = (t: Track) => {
       const scale = t.version !== undefined && scales.get(t.version)
       return scale ? t.energy! - scale[Math.floor(scale.length / 2)] : 0
     }
+    const normalizedQuantile = (t: Track) => {
+      const scale = t.version !== undefined && scales.get(t.version)
+      if (!scale || scale.length < 2) return 0.5
+      const min = scale[0]
+      const max = scale[scale.length - 1]
+      return max > min ? (t.energy! - min) / (max - min) : 0.5
+    }
     const byEnergy = (a: Track, b: Track) =>
       (mode === 'lower' ? -1 : 1) * (relativeEnergy(a) - relativeEnergy(b))
-    const seeds =
-      n <= EXACT_SET_ORDER_LIMIT
-        ? []
-        : [
-            canonical((a, b) => byEnergy(a, b) || byTempo(a, b)),
-            canonical((a, b) => byTempo(a, b) || byEnergy(a, b)),
-            canonical((a, b) => -byTempo(a, b) || byEnergy(a, b))
-          ]
+    const buildArcSeed = () => {
+      if (mode !== 'peak' && mode !== 'wave') return null
+      const freeSorted = freeTrackIndices
+        .slice()
+        .sort(
+          (a, b) =>
+            normalizedQuantile(tracks[a]) - normalizedQuantile(tracks[b]) ||
+            byTempo(tracks[a], tracks[b]) ||
+            (tracks[a].id < tracks[b].id ? -1 : 1)
+        )
+      const slotOrder = Array.from({ length: freeSorted.length }, (_, idx) => {
+        const slot = idx + 1
+        const fraction = Math.max(0, slot - 1) / Math.max(1, freeLastSlot - 1)
+        return { idx, ratio: resolveSetArcFractionRatio(fraction, mode) }
+      }).sort((a, b) => a.ratio - b.ratio || a.idx - b.idx)
+      const arranged = new Array<number>(freeSorted.length)
+      for (let rank = 0; rank < slotOrder.length; rank += 1) {
+        arranged[slotOrder[rank].idx] = freeSorted[rank]
+      }
+      return [0, ...arranged]
+    }
+
     const byPair = [
       (a: Track, b: Track) => byEnergy(a, b) || byTempo(a, b),
       (a: Track, b: Track) => byTempo(a, b) || byEnergy(a, b),
       (a: Track, b: Track) => -byTempo(a, b) || byEnergy(a, b)
     ]
+
     if (locked.length) {
       return finishOrder(
-        orderLockedTracks(all, tracks, movable, locked, edge, position, byPair),
-        harmonyMode
+        orderLockedTracks(
+          all,
+          tracks,
+          movable,
+          locked,
+          keepLast,
+          edge,
+          position,
+          byPair,
+          slotTrends
+        )
       )
     }
-    const order = searchSetOrder(n, { edge, position }, seeds)
+
+    const searchCount = keepLast ? n - 1 : n
+    if (searchCount < 3) {
+      return finishOrder(all)
+    }
+
+    const arcSeed = buildArcSeed()
+    const seeds =
+      searchCount <= EXACT_SET_ORDER_LIMIT
+        ? []
+        : [
+            ...(arcSeed ? [arcSeed] : []),
+            canonicalFree((a, b) => byEnergy(a, b) || byTempo(a, b)),
+            canonicalFree((a, b) => byTempo(a, b) || byEnergy(a, b)),
+            canonicalFree((a, b) => -byTempo(a, b) || byEnergy(a, b))
+          ]
+
+    const slotRegimes = new Uint8Array(searchCount)
+    const representativeSlotForRegime = new Int32Array(3).fill(-1)
+    for (let toSlot = 1; toSlot < searchCount; toSlot += 1) {
+      const trend = slotTrends[toSlot]
+      const regimeId = trend === 'rise' ? 0 : trend === 'fall' ? 1 : 2
+      slotRegimes[toSlot] = regimeId
+      if (representativeSlotForRegime[regimeId] < 0) {
+        representativeSlotForRegime[regimeId] = toSlot
+      }
+    }
+
+    const searchCosts = keepLast
+      ? {
+          edge,
+          position: (track: number, slot: number) =>
+            position(track, slot) + (slot === searchCount - 1 ? edge(track, n - 1, n - 1) : 0),
+          slotRegimes,
+          slotRegimeCount: 3,
+          representativeSlotForRegime
+        }
+      : {
+          edge,
+          position,
+          slotRegimes,
+          slotRegimeCount: 3,
+          representativeSlotForRegime
+        }
+
+    const order = searchSetOrder(searchCount, searchCosts, seeds)
+    const fullOrder = keepLast ? [...order, n - 1] : order
     let slot = 0
-    const ordered = all.map((t, i) => (i === 0 || movable(t) ? tracks[order[slot++]] : t))
-    return finishOrder(ordered, harmonyMode)
+    const ordered = all.map((t, i) =>
+      i === 0 || (keepLast && i === lastAllIndex) || movable(t) ? tracks[fullOrder[slot++]] : t
+    )
+    return finishOrder(ordered)
   }
+
   return { plan, comparableEnergyCount: all.filter(hasScale).length }
 }
 
 export function buildSetAutoOrderPlans(
   songs: readonly SetAutoOrderSong[],
   blocks: readonly { id?: string; itemIds: readonly string[] }[] = [],
-  harmonyMode: HarmonyMode = 'fuzzy'
+  optionsOrHarmony?: SetAutoOrderOptions | HarmonyMode
 ): SetAutoOrderPlans {
-  const { plan, comparableEnergyCount } = prepareOrder(songs, blocks, harmonyMode)
+  const { plan, comparableEnergyCount } = prepareOrder(songs, blocks, optionsOrHarmony)
   return {
-    modes: { steady: plan('steady'), raise: plan('raise'), lower: plan('lower') },
+    modes: {
+      steady: plan('steady'),
+      raise: plan('raise'),
+      lower: plan('lower'),
+      peak: plan('peak'),
+      wave: plan('wave')
+    },
     comparableEnergyCount
   }
 }
@@ -464,7 +632,7 @@ export function buildSetAutoOrder(
   songs: readonly SetAutoOrderSong[],
   mode: SetAutoOrderMode = 'raise',
   blocks: readonly { id?: string; itemIds: readonly string[] }[] = [],
-  harmonyMode: HarmonyMode = 'fuzzy'
+  optionsOrHarmony?: SetAutoOrderOptions | HarmonyMode
 ) {
-  return prepareOrder(songs, blocks, harmonyMode).plan(mode).orderedIds
+  return prepareOrder(songs, blocks, optionsOrHarmony).plan(mode).orderedIds
 }

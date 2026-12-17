@@ -36,6 +36,11 @@ const setOptionHintRef = (value: string, el: Element | ComponentPublicInstance |
   optionHintRefs[value] = resolveTemplateElement(el)
 }
 
+let cancelSetup: () => void | Promise<void> = () => {}
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(panelRef, () => {
+  void cancelSetup()
+})
+
 const {
   step,
   folderPathVal,
@@ -52,7 +57,8 @@ const {
   goBack,
   goNextFromPath,
   cancelOrExit
-} = useLibrarySetupWizard(flashArea)
+} = useLibrarySetupWizard(flashArea, titleId)
+cancelSetup = cancelOrExit
 
 const cardTitle = computed(() => {
   if (runtime.librarySetupMode === 'reselect') return t('database.reselectLocation')
@@ -82,9 +88,6 @@ const handleDbNameKeydown = (event: KeyboardEvent) => {
     goNextFromPath()
   }
 }
-const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(panelRef, () => {
-  void cancelOrExit()
-})
 
 let focusedBeforeSubmit: HTMLElement | null = null
 

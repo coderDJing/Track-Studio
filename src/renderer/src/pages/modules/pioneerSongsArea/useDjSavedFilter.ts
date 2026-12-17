@@ -10,6 +10,7 @@ import {
   resolveDjSavedFilterSources
 } from './djSavedFilterSources'
 import { t, toLibraryDisplayName } from '@renderer/utils/translate'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import emitter from '@renderer/utils/mitt'
 
 export function useDjSavedFilter(params: {
@@ -57,6 +58,7 @@ export function useDjSavedFilter(params: {
   let checkedUsbTree = ''
   let running = false
   let pending = false
+  let pendingForce = false
   let disposed = false
   const requestRevision = ref(0)
   let retriedRevision = -1
@@ -68,7 +70,7 @@ export function useDjSavedFilter(params: {
     { flush: 'sync' }
   )
 
-  async function load() {
+  async function load(force = false) {
     const key = requestKey.value
     if (!key) return
     const started = requestRevision.value
@@ -116,7 +118,7 @@ export function useDjSavedFilter(params: {
           return
         }
       }
-      if (key === appliedRequest && revision === appliedRevision) {
+      if (!force && key === appliedRequest && revision === appliedRevision) {
         loadError.value = false
         return
       }
@@ -128,7 +130,8 @@ export function useDjSavedFilter(params: {
           cacheKey: params.cacheKey.value,
           externalKind,
           usb,
-          revision
+          revision,
+          bypassCache: force
         },
         isCurrent
       )
@@ -164,17 +167,20 @@ export function useDjSavedFilter(params: {
   }
 
   const refreshing = ref(false)
-  const refresh = async () => {
+  const refresh = async (options?: { force?: boolean }) => {
     if (disposed || !requestKey.value) return
     pending = true
+    if (options?.force) pendingForce = true
     if (running) return
     running = true
     refreshing.value = true
     retriedRevision = -1
     try {
       while (pending && !disposed) {
+        const force = pendingForce
         pending = false
-        await load()
+        pendingForce = false
+        await load(force)
       }
     } finally {
       running = false
@@ -205,16 +211,37 @@ export function useDjSavedFilter(params: {
     { immediate: true }
   )
 
-  window.addEventListener('focus', refresh)
-  watch(params.treeNodes, refresh)
+  const handleWindowFocus = () => {
+    void refresh()
+  }
+  const handleTreeNodesChanged = () => {
+    void refresh()
+  }
+  window.addEventListener('focus', handleWindowFocus)
+  watch(params.treeNodes, handleTreeNodesChanged)
   const refreshWrittenPlaylist = (payload: unknown) => {
-    if (payload === params.cacheKey.value) void refresh()
+    if (
+      typeof payload === 'string' &&
+      payload &&
+      (payload === params.cacheKey.value || params.cacheKey.value.startsWith(payload))
+    ) {
+      void refresh()
+    }
+  }
+  const handleUsbChanged = (payload: unknown) => {
+    if (!params.usb.value || !payload || typeof payload !== 'object' || !('rootPath' in payload))
+      return
+    if (sameRendererFilePath(payload.rootPath, params.rootPath.value)) {
+      void refresh({ force: true })
+    }
   }
   emitter.on('rekordbox-desktop:playlist-content-changed', refreshWrittenPlaylist)
+  emitter.on('pioneerUsb/changed', handleUsbChanged)
   onScopeDispose(() => {
     disposed = true
-    window.removeEventListener('focus', refresh)
+    window.removeEventListener('focus', handleWindowFocus)
     emitter.off('rekordbox-desktop:playlist-content-changed', refreshWrittenPlaylist)
+    emitter.off('pioneerUsb/changed', handleUsbChanged)
   })
 
   const notice = computed(() => {

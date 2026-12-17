@@ -17,11 +17,13 @@ export const usePioneerDesktopPlaylistActions = (params: {
   runtime: ReturnType<typeof useRuntimeStore>
   selectedPlaylistId: Ref<number>
   selectedExternalKind: Ref<ExternalLibraryKind | null>
+  selectedSourceKey?: Ref<string>
   selectedSourceRootPath: Ref<string>
   selectedSourceCacheKey: Ref<string>
   currentPlaybackListKey: Ref<string>
   visibleSongs: Ref<ISongInfo[]>
   selectedTreeNodes?: Ref<IPioneerPlaylistTreeNode[]>
+  originToken?: string
   refreshPlaylistTracks: (options?: { reuseRuntime?: boolean }) => Promise<void>
 }) => {
   const {
@@ -44,11 +46,10 @@ export const usePioneerDesktopPlaylistActions = (params: {
       values
     )
 
-  const resolveSelectedExternalPlaylistId = () => {
-    const selectedId = selectedPlaylistId.value
+  const resolveExternalPlaylistId = (targetPlaylistId = selectedPlaylistId.value) => {
     const walk = (nodes: IPioneerPlaylistTreeNode[]): string | undefined => {
       for (const node of nodes) {
-        if (node.id === selectedId) return node.externalId
+        if (node.id === targetPlaylistId) return node.externalId
         if (node.children?.length) {
           const match = walk(node.children)
           if (match) return match
@@ -63,7 +64,7 @@ export const usePioneerDesktopPlaylistActions = (params: {
     (await window.electron.ipcRenderer.invoke('external-library:mutate', {
       kind: selectedExternalKind.value,
       path: selectedSourceRootPath.value,
-      externalId: resolveSelectedExternalPlaylistId(),
+      externalId: resolveExternalPlaylistId(),
       ...payload
     })) as ExternalLibraryMutationResponse
 
@@ -116,10 +117,29 @@ export const usePioneerDesktopPlaylistActions = (params: {
   const isCurrentTarget = (sourceCacheKey: string, playlistId: number) =>
     selectedSourceCacheKey.value === sourceCacheKey && selectedPlaylistId.value === playlistId
 
-  const refreshAfterWrite = async (sourceCacheKey: string, playlistId: number) => {
+  const refreshAfterWrite = async (
+    sourceCacheKey: string,
+    playlistId: number,
+    externalKind: ExternalLibraryKind | null,
+    externalId?: string,
+    sourceKey?: string
+  ) => {
     clearRekordboxSourceCache(sourceCacheKey)
-    if (sourceCacheKey.startsWith('desktop::'))
+    if (sourceCacheKey) {
       emitter.emit('rekordbox-desktop:playlist-content-changed', sourceCacheKey)
+    }
+    const sourceKind =
+      externalKind || (sourceCacheKey.startsWith('desktop::') ? ('desktop' as const) : undefined)
+    if (sourceKind || sourceKey) {
+      emitter.emit('dj-library:refresh-selected-playlist', {
+        sourceKey: sourceKey || undefined,
+        sourceKind,
+        playlistId,
+        externalId,
+        originToken: params.originToken,
+        skipSavedFilter: true
+      })
+    }
     if (!isCurrentTarget(sourceCacheKey, playlistId)) return false
     await refreshPlaylistTracks({ reuseRuntime: !selectedExternalKind.value })
     return isCurrentTarget(sourceCacheKey, playlistId)
@@ -146,6 +166,9 @@ export const usePioneerDesktopPlaylistActions = (params: {
     if (!enabled || playlistMutationPending.value) return
     const playlistId = selectedPlaylistId.value
     const sourceCacheKey = selectedSourceCacheKey.value
+    const externalKind = selectedExternalKind.value
+    const sourceKey = params.selectedSourceKey?.value || ''
+    const externalId = resolveExternalPlaylistId(playlistId)
     const rowKeys = selectedTracks
       .map((item) => String(item.mixtapeItemId || '').trim())
       .filter(Boolean)
@@ -211,7 +234,16 @@ export const usePioneerDesktopPlaylistActions = (params: {
           return
         }
 
-        if (!(await refreshAfterWrite(sourceCacheKey, playlistId))) return
+        if (
+          !(await refreshAfterWrite(
+            sourceCacheKey,
+            playlistId,
+            externalKind,
+            externalId,
+            sourceKey
+          ))
+        )
+          return
         syncPlaybackListFromVisibleSongs()
       } catch (error) {
         await showRekordboxFailureDialog(
@@ -229,6 +261,9 @@ export const usePioneerDesktopPlaylistActions = (params: {
     if (!enabled || playlistMutationPending.value) return
     const playlistId = selectedPlaylistId.value
     const sourceCacheKey = selectedSourceCacheKey.value
+    const externalKind = selectedExternalKind.value
+    const sourceKey = params.selectedSourceKey?.value || ''
+    const externalId = resolveExternalPlaylistId(playlistId)
     const rowKeys = sortRowKeysByVisibleSongs(
       sourceItemIds.map((item) => String(item || '').trim()).filter(Boolean)
     )
@@ -258,7 +293,16 @@ export const usePioneerDesktopPlaylistActions = (params: {
           return
         }
 
-        if (!(await refreshAfterWrite(sourceCacheKey, playlistId))) return
+        if (
+          !(await refreshAfterWrite(
+            sourceCacheKey,
+            playlistId,
+            externalKind,
+            externalId,
+            sourceKey
+          ))
+        )
+          return
         syncPlaybackListFromVisibleSongs()
       } catch (error) {
         await showRekordboxFailureDialog(
@@ -272,6 +316,9 @@ export const usePioneerDesktopPlaylistActions = (params: {
     if (!enabled || playlistMutationPending.value) return
     const playlistId = selectedPlaylistId.value
     const sourceCacheKey = selectedSourceCacheKey.value
+    const externalKind = selectedExternalKind.value
+    const sourceKey = params.selectedSourceKey?.value || ''
+    const externalId = resolveExternalPlaylistId(playlistId)
     const rowKeys = orderedSongs
       .map((item) => String(item.mixtapeItemId || '').trim())
       .filter(Boolean)
@@ -301,7 +348,16 @@ export const usePioneerDesktopPlaylistActions = (params: {
           return
         }
 
-        if (!(await refreshAfterWrite(sourceCacheKey, playlistId))) return
+        if (
+          !(await refreshAfterWrite(
+            sourceCacheKey,
+            playlistId,
+            externalKind,
+            externalId,
+            sourceKey
+          ))
+        )
+          return
         syncPlaybackListFromVisibleSongs()
       } catch (error) {
         await showRekordboxFailureDialog(

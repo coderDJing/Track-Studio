@@ -3,7 +3,12 @@ import path = require('path')
 import { mainFilePathKey } from './filePathComparison'
 import { getLibraryDb, isSqliteRow, type SqliteDatabase } from './libraryDb'
 import { log } from './log'
-import { isSetAutoOrderView, type SetAutoOrderView } from '../shared/setAutoOrder'
+import {
+  DEFAULT_SET_AUTO_ORDER_PRIORITY,
+  isSetAutoOrderPriority,
+  isSetAutoOrderView,
+  type SetAutoOrderView
+} from '../shared/setAutoOrder'
 import {
   applySetOrderBlockEdit,
   normalizeSetOrderBlocks,
@@ -13,25 +18,56 @@ import {
 export function loadSetAutoOrderView(playlistUuid: string): SetAutoOrderView | null {
   const db = getLibraryDb()
   if (!db) throw new Error('SET database unavailable')
-  const view = db
+  const row = db
     .prepare(
       `SELECT mode, row_key AS rowKey, row_offset AS rowOffset,
-    scroll_top AS scrollTop, scroll_left AS scrollLeft FROM set_auto_order_views
+    scroll_top AS scrollTop, scroll_left AS scrollLeft,
+    priority, keep_last AS keepLast
+    FROM set_auto_order_views
     WHERE playlist_uuid = ?`
     )
-    .get(playlistUuid)
-  return isSetAutoOrderView(view) ? view : null
+    .get(playlistUuid) as
+    | (Omit<SetAutoOrderView, 'keepLast' | 'priority'> & {
+        priority?: unknown
+        keepLast?: unknown
+      })
+    | undefined
+  if (!row) return null
+  const candidate: SetAutoOrderView = {
+    mode: row.mode,
+    rowKey: row.rowKey,
+    rowOffset: row.rowOffset,
+    scrollTop: row.scrollTop,
+    scrollLeft: row.scrollLeft,
+    priority: isSetAutoOrderPriority(row.priority) ? row.priority : DEFAULT_SET_AUTO_ORDER_PRIORITY,
+    keepLast: Boolean(Number(row.keepLast))
+  }
+  return isSetAutoOrderView(candidate) ? candidate : null
 }
 
 export function storeSetAutoOrderView(playlistUuid: string, view: SetAutoOrderView) {
   const db = getLibraryDb()
   if (!db) throw new Error('SET database unavailable')
+  const priority = isSetAutoOrderPriority(view.priority)
+    ? view.priority
+    : DEFAULT_SET_AUTO_ORDER_PRIORITY
+  const keepLast = view.keepLast ? 1 : 0
   db.prepare(
-    `INSERT INTO set_auto_order_views (playlist_uuid, mode, row_key, row_offset, scroll_top, scroll_left)
-    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(playlist_uuid) DO UPDATE SET
+    `INSERT INTO set_auto_order_views (playlist_uuid, mode, row_key, row_offset, scroll_top, scroll_left, priority, keep_last)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(playlist_uuid) DO UPDATE SET
     mode = excluded.mode, row_key = excluded.row_key, row_offset = excluded.row_offset,
-    scroll_top = excluded.scroll_top, scroll_left = excluded.scroll_left`
-  ).run(playlistUuid, view.mode, view.rowKey, view.rowOffset, view.scrollTop, view.scrollLeft)
+    scroll_top = excluded.scroll_top, scroll_left = excluded.scroll_left,
+    priority = excluded.priority, keep_last = excluded.keep_last`
+  ).run(
+    playlistUuid,
+    view.mode,
+    view.rowKey,
+    view.rowOffset,
+    view.scrollTop,
+    view.scrollLeft,
+    priority,
+    keepLast
+  )
 }
 
 const membershipKey = (pairs: readonly string[]) => [...pairs].sort().join('\u0002')

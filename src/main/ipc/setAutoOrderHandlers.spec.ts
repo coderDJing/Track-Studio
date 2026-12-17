@@ -341,6 +341,62 @@ describe('SET auto-order IPC', () => {
     expect(cleared.blocks).toEqual([])
     expect(cleared.plans.modes.raise.orderedIds).toEqual(['opening', 'warm', 'peak'])
   })
+
+  it('persists peak/wave modes, priority presets, and keepLast in savedView and validates them on apply', async () => {
+    db.exec(`
+      INSERT INTO set_items (id, playlist_uuid, file_path, sort_order, created_at_ms)
+      VALUES ('build', 'set', 'build.mp3', 4, 4),
+             ('closer', 'set', 'closer.mp3', 5, 5);
+    `)
+    energyById.build = 68
+    energyById.closer = 38
+
+    const preview = await run({
+      playlistUuid: 'set',
+      action: 'preview',
+      options: { priority: 'tempoEnergy', keepLast: true }
+    })
+    expect(preview.status).toBe('preview')
+    if (preview.status !== 'preview') throw new Error('expected preview')
+    expect(preview.plans.modes.peak.orderedIds.at(-1)).toBe('closer')
+    expect(preview.plans.modes.wave.orderedIds.at(-1)).toBe('closer')
+    expect(preview.plans.modes.peak.orderedIds).not.toEqual(preview.tracks.map((t) => t.setItemId))
+
+    const view = {
+      mode: 'peak',
+      priority: 'tempoEnergy',
+      keepLast: true,
+      rowKey: 'closer',
+      rowOffset: 12,
+      scrollTop: 64,
+      scrollLeft: 0
+    } as const
+
+    expect(
+      await run({
+        playlistUuid: 'set',
+        action: 'apply',
+        mode: 'peak',
+        priority: 'tempoEnergy',
+        keepLast: true,
+        order: {
+          previousIds: preview.tracks.map((t) => t.setItemId),
+          orderedIds: preview.plans.modes.peak.orderedIds
+        },
+        view
+      })
+    ).toMatchObject({ status: 'ordered' })
+
+    expect(order()).toEqual(preview.plans.modes.peak.orderedIds)
+
+    const reloaded = await run({ playlistUuid: 'set', action: 'preview' })
+    expect(reloaded).toMatchObject({
+      status: 'preview',
+      savedView: view
+    })
+    delete energyById.build
+    delete energyById.closer
+  })
 })
 
 it('distinguishes a failed SET database read from an empty list for smart playlists', () => {

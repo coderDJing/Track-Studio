@@ -186,16 +186,29 @@ export const useHorizontalBrowseDeckMemoryCues = (
   const handleDeckMemoryCueDelete = async (
     deck: DeckKey,
     sec: number,
-    engineCue?: EngineMemoryCueAddress
+    engineCue?: EngineMemoryCueAddress,
+    identity?: { isLoop?: boolean; loopEndSec?: number }
   ) => {
     const song = params.resolveDeckSong(deck)
     if (!song || !canEditSongCues(song)) return
+    const hasIdentity =
+      identity !== undefined && (identity.isLoop !== undefined || identity.loopEndSec !== undefined)
+    const identityPayload =
+      !engineCue && hasIdentity
+        ? {
+            ...(identity.isLoop !== undefined ? { isLoop: identity.isLoop } : {}),
+            ...(identity.isLoop && identity.loopEndSec !== undefined
+              ? { loopEndSec: identity.loopEndSec }
+              : {})
+          }
+        : {}
 
     if (isEditablePioneerUsbSong(song)) {
       const result = await editPioneerUsbSong(song, {
         kind: 'delete-memory-cue',
         sec,
-        ...(engineCue ? { engineCue } : {})
+        ...(engineCue ? { engineCue } : {}),
+        ...identityPayload
       })
       if (!result || !matchesUsbEditScope(params.resolveDeckSong(deck), result.usbScope)) return
       if (!sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, song.filePath)) return
@@ -204,7 +217,12 @@ export const useHorizontalBrowseDeckMemoryCues = (
     }
 
     const previousMemoryCues = song.memoryCues
-    const optimisticMemoryCues = removeSongMemoryCue(previousMemoryCues, sec)
+    const optimisticMemoryCues = removeSongMemoryCue(
+      previousMemoryCues,
+      sec,
+      undefined,
+      hasIdentity ? identityPayload : undefined
+    )
     patchMatchingDecksMemoryCues(song.filePath, optimisticMemoryCues)
 
     await enqueueLocalMemoryCueWrite(
@@ -213,7 +231,8 @@ export const useHorizontalBrowseDeckMemoryCues = (
       () =>
         window.electron.ipcRenderer.invoke('song:delete-memory-cue', {
           filePath: song.filePath,
-          sec
+          sec,
+          ...identityPayload
         }) as Promise<{ memoryCues?: ISongMemoryCue[] } | null>
     )
   }
@@ -221,16 +240,24 @@ export const useHorizontalBrowseDeckMemoryCues = (
   const handleDeckMemoryCueRecallPress = async (
     deck: DeckKey,
     sec: number,
-    engineCue?: EngineMemoryCueAddress
+    engineCue?: EngineMemoryCueAddress,
+    identity?: { isLoop?: boolean; loopEndSec?: number }
   ) => {
     const song = params.resolveDeckSong(deck)
     if (!song) return
+    const hasIdentity =
+      identity !== undefined && (identity.isLoop !== undefined || identity.loopEndSec !== undefined)
+    const targetIsLoop = Boolean(identity?.isLoop)
+    const targetLoopEndSec = targetIsLoop ? Number(identity?.loopEndSec || 0) : 0
     const memoryCue = Array.isArray(song.memoryCues)
-      ? song.memoryCues.find((item) =>
-          engineCue
-            ? sameEngineMemoryCueAddress(item.engineCue, engineCue)
-            : Math.abs(item.sec - sec) <= 0.0005
-        )
+      ? song.memoryCues.find((item) => {
+          if (engineCue) return sameEngineMemoryCueAddress(item.engineCue, engineCue)
+          if (Math.abs(item.sec - sec) > 0.0005) return false
+          if (!hasIdentity) return true
+          const itemIsLoop = Boolean(item.isLoop) && Number(item.loopEndSec) > item.sec + 0.0001
+          if (itemIsLoop !== targetIsLoop) return false
+          return !targetIsLoop || Math.abs((item.loopEndSec || 0) - targetLoopEndSec) <= 0.0005
+        })
       : null
     if (!memoryCue) return
     await params.handleDeckMemoryCueRecall(deck, memoryCue)

@@ -13,8 +13,8 @@ import {
 import {
   analyzeSongEnergyWithModel,
   normalizeSongEnergyBeatGrid,
-  SONG_ENERGY_MODEL_CHANNELS,
-  SONG_ENERGY_MODEL_SAMPLE_RATE
+  SONG_ENERGY_ANALYSIS_SAMPLE_RATE,
+  SONG_ENERGY_MODEL_CHANNELS
 } from './songEnergyModel'
 import { analyzeBeatGridWithBeatThisSlidingWindowsFromPcm } from './beatThisAnalyzer'
 import { getBeatThisRuntimeAvailabilitySnapshot } from './beatThisRuntime'
@@ -283,7 +283,7 @@ const decodeBeatGridPcmForFile = async (filePath: string): Promise<DecodedBeatGr
 
 const decodeSongEnergyPcmForFile = async (filePath: string): Promise<DecodedBeatGridPcm> => {
   return decodePcmWithNative(filePath, {
-    sampleRate: SONG_ENERGY_MODEL_SAMPLE_RATE,
+    sampleRate: SONG_ENERGY_ANALYSIS_SAMPLE_RATE,
     channels: SONG_ENERGY_MODEL_CHANNELS,
     decoderBackend: 'native-libav-song-energy'
   })
@@ -682,7 +682,7 @@ const analyzeKeyForFileInternal = async (
           reportDiagnosticPhase?.('decode:energy-pcm')
           energyDecoded = await decodeSongEnergyPcmForFile(filePath)
         }
-        if (!energyDecoded) throw new Error('missing 16 kHz mono PCM for song energy model')
+        if (!energyDecoded) throw new Error('missing 32 kHz mono PCM for song energy analyzer')
         const cachedGridProjection = projectSongBeatGridMapV2ToFixedGrid(options.cachedBeatGridMap)
         const analyzedEnergyGrid = normalizeSongEnergyBeatGrid(result.bpm, result.firstBeatMs)
         const cachedEnergyGrid = normalizeSongEnergyBeatGrid(

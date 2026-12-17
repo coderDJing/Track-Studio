@@ -48,10 +48,14 @@ const persistTrackAnalysisDialogSettings = async (
   if (keyDetectorMode) {
     runtime.setting.keyDetectorMode = normalizeKeyDetectorMode(keyDetectorMode)
   }
-  await window.electron.ipcRenderer.invoke(
-    'setSetting',
-    JSON.parse(JSON.stringify(runtime.setting))
-  )
+  try {
+    await window.electron.ipcRenderer.invoke(
+      'setSetting',
+      JSON.parse(JSON.stringify(runtime.setting))
+    )
+  } catch (error) {
+    console.error('[trackReanalysis] persist analysis settings failed', error)
+  }
 }
 
 export const promptTrackAnalysisSelection = async (options: {
@@ -153,6 +157,18 @@ const hasSkippedReason = (value: unknown, reason: string) => {
   )
 }
 
+const hasNonLockSkippedItems = (value: unknown, totalSkipped: number) => {
+  const items =
+    value && typeof value === 'object' ? (value as Record<string, unknown>).skippedItems : null
+  if (!Array.isArray(items)) return totalSkipped > 0
+  return items.some(
+    (item) =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      (item as Record<string, unknown>).reason !== 'analysis-locked'
+  )
+}
+
 export const promptAndStartTrackReanalysis = async (
   filePaths: string[],
   songs: Array<TrackReanalysisSongHint | null | undefined> = [],
@@ -173,23 +189,36 @@ export const promptAndStartTrackReanalysis = async (
   const runtime = useRuntimeStore()
   const shouldHoldProgress = !runtime.isProgressing
   if (shouldHoldProgress) runtime.isProgressing = true
+  let raw: unknown
   try {
-    const raw: unknown = await window.electron.ipcRenderer.invoke('track:cache:clear:batch', {
+    raw = await window.electron.ipcRenderer.invoke('track:cache:clear:batch', {
       filePaths: prompted.files,
       selection: prompted.selection,
       analysisBpmRangeId: prompted.analysisBpmRangeId,
       gridMode: prompted.analysisGridMode
     })
-    await showNewlySkippedAnalysisLocks(raw)
-    const result = normalizeTrackReanalysisStartResult(raw)
-    // 主进程兜底：提交瞬间运行时仍未就绪时不会清理任何缓存，这里补一次提示，
-    // 避免出现“点了没有任何反应”。
-    if (result.blocked) {
-      await showTrackReanalysisRuntimeBlockedHint(result.reason || '')
-    } else if (
-      result.queued === 0 &&
-      result.cleared === 0 &&
-      hasSkippedReason(raw, 'unsupported-location')
+  } catch (error) {
+    console.error('[trackReanalysis] clear track cache batch failed', error)
+    await confirm({
+      title: t('dialog.hint'),
+      content: [t('tracks.analysisQueueFailed')],
+      confirmShow: false
+    })
+    return { queued: 0, cleared: 0, skipped: prompted.files.length }
+  } finally {
+    if (shouldHoldProgress) runtime.isProgressing = false
+  }
+
+  await showNewlySkippedAnalysisLocks(raw)
+  const result = normalizeTrackReanalysisStartResult(raw)
+  // 主进程兜底：提交瞬间运行时仍未就绪时不会清理任何缓存，这里补一次提示，
+  // 避免出现“点了没有任何反应”。
+  if (result.blocked) {
+    await showTrackReanalysisRuntimeBlockedHint(result.reason || '')
+  } else if (result.queued === 0 && result.cleared === 0 && result.skipped > 0) {
+    if (
+      hasSkippedReason(raw, 'unsupported-location') ||
+      hasSkippedReason(raw, 'recording-library-unsupported')
     ) {
       // 所有曲目都因位置不支持被主进程跳过时必须明确告知，不能表现为“点了没反应”。
       await confirm({
@@ -197,11 +226,15 @@ export const promptAndStartTrackReanalysis = async (
         content: [t('tracks.reanalysisUnsupportedLocation')],
         confirmShow: false
       })
+    } else if (hasNonLockSkippedItems(raw, result.skipped)) {
+      await confirm({
+        title: t('dialog.hint'),
+        content: [t('tracks.analysisQueueFailed')],
+        confirmShow: false
+      })
     }
-    return result
-  } finally {
-    if (shouldHoldProgress) runtime.isProgressing = false
   }
+  return result
 }
 
 export const filterFilesForSelectedMissingAnalysis = (

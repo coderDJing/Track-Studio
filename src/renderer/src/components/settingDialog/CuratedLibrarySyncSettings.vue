@@ -149,21 +149,47 @@ const showFirstSnapshotHint = computed(
   () => activityVisible.value && overview.value.snapshotReady !== true
 )
 
-const refreshOverview = async () => {
-  const revision = ++overviewRevision
+const LIVE_POLL_RUNNING_MS = 1000
+const LIVE_POLL_IDLE_MS = 15_000
+let overviewRefreshing = false
+let pendingOverviewRefresh = false
+let pendingIncludeRemote = false
+
+const refreshOverview = async (options?: { includeRemote?: boolean }) => {
+  const includeRemote = options?.includeRemote !== false
+  if (overviewRefreshing) {
+    pendingOverviewRefresh = true
+    if (includeRemote) pendingIncludeRemote = true
+    return
+  }
+  overviewRefreshing = true
+  let nextIncludeRemote = includeRemote
   try {
-    const next = (await window.electron.ipcRenderer.invoke('curatedLibrarySync/getOverview')) as
-      CuratedLibrarySyncOverview | undefined
-    if (!mounted || revision !== overviewRevision || !next) return
-    overviewError.value = ''
-    overview.value = {
-      ...next,
-      activity: next.activity || emptyActivity()
-    }
-  } catch (error) {
-    if (!mounted || revision !== overviewRevision) return
-    overviewError.value =
-      error instanceof Error && error.message ? error.message : t('cloudSync.errors.cannotConnect')
+    do {
+      pendingOverviewRefresh = false
+      const revision = ++overviewRevision
+      try {
+        const next = (await window.electron.ipcRenderer.invoke('curatedLibrarySync/getOverview', {
+          includeRemote: nextIncludeRemote
+        })) as CuratedLibrarySyncOverview | undefined
+        if (!mounted || revision !== overviewRevision || !next) return
+        overviewError.value = ''
+        overview.value = {
+          ...next,
+          activity: next.activity || emptyActivity()
+        }
+      } catch (error) {
+        if (!mounted || revision !== overviewRevision) return
+        overviewError.value =
+          error instanceof Error && error.message
+            ? error.message
+            : t('cloudSync.errors.cannotConnect')
+      }
+      nextIncludeRemote = pendingIncludeRemote
+      pendingIncludeRemote = false
+    } while (pendingOverviewRefresh && mounted)
+  } finally {
+    overviewRefreshing = false
   }
 }
 
@@ -173,8 +199,19 @@ watch(
     if (enabledRefreshTimer != null) clearTimeout(enabledRefreshTimer)
     enabledRefreshTimer = window.setTimeout(() => {
       enabledRefreshTimer = null
-      void refreshOverview()
+      void refreshOverview({ includeRemote: true })
     }, 400)
+    scheduleLivePoll()
+  }
+)
+
+watch(
+  () => syncStatus.value.running,
+  (running, previous) => {
+    if (previous && !running) {
+      void refreshOverview({ includeRemote: true })
+    }
+    scheduleLivePoll()
   }
 )
 
@@ -265,16 +302,27 @@ const failureText = (item: CuratedLibrarySyncFailureItem) => {
 defineExpose({ refreshOverview })
 
 const handleNotice = () => {
-  void refreshOverview()
+  void refreshOverview({ includeRemote: true })
+}
+
+const scheduleLivePoll = () => {
+  if (liveTimer != null) {
+    clearInterval(liveTimer)
+    liveTimer = null
+  }
+  if (!mounted || (!enabledModel.value && !syncStatus.value.running)) return
+  const intervalMs = syncStatus.value.running ? LIVE_POLL_RUNNING_MS : LIVE_POLL_IDLE_MS
+  liveTimer = setInterval(() => {
+    if (!mounted || (!enabledModel.value && !syncStatus.value.running)) return
+    void refreshOverview({ includeRemote: false })
+  }, intervalMs)
 }
 
 onMounted(() => {
   mounted = true
   window.electron.ipcRenderer.on('curatedLibrarySync/notice', handleNotice)
-  void refreshOverview()
-  liveTimer = setInterval(() => {
-    void refreshOverview()
-  }, 1000)
+  void refreshOverview({ includeRemote: true })
+  scheduleLivePoll()
 })
 
 onBeforeUnmount(() => {

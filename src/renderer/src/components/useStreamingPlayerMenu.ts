@@ -115,7 +115,7 @@ export function useStreamingPlayerMenu(open: Ref<boolean>, close: () => void) {
       songIds: [songId],
       title: context?.title
     })
-    if (!removed) return
+    if (!removed || runtime.playingData.playingSongListUUID !== listUuid) return
     runtime.playingData.playingSongListData = runtime.playingData.playingSongListData.filter(
       (item) => {
         const itemId = String(item.neteaseSongId || parseNeteaseSongId(item.filePath) || '')
@@ -133,8 +133,13 @@ export function useStreamingPlayerMenu(open: Ref<boolean>, close: () => void) {
         action === 'delete'
           ? await deleteNeteaseLocalFiles([songId])
           : await downloadNeteaseTracks([songId])
-      if (!changed || !runtime.playingData.playingSong) return
-      runtime.playingData.playingSong.neteaseDownloaded = action !== 'delete'
+      const currentSong = runtime.playingData.playingSong
+      if (!changed || !currentSong) return
+      const currentSongId = String(
+        currentSong.neteaseSongId || parseNeteaseSongId(currentSong.filePath) || ''
+      )
+      if (currentSongId !== songId) return
+      currentSong.neteaseDownloaded = action !== 'delete'
     } catch {
       // 失败由 neteaseActions 内部弹窗说明，这里只保持菜单状态不变
     }

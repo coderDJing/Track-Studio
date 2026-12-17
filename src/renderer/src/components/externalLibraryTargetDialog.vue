@@ -39,6 +39,13 @@ import type {
 } from '@shared/externalLibrary'
 import type { IMenu, IPioneerPlaylistTreeNode } from '../../../types/globals'
 import { t, externalLibraryTextKey } from '@renderer/utils/translate'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import emitter from '@renderer/utils/mitt'
+import {
+  clearRekordboxSourceCachesByPrefix,
+  setCachedRekordboxSourceTree
+} from '@renderer/utils/rekordboxLibraryCache'
 import './rekordboxDesktopTargetDialog.scss'
 
 const props = defineProps<{
@@ -211,7 +218,36 @@ const currentSelection = (): TargetSelection => {
   return node?.externalId ? { externalId: node.externalId } : {}
 }
 
-const loadTree = async (target: TargetSelection = requestedSelection) => {
+const runtime = useRuntimeStore()
+const cachePrefix = () => `external-library::${props.kind}::`
+const isSelectedExternalSource = () =>
+  runtime.externalDjLibrary.selectedKind === props.kind &&
+  sameRendererFilePath(runtime.externalDjLibrary.selectedSourcePath, props.sourcePath)
+const syncExternalTreeCache = (fullTreeNodes: IPioneerPlaylistTreeNode[]) => {
+  if (!isSelectedExternalSource()) return
+  const sourceKey =
+    runtime.externalDjLibrary.selectedSourceKey ||
+    runtime.pioneerDeviceLibrary.selectedSourceKey ||
+    props.sourcePath
+  const currentSelectedId = Number(runtime.pioneerDeviceLibrary.selectedPlaylistId) || 0
+  const hasSelected =
+    currentSelectedId > 0 && Boolean(findNodeById(fullTreeNodes, currentSelectedId))
+  const nextSelectedId = hasSelected ? currentSelectedId : 0
+  setCachedRekordboxSourceTree(`${cachePrefix()}${sourceKey}`, fullTreeNodes, {
+    selectedPlaylistId: nextSelectedId
+  })
+  runtime.pioneerDeviceLibrary.treeNodes = fullTreeNodes
+  if (!hasSelected && currentSelectedId > 0) {
+    runtime.pioneerDeviceLibrary.selectedPlaylistId = 0
+  }
+}
+const notifyExternalTreeMutated = () => {
+  const prefix = cachePrefix()
+  clearRekordboxSourceCachesByPrefix(prefix)
+  emitter.emit('rekordbox-desktop:playlist-content-changed', prefix)
+}
+
+const loadTree = async (target: TargetSelection = requestedSelection, syncSidebar = false) => {
   const version = ++treeLoadVersion
   requestedSelection = target
   treeState.value = 'loading'
@@ -223,7 +259,8 @@ const loadTree = async (target: TargetSelection = requestedSelection) => {
     })) as { treeNodes?: IPioneerPlaylistTreeNode[] }
     if (version !== treeLoadVersion) return
     if (!Array.isArray(result?.treeNodes)) throw new Error(t('library.externalTreeReadFailed'))
-    nodes.value = result.treeNodes
+    if (syncSidebar) syncExternalTreeCache(result.treeNodes)
+    nodes.value = result.treeNodes.filter((node) => !node.isAllTracks)
     const next = playlists.value.find((node) =>
       target.externalId
         ? node.externalId === target.externalId
@@ -250,11 +287,15 @@ const createPlaylist = async () => {
       showFailure(response?.summary?.errorMessage || t('library.externalPlaylistCreateFailed'))
       return
     }
+    notifyExternalTreeMutated()
     search.value = ''
-    await loadTree({
-      id: String(response.summary.playlistId || ''),
-      externalId: response.summary.externalId
-    })
+    await loadTree(
+      {
+        id: String(response.summary.playlistId || ''),
+        externalId: response.summary.externalId
+      },
+      true
+    )
   })
   if (dialogVisible.value) await restoreDialogFocus()
 }
@@ -275,14 +316,18 @@ const createNode = async (
     if (!response.ok) {
       throw new Error(response.summary.errorMessage || t('library.externalPlaylistOperationFailed'))
     }
+    notifyExternalTreeMutated()
     if (operation === 'create-playlist') {
       search.value = ''
-      await loadTree({
-        id: String(response.summary.playlistId || ''),
-        externalId: response.summary.externalId
-      })
+      await loadTree(
+        {
+          id: String(response.summary.playlistId || ''),
+          externalId: response.summary.externalId
+        },
+        true
+      )
     } else {
-      await loadTree(currentSelection())
+      await loadTree(currentSelection(), true)
     }
     if (parentId > 0) expandedIds.value = new Set(expandedIds.value).add(parentId)
     if (operation === 'create-folder' && response.summary.playlistId) {
@@ -302,11 +347,13 @@ const renameNode = async (node: IPioneerPlaylistTreeNode, nextName: string) => {
     if (!response.ok) {
       throw new Error(response.summary.errorMessage || t('library.externalPlaylistRenameFailed'))
     }
+    notifyExternalTreeMutated()
     const selected = currentSelection()
     await loadTree(
       selected.externalId === node.externalId && response.summary.externalId
         ? { externalId: response.summary.externalId }
-        : selected
+        : selected,
+      true
     )
     return true
   })
@@ -321,7 +368,8 @@ const deleteNode = async (node: IPioneerPlaylistTreeNode) => {
       showFailure(response.summary.errorMessage || t('library.externalPlaylistDeleteFailed'))
       return false
     }
-    await loadTree(currentSelection())
+    notifyExternalTreeMutated()
+    await loadTree(currentSelection(), true)
     return true
   })
   return result === true
@@ -526,10 +574,12 @@ const persistMove = async (moved: MoveTreeNodeResult) => {
       showFailure(response.summary.errorMessage || t('library.externalPlaylistMoveFailed'))
       return false
     }
+    notifyExternalTreeMutated()
     await loadTree(
       selected.externalId === movedNode?.externalId && response.summary.externalId
         ? { externalId: response.summary.externalId }
-        : selected
+        : selected,
+      true
     )
     return true
   })
@@ -554,10 +604,18 @@ const handleDragEndNode = () => resetDragState()
 
 const handleDropNode = async (_event: DragEvent, node: IPioneerPlaylistTreeNode) => {
   const sourceId = dragSourceId.value
-  const approach = dragTarget.value?.approach
+  const target = dragTarget.value ? { ...dragTarget.value } : null
   resetDragState()
-  if (!isEditable.value || interactionLocked.value || sourceId === null || !approach) return
-  const moved = moveTreeNode(nodes.value, sourceId, node.id, approach)
+  if (
+    !isEditable.value ||
+    interactionLocked.value ||
+    sourceId === null ||
+    target?.placement !== 'node' ||
+    target.nodeId !== node.id ||
+    !target.approach
+  )
+    return
+  const moved = moveTreeNode(nodes.value, sourceId, node.id, target.approach)
   if (moved) await persistMove(moved)
 }
 
@@ -654,13 +712,27 @@ const handleKeydown = (event: KeyboardEvent) => {
   else if (canCreateAtRoot.value) void createPlaylist()
 }
 
+const handleGlobalDragReset = () => {
+  if (dragSourceId.value !== null || dragTarget.value !== null) resetDragState()
+}
+
 onMounted(() => {
   hotkeys('Enter,Esc', scope, handleKeydown)
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('dragend', handleGlobalDragReset)
+    window.addEventListener('drop', handleGlobalDragReset)
+    window.addEventListener('blur', handleGlobalDragReset)
+  }
   searchInputRef.value?.focus({ preventScroll: true })
   void loadTree()
 })
 onUnmounted(() => {
   treeLoadVersion += 1
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('dragend', handleGlobalDragReset)
+    window.removeEventListener('drop', handleGlobalDragReset)
+    window.removeEventListener('blur', handleGlobalDragReset)
+  }
 })
 </script>
 

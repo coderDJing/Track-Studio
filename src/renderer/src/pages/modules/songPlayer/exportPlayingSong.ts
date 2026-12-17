@@ -7,6 +7,7 @@ import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { exportTracksToFolder, showFolderExportSummary } from '@renderer/utils/folderExport'
 import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import emitter from '@renderer/utils/mitt'
+import { resolvePlaybackChangedPlaylistUuids } from './playbackSavedFilterSource'
 
 type ExportPlayback = {
   runtime: ReturnType<typeof useRuntimeStore>
@@ -62,6 +63,9 @@ export async function exportPlayingSong(
       ? { listUUID, itemIds: removedSetItemIds }
       : { listUUID, paths: removedPaths }
   )
-  emitter.emit('playlistContentChanged', { uuids: [listUUID] })
+  const changedUuids = resolvePlaybackChangedPlaylistUuids(listUUID, song)
+  if (changedUuids.length > 0) {
+    emitter.emit('playlistContentChanged', { uuids: changedUuids })
+  }
   await showFolderExportSummary(summary)
 }

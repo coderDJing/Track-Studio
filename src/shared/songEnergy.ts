@@ -1,4 +1,4 @@
-export const CURRENT_SONG_ENERGY_ALGORITHM_VERSION = 16
+export const CURRENT_SONG_ENERGY_ALGORITHM_VERSION = 17
 export const CURRENT_SONG_GROOVE_ALGORITHM_VERSION = 3
 
 export const SONG_ENERGY_MODELS = {
@@ -13,7 +13,8 @@ export const SONG_ENERGY_MODELS = {
   13: 'musicnn-deam-emomusic-structure-v13',
   14: 'musicnn-deam-emomusic-structure-v14',
   15: 'musicnn-deam-emomusic-structure-v15',
-  16: 'musicnn-deam-emomusic-structure-v16'
+  16: 'musicnn-deam-emomusic-structure-v16',
+  17: 'psychoacoustic-beatgrid-v17'
 } as const
 
 export const CURRENT_SONG_ENERGY_MODEL = SONG_ENERGY_MODELS[CURRENT_SONG_ENERGY_ALGORITHM_VERSION]
@@ -50,6 +51,8 @@ export type SongEnergyAnalysisV5 = {
   drivingScore?: number
   energyCurve?: SongEnergyCurvePoint[]
 }
+
+export type SongEnergyAnalysis = SongEnergyAnalysisV5
 
 export type SongEnergyCurveRole =
   'intro' | 'build' | 'drop' | 'high' | 'breakdown' | 'steady' | 'outro'

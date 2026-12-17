@@ -1,8 +1,10 @@
 import { getFileManagerCopy } from '@shared/fileManagerLabels'
+import { PRODUCT_DISPLAY_NAME } from '@shared/productBrand'
 import {
   app,
   shell,
   BrowserWindow,
+  dialog,
   ipcMain,
   globalShortcut,
   nativeImage,
@@ -408,7 +410,31 @@ function createWindow() {
     }
   })
 
+  let mainWindowReady = false
+  let mainWindowLoadFailed = false
+  let backgroundAnalysisTimer: ReturnType<typeof setTimeout> | null = null
+  const handleMainWindowFailure = (reason: string, detail: unknown) => {
+    log.error(`[main-window] ${reason}`, detail)
+    if (mainWindowReady || mainWindowLoadFailed) return
+    mainWindowLoadFailed = true
+    startupWindow.closeWindow()
+    try {
+      dialog.showErrorBox(
+        PRODUCT_DISPLAY_NAME,
+        `${PRODUCT_DISPLAY_NAME} 界面加载失败，请重启应用。\n${
+          detail instanceof Error ? detail.message : String(detail || reason)
+        }`
+      )
+    } catch {}
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.destroy()
+      } catch {}
+    }
+  }
+
   mainWindow.on('ready-to-show', () => {
+    mainWindowReady = true
     if (store.layoutConfig.isMaxMainWin) {
       mainWindow?.maximize()
     }
@@ -454,11 +480,19 @@ function createWindow() {
     })()
   })
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
-  }
+  mainWindow.webContents.on('did-fail-load', (_event, code, desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return
+    handleMainWindowFailure('did-fail-load', `${code}: ${desc} (${url})`)
+  })
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    handleMainWindowFailure('render-process-gone', details?.reason || details)
+  })
+
+  const loadPromise =
+    is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+      : mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  void loadPromise.catch((error) => handleMainWindowFailure('load-failed', error))
 
   mainWindow.webContents.on('did-finish-load', () => {
     mainWindow?.webContents.send('mainWin-max', !!mainWindow?.isMaximized())
@@ -467,8 +501,10 @@ function createWindow() {
     if (mainWindow) void syncGlobalShortcuts(mainWindow, false)
     // 启动后台分析和清理任务
     // 延迟启动，避免影响初始加载性能
-    setTimeout(() => {
-      if (isLibrarySetupActive()) return
+    if (backgroundAnalysisTimer) clearTimeout(backgroundAnalysisTimer)
+    backgroundAnalysisTimer = setTimeout(() => {
+      backgroundAnalysisTimer = null
+      if (!mainWindow || mainWindow.isDestroyed() || isLibrarySetupActive()) return
       startKeyAnalysisBackground()
     }, 5000)
   })
@@ -587,6 +623,10 @@ function createWindow() {
   })
 
   mainWindow.on('closed', () => {
+    if (backgroundAnalysisTimer) {
+      clearTimeout(backgroundAnalysisTimer)
+      backgroundAnalysisTimer = null
+    }
     stopLibraryTreeWatcher()
     appUpdateService.setUpdateEventSender(null)
     ipcMain.removeAllListeners('toggle-maximize')

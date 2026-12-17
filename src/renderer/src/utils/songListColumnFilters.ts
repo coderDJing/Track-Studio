@@ -15,14 +15,17 @@ import {
   type SavedFilterQuery
 } from '@renderer/stores/savedSongFilters'
 
-function parseDurationToSeconds(mmss: string): number {
-  if (!mmss || typeof mmss !== 'string') return NaN
-  const parts = mmss.split(':')
-  if (parts.length !== 2) return NaN
-  const m = Number(parts[0])
-  const s = Number(parts[1])
-  if (Number.isNaN(m) || Number.isNaN(s)) return NaN
-  return m * 60 + s
+function parseDurationToSeconds(raw: string): number {
+  if (!raw || typeof raw !== 'string') return NaN
+  const parts = raw.trim().split(':')
+  if (parts.length !== 2 && parts.length !== 3) return NaN
+  if (parts.some((part) => !part.trim())) return NaN
+  const nums = parts.map((part) => Number(part))
+  if (nums.some((value) => !Number.isFinite(value) || value < 0)) return NaN
+  if (nums.length === 3) {
+    return nums[0] * 3600 + nums[1] * 60 + nums[2]
+  }
+  return nums[0] * 60 + nums[1]
 }
 
 function parseNumberInput(input: unknown): number {
@@ -127,9 +130,9 @@ export function filterSongColumns(
       const isKeyColumn = col.key === 'key'
       const isOriginalPlaylist = col.key === 'originalPlaylistPath'
       const keyStyle = options.keyStyle || 'Classic'
-      let matched = before
+      let nextFiltered = before
       if (hasInclude || hasExclude) {
-        matched = matched.filter((song) => {
+        const textMatched = before.filter((song) => {
           const rawValue = isOriginalPlaylist
             ? getOriginalPlaylistDisplay(song)
             : String(getSongField(song, col.key) ?? '')
@@ -139,17 +142,27 @@ export function filterSongColumns(
           if (hasExclude && excludeKeywords.some((kw) => value.includes(kw))) return false
           return true
         })
-      }
-      if (hasCuratedOnly && col.key === 'artist') {
+        nextFiltered = applyNegation(before, textMatched, col.filterNegated)
+        if (hasCuratedOnly && col.key === 'artist') {
+          const curatedNames = new Set(
+            (options.curatedArtists || []).map((a) => normalizeArtistName(a.name))
+          )
+          nextFiltered = nextFiltered.filter((song) => {
+            const artistNames = splitArtistNames(song.artist)
+            return artistNames.some((name) => curatedNames.has(normalizeArtistName(name)))
+          })
+        }
+      } else if (hasCuratedOnly && col.key === 'artist') {
         const curatedNames = new Set(
           (options.curatedArtists || []).map((a) => normalizeArtistName(a.name))
         )
-        matched = matched.filter((song) => {
+        const curatedMatched = before.filter((song) => {
           const artistNames = splitArtistNames(song.artist)
           return artistNames.some((name) => curatedNames.has(normalizeArtistName(name)))
         })
+        nextFiltered = applyNegation(before, curatedMatched, col.filterNegated)
       }
-      filtered = applyNegation(before, matched, col.filterNegated)
+      filtered = nextFiltered
     } else if (
       col.filterType === 'duration' &&
       col.filterOp &&

@@ -236,14 +236,26 @@ export const useHorizontalBrowseTransportMutations = (
       if (isCurrent && !isCurrent()) return
       const activeSyncDecks = resolveActiveBeatSyncDecks(deck)
       if (activeSyncDecks) {
-        await params.commitLinkedGridVisualTransaction?.(
-          {
-            ...activeSyncDecks,
-            mode: 'beatsync'
-          },
-          { begin: false }
-        )
-        visualTransactionFinished = true
+        if (activeSyncDecks.follower === provisionalSyncDecks.follower) {
+          await params.commitLinkedGridVisualTransaction?.(
+            {
+              ...activeSyncDecks,
+              mode: 'beatsync'
+            },
+            { begin: false }
+          )
+          visualTransactionFinished = true
+        } else {
+          params.cancelLinkedGridVisualTransaction?.(provisionalSyncDecks)
+          visualTransactionFinished = true
+          await params.commitLinkedGridVisualTransaction?.(
+            {
+              ...activeSyncDecks,
+              mode: 'beatsync'
+            },
+            { begin: true }
+          )
+        }
       }
     } finally {
       if (!visualTransactionFinished) {

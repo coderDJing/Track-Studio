@@ -39,6 +39,7 @@ type Options = {
   updateSelectedIcon: (item: HoverableIcon | undefined) => void
   emitLibrarySelectedChange: (payload: { name: string }) => void
   onLibraryActivated?: () => void
+  isOverlayActive?: () => boolean
 }
 
 type ExternalLibraryTreeResult = {
@@ -194,10 +195,16 @@ export function useExternalDjSourceIcons(options: Options) {
     }
   }
 
-  const clickSourceIcon = async (item: ExternalDjSourceIcon) => {
-    options.onLibraryActivated?.()
-    const requestToken = ++treeRequestToken
+  const clickSourceIcon = async (
+    item: ExternalDjSourceIcon,
+    clickOptions: { interactive?: boolean } = {}
+  ) => {
+    const interactive = clickOptions.interactive !== false
+    if (!interactive && options.isOverlayActive?.()) return
     const alreadyCurrent = isCurrentSource(item)
+    if (!interactive && !alreadyCurrent) return
+    if (interactive) options.onLibraryActivated?.()
+    const requestToken = ++treeRequestToken
     const cacheKey = buildExternalSourceCacheKey(item)
     const cachedTree = getCachedRekordboxSourceTree(cacheKey)
     const preferredPlaylistId =
@@ -260,11 +267,13 @@ export function useExternalDjSourceIcons(options: Options) {
       if (!cachedTree) {
         options.runtime.pioneerDeviceLibrary.treeNodes = []
         options.runtime.pioneerDeviceLibrary.selectedPlaylistId = 0
-        await confirm({
-          title: t('common.error'),
-          content: [error instanceof Error ? error.message : String(error)],
-          confirmShow: false
-        })
+        if (interactive) {
+          await confirm({
+            title: t('common.error'),
+            content: [error instanceof Error ? error.message : String(error)],
+            confirmShow: false
+          })
+        }
       }
     } finally {
       if (
@@ -285,10 +294,11 @@ export function useExternalDjSourceIcons(options: Options) {
   })
 
   const handleWindowFocus = () => {
-    if (selectedSourceCheckInFlight) return
+    if (selectedSourceCheckInFlight || options.isOverlayActive?.()) return
     const task = refreshSourceIcons().then(async () => {
+      if (options.isOverlayActive?.()) return
       const selected = sourceIcons.value.find((item) => isCurrentSource(item))
-      if (selected) await clickSourceIcon(selected)
+      if (selected) await clickSourceIcon(selected, { interactive: false })
     })
     selectedSourceCheckInFlight = task
     void task

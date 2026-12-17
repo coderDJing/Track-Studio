@@ -6,7 +6,7 @@ import {
   sameRendererFilePath
 } from '@renderer/utils/filePathComparison'
 
-import { ref, computed } from 'vue'
+import { ref, computed, getCurrentScope, onScopeDispose } from 'vue'
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { ISongInfo } from '../../../../../../types/globals'
@@ -20,6 +20,7 @@ import { type MoveSongsToDirSummary, useSongMoveTransaction } from './useSongMov
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
 import { isNeteaseStoreCopyOnlySource } from '@renderer/utils/libraryTransfer'
 import { appendNeteaseSongsToSet } from '@renderer/utils/neteaseLocalFiles'
+import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
 import { NETEASE_DOWNLOADED_UUID, isNeteasePlaylistUuid } from '@shared/netease'
 import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
 import { appendDownloadedFilesToMixtape } from '@renderer/utils/mixtapePlaylistAppend'
@@ -27,6 +28,9 @@ import {
   externalDjSourceName,
   isExternalDjPlaybackSource
 } from '@renderer/utils/externalDjPlaybackSource'
+import { isSavedSongFilterUuid } from '@renderer/stores/savedSongFilters'
+import { resolvePlaybackSavedFilterLibrary } from '@renderer/pages/modules/songPlayer/playbackSavedFilterSource'
+import { collectSavedFilterSourceUuids } from './savedFilterContextActions'
 import { t } from '@renderer/utils/translate'
 
 interface DragSongData {
@@ -49,6 +53,8 @@ interface UseDragSongsParams {
   songsAreaState?: ISongsAreaPaneRuntimeState
 }
 
+let activeGlobalDragToken = 0
+
 export function useDragSongs(params: UseDragSongsParams = {}) {
   const runtime = useRuntimeStore()
   const songsAreaState = params.songsAreaState ?? runtime.songsArea
@@ -56,11 +62,73 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
   const isDragging = ref(false)
   const dragData = ref<DragSongData | null>(null)
   let dragCleanupTimer: ReturnType<typeof setTimeout> | null = null
+  let ownedDragToken = 0
+  let activeDragMode: SongDragMode = 'internal'
+  let windowListenersBound = false
 
   const clearDragCleanupTimer = () => {
     if (dragCleanupTimer) {
       clearTimeout(dragCleanupTimer)
       dragCleanupTimer = null
+    }
+  }
+  const detachWindowDragListeners = () => {
+    if (!windowListenersBound) return
+    windowListenersBound = false
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('dragend', handleWindowDragEnd, true)
+      window.removeEventListener('blur', handleWindowBlur)
+      window.removeEventListener('focus', handleWindowFocus)
+      window.removeEventListener('keydown', handleWindowKeyDown, true)
+      window.removeEventListener('pointermove', handleWindowPointerMove, true)
+    }
+  }
+  const handleWindowDragEnd = () => {
+    if (ownedDragToken !== activeGlobalDragToken) {
+      detachWindowDragListeners()
+      return
+    }
+    scheduleDragCleanup(150)
+  }
+  const handleWindowBlur = () => {
+    if (ownedDragToken !== activeGlobalDragToken) {
+      detachWindowDragListeners()
+      return
+    }
+    if (activeDragMode === 'internal') endDragSongs()
+  }
+  const handleWindowFocus = () => {
+    if (ownedDragToken !== activeGlobalDragToken) {
+      detachWindowDragListeners()
+      return
+    }
+    if (activeDragMode === 'external') scheduleDragCleanup(200)
+  }
+  const handleWindowKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return
+    if (ownedDragToken !== activeGlobalDragToken) {
+      detachWindowDragListeners()
+      return
+    }
+    if (activeDragMode === 'internal') endDragSongs()
+  }
+  const handleWindowPointerMove = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse' || (event.buttons & 1) !== 0) return
+    if (ownedDragToken !== activeGlobalDragToken) {
+      detachWindowDragListeners()
+      return
+    }
+    endDragSongs()
+  }
+  const attachWindowDragListeners = () => {
+    if (windowListenersBound) return
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      windowListenersBound = true
+      window.addEventListener('dragend', handleWindowDragEnd, true)
+      window.addEventListener('blur', handleWindowBlur)
+      window.addEventListener('focus', handleWindowFocus)
+      window.addEventListener('keydown', handleWindowKeyDown, true)
+      window.addEventListener('pointermove', handleWindowPointerMove, true)
     }
   }
   const setRuntimeDragState = (
@@ -212,6 +280,9 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
     }
     const primarySong = Array.isArray(songOrSongs) ? (songOrSongs[0] ?? null) : songOrSongs
     isDragging.value = true
+    activeGlobalDragToken += 1
+    ownedDragToken = activeGlobalDragToken
+    activeDragMode = dragMode
     setRuntimeDragState(
       songFilePaths,
       sourceSongListUUID,
@@ -220,6 +291,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       primarySong,
       Boolean(options?.cartOnly)
     )
+    attachWindowDragListeners()
     return songFilePaths
   }
 
@@ -229,21 +301,48 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
   const endDragSongs = () => {
     isDragging.value = false
     dragData.value = null
-    clearRuntimeDragState()
     clearDragCleanupTimer()
+    detachWindowDragListeners()
+    if (ownedDragToken === activeGlobalDragToken || ownedDragToken === 0) {
+      activeGlobalDragToken += 1
+      ownedDragToken = 0
+      clearRuntimeDragState()
+    } else {
+      ownedDragToken = 0
+    }
   }
 
-  const scheduleDragCleanup = (delayMs: number = 8000) => {
+  const scheduleDragCleanup = (delayMs: number = 150) => {
     clearDragCleanupTimer()
+    const token = ownedDragToken
     const paths = runtime.draggingSongFilePaths
     dragCleanupTimer = setTimeout(() => {
-      if (runtime.draggingSongFilePaths === paths) endDragSongs()
-      else {
+      dragCleanupTimer = null
+      if (
+        (token > 0 && token === activeGlobalDragToken) ||
+        runtime.draggingSongFilePaths === paths
+      ) {
+        endDragSongs()
+      } else {
         isDragging.value = false
         dragData.value = null
-        dragCleanupTimer = null
+        detachWindowDragListeners()
       }
     }, delayMs)
+  }
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      clearDragCleanupTimer()
+      detachWindowDragListeners()
+      if (ownedDragToken > 0 && ownedDragToken === activeGlobalDragToken) {
+        endDragSongs()
+      } else {
+        isDragging.value = false
+        dragData.value = null
+        ownedDragToken = 0
+      }
+    })
   }
 
   /**
@@ -271,6 +370,14 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       const targetNode = libraryUtils.getLibraryTreeByUUID(targetSongListUUID)
       const sourceNode = libraryUtils.getLibraryTreeByUUID(sourceSongListUUID)
       const sourceSongsAreaState = resolveSourceSongsAreaState(sourceSongListUUID)
+      const isSavedFilterSource = isSavedSongFilterUuid(sourceSongListUUID)
+      const savedFilterSourceLibrary = isSavedFilterSource
+        ? resolvePlaybackSavedFilterLibrary(
+            runtime,
+            sourceSongListUUID,
+            runtime.draggingPrimarySong || sourceSongsAreaState.songInfoArr[0]
+          )
+        : null
       const orderedSongFilePaths = sortFilePathsByVisibleSongOrder(
         selectedSongFilePaths,
         sourceSongsAreaState.songInfoArr
@@ -320,12 +427,13 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
         if (
           sourceSongListUUID === RECORDING_LIBRARY_UUID ||
           sourceSongListUUID === EXTERNAL_PLAYLIST_UUID ||
-          sourceNode?.type === 'mixtapeList'
+          sourceNode?.type === 'mixtapeList' ||
+          savedFilterSourceLibrary === 'MixtapeLibrary'
         ) {
           const songMap = new RendererFilePathMap(
             sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
           )
-          const originPathSnapshot =
+          const defaultOriginPathSnapshot =
             sourceSongListUUID === RECORDING_LIBRARY_UUID
               ? t('songCart.origin.recording')
               : sourceSongListUUID === EXTERNAL_PLAYLIST_UUID
@@ -334,9 +442,71 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
           const items = orderedSongFilePaths
             .map((filePath) => songMap.get(filePath))
             .filter((song): song is ISongInfo => Boolean(song?.filePath))
-            .map((song) => ({ song, originPathSnapshot }))
+            .map((song) => {
+              const sourceUuid = String(song.savedFilterSourceUuid || '').trim()
+              return {
+                song,
+                originPathSnapshot:
+                  isSavedFilterSource && sourceUuid
+                    ? libraryUtils.buildDisplayPathByUuid(sourceUuid)
+                    : defaultOriginPathSnapshot
+              }
+            })
           if (!items.length) return []
           await appendExternalSongsToSet({ playlistUuid: targetSongListUUID, items })
+          return []
+        }
+        if (isSavedFilterSource) {
+          if (
+            savedFilterSourceLibrary !== 'FilterLibrary' &&
+            savedFilterSourceLibrary !== 'CuratedLibrary' &&
+            savedFilterSourceLibrary !== 'SetLibrary'
+          ) {
+            return []
+          }
+          const songMap = new RendererFilePathMap(
+            sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
+          )
+          const songs = orderedSongFilePaths
+            .map((filePath) => songMap.get(filePath))
+            .filter((song): song is ISongInfo => Boolean(song?.filePath))
+          if (!songs.length) return []
+          const neteaseSongs =
+            savedFilterSourceLibrary === 'SetLibrary' ? songs.filter(isNeteaseStreamSong) : []
+          const localSongs =
+            savedFilterSourceLibrary === 'SetLibrary'
+              ? songs.filter((song) => !isNeteaseStreamSong(song))
+              : songs
+          if (neteaseSongs.length > 0) {
+            await appendNeteaseSongsToSet({
+              playlistUuid: targetSongListUUID,
+              songs: neteaseSongs,
+              originPlaylistUuid: String(neteaseSongs[0]?.savedFilterSourceUuid || ''),
+              originPathSnapshot: '网易云音乐'
+            })
+          }
+          if (localSongs.length > 0) {
+            const items = localSongs.map((song) => {
+              const sourceUuid = String(song.savedFilterSourceUuid || '').trim()
+              return {
+                filePath: song.filePath,
+                originPlaylistUuid:
+                  savedFilterSourceLibrary === 'SetLibrary' ? null : sourceUuid || null,
+                originPathSnapshot: sourceUuid
+                  ? libraryUtils.buildDisplayPathByUuid(sourceUuid)
+                  : '',
+                analysis: buildSongAnalysisSnapshot(song)
+              }
+            })
+            await window.electron.ipcRenderer.invoke(
+              'setList:append-items',
+              toIpcCloneablePayload({ playlistUuid: targetSongListUUID, items })
+            )
+            try {
+              emitter.emit('playlistContentChanged', { uuids: [targetSongListUUID] })
+              emitter.emit('setList/itemsChanged', { uuids: [targetSongListUUID] })
+            } catch {}
+          }
           return []
         }
         if (!sourceNode || (sourceNode.type !== 'songList' && sourceNode.type !== 'setList')) {
@@ -410,14 +580,26 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
           sourceSongListUUID === RECORDING_LIBRARY_UUID ||
           sourceNode?.type === 'songList' ||
           sourceNode?.type === 'setList' ||
-          sourceNode?.type === 'mixtapeList'
+          sourceNode?.type === 'mixtapeList' ||
+          Boolean(savedFilterSourceLibrary)
         if (!canDirectAppendToMixtape) {
           return []
         }
-        const originPathSnapshot =
+        const defaultOriginPathSnapshot =
           sourceSongListUUID === RECORDING_LIBRARY_UUID
             ? t('songCart.origin.recording')
             : libraryUtils.buildDisplayPathByUuid(sourceSongListUUID)
+        const resolveItemOrigin = (song?: ISongInfo | null) => {
+          const itemSourceUuid =
+            isSavedFilterSource && song?.savedFilterSourceUuid
+              ? String(song.savedFilterSourceUuid).trim()
+              : sourceSongListUUID
+          const itemOriginSnapshot =
+            isSavedFilterSource && itemSourceUuid !== sourceSongListUUID
+              ? libraryUtils.buildDisplayPathByUuid(itemSourceUuid)
+              : defaultOriginPathSnapshot
+          return { itemSourceUuid, itemOriginSnapshot }
+        }
         const songMap = new RendererFilePathMap(
           sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
         )
@@ -433,11 +615,12 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
             const song = mixtapeSongMap.get(itemId)
             const filePath = song?.filePath || ''
             if (!song || !filePath) return null
+            const { itemSourceUuid, itemOriginSnapshot } = resolveItemOrigin(song)
             return buildMixtapeDragSessionItem({
               song,
               filePath,
-              originPathSnapshot,
-              sourceSongListUUID,
+              originPathSnapshot: itemOriginSnapshot,
+              sourceSongListUUID: itemSourceUuid,
               sourceItemId: itemId
             })
           })
@@ -446,11 +629,12 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
           .map((filePath) => {
             const song = songMap.get(filePath)
             if (!song || !song.filePath) return null
+            const { itemSourceUuid, itemOriginSnapshot } = resolveItemOrigin(song)
             return buildMixtapeDragSessionItem({
               song,
               filePath: song.filePath,
-              originPathSnapshot,
-              sourceSongListUUID,
+              originPathSnapshot: itemOriginSnapshot,
+              sourceSongListUUID: itemSourceUuid,
               sourceItemId:
                 typeof song.mixtapeItemId === 'string' && song.mixtapeItemId.trim()
                   ? song.mixtapeItemId.trim()
@@ -459,19 +643,21 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
           })
           .filter((item): item is NonNullable<typeof item> => item !== null)
         const rawItems =
-          sourceNode?.type === 'mixtapeList'
+          sourceNode?.type === 'mixtapeList' || savedFilterSourceLibrary === 'MixtapeLibrary'
             ? itemsFromMixtapeIds.length > 0
               ? itemsFromMixtapeIds
               : itemsFromMixtapePaths
             : orderedSongFilePaths
-                .map((filePath) =>
-                  buildMixtapeDragSessionItem({
-                    song: songMap.get(filePath),
+                .map((filePath) => {
+                  const song = songMap.get(filePath)
+                  const { itemSourceUuid, itemOriginSnapshot } = resolveItemOrigin(song)
+                  return buildMixtapeDragSessionItem({
+                    song,
                     filePath,
-                    originPathSnapshot,
-                    sourceSongListUUID
+                    originPathSnapshot: itemOriginSnapshot,
+                    sourceSongListUUID: itemSourceUuid
                   })
-                )
+                })
                 .filter((item): item is NonNullable<typeof item> => item !== null)
         const items = rawItems.filter((item) => !isNoBpmMixtapeItem(item))
         const skippedNoBpm = rawItems.length - items.length
@@ -522,6 +708,8 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
         isNeteaseStoreCopyOnlySource(sourceSongListUUID) ||
         sourceNode?.type === 'setList' ||
         sourceNode?.type === 'mixtapeList' ||
+        savedFilterSourceLibrary === 'SetLibrary' ||
+        savedFilterSourceLibrary === 'MixtapeLibrary' ||
         sourceSongListUUID === RECORDING_LIBRARY_UUID ||
         isDjCopySource
 
@@ -566,23 +754,31 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       const sourceSongMap = new RendererFilePathMap(
         sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
       )
+      const movableSongFilePaths = isSavedFilterSource
+        ? orderedSongFilePaths.filter(
+            (filePath) =>
+              String(sourceSongMap.get(filePath)?.savedFilterSourceUuid || '').trim() !==
+              targetSongListUUID
+          )
+        : orderedSongFilePaths
+      if (!movableSongFilePaths.length) {
+        return []
+      }
       const moveTransaction = await prepareSongMove({
         sourceSongListUUID,
         sourceSongs: sourceSongsAreaState.songInfoArr,
-        filePaths: orderedSongFilePaths
+        filePaths: movableSongFilePaths
       })
       let moveSummary: MoveSongsToDirSummary
       try {
         moveSummary = (await window.electron.ipcRenderer.invoke(
           'moveSongsToDir',
-          orderedSongFilePaths,
+          movableSongFilePaths,
           targetDirPath,
           {
             returnSummary: true,
-            curatedArtistNames: orderedSongFilePaths.map((filePath) => {
-              const song = sourceSongsAreaState.songInfoArr.find((item) =>
-                sameRendererFilePath(item.filePath, filePath)
-              )
+            curatedArtistNames: movableSongFilePaths.map((filePath) => {
+              const song = sourceSongMap.get(filePath)
               return song?.artist || ''
             })
           }
@@ -597,7 +793,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       const movedSourcePathSet = new Set(
         moveSummary.movedEntries.map((item) => normalizePath(item.sourcePath))
       )
-      const failedSourcePaths = orderedSongFilePaths.filter(
+      const failedSourcePaths = movableSongFilePaths.filter(
         (filePath) => !movedSourcePathSet.has(normalizePath(filePath))
       )
       if (failedSourcePaths.length > 0) {
@@ -612,7 +808,18 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
 
       // 广播：源/目标歌单内容发生变化（用于刷新数量）
       try {
-        const affected = [sourceSongListUUID, targetSongListUUID].filter(Boolean)
+        const affected = isSavedFilterSource
+          ? Array.from(
+              new Set([
+                ...collectSavedFilterSourceUuids(
+                  moveSummary.movedEntries
+                    .map(({ sourcePath }) => sourceSongMap.get(sourcePath))
+                    .filter((song): song is ISongInfo => Boolean(song))
+                ),
+                targetSongListUUID
+              ])
+            ).filter(Boolean)
+          : [sourceSongListUUID, targetSongListUUID].filter(Boolean)
         emitter.emit('playlistContentChanged', { uuids: affected })
       } catch {}
 
@@ -633,7 +840,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
         throw new Error('moveSongsToDir incomplete')
       }
 
-      return orderedSongFilePaths
+      return movableSongFilePaths
     } finally {
       if (runtime.draggingSongFilePaths === paths) endDragSongs()
     }

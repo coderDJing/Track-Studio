@@ -30,7 +30,7 @@ const initLibrary = async (
   return await window.electron.ipcRenderer.invoke('library-setup:init', dirPath, options)
 }
 
-export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
+export const useLibrarySetupWizard = (flashArea: Ref<string>, sharedHotkeyScope?: string) => {
   const runtime = useRuntimeStore()
   const step = ref<LibrarySetupStep>('choice')
   const folderPathVal = ref('')
@@ -317,7 +317,8 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
     if (!disposed) runtime.librarySetupErrorHint = null
   }
 
-  const hotkeyScope = uuidV4()
+  const ownsHotkeyScope = !sharedHotkeyScope
+  const hotkeyScope = sharedHotkeyScope || uuidV4()
   const isLibrarySetupHotkeyForeground = () => {
     if (!runtime.librarySetupActive) return false
     const heap = runtime.hotkeysScopesHeap
@@ -326,6 +327,7 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
   }
   const handleConfirmHotkey = (event: KeyboardEvent) => {
     if (
+      event.defaultPrevented ||
       !isLibrarySetupHotkeyForeground() ||
       event.isComposing ||
       event.keyCode === 229 ||
@@ -339,6 +341,7 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
   }
   const handleEscapeHotkey = (event: KeyboardEvent) => {
     if (
+      event.defaultPrevented ||
       !isLibrarySetupHotkeyForeground() ||
       event.isComposing ||
       event.keyCode === 229 ||
@@ -351,8 +354,10 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
 
   onMounted(async () => {
     hotkeys('E,Enter', hotkeyScope, handleConfirmHotkey)
-    hotkeys('Esc', hotkeyScope, handleEscapeHotkey)
-    utils.setHotkeysScpoe(hotkeyScope)
+    if (ownsHotkeyScope) {
+      hotkeys('Esc', hotkeyScope, handleEscapeHotkey)
+      utils.setHotkeysScpoe(hotkeyScope)
+    }
     window.electron.ipcRenderer.on('databaseInitWindow-showErrorHint', handleShowErrorHint)
     try {
       const hidden = await window.electron.ipcRenderer.invoke('get-windows-hide-ext')
@@ -382,7 +387,11 @@ export const useLibrarySetupWizard = (flashArea: Ref<string>) => {
       'databaseInitWindow-showErrorHint',
       handleShowErrorHint
     )
-    utils.delHotkeysScope(hotkeyScope)
+    hotkeys.unbind('E,Enter', hotkeyScope, handleConfirmHotkey)
+    if (ownsHotkeyScope) {
+      hotkeys.unbind('Esc', hotkeyScope, handleEscapeHotkey)
+      utils.delHotkeysScope(hotkeyScope)
+    }
   })
 
   return {

@@ -9,14 +9,23 @@ import type {
 
 const persistCuratedLibrarySyncEnabled = async (enabled: boolean) => {
   const runtime = useRuntimeStore()
+  const previous = runtime.setting.curatedLibrarySyncEnabled
+  if (previous === enabled) return
   runtime.setting.curatedLibrarySyncEnabled = enabled
-  await window.electron.ipcRenderer.invoke(
-    'setSetting',
-    JSON.parse(JSON.stringify(runtime.setting))
-  )
+  try {
+    await window.electron.ipcRenderer.invoke(
+      'setSetting',
+      JSON.parse(JSON.stringify(runtime.setting))
+    )
+  } catch (error) {
+    runtime.setting.curatedLibrarySyncEnabled = previous
+    console.error('[curatedLibrarySync] persist enabled setting failed', error)
+  }
 }
 
 const disableCuratedLibrarySyncAfterJoinCancel = async () => {
+  const runtime = useRuntimeStore()
+  if (runtime.setting.curatedLibrarySyncEnabled !== true) return
   await persistCuratedLibrarySyncEnabled(false)
 }
 
@@ -81,7 +90,11 @@ type ContinueOptions = {
   allowWhenDisabled?: boolean
 }
 
-export const continueCuratedLibrarySyncUi = async (
+let flowRunning = false
+
+export const isCuratedLibrarySyncFlowRunning = () => flowRunning
+
+const runContinueCuratedLibrarySyncUi = async (
   result: CuratedLibrarySyncStartResult,
   options?: ContinueOptions
 ): Promise<void> => {
@@ -136,7 +149,18 @@ export const continueCuratedLibrarySyncUi = async (
   await showTerminalError(current)
 }
 
-let flowRunning = false
+export const continueCuratedLibrarySyncUi = async (
+  result: CuratedLibrarySyncStartResult,
+  options?: ContinueOptions
+): Promise<void> => {
+  if (flowRunning) return
+  flowRunning = true
+  try {
+    await runContinueCuratedLibrarySyncUi(result, options)
+  } finally {
+    flowRunning = false
+  }
+}
 
 export const runCuratedLibrarySyncUi = async (
   extra?: CuratedLibrarySyncStartPayload
@@ -149,7 +173,7 @@ export const runCuratedLibrarySyncUi = async (
       trigger: 'manual',
       ...extra
     })
-    await continueCuratedLibrarySyncUi(result, {
+    await runContinueCuratedLibrarySyncUi(result, {
       allowWhenDisabled: extra?.allowWhenDisabled
     })
   } finally {

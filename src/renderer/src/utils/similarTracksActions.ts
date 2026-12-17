@@ -36,15 +36,29 @@ const resolveFileNameAndFormat = (filePath: string) => {
 const collectPlayablePlaylistNodes = (
   nodes: IPioneerPlaylistTreeNode[]
 ): IPioneerPlaylistTreeNode[] => {
+  if (
+    nodes.length === 1 &&
+    nodes[0] &&
+    !nodes[0].isFolder &&
+    nodes[0].isHistory &&
+    Number(nodes[0].id) > 0
+  ) {
+    return [nodes[0]]
+  }
   const result: IPioneerPlaylistTreeNode[] = []
+  const seenIds = new Set<number>()
   const walk = (items: IPioneerPlaylistTreeNode[]) => {
     for (const node of items) {
       if (!node) continue
+      const id = Number(node.id)
       if (
         !node.isFolder &&
+        !node.isHistory &&
         (!node.isSmartPlaylist || node.canBrowseSmartPlaylist) &&
-        Number(node.id) > 0
+        id > 0 &&
+        !seenIds.has(id)
       ) {
+        seenIds.add(id)
         result.push(node)
       }
       if (Array.isArray(node.children)) {
@@ -53,6 +67,10 @@ const collectPlayablePlaylistNodes = (
     }
   }
   walk(nodes)
+  if (result.length > 1) {
+    const allTracksNode = result.find((node) => node.isAllTracks)
+    if (allTracksNode) return [allTracksNode]
+  }
   return result
 }
 
@@ -110,6 +128,9 @@ export const collectRekordboxSimilarTracksSeeds = async ({
 
   onProgress?.(0, total)
   let processed = 0
+  let attemptedCount = 0
+  let succeededCount = 0
+  let firstError: unknown = null
   for (const node of playlistNodes) {
     const playlistId = Number(node.id) || 0
     if (playlistId <= 0) {
@@ -117,23 +138,34 @@ export const collectRekordboxSimilarTracksSeeds = async ({
       onProgress?.(processed, total)
       continue
     }
-    const result = await loadRekordboxPlaylistTracks({
-      sourceKind,
-      playlistId,
-      sourceRootPath,
-      sourceLibraryType
-    })
-    const tracks = Array.isArray(result?.tracks) ? result.tracks : []
-    for (const track of tracks) {
-      if (track.fileMissing || !track.filePath) continue
-      const song = mapRekordboxTrackToSimilarSeed(track, sourceKind, sourceRootPath)
-      const key = normalizeSeedKey(song)
-      if (!key || seen.has(key)) continue
-      seen.add(key)
-      seeds.push(song)
+    attemptedCount += 1
+    try {
+      const result = await loadRekordboxPlaylistTracks({
+        sourceKind,
+        playlistId,
+        sourceRootPath,
+        sourceLibraryType
+      })
+      succeededCount += 1
+      const tracks = Array.isArray(result?.tracks) ? result.tracks : []
+      for (const track of tracks) {
+        if (track.fileMissing || !track.filePath) continue
+        const song = mapRekordboxTrackToSimilarSeed(track, sourceKind, sourceRootPath)
+        const key = normalizeSeedKey(song)
+        if (!key || seen.has(key)) continue
+        seen.add(key)
+        seeds.push(song)
+      }
+    } catch (error) {
+      if (firstError === null) firstError = error
+    } finally {
+      processed += 1
+      onProgress?.(processed, total)
     }
-    processed += 1
-    onProgress?.(processed, total)
+  }
+
+  if (attemptedCount > 0 && succeededCount === 0 && firstError !== null) {
+    throw firstError
   }
 
   return seeds

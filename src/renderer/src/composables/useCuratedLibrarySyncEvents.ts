@@ -1,7 +1,10 @@
 import emitter from '@renderer/utils/mitt'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
-import { continueCuratedLibrarySyncUi } from '@renderer/composables/runCuratedLibrarySyncUi'
+import {
+  continueCuratedLibrarySyncUi,
+  isCuratedLibrarySyncFlowRunning
+} from '@renderer/composables/runCuratedLibrarySyncUi'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import type {
   CuratedLibrarySyncListFileChange,
@@ -131,7 +134,7 @@ export function useCuratedLibrarySyncEvents() {
   }
 
   const handleCuratedLibraryJoinPrompt = async (payload: unknown) => {
-    if (joinPromptOpen || !isJoinPromptResult(payload)) return
+    if (joinPromptOpen || isCuratedLibrarySyncFlowRunning() || !isJoinPromptResult(payload)) return
     joinPromptOpen = true
     try {
       await continueCuratedLibrarySyncUi(payload, { quietTerminal: true })

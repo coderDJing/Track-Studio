@@ -75,12 +75,16 @@ export default (options: {
     const vnode = createVNode(DjFrkbWriteBackDialog, {
       ...options,
       initialSelection,
-      confirmCallback: (value: DjFrkbWriteBackSelection) => {
+      confirmCallback: (
+        value: DjFrkbWriteBackSelection,
+        meta?: { persistEnergyComment: boolean; rawEnergyComment: boolean }
+      ) => {
         saveDjFrkbWriteBackSelection({
           grid: options.counts.grid > 0 ? value.grid : initialSelection.grid,
           key: options.counts.key > 0 ? value.key : initialSelection.key,
-          energyComment:
-            options.commentSongs.length > 0 ? value.energyComment : initialSelection.energyComment,
+          energyComment: meta?.persistEnergyComment
+            ? meta.rawEnergyComment
+            : initialSelection.energyComment,
           commentTags: value.commentTags
         })
         close(value)

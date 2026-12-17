@@ -37,7 +37,13 @@ export type PioneerUsbSongEdit =
   | { kind: 'set-hot-cue'; cue: ISongHotCue }
   | { kind: 'delete-hot-cue'; slot: number }
   | { kind: 'add-memory-cue'; cue: ISongMemoryCue; newLoop?: boolean }
-  | { kind: 'delete-memory-cue'; sec: number; engineCue?: EngineMemoryCueAddress }
+  | {
+      kind: 'delete-memory-cue'
+      sec: number
+      engineCue?: EngineMemoryCueAddress
+      isLoop?: boolean
+      loopEndSec?: number
+    }
   | { kind: 'shift-grid'; offsetMs: number; plan?: import('./pioneerUsbGrid').UsbGridPlan }
   /** 天龙 U 盘：用 FRKB 网格替换调整后网格。Pioneer 走 shift-grid 的 replace 命令。 */
   | { kind: 'replace-grid'; beatGridMap: import('./songBeatGridMapV2').SongBeatGridMapV2 }

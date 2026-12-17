@@ -141,8 +141,6 @@ export const createSavedFilterMenuArr = (
       : createSetMenuArr('', 'copy')
   }
   return createDefaultMenuArr('', 'move')
-    .map((group) => group.filter((item) => item.menuName !== 'tracks.deleteAllAbove'))
-    .filter((group) => group.length > 0)
 }
 
 export const withoutRecordingAnalysisMenus = (groups: IMenu[][]): IMenu[][] =>

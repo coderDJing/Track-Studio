@@ -4,9 +4,14 @@ import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
 import type { HarmonyMode } from '@shared/mixtapeHarmony'
 import {
+  DEFAULT_SET_AUTO_ORDER_PRIORITY,
   buildSetAutoOrderPlans,
+  isSetAutoOrderPriority,
+  type SetAutoOrderHarmonyOption,
   type SetAutoOrderMode,
+  type SetAutoOrderOptions,
   type SetAutoOrderPlans,
+  type SetAutoOrderPriority,
   type SetAutoOrderRequest,
   type SetAutoOrderResult,
   type SetAutoOrderSong,
@@ -29,7 +34,9 @@ export function useSetAutoOrderSession(options: {
   viewport: Readonly<Ref<HTMLElement | null>>
   syncViewportMetrics: () => void
   mode: Ref<SetAutoOrderMode>
-  harmonyMode: Ref<HarmonyMode>
+  priority: Ref<SetAutoOrderPriority>
+  keepLast: Ref<boolean>
+  harmonyMode: Ref<SetAutoOrderHarmonyOption>
   tracks: ShallowRef<SetAutoOrderSong[]>
   blocks: ShallowRef<SetOrderBlock[]>
   selectedIds: Ref<string[]>
@@ -61,6 +68,8 @@ export function useSetAutoOrderSession(options: {
     viewport,
     syncViewportMetrics,
     mode,
+    priority,
+    keepLast,
     harmonyMode,
     tracks,
     blocks,
@@ -92,9 +101,15 @@ export function useSetAutoOrderSession(options: {
     previewRequestSeq += 1
   }
 
+  const currentOrderOptions = (): SetAutoOrderOptions => ({
+    priority: priority.value,
+    keepLast: keepLast.value,
+    harmonyMode: harmonyMode.value
+  })
+
   const invoke = (
     request:
-      | { action: 'preview' }
+      | Omit<Extract<SetAutoOrderRequest, { action: 'preview' }>, 'playlistUuid'>
       | Omit<Extract<SetAutoOrderRequest, { action: 'set-blocks' }>, 'playlistUuid'>
       | Omit<Extract<SetAutoOrderRequest, { action: 'remember-view' }>, 'playlistUuid'>
       | Omit<Extract<SetAutoOrderRequest, { action: 'apply' }>, 'playlistUuid'>
@@ -116,6 +131,8 @@ export function useSetAutoOrderSession(options: {
       )
     return {
       mode: mode.value,
+      priority: priority.value,
+      keepLast: keepLast.value,
       rowKey: row?.dataset.setItemId ?? '',
       rowOffset: row ? row.offsetTop - host.scrollTop : 0,
       scrollTop: host.scrollTop,
@@ -145,6 +162,12 @@ export function useSetAutoOrderSession(options: {
     table.querySelector<HTMLButtonElement>(selector + ' button')?.focus({ preventScroll: true })
   }
 
+  function recalculateLocalPlans() {
+    if (!tracks.value.length) return
+    plans.value = buildSetAutoOrderPlans(tracks.value, blocks.value, currentOrderOptions())
+    previewOrderIds.value = null
+  }
+
   async function loadPreview(message = '') {
     const seq = ++previewRequestSeq
     let viewToRestore = captureView()
@@ -152,7 +175,12 @@ export function useSetAutoOrderSession(options: {
     previewError.value = null
     notice.value = message
     try {
-      const result = await invoke({ action: 'preview' })
+      const result = await invoke({
+        action: 'preview',
+        ...(viewToRestore
+          ? { options: { priority: priority.value, keepLast: keepLast.value } }
+          : {})
+      })
       if (disposed || seq !== previewRequestSeq) return
       if (result.status !== 'preview') {
         previewError.value = 'retry'
@@ -178,7 +206,13 @@ export function useSetAutoOrderSession(options: {
         result.tracks.some((song) => song.setItemId === id)
       )
       viewToRestore ??= result.savedView ?? undefined
-      if (viewToRestore) mode.value = viewToRestore.mode
+      if (viewToRestore) {
+        mode.value = viewToRestore.mode
+        priority.value = isSetAutoOrderPriority(viewToRestore.priority)
+          ? viewToRestore.priority
+          : DEFAULT_SET_AUTO_ORDER_PRIORITY
+        keepLast.value = Boolean(viewToRestore.keepLast)
+      }
     } catch (error) {
       if (disposed || seq !== previewRequestSeq) return
       console.error('[setList] load auto-order preview failed', error)
@@ -312,6 +346,8 @@ export function useSetAutoOrderSession(options: {
     void save({
       action: 'apply',
       mode: mode.value,
+      priority: priority.value,
+      keepLast: keepLast.value,
       order: {
         previousIds: tracks.value.map((song) => song.setItemId),
         orderedIds: preview.value.map(({ song }) => song.setItemId)
@@ -326,13 +362,29 @@ export function useSetAutoOrderSession(options: {
 
   async function chooseMode(next: SetAutoOrderMode) {
     if (next === mode.value || busy.value || loading.value || confirmingDiscard.value) return
-    if (!(await confirmDiscardIfNeeded('switchMode'))) return
-    const keepBlocks = blocks.value
+    if (!(await confirmDiscardIfNeeded('switchMode')) || disposed) return
     mode.value = next
     if (blocksDirty.value || previewOrderIds.value) {
-      plans.value = buildSetAutoOrderPlans(tracks.value, keepBlocks, harmonyMode.value)
-      previewOrderIds.value = null
+      recalculateLocalPlans()
     }
+    selectedIds.value = []
+    selectionAnchor.value = -1
+  }
+
+  async function choosePriority(next: SetAutoOrderPriority) {
+    if (next === priority.value || busy.value || loading.value || confirmingDiscard.value) return
+    if (!(await confirmDiscardIfNeeded('switchMode')) || disposed) return
+    priority.value = next
+    recalculateLocalPlans()
+    selectedIds.value = []
+    selectionAnchor.value = -1
+  }
+
+  async function chooseKeepLast(next: boolean) {
+    if (next === keepLast.value || busy.value || loading.value || confirmingDiscard.value) return
+    if (!(await confirmDiscardIfNeeded('switchMode')) || disposed) return
+    keepLast.value = next
+    recalculateLocalPlans()
     selectedIds.value = []
     selectionAnchor.value = -1
   }
@@ -341,22 +393,22 @@ export function useSetAutoOrderSession(options: {
     if (next === harmonyMode.value || busy.value || loading.value || confirmingDiscard.value) return
     if (!(await confirmDiscardIfNeeded('switchMode')) || disposed) return
     harmonyMode.value = next
-    if (tracks.value.length) {
-      plans.value = buildSetAutoOrderPlans(tracks.value, blocks.value, next)
-      previewOrderIds.value = null
-    }
+    recalculateLocalPlans()
     selectedIds.value = []
     selectionAnchor.value = -1
   }
 
   return {
     undo,
+    currentOrderOptions,
     loadPreview,
     close,
     locate,
     apply,
     restore,
     chooseMode,
+    choosePriority,
+    chooseKeepLast,
     chooseHarmonyMode,
     disposeSession
   }

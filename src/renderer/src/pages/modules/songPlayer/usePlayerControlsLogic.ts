@@ -45,9 +45,15 @@ import {
   type LibraryTransferTarget
 } from '@renderer/utils/libraryTransfer'
 import { createDelAllAbove } from './usePlayerDeleteAllAbove'
+import {
+  removePlayingSavedFilterVirtualItem,
+  resolvePlaybackChangedPlaylistUuids,
+  resolvePlaybackEffectiveSourceUuid
+} from './playbackSavedFilterSource'
 import { isQqDownloadsPlayback } from '@shared/qqMusic'
 import { removeQqPlayerDownloads } from '@renderer/utils/qqMusicSourceActions'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
+import { showDeleteSummaryIfNeeded } from '@renderer/pages/modules/songsArea/composables/songItemContextMenuSummaries'
 
 type DeleteSummary = {
   total?: number
@@ -150,34 +156,6 @@ export function usePlayerControlsLogic({
     hotCues: Array.isArray(song.hotCues) ? song.hotCues.map((cue) => ({ ...cue })) : [],
     memoryCues: Array.isArray(song.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : []
   })
-  const showDeleteSummaryIfNeeded = async (
-    summary: {
-      total?: number
-      success?: number
-      failed?: number
-    },
-    options?: {
-      restoredFailed?: boolean
-    }
-  ) => {
-    const total = Number(summary?.total || 0)
-    const success = Number(summary?.success || 0)
-    const failed = Number(summary?.failed || 0)
-    if (total <= 1 && failed === 0) return
-    const content: string[] = []
-    content.push(t('recycleBin.deleteSummarySuccess', { count: success }))
-    if (failed > 0) {
-      content.push(t('recycleBin.deleteSummaryFailed', { count: failed }))
-      if (options?.restoredFailed) {
-        content.push(t('recycleBin.deleteSummaryRestoredFailed', { count: failed }))
-      }
-    }
-    await confirm({
-      title: t('recycleBin.deleteSummaryTitle'),
-      content,
-      confirmShow: false
-    })
-  }
   const buildSongsAreaOptimisticRestoreItems = (
     listUUID: string,
     filePaths: string[]
@@ -412,6 +390,28 @@ export function usePlayerControlsLogic({
       let deleteSucceeded = false
 
       try {
+        const virtualRemove = currentPlayingSongSnapshot
+          ? await removePlayingSavedFilterVirtualItem(
+              runtime,
+              currentSongListUUID,
+              currentPlayingSongSnapshot
+            )
+          : { handled: false }
+        if (virtualRemove.handled) {
+          if (virtualRemove.itemId) {
+            if (playbackAfterDelete.nextSong?.filePath) {
+              switchPlaybackToSong({
+                listUUID: currentSongListUUID,
+                listData: playbackAfterDelete.nextList,
+                song: playbackAfterDelete.nextSong
+              })
+            } else {
+              clearPlayerStateForDelete()
+              finalizeDestroyedPlayerState()
+            }
+          }
+          return
+        }
         // 检查是否在回收站
         const isInRecycleBin = currentSongListUUID === RECYCLE_BIN_UUID
 
@@ -474,7 +474,11 @@ export function usePlayerControlsLogic({
               removedPaths: Array.isArray(summary?.removedPaths) ? summary.removedPaths : []
             }
           } else {
-            const songListPath = libraryUtils.findDirPathByUuid(currentSongListUUID)
+            const effectiveSourceUuid = resolvePlaybackEffectiveSourceUuid(
+              currentSongListUUID,
+              currentPlayingSongSnapshot
+            )
+            const songListPath = libraryUtils.findDirPathByUuid(effectiveSourceUuid)
             const payload = songListPath
               ? { filePaths: [filePathToDelete], songListPath }
               : [filePathToDelete]
@@ -543,9 +547,12 @@ export function usePlayerControlsLogic({
             paths: removedPathsForEvent
           })
         }
-        const changedPlaylistUuids = new Set<string>([RECYCLE_BIN_UUID])
-        if (listUuidAtDeleteStart) changedPlaylistUuids.add(listUuidAtDeleteStart)
-        emitter.emit('playlistContentChanged', { uuids: Array.from(changedPlaylistUuids) })
+        const changedUuids = resolvePlaybackChangedPlaylistUuids(
+          listUuidAtDeleteStart,
+          currentPlayingSongSnapshot,
+          [RECYCLE_BIN_UUID]
+        )
+        emitter.emit('playlistContentChanged', { uuids: changedUuids })
 
         await nextTick() // 等待 DOM 更新
       } catch (error) {
@@ -679,10 +686,11 @@ export function usePlayerControlsLogic({
 
     const sourceActionMode = moveContext.actionMode
     const sourceListUuid = moveContext.sourceListUuid
+    const effectiveSourceUuid = resolvePlaybackEffectiveSourceUuid(sourceListUuid, sourceSong)
     const readOnlySource = sourceActionMode === 'copy'
     const sourceRequiresVaultCopy = isExternalDjPlaybackSource(sourceListUuid, songToMove)
     const targetNode = libraryUtils.getLibraryTreeByUUID(targetListUuid)
-    const sourceNode = libraryUtils.getLibraryTreeByUUID(sourceListUuid)
+    const sourceNode = libraryUtils.getLibraryTreeByUUID(effectiveSourceUuid)
     const isSetTarget =
       targetNode?.type === 'setList' ||
       (remote?.libraryName ?? selectSongListDialogLibraryName.value) === 'SetLibrary'
@@ -728,7 +736,7 @@ export function usePlayerControlsLogic({
       return
     }
 
-    if (!readOnlySource && targetListUuid === moveContext.sourceListUuid && !isSetTarget) {
+    if (!readOnlySource && targetListUuid === effectiveSourceUuid && !isSetTarget) {
       return
     }
 
@@ -775,9 +783,9 @@ export function usePlayerControlsLogic({
           items: [
             {
               filePath: filePathToMove,
-              originPlaylistUuid: sourceListUuid,
+              originPlaylistUuid: effectiveSourceUuid,
               originPathSnapshot: sourceNode
-                ? libraryUtils.buildDisplayPathByUuid(sourceListUuid)
+                ? libraryUtils.buildDisplayPathByUuid(effectiveSourceUuid)
                 : '',
               analysis: buildSongAnalysisSnapshot(songToMove)
             }
@@ -995,7 +1003,7 @@ export function usePlayerControlsLogic({
 
       // 广播源/目标歌单变化
       emitter.emit('playlistContentChanged', {
-        uuids: [sourceListUuid, targetListUuid].filter(Boolean)
+        uuids: resolvePlaybackChangedPlaylistUuids(sourceListUuid, sourceSong, [targetListUuid])
       })
 
       // 广播删除（从源列表移除当前播放歌曲），确保 songsArea 能同步剔除并重建

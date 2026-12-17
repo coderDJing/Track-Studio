@@ -9,6 +9,7 @@ import { t } from '@renderer/utils/translate'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import emitter from '@renderer/utils/mitt'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import { resolvePlaybackEffectiveSourceUuid } from './playbackSavedFilterSource'
 
 type BufferLikeData = {
   type?: unknown
@@ -164,7 +165,10 @@ export function useCover(runtime: ReturnType<typeof useRuntimeStore>) {
     requestSeq = coverRequestSeq
   ): Promise<boolean> => {
     try {
-      const songListUUID = runtime.playingData.playingSongListUUID
+      const songListUUID = resolvePlaybackEffectiveSourceUuid(
+        runtime.playingData.playingSongListUUID,
+        runtime.playingData.playingSong
+      )
       const rootDir = songListUUID ? libraryUtils.findDirPathByUuid(songListUUID) : undefined
       const thumb = await window.electron.ipcRenderer.invoke(
         'getSongCoverThumb',

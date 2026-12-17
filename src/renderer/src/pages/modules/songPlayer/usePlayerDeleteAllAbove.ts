@@ -15,6 +15,8 @@ import {
 } from '@shared/netease'
 import { canRemoveTracksFromNeteasePlaylist } from '@renderer/utils/neteasePlaylistContext'
 import { resolvePlaybackDeleteAllAboveTarget } from '@shared/playbackDeleteAllAbove'
+import { isSavedSongFilterUuid, useSavedSongFiltersStore } from '@renderer/stores/savedSongFilters'
+import { groupSavedFilterPathsBySongListPath } from '@renderer/pages/modules/songsArea/composables/savedFilterContextActions'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
 import { showDeleteSummaryIfNeeded } from '@renderer/pages/modules/songsArea/composables/songItemContextMenuSummaries'
 import { deleteNeteaseLocalFiles } from '@renderer/utils/neteaseLocalFiles'
@@ -101,6 +103,61 @@ const toDeleteSummary = (summary: unknown): DeleteSummary => {
     failed: Number(payload.failed || 0),
     removedPaths: Array.isArray(payload.removedPaths) ? payload.removedPaths : []
   }
+}
+
+export const resolvePlaybackDeleteAllAboveLibraryType = (
+  runtime: ReturnType<typeof useRuntimeStore>,
+  listUuid: string,
+  playingSong?: ISongInfo | null
+): string | undefined => {
+  const directType = libraryUtils.getLibraryTreeByUUID(listUuid)?.type
+  if (directType) return directType
+  if (!isSavedSongFilterUuid(listUuid)) return undefined
+  const sourceLibrary = useSavedSongFiltersStore().get(
+    runtime.libraryTree.uuid,
+    listUuid
+  )?.sourceLibrary
+  if (sourceLibrary === 'SetLibrary') return 'setList'
+  if (sourceLibrary === 'MixtapeLibrary') return 'mixtapeList'
+  if (sourceLibrary === 'FilterLibrary' || sourceLibrary === 'CuratedLibrary') return 'songList'
+  if (playingSong?.setItemId) return 'setList'
+  if (playingSong?.mixtapeItemId) return 'mixtapeList'
+  const sourceUuid = String(playingSong?.savedFilterSourceUuid || '').trim()
+  return sourceUuid ? libraryUtils.getLibraryTreeByUUID(sourceUuid)?.type : undefined
+}
+
+const deleteSavedFilterSongsBySourceGroups = async (
+  songs: readonly ISongInfo[]
+): Promise<{ summary: DeleteSummary; affectedSourceUuids: string[] }> => {
+  const groups = groupSavedFilterPathsBySongListPath([...songs])
+  const merged: DeleteSummary = {
+    total: 0,
+    success: 0,
+    failed: 0,
+    removedPaths: []
+  }
+  const affectedSourceUuids = new Set<string>()
+  for (const group of groups) {
+    if (!group.filePaths.length) continue
+    const payload = group.songListPath
+      ? {
+          filePaths: [...group.filePaths],
+          songListPath: group.songListPath,
+          diagnosticContext: 'delete-all-above'
+        }
+      : { filePaths: [...group.filePaths], diagnosticContext: 'delete-all-above' }
+    const part = toDeleteSummary(
+      await window.electron.ipcRenderer.invoke('delSongsAwaitable', payload)
+    )
+    merged.total = (merged.total || 0) + Number(part.total || 0)
+    merged.success = (merged.success || 0) + Number(part.success || 0)
+    merged.failed = (merged.failed || 0) + Number(part.failed || 0)
+    if (Array.isArray(part.removedPaths) && part.removedPaths.length > 0) {
+      merged.removedPaths!.push(...part.removedPaths)
+      for (const uuid of group.sourceUuids) affectedSourceUuids.add(uuid)
+    }
+  }
+  return { summary: merged, affectedSourceUuids: [...affectedSourceUuids] }
 }
 
 export const createDelAllAbove = (params: {
@@ -223,7 +280,11 @@ export const createDelAllAbove = (params: {
       listUuid: currentSongListUUID,
       listData: runtime.playingData.playingSongListData,
       playingSong: originalPlayingSong,
-      libraryType: libraryUtils.getLibraryTreeByUUID(currentSongListUUID)?.type,
+      libraryType: resolvePlaybackDeleteAllAboveLibraryType(
+        runtime,
+        currentSongListUUID,
+        originalPlayingSong
+      ),
       caseInsensitiveFilePath
     })
     if (!target) return
@@ -314,23 +375,36 @@ export const createDelAllAbove = (params: {
       listUuid: currentSongListUUID,
       listData: currentPlayingListSnapshot,
       playingSong: originalPlayingSong,
-      libraryType: libraryUtils.getLibraryTreeByUUID(currentSongListUUID)?.type,
+      libraryType: resolvePlaybackDeleteAllAboveLibraryType(
+        runtime,
+        currentSongListUUID,
+        originalPlayingSong
+      ),
       caseInsensitiveFilePath
     })
     if (!currentTarget) {
       isFileOperationInProgress.value = false
       return
     }
+    const currentDelPaths = currentTarget.songs
+      .map((item) => item.filePath)
+      .filter((item): item is string => typeof item === 'string' && item.length > 0)
+    if (currentDelPaths.length === 0) {
+      isFileOperationInProgress.value = false
+      return
+    }
+    const isSavedFilterPlayback = isSavedSongFilterUuid(currentSongListUUID)
     const remainingList = currentPlayingListSnapshot.slice(currentTarget.playingIndex)
     const optimisticRestoreItems = buildSongsAreaOptimisticRestoreItems(
       currentSongListUUID,
-      delPaths
+      currentDelPaths
     )
     const optimisticSetupMs = performance.now() - setupStartedAt
     let optimisticApplyMs = 0
     let ipcMs = 0
     let reconcileMs = 0
     let finalSummary: DeleteSummary = {}
+    let affectedSavedFilterSourceUuids: string[] = []
     let shouldRestorePlaybackList = true
 
     try {
@@ -340,7 +414,7 @@ export const createDelAllAbove = (params: {
       }
       emitter.emit('songsArea/optimistic-remove', {
         listUUID: currentSongListUUID,
-        paths: delPaths
+        paths: currentDelPaths
       })
       emitter.emit('songsArea/scrollToTop', { listUUID: currentSongListUUID })
       optimisticApplyMs = performance.now() - optimisticApplyStartedAt
@@ -351,7 +425,7 @@ export const createDelAllAbove = (params: {
         if (isInRecycleBin) {
           const started = (await window.electron.ipcRenderer.invoke(
             'recycleBin:permanently-delete-background',
-            [...delPaths]
+            [...currentDelPaths]
           )) as BackgroundPermanentDeleteStart
           const jobId = typeof started?.jobId === 'string' ? started.jobId : ''
           if (started?.accepted !== true || !jobId) {
@@ -369,19 +443,27 @@ export const createDelAllAbove = (params: {
           }
           // 列表已经乐观移除；真实删除完成后由 completion 消息精确恢复失败项。
           deleteSummary = {
-            total: delPaths.length,
-            success: delPaths.length,
+            total: currentDelPaths.length,
+            success: currentDelPaths.length,
             failed: 0,
-            removedPaths: [...delPaths]
+            removedPaths: [...currentDelPaths]
           }
           finalSummary = deleteSummary
           shouldRestorePlaybackList = false
           return
+        } else if (isSavedFilterPlayback) {
+          const groupedResult = await deleteSavedFilterSongsBySourceGroups(currentTarget.songs)
+          deleteSummary = groupedResult.summary
+          affectedSavedFilterSourceUuids = groupedResult.affectedSourceUuids
         } else {
           const songListPath = libraryUtils.findDirPathByUuid(currentSongListUUID)
           const payload = songListPath
-            ? { filePaths: [...delPaths], songListPath, diagnosticContext: 'delete-all-above' }
-            : { filePaths: [...delPaths], diagnosticContext: 'delete-all-above' }
+            ? {
+                filePaths: [...currentDelPaths],
+                songListPath,
+                diagnosticContext: 'delete-all-above'
+              }
+            : { filePaths: [...currentDelPaths], diagnosticContext: 'delete-all-above' }
           const summary = await window.electron.ipcRenderer.invoke('delSongsAwaitable', payload)
           deleteSummary = toDeleteSummary(summary)
         }
@@ -433,7 +515,11 @@ export const createDelAllAbove = (params: {
         })
       }
       const changedPlaylistUuids = new Set<string>([RECYCLE_BIN_UUID])
-      if (currentSongListUUID) changedPlaylistUuids.add(currentSongListUUID)
+      if (isSavedFilterPlayback) {
+        for (const uuid of affectedSavedFilterSourceUuids) changedPlaylistUuids.add(uuid)
+      } else if (currentSongListUUID) {
+        changedPlaylistUuids.add(currentSongListUUID)
+      }
       emitter.emit('playlistContentChanged', { uuids: Array.from(changedPlaylistUuids) })
       await nextTick()
     } catch (error) {
@@ -445,9 +531,9 @@ export const createDelAllAbove = (params: {
       }
       await showDeleteSummaryIfNeeded(
         {
-          total: delPaths.length,
+          total: currentDelPaths.length,
           success: 0,
-          failed: delPaths.length,
+          failed: currentDelPaths.length,
           ...(isInRecycleBin ? { error: recycleBinErrorMessage(error) } : {})
         },
         { restoredFailed: optimisticRestoreItems.length > 0 }
@@ -461,7 +547,7 @@ export const createDelAllAbove = (params: {
       }
       isFileOperationInProgress.value = false
       writeDeleteAllAbovePerf({
-        itemCount: delPaths.length,
+        itemCount: currentDelPaths.length,
         optimisticSetupMs: roundMs(optimisticSetupMs),
         optimisticApplyMs: roundMs(optimisticApplyMs),
         ipcMs: roundMs(ipcMs),

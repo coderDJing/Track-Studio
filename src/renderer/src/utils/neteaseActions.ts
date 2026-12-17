@@ -7,7 +7,7 @@ import {
   playlistImportMenuItems,
   playlistImportTarget
 } from './streamingLibraryMenu'
-import { showSongListInPane } from './songsAreaSplit'
+import { clearSongsAreaPaneBySongListUUID, showSongListInPane } from './songsAreaSplit'
 import openNeteaseLoginDialog from '@renderer/components/neteaseLoginDialog'
 import openPlaylistImportDialog from '@renderer/components/streamingPlaylistImportDialog'
 import openNeteaseCopyToLibraryDialog from '@renderer/components/neteaseCopyToLibraryDialog'
@@ -91,6 +91,7 @@ export const neteaseCatalogSyncing = ref(false)
 export const neteaseLoggedIn = ref<boolean | null>(null)
 
 let statusInFlight: Promise<NeteaseStatus> | null = null
+let sessionEpoch = 0
 
 const catalogGroupsFromPayload = (payload: unknown): NeteaseGroupPayload[] => {
   if (!payload || typeof payload !== 'object') return []
@@ -136,8 +137,12 @@ const applyNeteaseGroupsToRuntimeTree = (
   return true
 }
 
-const applyCatalogGroupsToTree = async (groups: NeteaseGroupPayload[]): Promise<boolean> => {
+const applyCatalogGroupsToTree = async (
+  groups: NeteaseGroupPayload[],
+  expectedEpoch?: number
+): Promise<boolean> => {
   if (!groups.length) return false
+  if (expectedEpoch !== undefined && expectedEpoch !== sessionEpoch) return false
   const runtime = useRuntimeStore()
   if (applyNeteaseGroupsToRuntimeTree(groups)) {
     neteaseCatalogSyncing.value = false
@@ -147,6 +152,7 @@ const applyCatalogGroupsToTree = async (groups: NeteaseGroupPayload[]): Promise<
     // skipSync：不要为了补一个库节点去扫整库；skipPreparation:false 会把 NeteaseLibrary 建进树
     const tree = await invoke<typeof runtime.libraryTree>('netease:ensure-library-tree')
     if (!tree) return false
+    if (expectedEpoch !== undefined && expectedEpoch !== sessionEpoch) return false
     localizeNeteaseTreeTitles(tree)
     runtime.libraryTree = tree
     runtime.oldLibraryTree = JSON.parse(JSON.stringify(tree))
@@ -160,7 +166,8 @@ const applyCatalogGroupsToTree = async (groups: NeteaseGroupPayload[]): Promise<
 }
 
 const handleNeteaseCatalogUpdated = (_event: unknown, payload: unknown) => {
-  void applyCatalogGroupsToTree(catalogGroupsFromPayload(payload))
+  if (neteaseLoggedIn.value !== true) return
+  void applyCatalogGroupsToTree(catalogGroupsFromPayload(payload), sessionEpoch)
 }
 
 let catalogListenerBound = false
@@ -175,20 +182,24 @@ export type NeteaseImportTarget =
 
 export const getNeteaseStatus = async (): Promise<NeteaseStatus> => {
   if (statusInFlight) return statusInFlight
-  statusInFlight = (async () => {
+  const epoch = sessionEpoch
+  let task: Promise<NeteaseStatus> | null = null
+  task = (async (): Promise<NeteaseStatus> => {
     try {
       const status = await invoke<NeteaseStatus>('netease:status')
+      if (epoch !== sessionEpoch) return { loggedIn: false, account: null }
       neteaseLoggedIn.value = Boolean(status.loggedIn)
       return status
     } catch (error) {
       console.error('[netease] 查询登录态失败', error)
-      neteaseLoggedIn.value = false
+      if (epoch === sessionEpoch) neteaseLoggedIn.value = false
       return { loggedIn: false, account: null }
     } finally {
-      statusInFlight = null
+      if (statusInFlight === task) statusInFlight = null
     }
   })()
-  return statusInFlight
+  statusInFlight = task
+  return task
 }
 
 /** 启动时先问一次登录态，后面点图标就能立刻切库，不必再等这一下。 */
@@ -203,9 +214,12 @@ export const prefetchNeteaseStatus = (): void => {
  * 垫一层等于让用户先关掉一个没有按钮的说明，再看到真正能操作的窗口。
  */
 export const ensureNeteaseLoggedIn = async (): Promise<boolean> => {
+  const epoch = sessionEpoch
   const status = await getNeteaseStatus()
+  if (epoch !== sessionEpoch) return false
   if (status.loggedIn) return true
   const ok = await openNeteaseLoginDialog()
+  if (epoch !== sessionEpoch) return false
   neteaseLoggedIn.value = ok
   logNeteaseDiag('扫码登录结果', { ok })
   return ok
@@ -240,7 +254,11 @@ export const syncNeteaseLibrary = async (
   options: { silent?: boolean; background?: boolean } = {}
 ): Promise<NeteaseSyncResult | null> => {
   const runtime = useRuntimeStore()
-  if (!(await ensureNeteaseLoggedIn())) return null
+  if (!(await ensureNeteaseLoggedIn())) {
+    neteaseCatalogSyncing.value = false
+    return null
+  }
+  const epoch = sessionEpoch
   bindNeteaseCatalogUpdates()
   // 点击图标切入时不能用整窗进度挡住库树，否则会像没点进去一样。
   if (!options.background) runtime.isProgressing = true
@@ -252,6 +270,7 @@ export const syncNeteaseLibrary = async (
   })
   try {
     const result = await invoke<NeteaseSyncResult>('netease:sync')
+    if (epoch !== sessionEpoch || neteaseLoggedIn.value !== true) return null
     const groups = catalogGroupsFromPayload(result)
     logNeteaseDiag('收到同步结果', {
       groups: groups.length,
@@ -269,14 +288,17 @@ export const syncNeteaseLibrary = async (
       }
       return result
     }
-    const applied = await applyCatalogGroupsToTree(groups)
+    const applied = await applyCatalogGroupsToTree(groups, epoch)
     logNeteaseDiag('歌单树挂载结果', { applied })
+    if (epoch !== sessionEpoch || neteaseLoggedIn.value !== true) return null
     if (!options.silent) await notifySkippedNeteasePlaylists(result)
     return result
   } catch (error) {
     console.error('[netease] 同步失败', error)
-    const message = error instanceof Error ? error.message : t('common.unknownError')
-    await confirm({ title: t('netease.syncFailed'), content: [message], confirmShow: false })
+    if (epoch === sessionEpoch && !options.silent) {
+      const message = error instanceof Error ? error.message : t('common.unknownError')
+      await confirm({ title: t('netease.syncFailed'), content: [message], confirmShow: false })
+    }
     return null
   } finally {
     neteaseCatalogSyncing.value = false
@@ -292,10 +314,37 @@ export const logoutNetease = async (): Promise<void> => {
     confirmShow: true
   })
   if (answer !== 'confirm') return
-  await invoke('netease:logout')
+  sessionEpoch += 1
+  statusInFlight = null
+  try {
+    await invoke('netease:logout')
+  } catch (error) {
+    const message = unwrapIpcError(error) || t('common.unknownError')
+    await confirm({ title: t('netease.loggingOut'), content: [message], confirmShow: false })
+    return
+  }
   neteaseLoggedIn.value = false
+  neteaseCatalogSyncing.value = false
   const runtime = useRuntimeStore()
   applyNeteaseGroupsToRuntimeTree([])
+  for (const pane of ['single', 'left', 'right'] as const) {
+    if (isNeteasePlaylistUuid(runtime.songsAreaPanels.panes[pane].songListUUID)) {
+      runtime.clearSongsAreaPaneState(pane)
+    }
+  }
+  const decks = runtime.horizontalBrowseDecks
+  for (const deck of ['top', 'bottom'] as const) {
+    if (isNeteasePlaylistUuid(decks[`${deck}SongListUUID`])) {
+      decks[`${deck}SongListUUID`] = ''
+      decks[`${deck}SongListData`] = []
+    }
+  }
+  const playing = runtime.playingData
+  if (isNeteasePlaylistUuid(playing.playingSongListUUID)) {
+    playing.playingSong = null
+    playing.playingSongListData = []
+    playing.playingSongListUUID = ''
+  }
   emitter.emit('netease/statusChanged')
 }
 
@@ -369,10 +418,14 @@ export const importNeteasePlaylistInto = async (options: {
       failed?: Array<{ songId: string; error: string }>
     }>('netease:ensure-downloaded', { playlistId })
     const items = Array.isArray(downloaded?.items) ? downloaded.items : []
+    const failed = Array.isArray(downloaded?.failed) ? downloaded.failed : []
     if (items.length === 0) {
+      const firstError = String(failed[0]?.error || '').trim()
       await confirm({
         title: t('netease.importFailed'),
-        content: [t('netease.noImportableTracks')],
+        content: firstError
+          ? [t('netease.noImportableTracks'), firstError]
+          : [t('netease.noImportableTracks')],
         confirmShow: false
       })
       return
@@ -385,6 +438,20 @@ export const importNeteasePlaylistInto = async (options: {
           originPathSnapshot: '网易云音乐'
         }))
       })
+      if (failed.length > 0) {
+        const errorSamples = failed
+          .map((entry) => String(entry?.error || '').trim())
+          .filter(Boolean)
+          .slice(0, 3)
+        await confirm({
+          title: t('netease.importTitle'),
+          content: [
+            t('netease.importFinishedWithSkip', { count: items.length, skipped: failed.length }),
+            ...errorSamples
+          ],
+          confirmShow: false
+        })
+      }
     } else {
       await appendDownloadedFilesToMixtape({
         playlistId: result.songListUuid,
@@ -817,9 +884,7 @@ export const deleteNeteasePlaylist = async (uuid: string): Promise<boolean> => {
   try {
     const result = await invoke<DeletePreview>('netease:delete-playlist', { playlistId })
     applyNeteaseGroupsToRuntimeTree(Array.isArray(result?.groups) ? result.groups : [])
-    if (runtime.songsArea.songListUUID === uuid) {
-      runtime.songsArea.songListUUID = ''
-    }
+    clearSongsAreaPaneBySongListUUID(runtime, uuid)
     refreshNeteaseViews()
     if (deleteLocal) {
       const idsToDelete = [

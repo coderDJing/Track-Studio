@@ -1,4 +1,9 @@
-import { SET_AUTO_ORDER_MODES, type SetAutoOrderMode } from '@shared/setAutoOrder'
+import {
+  SET_AUTO_ORDER_MODES,
+  SET_AUTO_ORDER_PRIORITIES,
+  type SetAutoOrderMode,
+  type SetAutoOrderPriority
+} from '@shared/setAutoOrder'
 import { expandBlockMemberIds } from '@shared/setOrderBlocks'
 
 export type SetPreviewBlockRow = {
@@ -104,6 +109,16 @@ export function stepSetAutoOrderMode(current: SetAutoOrderMode, delta: -1 | 1): 
   if (idx < 0) return SET_AUTO_ORDER_MODES[0]
   const nextIdx = Math.max(0, Math.min(SET_AUTO_ORDER_MODES.length - 1, idx + delta))
   return SET_AUTO_ORDER_MODES[nextIdx]!
+}
+
+export function stepSetAutoOrderPriority(
+  current: SetAutoOrderPriority,
+  delta: -1 | 1
+): SetAutoOrderPriority {
+  const idx = SET_AUTO_ORDER_PRIORITIES.indexOf(current)
+  if (idx < 0) return SET_AUTO_ORDER_PRIORITIES[0]
+  const nextIdx = Math.max(0, Math.min(SET_AUTO_ORDER_PRIORITIES.length - 1, idx + delta))
+  return SET_AUTO_ORDER_PRIORITIES[nextIdx]!
 }
 
 export function stepSetPreviewSelection(

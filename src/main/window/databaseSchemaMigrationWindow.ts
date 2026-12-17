@@ -1,6 +1,7 @@
-import { app, BrowserWindow, ipcMain, type IpcMainEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import path from 'node:path'
+import { log } from '../log'
 import { type LibrarySchemaV36MigrationProgress } from '../librarySchemaV36Migration'
 import { restrictExternalNavigation } from './externalNavigation'
 import { PRODUCT_DISPLAY_NAME } from '@shared/productBrand'
@@ -26,7 +27,7 @@ const createWindow = () => {
   }
 
   canClose = schemaMigrationProgress?.phase === 'failed'
-  databaseSchemaMigrationWindow = new BrowserWindow({
+  const target = new BrowserWindow({
     width: 500,
     height: 300,
     minWidth: 500,
@@ -47,35 +48,68 @@ const createWindow = () => {
       backgroundThrottling: false
     }
   })
+  databaseSchemaMigrationWindow = target
 
   if (!app.isPackaged && process.env.FRKB_OPEN_DEVTOOLS === '1') {
-    databaseSchemaMigrationWindow.webContents.openDevTools()
+    target.webContents.openDevTools()
   }
-  restrictExternalNavigation(databaseSchemaMigrationWindow.webContents)
+  restrictExternalNavigation(target.webContents)
 
-  if (is.dev && process.env.ELECTRON_RENDERER_URL) {
-    databaseSchemaMigrationWindow.loadURL(
-      `${process.env.ELECTRON_RENDERER_URL}/databaseInit.html?mode=schema-migration`
-    )
-  } else {
-    databaseSchemaMigrationWindow.loadFile(path.join(__dirname, '../renderer/databaseInit.html'), {
-      query: { mode: 'schema-migration' }
-    })
+  const handleLoadFailure = (reason: string, detail: unknown) => {
+    log.error(`[schema-migration-window] ${reason}`, detail)
+    if (databaseSchemaMigrationWindow !== target) return
+    const failedProgress =
+      schemaMigrationProgress?.phase === 'failed' ? schemaMigrationProgress : null
+    canClose = true
+    databaseSchemaMigrationWindow = null
+    ipcMain.removeListener('databaseSchemaMigrationWindow-close', closeFailedMigration)
+    try {
+      if (!target.isDestroyed()) target.destroy()
+    } catch {}
+    if (failedProgress) {
+      try {
+        dialog.showErrorBox(
+          PRODUCT_DISPLAY_NAME,
+          failedProgress.message || '数据库升级失败，请检查日志后重试。'
+        )
+      } catch {}
+    }
   }
 
-  databaseSchemaMigrationWindow.on('ready-to-show', () => {
-    databaseSchemaMigrationWindow?.show()
+  target.webContents.on('did-fail-load', (_event, code, desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return
+    handleLoadFailure('did-fail-load', `${code}: ${desc} (${url})`)
+  })
+  target.webContents.on('render-process-gone', (_event, details) => {
+    handleLoadFailure('render-process-gone', details?.reason || details)
+  })
+
+  const loadPromise =
+    is.dev && process.env.ELECTRON_RENDERER_URL
+      ? target.loadURL(
+          `${process.env.ELECTRON_RENDERER_URL}/databaseInit.html?mode=schema-migration`
+        )
+      : target.loadFile(path.join(__dirname, '../renderer/databaseInit.html'), {
+          query: { mode: 'schema-migration' }
+        })
+  void loadPromise.catch((error) => handleLoadFailure('load-failed', error))
+
+  target.on('ready-to-show', () => {
+    if (databaseSchemaMigrationWindow !== target) return
+    target.show()
     sendProgress()
   })
-  databaseSchemaMigrationWindow.on('close', (event) => {
+  target.on('close', (event) => {
     if (!canClose) event.preventDefault()
   })
   ipcMain.on('databaseSchemaMigrationWindow-close', closeFailedMigration)
-  databaseSchemaMigrationWindow.on('closed', () => {
+  target.on('closed', () => {
     ipcMain.removeListener('databaseSchemaMigrationWindow-close', closeFailedMigration)
-    databaseSchemaMigrationWindow = null
-    schemaMigrationProgress = null
-    canClose = false
+    if (databaseSchemaMigrationWindow === target) {
+      databaseSchemaMigrationWindow = null
+      schemaMigrationProgress = null
+      canClose = false
+    }
   })
 }
 

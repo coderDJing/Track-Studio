@@ -252,11 +252,6 @@ const resolveQqGroupResult = (
         .map((request) => request.key)
     }
   }
-  if (outcome.succeededCount > 0) {
-    return {
-      succeeded: requests.slice(0, outcome.succeededCount).map((request) => request.key)
-    }
-  }
   return { succeeded: [] }
 }
 

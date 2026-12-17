@@ -63,7 +63,14 @@ export function usePioneerUsbEditGrid(params: Params, saving: Ref<boolean>) {
   )
   let tap = new UsbTapTempo()
   const anchors: (number | undefined)[] = []
+  const beforeLoadFlushes = new Set<(filePath?: string) => Promise<void> | null>()
   let generation = 0
+  function registerBeforeLoad(callback: (filePath?: string) => Promise<void> | null) {
+    beforeLoadFlushes.add(callback)
+    return () => {
+      beforeLoadFlushes.delete(callback)
+    }
+  }
   function discard() {
     preview.value = source.value
     cursor.value = 0
@@ -86,6 +93,13 @@ export function usePioneerUsbEditGrid(params: Params, saving: Ref<boolean>) {
     loading.value = true
     error.value = ''
     try {
+      const flushes = [...beforeLoadFlushes]
+        .map((callback) => callback(song.filePath))
+        .filter((item): item is Promise<void> => Boolean(item))
+      if (flushes.length) {
+        await Promise.all(flushes)
+        if (token !== generation) return
+      }
       const snapshot = (await window.electron.ipcRenderer.invoke(
         'pioneer-device-library:inspect-grid',
         { ...song.pioneerUsbSource },
@@ -114,13 +128,28 @@ export function usePioneerUsbEditGrid(params: Params, saving: Ref<boolean>) {
       error.value = ''
       if (cursor.value >= 128 || (cursor.value + 1) * source.value!.entries.length > 5000000)
         throw new Error(t('pioneerUsb.grid.limit'))
-      const next = editUsbGrid(preview.value, command)
+      const prev = preview.value
+      const startIndex =
+        command.rangeMs !== undefined ? nearestUsbBeat(prev.entries, command.rangeMs) : -1
+      const next = editUsbGrid(prev, command)
       commands.value = [...commands.value.slice(0, cursor.value), command]
       cursor.value++
       preview.value = next
-      if (command.type === 'range') range.value = command.rangeMs
-      if (command.type === 'shift' && command.rangeMs !== undefined)
-        range.value = command.rangeMs + command.deltaMs
+      if (command.type === 'range') {
+        range.value = Math.max(0, Math.min(next.durationMs, command.rangeMs ?? 0))
+      } else if (
+        (command.type === 'shift' || command.type === 'align') &&
+        command.rangeMs !== undefined
+      ) {
+        if (startIndex <= 0) {
+          range.value = undefined
+        } else {
+          const shiftedBeat = next.entries[startIndex]
+          range.value = shiftedBeat
+            ? Math.max(0, Math.min(next.durationMs, shiftedBeat.timeMs))
+            : undefined
+        }
+      }
       anchors[cursor.value] = range.value
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e)
@@ -168,6 +197,7 @@ export function usePioneerUsbEditGrid(params: Params, saving: Ref<boolean>) {
     error,
     save,
     load,
+    registerBeforeLoad,
     reset,
     discard,
     range,
@@ -189,8 +219,11 @@ export function usePioneerUsbEditGrid(params: Params, saving: Ref<boolean>) {
     },
     blurBpm: () => {
       if (draft.value === undefined) return
-      const value = Number(draft.value)
+      const trimmed = draft.value.trim()
       draft.value = undefined
+      if (!trimmed) return
+      const value = Number(trimmed)
+      if (!Number.isFinite(value) || value < 40 || value >= 500) return
       if (value !== Number(bpm.value)) apply({ ...point(), type: 'bpm', bpm: value })
     },
     tap: () => {

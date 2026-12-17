@@ -2,10 +2,13 @@ import { Worker } from 'node:worker_threads'
 import { resolveMainWorkerPath } from '../workerPath'
 import { ipcMain } from 'electron'
 import {
-  buildSetAutoOrderPlans,
-  isSetAutoOrderView,
-  type SetAutoOrderPlans,
+  DEFAULT_SET_AUTO_ORDER_PRIORITY,
   SET_AUTO_ORDER_MODES,
+  buildSetAutoOrderPlans,
+  isSetAutoOrderPriority,
+  isSetAutoOrderView,
+  type SetAutoOrderOptions,
+  type SetAutoOrderPlans,
   type SetAutoOrderRequest,
   type SetAutoOrderResult,
   type SetAutoOrderSong
@@ -17,12 +20,12 @@ import type { ISongInfo } from '../../types/globals'
 import { loadLibraryNodes } from '../libraryTreeDb'
 import { log } from '../log'
 import {
-  listSetItemsByPlaylist,
-  reorderSetPlaylistItems,
-  loadSetAutoOrderView,
-  storeSetAutoOrderView,
   editSetOrderBlocks,
+  listSetItemsByPlaylist,
+  loadSetAutoOrderView,
   loadSetOrderBlocks,
+  reorderSetPlaylistItems,
+  storeSetAutoOrderView,
   storeSetOrderBlocks
 } from '../setListDb'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
@@ -44,13 +47,29 @@ const isSameMembers = (a: readonly string[], b: readonly unknown[]) => {
   return [...counts.values()].every((count) => count === 0)
 }
 
+const parseDurationSeconds = (duration: unknown): number | undefined => {
+  if (typeof duration === 'number' && Number.isFinite(duration) && duration > 0) return duration
+  if (typeof duration !== 'string') return undefined
+  const parts = duration
+    .trim()
+    .split(':')
+    .map((part) => Number(part))
+  if (parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) {
+    return undefined
+  }
+  const total = parts.reduce((acc, value) => acc * 60 + value, 0)
+  return total > 0 ? total : undefined
+}
+
 const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong => {
   const tempo = summarizeSongBeatGridV2Bpm(song.beatGridMap, song.bpm)
+  const durationSec = parseDurationSeconds(song.duration)
   return {
     setItemId,
     title: song.title || song.fileName,
     artist: song.artist,
     genre: song.genre,
+    ...(durationSec !== undefined ? { durationSec } : {}),
     bpm: tempo.isDynamic ? undefined : tempo.values[0],
     dynamicBpms: tempo.isDynamic ? tempo.values : undefined,
     bpmDisplay: tempo.displayText,
@@ -61,11 +80,20 @@ const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong =>
       song.energyAnalysis && song.energyAnalysis.version === song.energyAlgorithmVersion
         ? {
             highEnergyCoverageScore: song.energyAnalysis.highEnergyCoverageScore,
-            drivingScore: song.energyAnalysis.drivingScore
+            drivingScore: song.energyAnalysis.drivingScore,
+            ...(song.energyAnalysis.energyCurve
+              ? { energyCurve: song.energyAnalysis.energyCurve }
+              : {})
           }
         : undefined,
     energySourceGridSignature: song.energySourceGridSignature,
-    beatGridMap: song.beatGridMap && { signature: song.beatGridMap.signature },
+    beatGridMap: song.beatGridMap && {
+      signature: song.beatGridMap.signature,
+      clips: song.beatGridMap.clips.map((clip) => ({
+        startSec: clip.startSec,
+        bpm: clip.bpm
+      }))
+    },
     fileMissing: song.fileMissing,
     neteasePendingDownload: song.neteasePendingDownload
   }
@@ -73,12 +101,13 @@ const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong =>
 
 function calculatePlans(
   songs: SetAutoOrderSong[],
-  blocks: SetOrderBlock[]
+  blocks: SetOrderBlock[],
+  options: SetAutoOrderOptions
 ): Promise<SetAutoOrderPlans> {
-  if (songs.length <= 9) return Promise.resolve(buildSetAutoOrderPlans(songs, blocks))
+  if (songs.length <= 9) return Promise.resolve(buildSetAutoOrderPlans(songs, blocks, options))
   return new Promise((resolve, reject) => {
     const worker = new Worker(resolveMainWorkerPath(__dirname, 'setAutoOrderWorker.js'), {
-      workerData: { songs, blocks }
+      workerData: { songs, blocks, options }
     })
     worker.once('message', resolve)
     worker.once('error', reject)
@@ -94,7 +123,13 @@ export function registerSetAutoOrderHandlers(
   // Retain one authoritative preview. On apply the exact load must still match it.
   const previews = new WeakMap<
     Electron.WebContents,
-    { databaseDir: string; playlistUuid: string; inputs?: string; plans?: SetAutoOrderPlans }
+    {
+      databaseDir: string
+      playlistUuid: string
+      inputs?: string
+      planCacheKey?: string
+      plans?: SetAutoOrderPlans
+    }
   >()
   ipcMain.handle(
     'setList:auto-order',
@@ -134,6 +169,25 @@ export function registerSetAutoOrderHandlers(
           if (!blocks) return { status: 'rejected' }
           previews.delete(_event.sender)
           return { status: 'blocks-updated', blocks }
+        }
+        if (
+          payload.action === 'preview' &&
+          payload.options !== undefined &&
+          (!payload.options ||
+            typeof payload.options !== 'object' ||
+            (payload.options.priority !== undefined &&
+              !isSetAutoOrderPriority(payload.options.priority)) ||
+            (payload.options.keepLast !== undefined &&
+              typeof payload.options.keepLast !== 'boolean'))
+        ) {
+          return { status: 'failed' }
+        }
+        if (
+          payload.action === 'apply' &&
+          ((payload.priority !== undefined && !isSetAutoOrderPriority(payload.priority)) ||
+            (payload.keepLast !== undefined && typeof payload.keepLast !== 'boolean'))
+        ) {
+          return { status: 'failed' }
         }
         const session = { databaseDir, playlistUuid }
         if (payload.action === 'preview') previews.set(_event.sender, session)
@@ -207,18 +261,25 @@ export function registerSetAutoOrderHandlers(
         const blocks = loadSetOrderBlocks(playlistUuid)
         const inputs = JSON.stringify([databaseDir, playlistUuid, fileKeys, songs, blocks])
         if (payload.action === 'preview') {
+          const savedView = loadSetAutoOrderView(playlistUuid)
+          const planOptions: SetAutoOrderOptions = {
+            priority:
+              payload.options?.priority ?? savedView?.priority ?? DEFAULT_SET_AUTO_ORDER_PRIORITY,
+            keepLast: payload.options?.keepLast ?? savedView?.keepLast ?? false
+          }
+          const planCacheKey = JSON.stringify([inputs, planOptions.priority, planOptions.keepLast])
           const plans =
-            previousPreview?.inputs === inputs && previousPreview.plans
+            previousPreview?.planCacheKey === planCacheKey && previousPreview.plans
               ? previousPreview.plans
-              : await calculatePlans(songs, blocks)
-          Object.assign(session, { inputs, plans })
+              : await calculatePlans(songs, blocks, planOptions)
+          Object.assign(session, { inputs, planCacheKey, plans })
           if (!isSet()) return { status: 'conflict' }
           return {
             status: 'preview',
             tracks: songs,
             plans,
             blocks,
-            savedView: loadSetAutoOrderView(playlistUuid)
+            savedView
           }
         }
         if (
@@ -258,7 +319,10 @@ export function registerSetAutoOrderHandlers(
           nextBlocks === null ||
           JSON.stringify(nextBlocks.map((block) => block.itemIds)) ===
             JSON.stringify(blocks.map((block) => block.itemIds))
-        if (isSameOrder(previousIds, orderedIds) && blocksUnchanged) return { status: 'unchanged' }
+        if (isSameOrder(previousIds, orderedIds) && blocksUnchanged) {
+          if (payload.view) storeSetAutoOrderView(playlistUuid, payload.view)
+          return { status: 'unchanged' }
+        }
         assertLibraryMergeMutationAllowed()
         if (!isSameOrder(previousIds, orderedIds)) {
           if (!reorderSetPlaylistItems(playlistUuid, orderedIds, previousIds, payload.view))

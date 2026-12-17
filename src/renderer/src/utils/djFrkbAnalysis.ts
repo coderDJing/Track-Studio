@@ -1,4 +1,6 @@
 import confirm from '@renderer/components/confirmDialog'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import { RendererFilePathSet, rendererFilePathKey } from '@renderer/utils/filePathComparison'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
 import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
@@ -43,11 +45,14 @@ export const resolveDjFrkbSourceForSong = (
 export const isDjFrkbSong = (song: ISongInfo | null | undefined) =>
   resolveDjFrkbSourceForSong(song) !== null
 
-const sourceKey = (source: DjFrkbAnalysisSource) => `${source.libraryType}:${source.rootPath}`
+const sourceKey = (source: DjFrkbAnalysisSource) =>
+  `${source.libraryType}:${rendererFilePathKey(source.rootPath)}`
+
+let restoringFrkbAnalysis = false
 
 /** 为 U 盘曲目登记随盘分析上下文；之后的分析结果会落到 <U盘>/.frkb/analysis/。 */
 export const prepareDjFrkbAnalysis = async (songs: ISongInfo[], files: string[]) => {
-  const fileSet = new Set(files)
+  const fileSet = new RendererFilePathSet(files)
   const groups = new Map<string, { source: DjFrkbAnalysisSource; filePaths: string[] }>()
   for (const song of songs) {
     const source = resolveDjFrkbSourceForSong(song)
@@ -58,12 +63,18 @@ export const prepareDjFrkbAnalysis = async (songs: ISongInfo[], files: string[])
     groups.set(key, group)
   }
   for (const group of groups.values()) {
-    const result = (await window.electron.ipcRenderer.invoke(
-      'dj-frkb-analysis:prepare',
-      toIpcCloneablePayload(group.source),
-      group.filePaths
-    )) as { ok?: boolean }
-    if (result?.ok !== true) {
+    let ok = false
+    try {
+      const result = (await window.electron.ipcRenderer.invoke(
+        'dj-frkb-analysis:prepare',
+        toIpcCloneablePayload(group.source),
+        group.filePaths
+      )) as { ok?: boolean }
+      ok = result?.ok === true
+    } catch (error) {
+      console.error('[djFrkbAnalysis] prepare failed', error)
+    }
+    if (!ok) {
       await confirm({
         title: t('dialog.hint'),
         content: [t('tracks.djAnalysisPrepareFailed')],
@@ -90,31 +101,77 @@ export const hasAnyDjFrkbOverlay = (song: ISongInfo | null | undefined): boolean
 
 /** 删除所选曲目在 <U盘>/.frkb/analysis/ 中的 FRKB 覆盖，恢复显示 U 盘原有的设备数据。 */
 export async function restoreUsbNativeAnalysisForSongs(songs: ISongInfo[]) {
-  const targets = songs.filter(hasAnyDjFrkbOverlay)
-  if (!targets.length) return
-  const accepted = await confirm({
-    title: t('tracks.restoreUsbNativeAnalysis'),
-    confirmText: t('common.confirm'),
-    content: [t('tracks.restoreUsbNativeAnalysisConfirm', { count: targets.length })],
-    confirmOnEnter: false
-  })
-  if (accepted !== 'confirm') return
+  if (restoringFrkbAnalysis) return
+  restoringFrkbAnalysis = true
+  try {
+    const seen = new Set<string>()
+    const groups = new Map<string, { source: DjFrkbAnalysisSource; filePaths: string[] }>()
+    let uniqueCount = 0
+    for (const song of songs) {
+      if (!hasAnyDjFrkbOverlay(song)) continue
+      const source = resolveDjFrkbSourceForSong(song)
+      if (!source) continue
+      const key = sourceKey(source)
+      const trackKey = `${key}|${rendererFilePathKey(song.filePath)}`
+      if (seen.has(trackKey)) continue
+      seen.add(trackKey)
+      uniqueCount += 1
+      const group = groups.get(key) || { source, filePaths: [] }
+      group.filePaths.push(song.filePath)
+      groups.set(key, group)
+    }
+    if (!uniqueCount) return
+    const accepted = await confirm({
+      title: t('tracks.restoreUsbNativeAnalysis'),
+      confirmText: t('common.confirm'),
+      content: [t('tracks.restoreUsbNativeAnalysisConfirm', { count: uniqueCount })],
+      confirmOnEnter: false
+    })
+    if (accepted !== 'confirm') return
 
-  const groups = new Map<string, { source: DjFrkbAnalysisSource; filePaths: string[] }>()
-  for (const song of targets) {
-    const source = resolveDjFrkbSourceForSong(song)
-    if (!source) continue
-    const key = sourceKey(source)
-    const group = groups.get(key) || { source, filePaths: [] }
-    group.filePaths.push(song.filePath)
-    groups.set(key, group)
-  }
-  for (const group of groups.values()) {
-    await window.electron.ipcRenderer.invoke(
-      'dj-frkb-analysis:restore-tracks',
-      toIpcCloneablePayload(group.source),
-      group.filePaths
-    )
-    emitter.emit('pioneerUsb/changed', { rootPath: group.source.rootPath })
+    const runtime = useRuntimeStore()
+    if (runtime.isProgressing) {
+      await confirm({
+        title: t('tracks.restoreUsbNativeAnalysis'),
+        content: [t('import.waitForTask')],
+        confirmShow: false
+      })
+      return
+    }
+
+    let failed = false
+    runtime.isProgressing = true
+    try {
+      for (const group of groups.values()) {
+        try {
+          const result = (await window.electron.ipcRenderer.invoke(
+            'dj-frkb-analysis:restore-tracks',
+            toIpcCloneablePayload(group.source),
+            group.filePaths
+          )) as { ok?: boolean; removed?: number } | null
+          if (result?.ok === false) {
+            failed = true
+            continue
+          }
+          if (Number(result?.removed) > 0) {
+            emitter.emit('pioneerUsb/changed', { rootPath: group.source.rootPath })
+          }
+        } catch (error) {
+          console.error('[djFrkbAnalysis] restore tracks failed', error)
+          failed = true
+        }
+      }
+    } finally {
+      runtime.isProgressing = false
+    }
+    if (failed) {
+      await confirm({
+        title: t('tracks.restoreUsbNativeAnalysis'),
+        content: [t('tracks.djAnalysisPrepareFailed')],
+        confirmShow: false
+      })
+    }
+  } finally {
+    restoringFrkbAnalysis = false
   }
 }

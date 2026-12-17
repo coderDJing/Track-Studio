@@ -174,7 +174,13 @@ const prepareDatabase = async (coldStart: boolean): Promise<void> => {
     restartCloudSyncScheduler({ immediate: true })
     syncCuratedLibraryLiveSync()
   } catch (error) {
-    if (databaseSchemaMigrationWindow.hasFailedMigration()) return
+    if (
+      databaseSchemaMigrationWindow.hasFailedMigration() &&
+      databaseSchemaMigrationWindow.instance &&
+      !databaseSchemaMigrationWindow.instance.isDestroyed()
+    ) {
+      return
+    }
     if (isConfiguredDevDatabase()) {
       console.error(
         `[frkb-dev] Configured database failed the library merge contract check: ${

@@ -48,11 +48,24 @@ const emit = defineEmits<{
   (event: 'engine-cue-update', payload: { deck: DeckKey; engineCue: EngineMemoryCueAddress }): void
   (
     event: 'memorycue-press',
-    payload: { deck: DeckKey; sec: number; key: string; engineCue?: EngineMemoryCueAddress }
+    payload: {
+      deck: DeckKey
+      sec: number
+      key: string
+      engineCue?: EngineMemoryCueAddress
+      isLoop?: boolean
+      loopEndSec?: number
+    }
   ): void
   (
     event: 'memorycue-delete',
-    payload: { deck: DeckKey; sec: number; engineCue?: EngineMemoryCueAddress }
+    payload: {
+      deck: DeckKey
+      sec: number
+      engineCue?: EngineMemoryCueAddress
+      isLoop?: boolean
+      loopEndSec?: number
+    }
   ): void
 }>()
 
@@ -90,23 +103,27 @@ const buildHotCueRows = (hotCues: ISongHotCue[] | null | undefined, deck: DeckKe
   })
 
 const buildMemoryRows = (items?: ISongMemoryCue[] | null) =>
-  normalizeSongMemoryCues(items).map((item) => ({
-    key: songMemoryCueKey(item),
-    sec: item.sec,
-    engineCue: item.engineCue,
-    label: engineMemoryCueLabel(item.engineCue),
-    isLoop: hasLoopRange(item),
-    timeText: formatSongMemoryCueTime(item.sec),
-    color: resolveSongMemoryCueDisplayColor(item),
-    title: [
-      engineMemoryCueLabel(item.engineCue) || 'Memory Cue',
-      formatSongMemoryCueTime(item.sec),
-      item.isLoop && item.loopEndSec ? `Loop ${formatSongMemoryCueTime(item.loopEndSec)}` : '',
-      item.comment !== engineMemoryCueLabel(item.engineCue) ? item.comment : ''
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  }))
+  normalizeSongMemoryCues(items).map((item) => {
+    const isLoop = hasLoopRange(item)
+    return {
+      key: songMemoryCueKey(item),
+      sec: item.sec,
+      engineCue: item.engineCue,
+      label: engineMemoryCueLabel(item.engineCue),
+      isLoop,
+      loopEndSec: isLoop ? item.loopEndSec : undefined,
+      timeText: formatSongMemoryCueTime(item.sec),
+      color: resolveSongMemoryCueDisplayColor(item),
+      title: [
+        engineMemoryCueLabel(item.engineCue) || 'Memory Cue',
+        formatSongMemoryCueTime(item.sec),
+        item.isLoop && item.loopEndSec ? `Loop ${formatSongMemoryCueTime(item.loopEndSec)}` : '',
+        item.comment !== engineMemoryCueLabel(item.engineCue) ? item.comment : ''
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    }
+  })
 
 const panels = computed(() => [
   {
@@ -161,14 +178,25 @@ const handleHotCueDelete = async (deck: DeckKey, slot: number, event: Event) => 
 const handleMemoryCueDelete = async (
   deck: DeckKey,
   index: number,
-  payload: { sec: number; engineCue?: EngineMemoryCueAddress },
+  payload: {
+    sec: number
+    engineCue?: EngineMemoryCueAddress
+    isLoop?: boolean
+    loopEndSec?: number
+  },
   event: Event
 ) => {
   const button = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   const panelEl = button?.closest('.cue-panel') as HTMLElement | null
   const wasFocused =
     typeof document !== 'undefined' && button !== null && document.activeElement === button
-  emit('memorycue-delete', { deck, sec: payload.sec, engineCue: payload.engineCue })
+  emit('memorycue-delete', {
+    deck,
+    sec: payload.sec,
+    engineCue: payload.engineCue,
+    isLoop: payload.isLoop,
+    loopEndSec: payload.loopEndSec
+  })
   if (!wasFocused || !panelEl) return
   await nextTick()
   if (document.activeElement && document.activeElement !== document.body) return
@@ -284,7 +312,9 @@ const handleMemoryCueDelete = async (
                     deck: panel.deck,
                     sec: memoryCue.sec,
                     key: memoryCue.key,
-                    engineCue: memoryCue.engineCue
+                    engineCue: memoryCue.engineCue,
+                    isLoop: memoryCue.isLoop,
+                    loopEndSec: memoryCue.loopEndSec
                   })
                 "
               >
@@ -354,7 +384,12 @@ const handleMemoryCueDelete = async (
                   handleMemoryCueDelete(
                     panel.deck,
                     memoryIndex,
-                    { sec: memoryCue.sec, engineCue: memoryCue.engineCue },
+                    {
+                      sec: memoryCue.sec,
+                      engineCue: memoryCue.engineCue,
+                      isLoop: memoryCue.isLoop,
+                      loopEndSec: memoryCue.loopEndSec
+                    },
                     $event
                   )
                 "

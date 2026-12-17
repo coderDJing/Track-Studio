@@ -54,6 +54,7 @@ import { useRekordboxSourceIcons } from './librarySelectArea/useRekordboxSourceI
 import RekordboxRuntimeMissingEntry from './librarySelectArea/RekordboxRuntimeMissingEntry.vue'
 import { useExternalDjSourceIcons } from './librarySelectArea/useExternalDjSourceIcons'
 import { useLibraryBatchActions } from './librarySelectArea/useLibraryBatchActions'
+import { icloudOpen } from '@renderer/utils/icloudLibrary'
 import IcloudLibraryEntry from './IcloudLibraryEntry.vue'
 import {
   useIcloudLibraryRail,
@@ -63,7 +64,6 @@ import {
 import { resolveActivePlaybackSongListUUIDs } from '@renderer/utils/playbackSongListSources'
 import { useSidebarDragSwitch } from './librarySelectArea/useSidebarDragSwitch'
 import { scrollIntoContainerView } from '@renderer/utils/scrollIntoContainerView'
-import { icloudOpen } from '@renderer/utils/icloudLibrary'
 const props = defineProps<{ containScroll?: boolean }>()
 const emit = defineEmits(['librarySelectedChange'])
 
@@ -405,7 +405,8 @@ const {
   updateSelectedIcon,
   waitForUiIdle,
   emitLibrarySelectedChange: (payload) => emit('librarySelectedChange', payload),
-  onLibraryActivated: leaveIcloudLibrary
+  onLibraryActivated: leaveIcloudLibrary,
+  isOverlayActive: () => icloudOpen.value
 })
 const {
   sourceIcons: externalDjSourceIcons,
@@ -418,7 +419,8 @@ const {
   engineDjIconAsset,
   updateSelectedIcon,
   emitLibrarySelectedChange: (payload) => emit('librarySelectedChange', payload),
-  onLibraryActivated: leaveIcloudLibrary
+  onLibraryActivated: leaveIcloudLibrary,
+  isOverlayActive: () => icloudOpen.value
 })
 const icloudEntryVisible = useIcloudLibraryRail(runtime)
 const hasDynamicEntries = computed(

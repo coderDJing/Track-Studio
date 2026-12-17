@@ -8,7 +8,8 @@ export type GlobalSongSearchTarget = Pick<
   GlobalSongSearchDialogItem,
   'songListUUID' | 'filePath'
 > & {
-  libraryName: GlobalSongSearchDialogItem['libraryName'] | 'SetLibrary' | 'MixtapeLibrary'
+  libraryName:
+    GlobalSongSearchDialogItem['libraryName'] | 'SetLibrary' | 'MixtapeLibrary' | 'RecordingLibrary'
   rowKey?: string
 }
 
@@ -19,14 +20,15 @@ export async function focusSongFromGlobalSearch(
   autoPlay: boolean
 ) {
   runtime.setSongsAreaActivePane(pane)
-  if (item.libraryName !== 'RecycleBin') {
+  if (item.libraryName !== 'RecycleBin' && item.libraryName !== 'RecordingLibrary') {
     runtime.lastSongListUUIDByLibrary[item.libraryName] = item.songListUUID
   }
   runtime.libraryAreaSelected = item.libraryName
   runtime.songsArea.songListUUID = item.songListUUID
   await nextTick()
+  const targetPane = runtime.songsAreaPanels.activePane
   emitter.emit('songsArea/focus-song', {
-    pane,
+    pane: targetPane,
     songListUUID: item.songListUUID,
     filePath: item.filePath,
     rowKey: item.rowKey,
@@ -36,7 +38,7 @@ export async function focusSongFromGlobalSearch(
     stopOnPlaylistChange: true,
     onMiss: () => {
       if (
-        runtime.songsAreaPanels.activePane !== pane ||
+        runtime.songsAreaPanels.activePane !== targetPane ||
         runtime.songsArea.songListUUID !== item.songListUUID
       )
         return

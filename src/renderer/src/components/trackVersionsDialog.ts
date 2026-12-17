@@ -1,4 +1,4 @@
-import { createVNode, render } from 'vue'
+import { createVNode, nextTick, render } from 'vue'
 import type { ISongInfo } from '../../../types/globals'
 import type { RelatedTrackVersion } from '@shared/trackVersions'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -26,13 +26,15 @@ export default function showTrackVersionsDialog(
       playLabel:
         runtime.mainWindowBrowseMode === 'browser' ? 'tracks.versionPlay' : 'tracks.versionLoad',
       onClose: close,
-      onOpen: (version: RelatedTrackVersion, autoPlay: boolean) => {
+      onOpen: async (version: RelatedTrackVersion, autoPlay: boolean) => {
         close()
+        runtime.setSongsAreaActivePane(pane)
         runtime.lastSongListUUIDByLibrary[version.libraryName] = version.songListUuid
         runtime.libraryAreaSelected = version.libraryName
         runtime.songsArea.songListUUID = version.songListUuid
+        await nextTick()
         emitter.emit('songsArea/focus-song', {
-          pane,
+          pane: runtime.songsAreaPanels.activePane,
           songListUUID: version.songListUuid,
           filePath: version.filePath,
           autoPlay,

@@ -429,7 +429,8 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
                 normalizePath(previous.analyzePath) !== normalizePath(track.analyzePath) ||
                 !Array.isArray(previous.hotCues) ||
                 !Array.isArray(previous.memoryCues) ||
-                !Array.isArray(previous.rekordboxGridEntries)
+                !Array.isArray(previous.rekordboxGridEntries) ||
+                !isSameDjFrkbOverlay(previous, track)
               )
             })
           : tracks

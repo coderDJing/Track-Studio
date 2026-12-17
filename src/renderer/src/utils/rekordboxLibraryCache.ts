@@ -227,3 +227,16 @@ export const clearRekordboxSourceCachesByKind = (sourceKind: IRekordboxSourceKin
     clearRekordboxSourceCache(cacheKey)
   }
 }
+
+export const clearRekordboxSourceCachesByPrefix = (prefix: string) => {
+  const normalizedPrefix = normalizeCachePart(prefix)
+  if (!normalizedPrefix) return
+  for (const cacheKey of [...sourceTreeCache.keys()]) {
+    if (!cacheKey.startsWith(normalizedPrefix)) continue
+    clearRekordboxSourceCache(cacheKey)
+  }
+  for (const cacheKey of [...playlistTrackCache.keys()]) {
+    if (!cacheKey.startsWith(normalizedPrefix)) continue
+    playlistTrackCache.delete(cacheKey)
+  }
+}

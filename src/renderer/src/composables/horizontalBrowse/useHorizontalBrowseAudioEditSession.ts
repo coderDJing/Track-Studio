@@ -505,17 +505,30 @@ export const useHorizontalBrowseAudioEditSession = (
     const safeSec = params.quantizeEnabled?.value ? snapPlanSec(rawSec) : rawSec
     pushUndo()
     memoryCues.value = [
-      ...memoryCues.value.filter((cue) => Math.abs(Number(cue.sec) - safeSec) > 0.0001),
+      ...memoryCues.value.filter(
+        (cue) => Boolean(cue.isLoop) || Math.abs(Number(cue.sec) - safeSec) > 0.0001
+      ),
       { sec: safeSec }
     ].sort((left, right) => left.sec - right.sec)
     errorMessage.value = ''
     return true
   }
 
-  const deleteMemoryCue = (sec: number) => {
-    if (!memoryCues.value.some((cue) => Math.abs(Number(cue.sec) - sec) <= 0.0001)) return false
+  const deleteMemoryCue = (sec: number, identity?: { isLoop?: boolean; loopEndSec?: number }) => {
+    const hasIdentity =
+      identity !== undefined && (identity.isLoop !== undefined || identity.loopEndSec !== undefined)
+    const targetIsLoop = Boolean(identity?.isLoop)
+    const targetLoopEndSec = targetIsLoop ? Number(identity?.loopEndSec || 0) : 0
+    const matchesTarget = (cue: ISongMemoryCue) => {
+      if (Math.abs(Number(cue.sec) - sec) > 0.0001) return false
+      if (!hasIdentity) return true
+      const cueIsLoop = Boolean(cue.isLoop) && Number(cue.loopEndSec) > Number(cue.sec) + 0.0001
+      if (cueIsLoop !== targetIsLoop) return false
+      return !targetIsLoop || Math.abs(Number(cue.loopEndSec || 0) - targetLoopEndSec) <= 0.0001
+    }
+    if (!memoryCues.value.some(matchesTarget)) return false
     pushUndo()
-    memoryCues.value = memoryCues.value.filter((cue) => Math.abs(Number(cue.sec) - sec) > 0.0001)
+    memoryCues.value = memoryCues.value.filter((cue) => !matchesTarget(cue))
     errorMessage.value = ''
     return true
   }

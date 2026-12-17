@@ -873,7 +873,9 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
       row_key TEXT NOT NULL,
       row_offset REAL NOT NULL,
       scroll_top REAL NOT NULL,
-      scroll_left REAL NOT NULL
+      scroll_left REAL NOT NULL,
+      priority TEXT NOT NULL DEFAULT 'balanced',
+      keep_last INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS set_order_blocks (
       playlist_uuid TEXT NOT NULL,
@@ -886,6 +888,17 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
     CREATE INDEX IF NOT EXISTS idx_set_order_blocks_playlist
       ON set_order_blocks(playlist_uuid, block_id);
   `)
+  const setOrderViewCols = listTableColumns(instance, 'set_auto_order_views')
+  if (!setOrderViewCols.has('priority')) {
+    instance.exec(
+      "ALTER TABLE set_auto_order_views ADD COLUMN priority TEXT NOT NULL DEFAULT 'balanced'"
+    )
+  }
+  if (!setOrderViewCols.has('keep_last')) {
+    instance.exec(
+      'ALTER TABLE set_auto_order_views ADD COLUMN keep_last INTEGER NOT NULL DEFAULT 0'
+    )
+  }
   if (userVersion < 35) {
     const setItemColumns = listTableColumns(instance, 'set_items')
     if (!setItemColumns.has('analysis_json')) {
