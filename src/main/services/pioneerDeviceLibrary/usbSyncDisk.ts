@@ -21,7 +21,7 @@ import {
   supportedExport,
   textField as s
 } from './usbCatalog'
-import { deviceMergeView, localArtwork, sameSyncContent } from './usbSyncComparison'
+import { deviceMergeView, sameSyncContent } from './usbSyncComparison'
 import { TruncatedDeviceDatabase } from './usbPdbContainer'
 import { DamagedOneLibrary } from './usbOneLibraryConnection'
 import { readDeviceCatalog } from './usbDeviceCatalog'
@@ -288,6 +288,8 @@ function catalogResources(root: string, catalogs: UsbCatalog[]) {
 
 // 核对两份来源，避免用户选择不同分析文件后改变预览依据。仅在打开合并
 // 对话框时读取资源，音频在确认后才计算全文摘要，交给提交和撤销流程复核。
+// U 盘原本缺失的音频、封面或分析文件按 null 计入摘要，不阻断双库合并，
+// 仅在预览到确认之间状态发生变化时触发重新预览。
 export async function mergeReviewRevision(
   disk: Disk,
   remember: Remember,
@@ -297,11 +299,6 @@ export async function mergeReviewRevision(
   const { root, device, one } = disk
   if (!device || !one) throw new Error('缺少待合并的曲库')
   const { files, companions, audio } = catalogResources(root, [device, one])
-  const required = output && catalogResources(root, [output]).files
-  if (output && required) {
-    for (const row of localArtwork(output.image, device.image))
-      if (row.path) required.add(resolveUsbFile(root, s(row, 'path')))
-  }
   const digest = createHash('sha256').update(disk.revision)
   const paths = [...new Set([...files, ...companions])]
   const inspect = async (file: string) => {
@@ -310,15 +307,26 @@ export async function mergeReviewRevision(
     if (isAudio && !output) await assertUsbFileContainment(root, file)
     else {
       const hash = await remember(file)
-      if (!hash && required?.has(file)) throw new Error('缺少曲库引用的文件 ' + relative)
-      if (!isAudio) {
+      if (!isAudio || hash === null) {
         return JSON.stringify([relative, hash])
       }
     }
     // 确认时在读取音频之后比对预览信息，防止计算摘要期间文件被换掉。
-    const stat = await fs.lstat(file, { bigint: true })
-    if (!stat.isFile()) throw new Error('音频文件无效 ' + relative)
-    return JSON.stringify([relative, String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)])
+    try {
+      const stat = await fs.lstat(file, { bigint: true })
+      if (!stat.isFile()) throw new Error('音频文件无效 ' + relative)
+      return JSON.stringify([
+        relative,
+        String(stat.size),
+        String(stat.mtimeNs),
+        String(stat.ctimeNs)
+      ])
+    } catch (error) {
+      if (!output && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return JSON.stringify([relative, null])
+      }
+      throw error
+    }
   }
   const records = await mapUsbFiles(
     paths,
@@ -337,8 +345,7 @@ export async function verifyResources(root: string, c: UsbCatalog, remember: Rem
     [...new Set([...files, ...companions])],
     'resources',
     async (file) => {
-      if (!(await remember(file)) && files.has(file))
-        throw new Error('缺少曲库引用的文件 ' + path.relative(root, file))
+      await remember(file)
     },
     2
   )
