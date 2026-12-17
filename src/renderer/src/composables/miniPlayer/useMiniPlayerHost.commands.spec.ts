@@ -248,12 +248,27 @@ it('enables deleteAllAbove in mini player for FilterLibrary smart playlists and 
     const filterState = send.mock.lastCall?.[1] as MiniPlayerHostState
     expect(filterState.canDeleteAllAbove).toBe(true)
     expect(filterState.deleteAllAboveCount).toBe(1)
+    expect(filterState.hasPrev).toBe(true)
+    expect(filterState.hasNext).toBe(false)
+
+    runtime.playingData.playingSong = first
+    listener(MINI_PLAYER_CHANNELS.rendererReady)()
+    const firstTrackState = send.mock.lastCall?.[1] as MiniPlayerHostState
+    expect(firstTrackState.hasPrev).toBe(false)
+    expect(firstTrackState.hasNext).toBe(true)
+
+    runtime.playingData.playingSong = current
+    listener(MINI_PLAYER_CHANNELS.rendererReady)()
+    const refreshedFilterState = send.mock.lastCall?.[1] as MiniPlayerHostState
 
     await listener(MINI_PLAYER_CHANNELS.command)(undefined, {
       type: 'deleteAllAbove',
-      target: miniPlayerTrackTarget(filterState.playingSongListUUID, filterState.song),
+      target: miniPlayerTrackTarget(
+        refreshedFilterState.playingSongListUUID,
+        refreshedFilterState.song
+      ),
       confirmed: true,
-      aboveRevision: filterState.aboveRevision
+      aboveRevision: refreshedFilterState.aboveRevision
     } satisfies MiniPlayerCommand)
     expect(delAllAbove).toHaveBeenCalledOnce()
 

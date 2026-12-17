@@ -40,6 +40,8 @@ export type MiniPlayerHostState = MiniPlayerPlayhead & {
   canDeleteAllAbove: boolean
   deleteAllAboveCount: number
   aboveRevision: string
+  hasPrev?: boolean
+  hasNext?: boolean
   taskProgress: MiniPlayerTaskProgress
 }
 

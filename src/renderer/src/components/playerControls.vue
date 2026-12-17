@@ -81,12 +81,16 @@ const props = withDefaults(
     hidePlaybackControls?: boolean
     playing?: boolean
     miniMoreMenuOpen?: boolean
+    hasPrev?: boolean
+    hasNext?: boolean
   }>(),
   {
     variant: 'main',
     hidePlaybackControls: false,
     playing: false,
-    miniMoreMenuOpen: false
+    miniMoreMenuOpen: false,
+    hasPrev: undefined,
+    hasNext: undefined
   }
 )
 const isReadOnlyPlaybackSource = computed(() =>
@@ -611,7 +615,7 @@ onUnmounted(() => {
   if (runtime.activeMenuUUID === uuid) runtime.activeMenuUUID = ''
 })
 
-const { hasPrev, hasNext } = usePlayerMediaSession({
+const mediaSession = usePlayerMediaSession({
   runtime,
   isPlaying,
   onPlay: () => emits('play'),
@@ -619,6 +623,12 @@ const { hasPrev, hasNext } = usePlayerMediaSession({
   onPreviousSong: () => emits('previousSong'),
   onNextSong: () => emits('nextSong')
 })
+const hasPrev = computed(() =>
+  props.hasPrev !== undefined ? props.hasPrev : mediaSession.hasPrev.value
+)
+const hasNext = computed(() =>
+  props.hasNext !== undefined ? props.hasNext : mediaSession.hasNext.value
+)
 </script>
 <template>
   <div
