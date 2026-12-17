@@ -31,12 +31,9 @@ const auditScript = path.join(repoRoot, 'scripts', 'audit-packaged-bundle.mjs')
 
 const SAMPLES = {
   universalNode: 'node_modules/@electron-internal/extract-zip/index.darwin-universal.node',
-  darwinX64Node: 'node_modules/onnxruntime-node/bin/napi-v3/darwin/x64/onnxruntime_binding.node',
-  darwinArm64Node:
-    'node_modules/onnxruntime-node/bin/napi-v3/darwin/arm64/onnxruntime_binding.node',
   sqliteX64: 'node_modules/better-sqlite3/prebuilds/darwin-x64.node',
   sqliteArm64: 'node_modules/better-sqlite3/prebuilds/darwin-arm64.node',
-  windowsDll: 'node_modules/onnxruntime-node/bin/napi-v3/win32/x64/onnxruntime.dll'
+  windowsDll: 'vendor/r3-stretch/win32-x64/rubberband-2.dll'
 }
 
 const missingSamples = Object.entries(SAMPLES)
@@ -77,7 +74,6 @@ const buildMacBundle = async (root, options = {}) => {
   const archiveFiles = {
     'package.json': '{"name":"fixture","version":"0.0.0"}',
     'out/main/index.js': '// fixture main entry',
-    'node_modules/onnxruntime-node/package.json': '{"name":"onnxruntime-node"}',
     'node_modules/rust_package/package.json': '{"name":"rust_package"}'
   }
   for (const packagePath of SQLITE_PACKAGES) {
@@ -90,20 +86,10 @@ const buildMacBundle = async (root, options = {}) => {
   await asar.createPackage(staging, path.join(resources, 'app.asar'))
 
   // rust_package 原生模块：默认用真实的 fat（x86_64+arm64）样本
-  const rustNodeSample = options.thinRustNode ? SAMPLES.darwinX64Node : SAMPLES.universalNode
+  const rustNodeSample = options.thinRustNode ? SAMPLES.sqliteX64 : SAMPLES.universalNode
   await copySample(
     rustNodeSample,
     path.join(unpacked, 'node_modules/rust_package', 'rust_package.darwin-universal.node')
-  )
-
-  // ONNX Runtime darwin 两架构
-  await copySample(
-    SAMPLES.darwinX64Node,
-    path.join(unpacked, 'node_modules/onnxruntime-node/bin/napi-v3/darwin/x64/binding.node')
-  )
-  await copySample(
-    SAMPLES.darwinArm64Node,
-    path.join(unpacked, 'node_modules/onnxruntime-node/bin/napi-v3/darwin/arm64/binding.node')
   )
 
   // SQLite darwin 预编译绑定
@@ -129,7 +115,7 @@ const buildMacBundle = async (root, options = {}) => {
   if (options.windowsDll) {
     await copySample(
       SAMPLES.windowsDll,
-      path.join(unpacked, 'node_modules/onnxruntime-node/bin/napi-v3/win32/x64/onnxruntime.dll')
+      path.join(unpacked, 'node_modules/foreign-win32/rubberband-2.dll')
     )
   }
 
@@ -171,7 +157,7 @@ test('accepts a macOS bundle whose binaries are all Mach-O', async (t) => {
   assert.equal(status, 0)
   assert.equal(report.passed, true)
   assert.equal(report.diskBinaries.expectedKind, 'macho')
-  assert.ok(report.diskBinaries.scanned >= 8, `扫描到的二进制过少：${report.diskBinaries.scanned}`)
+  assert.ok(report.diskBinaries.scanned >= 7, `扫描到的二进制过少：${report.diskBinaries.scanned}`)
   assert.equal(report.diskBinaries.foreign, 0)
 })
 

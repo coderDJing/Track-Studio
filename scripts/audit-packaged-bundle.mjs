@@ -210,21 +210,6 @@ const platformForbidden = {
       hint: 'Windows 包里出现 macOS/Linux 动态库'
     },
     {
-      id: 'onnx-darwin',
-      re: /^node_modules\/onnxruntime-node\/bin\/napi-v3\/darwin\//,
-      hint: 'Windows 包含入 darwin 版 onnxruntime'
-    },
-    {
-      id: 'onnx-linux',
-      re: /^node_modules\/onnxruntime-node\/bin\/napi-v3\/linux\//,
-      hint: 'Windows 包含入 linux 版 onnxruntime'
-    },
-    {
-      id: 'onnx-win-arm64',
-      re: /^node_modules\/onnxruntime-node\/bin\/napi-v3\/win32\/arm64\//,
-      hint: 'x64 包含入 arm64 版 onnxruntime'
-    },
-    {
       id: 'foreign-prebuild',
       re: /prebuilds\/(darwin-[^/]*|linux-[^/]*|linuxmusl-[^/]*|win32-arm64)\.node$/,
       hint: 'Windows x64 包含入其它平台的 SQLite 预编译绑定'
@@ -233,16 +218,6 @@ const platformForbidden = {
   'darwin-universal': [
     { id: 'foreign-dll', re: /\.dll$/, hint: 'macOS 包里出现 Windows DLL' },
     { id: 'foreign-exe', re: /\.exe$/, hint: 'macOS 包里出现 Windows 可执行文件' },
-    {
-      id: 'onnx-linux',
-      re: /^node_modules\/onnxruntime-node\/bin\/napi-v3\/linux\//,
-      hint: 'macOS 包含入 linux 版 onnxruntime'
-    },
-    {
-      id: 'onnx-win',
-      re: /^node_modules\/onnxruntime-node\/bin\/napi-v3\/win32\//,
-      hint: 'macOS 包含入 Windows 版 onnxruntime'
-    },
     {
       id: 'foreign-prebuild',
       re: /prebuilds\/(win32-|linux-|linuxmusl-)[^/]*\.node$/,
@@ -427,25 +402,6 @@ const checkRequired = () => {
       }
     }
 
-    // ONNX Runtime（win32-x64）
-    const onnxX64 = path.join(
-      unpackedDir,
-      'node_modules',
-      'onnxruntime-node',
-      'bin',
-      'napi-v3',
-      'win32',
-      'x64'
-    )
-    requireFile(path.join(onnxX64, 'onnxruntime.dll'), 'ONNX Runtime 主库')
-    requireFile(path.join(onnxX64, 'DirectML.dll'), 'ONNX Runtime DirectML')
-    const onnxNode = listDir(onnxX64)
-      .filter((entry) => entry.name.endsWith('.node'))
-      .map((entry) => entry.name)
-    if (onnxNode.length === 0) {
-      fail('missing-onnx-binding', `onnxruntime-node 绑定缺失：${rel(onnxX64)}`)
-    }
-
     // r3-stretch
     const r3Dir = path.join(resourcesDir, 'r3-stretch', 'win32-x64')
     requireDir(r3Dir, 'r3-stretch 运行时')
@@ -501,29 +457,6 @@ const checkRequired = () => {
             'universal 包在对应架构的机器上会加载失败'
         )
       }
-    }
-
-    // ONNX Runtime：darwin 的 x64 / arm64 两份都要在
-    const onnxDarwin = path.join(
-      unpackedDir,
-      'node_modules',
-      'onnxruntime-node',
-      'bin',
-      'napi-v3',
-      'darwin'
-    )
-    const onnxArchDirs = listDir(onnxDarwin)
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-    if (onnxArchDirs.length === 0) {
-      fail('missing-onnx-darwin', `onnxruntime-node 缺少 darwin 目录：${rel(onnxDarwin)}`)
-    }
-    for (const arch of ['x64', 'arm64']) {
-      if (onnxArchDirs.includes(arch)) continue
-      fail(
-        'missing-onnx-darwin-arch',
-        `onnxruntime-node 缺少 darwin/${arch}（实际 ${onnxArchDirs.join(',') || '无'}）`
-      )
     }
 
     // SQLite 原生绑定（darwin 预编译，或旧布局的 build/Release）
