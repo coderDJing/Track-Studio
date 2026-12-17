@@ -181,7 +181,10 @@ const handleDeleteAllAbove = async (
       .filter((id): id is string => typeof id === 'string' && id.length > 0)
     if (!itemIds.length) return null
     await window.electron.ipcRenderer.invoke('setList:remove-items', itemIds)
-    songsAreaState.selectedSongFilePath.length = 0
+    const stillSameList = songsAreaState.songListUUID === sourceSongListUUID
+    if (stillSameList) {
+      songsAreaState.selectedSongFilePath.length = 0
+    }
     if (
       runtime.playingData.playingSongListUUID === sourceSongListUUID &&
       runtime.playingData.playingSong?.setItemId &&
@@ -196,7 +199,7 @@ const handleDeleteAllAbove = async (
       listUUID: sourceSongListUUID,
       itemIds
     })
-    scrollSongsAreaToTop(ctx)
+    if (stillSameList) scrollSongsAreaToTop(ctx)
     return { action: 'songsRemoved', itemIds }
   }
   const delPaths = songsToRemoveInfoBasedOnSnapshot.map((s) => s.filePath)
@@ -310,6 +313,7 @@ const handleDeleteSelected = async (
   ctx: SongDeleteActionContext
 ): Promise<SongDeleteActionResult | null> => {
   const { songsAreaState, runtime, resolveSelectedFilePaths } = ctx
+  const sourceSongListUUID = songsAreaState.songListUUID
   const currentSelectedKeys = [...ctx.resolveSelectedKeys()]
 
   if (!currentSelectedKeys.length) return null
@@ -370,9 +374,11 @@ const handleDeleteSelected = async (
     const itemIds = ctx.resolveSelectedSetItemIds(currentSelectedKeys)
     if (!itemIds.length) return null
     await window.electron.ipcRenderer.invoke('setList:remove-items', itemIds)
-    songsAreaState.selectedSongFilePath.length = 0
+    if (songsAreaState.songListUUID === sourceSongListUUID) {
+      songsAreaState.selectedSongFilePath.length = 0
+    }
     if (
-      runtime.playingData.playingSongListUUID === songsAreaState.songListUUID &&
+      runtime.playingData.playingSongListUUID === sourceSongListUUID &&
       runtime.playingData.playingSong?.setItemId &&
       itemIds.includes(runtime.playingData.playingSong.setItemId)
     ) {
@@ -388,7 +394,7 @@ const handleDeleteSelected = async (
         emitter.emit('setList/itemsChanged', { uuids: affectedUuids })
       }
       emitter.emit('songsRemoved', {
-        listUUID: songsAreaState.songListUUID,
+        listUUID: sourceSongListUUID,
         itemIds: [...itemIds]
       })
       for (const group of groups) {
@@ -404,9 +410,9 @@ const handleDeleteSelected = async (
       }
       return { action: 'songsRemoved', itemIds: [...itemIds] }
     }
-    emitter.emit('playlistContentChanged', { uuids: [songsAreaState.songListUUID] })
+    emitter.emit('playlistContentChanged', { uuids: [sourceSongListUUID] })
     emitter.emit('songsRemoved', {
-      listUUID: songsAreaState.songListUUID,
+      listUUID: sourceSongListUUID,
       itemIds: [...itemIds]
     })
     return { action: 'songsRemoved', itemIds: [...itemIds] }
@@ -435,7 +441,7 @@ const handleDeleteSelected = async (
 
   clearPlayingStateIfTouched(ctx, selectedPathSet)
   emitter.emit('songsArea/optimistic-remove', {
-    listUUID: songsAreaState.songListUUID,
+    listUUID: sourceSongListUUID,
     paths: resolvedSelectedPaths
   })
 
@@ -460,7 +466,7 @@ const handleDeleteSelected = async (
         : []
     if (failedRestoreItems.length > 0) {
       emitter.emit('songsArea/optimistic-restore', {
-        listUUID: songsAreaState.songListUUID,
+        listUUID: sourceSongListUUID,
         items: failedRestoreItems
       })
     }
@@ -472,7 +478,7 @@ const handleDeleteSelected = async (
   } catch {
     if (optimisticRestoreItems.length > 0) {
       emitter.emit('songsArea/optimistic-restore', {
-        listUUID: songsAreaState.songListUUID,
+        listUUID: sourceSongListUUID,
         items: optimisticRestoreItems
       })
     }
@@ -487,15 +493,19 @@ const handleDeleteSelected = async (
     return null
   }
 
-  songsAreaState.selectedSongFilePath.length = 0
+  if (songsAreaState.songListUUID === sourceSongListUUID) {
+    songsAreaState.selectedSongFilePath.length = 0
+  }
   if (removedPathsForEvent.length > 0) {
     emitter.emit('songsRemoved', {
-      listUUID: songsAreaState.songListUUID,
+      listUUID: sourceSongListUUID,
       paths: removedPathsForEvent
     })
     const notifyUuids = ctx.savedFilterLibrary
       ? affectedSavedFilterSourceUuids
-      : [songsAreaState.songListUUID]
+      : sourceSongListUUID
+        ? [sourceSongListUUID]
+        : []
     if (notifyUuids.length > 0) {
       emitter.emit('playlistContentChanged', { uuids: notifyUuids })
     }

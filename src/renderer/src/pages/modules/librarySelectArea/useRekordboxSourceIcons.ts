@@ -1,15 +1,10 @@
-import { openUsbSync, notifyInterruptedDrives, unifiedReplacement } from './openUsbSync'
+import { notifyInterruptedDrives, openUsbSync, unifiedReplacement } from './openUsbSync'
 import type { UsbBrowseLibraryType } from '@shared/rekordboxSources'
 import type { ExternalDjSourceIcon } from './useExternalDjSourceIcons'
-import {
-  createDjLibraryCollectionNode,
-  EXTERNAL_COLLECTION_PLAYLIST_ID
-} from '@shared/djLibraryCollection'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import confirm from '@renderer/components/confirmDialog'
-import rightClickMenu from '@renderer/components/rightClickMenu'
 import {
   buildRekordboxSourceCacheKey,
   clearRekordboxSourceCache,
@@ -21,11 +16,6 @@ import {
 } from '@renderer/utils/rekordboxLibraryCache'
 import { t } from '@renderer/utils/translate'
 import emitter from '@renderer/utils/mitt'
-import {
-  collectRekordboxSimilarTracksSeeds,
-  openBatchSimilarTracksDialogForSeeds
-} from '@renderer/utils/similarTracksActions'
-import { analyzeFingerprintsForPaths } from '@renderer/utils/fingerprintActions'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
 import { importCuratedArtistsFromPioneerSource } from '@renderer/composables/rekordboxDesktop/useImportCuratedArtists'
 import {
@@ -34,12 +24,7 @@ import {
 } from './rekordboxRuntimeDownload'
 import { buildPioneerDriveEjectErrorContent } from './pioneerDriveEjectError'
 import { buildPioneerDriveIcons, groupPioneerDriveIcons } from './groupPioneerDriveIcons'
-import {
-  buildSourceBusyMenuItem,
-  clearPioneerDriveFrkbAnalysis,
-  openPioneerDriveHistory,
-  showPioneerDriveContextMenu
-} from './pioneerDriveContextMenu'
+import { useRekordboxSourceMenuActions } from './useRekordboxSourceMenuActions'
 import {
   buildDesktopSourceIcon,
   loadDesktopLibraryTreeForMenu as loadCachedDesktopTreeForMenu,
@@ -52,8 +37,7 @@ import type {
   IPioneerPlaylistTreeNode,
   IRekordboxLibraryBrowserState,
   IRekordboxSourceKind,
-  IRekordboxSourceLibraryType,
-  ISongInfo
+  IRekordboxSourceLibraryType
 } from '../../../../../types/globals'
 
 type HoverableIcon = {
@@ -113,6 +97,7 @@ type UseRekordboxSourceIconsOptions = {
   waitForUiIdle: (ms: number) => Promise<unknown>
   emitLibrarySelectedChange: (payload: { name: string }) => void
   onLibraryActivated?: () => void
+  isOverlayActive?: () => boolean
 }
 
 const SOURCE_ICON_AUTO_REFRESH_INTERVAL_MS = 60_000
@@ -214,6 +199,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   }
 
   const clearSelection = () => {
+    sourceTreeRequestToken += 1
     runtime.pioneerDeviceLibrary.selectedSourceKey = ''
     runtime.pioneerDeviceLibrary.usbUuid = undefined
     runtime.pioneerDeviceLibrary.selectedSourceName = ''
@@ -288,8 +274,9 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     loadTreeFailedMessage: string
     resolveSourceName?: (result: RekordboxSourceTreeLoadResult) => string
     resolveRootPath?: (result: RekordboxSourceTreeLoadResult) => string
+    reservedRequestToken?: number
   }) => {
-    const requestToken = ++sourceTreeRequestToken
+    const requestToken = params.reservedRequestToken ?? ++sourceTreeRequestToken
     const {
       sourceKind,
       sourceKey,
@@ -535,7 +522,10 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     runtime.libraryAreaSelected = 'PioneerDeviceLibrary'
     emitLibrarySelectedChange({ name: 'PioneerDeviceLibrary' })
 
-    if (cachedTree && !shouldRefreshRekordboxSourceTree(sourceCacheKey)) return
+    if (cachedTree && !shouldRefreshRekordboxSourceTree(sourceCacheKey)) {
+      sourceTreeRequestToken += 1
+      return
+    }
 
     const task = loadSourceTree({
       sourceKind: 'usb',
@@ -564,28 +554,37 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       void task
     }
   }
-  const clickDesktopLibraryIcon = async () => {
+  const clickDesktopLibraryIcon = async (clickOptions: { interactive?: boolean } = {}) => {
+    const interactive = clickOptions.interactive !== false
     const icon = desktopLibraryIcon.value
     if (!icon?.rootPath) return
+    if (!interactive && options.isOverlayActive?.()) return
     const alreadyCurrent =
       runtime.libraryAreaSelected === 'PioneerDeviceLibrary' &&
       runtime.pioneerDeviceLibrary.selectedSourceKind === 'desktop' &&
       runtime.pioneerDeviceLibrary.selectedSourceKey === icon.key
-    if (alreadyCurrent) options.onLibraryActivated?.()
+    if (!interactive && !alreadyCurrent) return
+    if (interactive && alreadyCurrent) options.onLibraryActivated?.()
+    const requestToken = ++sourceTreeRequestToken
     const sourceCacheKey = resolveDesktopLibrarySourceCacheKey(icon)
     const cachedTree = getCachedRekordboxSourceTree(sourceCacheKey)
-    let revision = ''
+    let revision: string
     try {
       revision = await readDesktopSourceRevision()
     } catch (error) {
-      await confirm({
-        title: t('common.error'),
-        content: [getErrorMessage(error, t('rekordboxDesktop.loadTreeFailed'))],
-        confirmShow: false
-      })
+      if (interactive && requestToken === sourceTreeRequestToken) {
+        await confirm({
+          title: t('common.error'),
+          content: [getErrorMessage(error, t('rekordboxDesktop.loadTreeFailed'))],
+          confirmShow: false
+        })
+      }
       return
     }
-    if (!alreadyCurrent) options.onLibraryActivated?.()
+    if (requestToken !== sourceTreeRequestToken) return
+    if (!interactive && options.isOverlayActive?.()) return
+    if (alreadyCurrent && !isCurrentSelectedSource('desktop', icon.key, 'masterDb')) return
+    if (interactive && !alreadyCurrent) options.onLibraryActivated?.()
     if (alreadyCurrent && cachedTree?.revision && cachedTree.revision === revision) return
     const preferredPlaylistId =
       runtime.pioneerDeviceLibrary.selectedSourceKind === 'desktop' &&
@@ -631,10 +630,13 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
         ) as Promise<RekordboxSourceTreeLoadResult>,
       loadTreeFailedMessage: t('rekordboxDesktop.loadTreeFailed'),
       resolveSourceName: () => t('library.rekordboxDesktopLibrary'),
-      resolveRootPath: (result) => String(result?.sourceRootPath || '').trim() || icon.rootPath
+      resolveRootPath: (result) => String(result?.sourceRootPath || '').trim() || icon.rootPath,
+      reservedRequestToken: requestToken
     })
     await task
     if (
+      requestToken === sourceTreeRequestToken &&
+      isCurrentSelectedSource('desktop', icon.key, 'masterDb') &&
       alreadyCurrent &&
       selectedPlaylistIdBefore > 0 &&
       runtime.pioneerDeviceLibrary.selectedPlaylistId === selectedPlaylistIdBefore
@@ -722,6 +724,9 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   const buildEjectErrorContent = (result?: PioneerDriveEjectResult) =>
     buildPioneerDriveEjectErrorContent(result)
 
+  const isSelectionStillSuspended = () =>
+    !runtime.pioneerDeviceLibrary.selectedSourceKey && !runtime.externalDjLibrary.selectedSourceKey
+
   const ejectPioneerDriveIcon = async (item: PioneerDriveIcon) => {
     if (isEjectingPioneerDriveIcon(item)) return
     const driveKey = normalizePhysicalPathKey(item.path)
@@ -741,13 +746,17 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
           innerHeight: 0,
           canCopyText: true
         })
-        if (suspendedSelection) {
+        if (
+          suspendedSelection &&
+          isSelectionStillSuspended() &&
+          runtime.libraryAreaSelected === 'PioneerDeviceLibrary'
+        ) {
           restoreSelection(suspendedSelection)
         }
         return
       }
 
-      if (suspendedSelection || isSelectedPioneerDrive(item)) {
+      if ((suspendedSelection && isSelectionStillSuspended()) || isSelectedPioneerDrive(item)) {
         clearSelection()
         switchBackToFilterLibraryAfterExit()
       }
@@ -758,7 +767,11 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       })
       await refreshPioneerDriveIcons({ force: true })
     } catch (error) {
-      if (suspendedSelection) {
+      if (
+        suspendedSelection &&
+        isSelectionStillSuspended() &&
+        runtime.libraryAreaSelected === 'PioneerDeviceLibrary'
+      ) {
         restoreSelection(suspendedSelection)
       }
       await confirm({
@@ -788,230 +801,28 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   const loadDesktopLibraryTreeForMenu = (icon: RekordboxDesktopIcon) =>
     loadCachedDesktopTreeForMenu(resolveDesktopLibrarySourceCacheKey(icon), icon.rootPath)
 
-  const openSimilarTracksForPioneerDriveIcon = async (item: PioneerDriveIcon) => {
-    try {
-      const treeNodes = await loadPioneerDriveTreeForMenu(item)
-      const seeds = await collectRekordboxSimilarTracksSeeds({
-        nodes: treeNodes,
-        sourceKind: 'usb',
-        sourceRootPath: item.path,
-        sourceLibraryType: item.libraryType
-      })
-      await openBatchSimilarTracksDialogForSeeds(seeds)
-    } catch (error) {
-      await confirm({
-        title: t('common.error'),
-        content: [getErrorMessage(error, t('pioneer.loadTreeFailed'))],
-        confirmShow: false
-      })
-    }
-  }
-
-  const openSimilarTracksForDesktopLibraryIcon = async (icon: RekordboxDesktopIcon) => {
-    try {
-      const { treeNodes, rootPath } = await loadDesktopLibraryTreeForMenu(icon)
-      const seeds = await collectRekordboxSimilarTracksSeeds({
-        nodes: treeNodes,
-        sourceKind: 'desktop',
-        sourceRootPath: rootPath,
-        sourceLibraryType: 'masterDb'
-      })
-      await openBatchSimilarTracksDialogForSeeds(seeds)
-    } catch (error) {
-      await confirm({
-        title: t('common.error'),
-        content: [getErrorMessage(error, t('rekordboxDesktop.loadTreeFailed'))],
-        confirmShow: false
-      })
-    }
-  }
-
-  // 共享：收集库内曲目(带进度) → 计算指纹并入库
-  const runLibraryFingerprintScan = async (
-    collectSeeds: (onProgress: (now: number, total: number) => void) => Promise<ISongInfo[]>,
-    fallbackErrKey: string,
-    origin: 'rekordboxLibrary' | 'playlist' = 'rekordboxLibrary'
-  ) => {
-    const progressId = `fpScan_${Date.now()}`
-    let seeds: ISongInfo[]
-    try {
-      seeds = await collectSeeds((now, total) =>
-        emitter.emit('renderer-progressSet', {
-          id: progressId,
-          titleKey: 'fingerprints.collectingLibraryTracks',
-          now,
-          total,
-          isInitial: now === 0
-        })
-      )
-    } catch (error) {
-      emitter.emit('renderer-progressSet', { id: progressId, dismiss: true })
-      await confirm({
-        title: t('common.error'),
-        content: [getErrorMessage(error, t(fallbackErrKey))],
-        confirmShow: false
-      })
-      return
-    }
-    // 收集结束，先关掉收集进度条
-    emitter.emit('renderer-progressSet', { id: progressId, dismiss: true })
-
-    if (seeds.length === 0) {
-      await confirm({
-        title: t('dialog.hint'),
-        content: [t('fingerprints.noTracksInLibrary')],
-        confirmShow: false
-      })
-      return
-    }
-
-    // 指纹计算阶段：后端 addExistingFromPaths 会另开 import 组进度
-    await analyzeFingerprintsForPaths(
-      seeds.map((s) => s.filePath),
-      { origin }
-    )
-  }
-
-  const scanFingerprintsForDesktopLibraryIcon = (icon: RekordboxDesktopIcon) =>
-    runLibraryFingerprintScan(async (onProgress) => {
-      const { treeNodes, rootPath } = await loadDesktopLibraryTreeForMenu(icon)
-      return collectRekordboxSimilarTracksSeeds({
-        nodes: treeNodes,
-        sourceKind: 'desktop',
-        sourceRootPath: rootPath,
-        sourceLibraryType: 'masterDb',
-        onProgress
-      })
-    }, 'rekordboxDesktop.loadTreeFailed')
-
-  const scanFingerprintsForPioneerDriveIcon = (item: PioneerDriveIcon) =>
-    runLibraryFingerprintScan(async (onProgress) => {
-      const treeNodes = await loadPioneerDriveTreeForMenu(item)
-      return collectRekordboxSimilarTracksSeeds({
-        nodes: treeNodes,
-        sourceKind: 'usb',
-        sourceRootPath: item.path,
-        sourceLibraryType: item.libraryType,
-        onProgress
-      })
-    }, 'pioneer.loadTreeFailed')
-
-  const handlePioneerDriveContextmenu = async (event: MouseEvent, item: PioneerDriveIcon) => {
-    if (isEjectingPioneerDriveIcon(item)) return
-    event.preventDefault()
-    const result = await showPioneerDriveContextMenu(
-      event,
-      isImportingPioneerDriveIcon(item),
-      buildWholeLibraryImportMenuItem(),
-      item
-    )
-    if (result === 'cancel') return
-    if (result.menuName === 'pioneerUsb.manage') return openUsbSync(item, refreshPioneerDriveIcons)
-    if (result.menuName === 'pioneer.viewHistory') {
-      await openPioneerDriveHistory(runtime, item, () => loadPioneerDriveTreeForMenu(item))
-      return
-    }
-    if (result.menuName === 'pioneer.importWholeLibraryArtistsToCurated') {
-      await importPioneerDriveWholeLibraryArtists(item)
-      return
-    }
-    if (result.menuName === 'similarTracks.menu') {
-      await openSimilarTracksForPioneerDriveIcon(item)
-      return
-    }
-    if (result.menuName === 'fingerprints.scanLibraryToFingerprint') {
-      await scanFingerprintsForPioneerDriveIcon(item)
-      return
-    }
-    if (result.menuName === 'pioneerUsb.clearFrkbAnalysis')
-      return clearPioneerDriveFrkbAnalysis(item)
-    if (result.menuName === 'library.ejectUsbDrive') {
-      await ejectPioneerDriveIcon(item)
-    }
-  }
-
-  const isImportingExternalLibraryIcon = (icon: ExternalDjSourceIcon) =>
-    wholeLibraryArtistImportBusy.value?.physicalSourceKey === icon.key
-
-  const handleDesktopLibraryContextmenu = async (
-    event: MouseEvent,
-    external?: ExternalDjSourceIcon
-  ) => {
-    const icon = desktopLibraryIcon.value
-    if (!external && !icon?.rootPath) return
-    event.preventDefault()
-    const sourceBusy = external
-      ? isImportingExternalLibraryIcon(external)
-      : isImportingDesktopLibraryIcon.value
-    const result = await rightClickMenu({
-      menuArr: [
-        [buildWholeLibraryImportMenuItem()],
-        [
-          buildSourceBusyMenuItem(
-            'similarTracks.menu',
-            sourceBusy,
-            'pioneer.sourceReadingBusyReason'
-          )
-        ],
-        [
-          buildSourceBusyMenuItem(
-            'fingerprints.scanLibraryToFingerprint',
-            sourceBusy,
-            'pioneer.sourceReadingBusyReason'
-          )
-        ]
-      ],
-      clickEvent: event
-    })
-    if (result === 'cancel') return
-    if (external) {
-      const sourceKind = external.kind,
-        sourceRootPath = external.sourcePath
-      const collect = (onProgress?: (now: number, total: number) => void) =>
-        collectRekordboxSimilarTracksSeeds({
-          nodes: [createDjLibraryCollectionNode(EXTERNAL_COLLECTION_PLAYLIST_ID)],
-          sourceKind,
-          sourceRootPath,
-          onProgress
-        })
-      if (result.menuName === 'pioneer.importWholeLibraryArtistsToCurated') {
-        const source = { sourceKind, physicalSourceKey: external.key, sourceName: external.tooltip }
-        await importCuratedArtistsFromPioneerSource({
-          scope: 'wholeLibrary',
-          sourceKind,
-          sourceRootPath,
-          sourceName: external.tooltip,
-          runWithBusy: (task) => runWithWholeLibraryArtistImporting(source, task),
-          isBusy: isWholeLibraryArtistImporting
-        })
-      } else if (result.menuName === 'fingerprints.scanLibraryToFingerprint') {
-        await runLibraryFingerprintScan(collect, 'pioneer.loadTreeFailed', 'playlist')
-      } else if (result.menuName === 'similarTracks.menu') {
-        try {
-          await openBatchSimilarTracksDialogForSeeds(await collect())
-        } catch (error) {
-          await confirm({
-            title: t('common.error'),
-            content: [getErrorMessage(error, t('pioneer.loadTreeFailed'))],
-            confirmShow: false
-          })
-        }
-      }
-      return
-    }
-    if (!icon) return
-    if (result.menuName === 'pioneer.importWholeLibraryArtistsToCurated') {
-      await importDesktopWholeLibraryArtists()
-      return
-    }
-    if (result.menuName === 'similarTracks.menu') {
-      await openSimilarTracksForDesktopLibraryIcon(icon)
-      return
-    }
-    if (result.menuName === 'fingerprints.scanLibraryToFingerprint') {
-      await scanFingerprintsForDesktopLibraryIcon(icon)
-    }
-  }
+  const {
+    isImportingExternalLibraryIcon,
+    handlePioneerDriveContextmenu,
+    handleDesktopLibraryContextmenu
+  } = useRekordboxSourceMenuActions({
+    runtime,
+    desktopLibraryIcon,
+    wholeLibraryArtistImportBusy,
+    isImportingDesktopLibraryIcon,
+    isWholeLibraryArtistImporting,
+    isImportingPioneerDriveIcon,
+    isEjectingPioneerDriveIcon,
+    buildWholeLibraryImportMenuItem,
+    runWithWholeLibraryArtistImporting,
+    getErrorMessage,
+    loadPioneerDriveTreeForMenu,
+    loadDesktopLibraryTreeForMenu,
+    importPioneerDriveWholeLibraryArtists,
+    importDesktopWholeLibraryArtists,
+    ejectPioneerDriveIcon,
+    refreshPioneerDriveIcons
+  })
 
   const isSelectedPioneerDriveIcon = (item: PioneerDriveIcon) =>
     runtime.libraryAreaSelected === 'PioneerDeviceLibrary' &&
@@ -1026,8 +837,9 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   )
 
   const checkSelectedDesktopLibrary = () => {
+    if (options.isOverlayActive?.()) return
     if (!isSelectedDesktopLibraryIcon.value || selectedDesktopCheckInFlight) return
-    const task = clickDesktopLibraryIcon()
+    const task = clickDesktopLibraryIcon({ interactive: false })
     selectedDesktopCheckInFlight = task
     void task
       .finally(() => {

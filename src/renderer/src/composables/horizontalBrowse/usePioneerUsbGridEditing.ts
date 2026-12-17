@@ -61,7 +61,7 @@ export const usePioneerUsbGridEditing = (params: {
       }))
       .filter((entry) => entry.timeMs >= 0)
   const showPreview = (session: Session) => {
-    if (!mounted || currentSession() !== session) return
+    if (!mounted || editing() || currentSession() !== session) return
     const entries = entriesFor(session)
     params.previewBeatGridMap.value = createSongBeatGridMapV2FromRekordboxEntries(entries)
     if (entries.length) {
@@ -81,7 +81,12 @@ export const usePioneerUsbGridEditing = (params: {
     }
     const offsetMs = Math.round(session.pending)
     if (!offsetMs) {
+      if (session.pendingPhase && mounted && currentSession() === session) {
+        params.applyPlaybackPhaseCompensation?.(-session.pendingPhase)
+      }
       session.pending = 0
+      session.pendingPhase = 0
+      showPreview(session)
       return
     }
     session.pending = 0
@@ -115,9 +120,11 @@ export const usePioneerUsbGridEditing = (params: {
       !isEditablePioneerUsbSong(song) ||
       !song ||
       song.frkbAnalysis?.fields.includes('grid') ||
-      !Number.isFinite(deltaMs)
+      !Number.isFinite(deltaMs) ||
+      deltaMs === 0
     )
       return false
+    const stepMs = Math.sign(deltaMs) * Math.max(1, Math.round(Math.abs(deltaMs)))
     let session = sessions.get(key(song))
     if (!session) {
       if (!song.rekordboxGridEntries?.length) return false
@@ -133,10 +140,10 @@ export const usePioneerUsbGridEditing = (params: {
     }
     if (!session.saving && !session.pending && song.rekordboxGridEntries?.length)
       session.entries = song.rekordboxGridEntries.map((entry) => ({ ...entry }))
-    session.pending += deltaMs
+    session.pending += stepMs
     if (options?.preservePlaybackPhase === true) {
-      session.pendingPhase += deltaMs
-      params.applyPlaybackPhaseCompensation?.(deltaMs)
+      session.pendingPhase += stepMs
+      params.applyPlaybackPhaseCompensation?.(stepMs)
     }
     showPreview(session)
     if (session.timer) clearTimeout(session.timer)
@@ -145,25 +152,28 @@ export const usePioneerUsbGridEditing = (params: {
     }, 350)
     return true
   }
+  const flushFile = (filePath?: string): Promise<void> | null => {
+    const matches = filePath
+      ? [...sessions.values()].filter((session) =>
+          sameRendererFilePath(session.song.filePath, filePath)
+        )
+      : currentSession()
+        ? [currentSession()!]
+        : []
+    return matches.length
+      ? Promise.all(matches.map((session) => flush(session))).then(() => undefined)
+      : null
+  }
+  const unregisterBeforeLoad = editor?.registerBeforeLoad?.(flushFile)
   onUnmounted(() => {
     mounted = false
+    unregisterBeforeLoad?.()
     for (const session of sessions.values()) void flush(session)
   })
   return {
     shift,
     flush,
-    flushFile: (filePath?: string): Promise<void> | null => {
-      const matches = filePath
-        ? [...sessions.values()].filter((session) =>
-            sameRendererFilePath(session.song.filePath, filePath)
-          )
-        : currentSession()
-          ? [currentSession()!]
-          : []
-      return matches.length
-        ? Promise.all(matches.map((session) => flush(session))).then(() => undefined)
-        : null
-    },
+    flushFile,
     hasPending: () => {
       const session = currentSession()
       return Boolean(session && (session.pending || session.sent || session.saving))

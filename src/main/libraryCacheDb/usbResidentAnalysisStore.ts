@@ -266,17 +266,17 @@ const ensureLoaded = async (state: RootMemoryState): Promise<void> => {
   }
 }
 
-const persistManifestNow = async (state: RootMemoryState) => {
-  if (!state.dirty) return
+const persistManifestNow = async (state: RootMemoryState): Promise<boolean> => {
+  if (!state.dirty) return true
   state.dirty = false
   const manifestPath = getManifestPath(state.rootPath)
   try {
     if (state.entries.size === 0) {
-      await fs.rm(manifestPath, { force: true }).catch(() => {})
+      await fs.rm(manifestPath, { force: true })
       await fs.rmdir(getWaveformsDir(state.rootPath)).catch(() => {})
       await fs.rmdir(getAnalysisDir(state.rootPath)).catch(() => {})
       state.diskStamp = null
-      return
+      return true
     }
     await ensureAnalysisDirs(state.rootPath, false)
     const entriesObj: Record<string, UsbResidentManifestEntry> = {}
@@ -289,8 +289,11 @@ const persistManifestNow = async (state: RootMemoryState) => {
     await writeAtomicFile(manifestPath, JSON.stringify(payload))
     const stat = await fs.stat(manifestPath).catch(() => null)
     state.diskStamp = stat ? `${stat.size}:${Math.round(stat.mtimeMs)}` : null
+    return true
   } catch (error) {
+    state.dirty = true
     log.error('[usb-analysis] persist manifest failed', { rootPath: state.rootPath, error })
+    return false
   }
 }
 
@@ -312,15 +315,15 @@ const scheduleManifestFlush = (state: RootMemoryState) => {
   }, FLUSH_DEBOUNCE_MS)
 }
 
-export async function flushUsbResidentRoot(rootPath: string) {
+export async function flushUsbResidentRoot(rootPath: string): Promise<boolean> {
   const key = normalizeRootKey(rootPath)
   const state = rootsByKey.get(key)
-  if (!state) return
+  if (!state) return true
   if (state.flushTimer) {
     clearTimeout(state.flushTimer)
     state.flushTimer = null
   }
-  await enqueueRootWrite(state, () => persistManifestNow(state))
+  return enqueueRootWrite(state, () => persistManifestNow(state))
 }
 
 export async function flushAndEvictUsbResidentRoot(rootPath: string) {
@@ -674,8 +677,10 @@ export async function summarizeUsbResidentRoot(rootPath: string): Promise<{
 }
 
 export async function clearUsbResidentRoot(rootPath: string): Promise<{
+  ok: boolean
   removed: number
   removedFilePaths: string[]
+  error?: string
 }> {
   const state = getOrCreateRootState(rootPath)
   if (state.flushTimer) {
@@ -688,10 +693,22 @@ export async function clearUsbResidentRoot(rootPath: string): Promise<{
   const removedFilePaths = [...state.entries.values()].map((entry) =>
     path.join(state.rootPath, ...entry.relativePath.split('/'))
   )
+  try {
+    await enqueueRootWrite(state, async () => {
+      await fs.rm(getAnalysisDir(state.rootPath), { recursive: true, force: true })
+    })
+  } catch (error) {
+    state.loaded = false
+    state.diskStamp = null
+    log.error('[usb-analysis] clear root failed', { rootPath: state.rootPath, error })
+    return {
+      ok: false,
+      removed: 0,
+      removedFilePaths: [],
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
   state.entries.clear()
   state.diskStamp = null
-  await enqueueRootWrite(state, async () => {
-    await fs.rm(getAnalysisDir(state.rootPath), { recursive: true, force: true }).catch(() => {})
-  })
-  return { removed, removedFilePaths }
+  return { ok: true, removed, removedFilePaths }
 }

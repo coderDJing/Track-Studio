@@ -45,6 +45,7 @@ import type { FocusSongPayload } from '@renderer/pages/modules/songsArea/composa
 import type { SongsAreaPaneKey } from '@renderer/stores/runtime'
 import { useParentRafSampler } from '@renderer/pages/modules/songsArea/composables/useParentRafSampler'
 import { usePioneerDesktopPlaylistActions } from './pioneerSongsArea/usePioneerDesktopPlaylistActions'
+import { usePioneerDjPlaylistRefresh } from './pioneerSongsArea/usePioneerDjPlaylistRefresh'
 import { usePioneerUsbPlaylistActions } from './pioneerSongsArea/usePioneerUsbPlaylistActions'
 import { usePioneerPlaylistTracks } from './pioneerSongsArea/usePioneerPlaylistTracks'
 import { usePioneerFrkbAnalysisRefresh } from './pioneerSongsArea/usePioneerFrkbAnalysisRefresh'
@@ -575,20 +576,23 @@ usePioneerFrkbAnalysisRefresh({
   originalTracks,
   savedFilterActive: computed(() => Boolean(savedFilter.value)),
   refreshRows: refreshFrkbAnalysisRows,
-  refreshSavedView: () => void savedView.refresh()
+  refreshSavedView: () => void savedView.refresh({ force: true })
 })
 
-const handleDjPlaylistRefresh = (payload?: { sourceKey: string; playlistId: number }) => {
-  if (!isDesktopSource.value && !isExternalSource.value && !savedUsbSource.value) return
-  if (payload?.sourceKey !== selectedSourceKey.value) return
-  if (savedFilter.value) {
-    void savedView.refresh()
-    return
-  }
-  if (payload.playlistId !== selectedPlaylistId.value) return
-  void loadPlaylistTracks()
-}
-emitter.on('dj-library:refresh-selected-playlist', handleDjPlaylistRefresh)
+const desktopActionOriginToken = `dj-pane-${props.pane}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+usePioneerDjPlaylistRefresh({
+  originToken: desktopActionOriginToken,
+  isDesktopSource,
+  isExternalSource,
+  savedUsbSource,
+  selectedSourceKey,
+  selectedExternalKind,
+  selectedPlaylistId,
+  selectedPlaylistNode,
+  savedFilter,
+  refreshSavedView: () => void savedView.refresh({ force: true }),
+  loadPlaylistTracks: () => void loadPlaylistTracks()
+})
 
 const {
   playlistMutationPending: desktopPlaylistMutationPending,
@@ -599,11 +603,13 @@ const {
   runtime,
   selectedPlaylistId,
   selectedExternalKind,
+  selectedSourceKey,
   selectedSourceRootPath,
   selectedSourceCacheKey,
   currentPlaybackListKey,
   selectedTreeNodes: treeNodes,
   visibleSongs,
+  originToken: desktopActionOriginToken,
   refreshPlaylistTracks
 })
 
@@ -897,7 +903,6 @@ onUnmounted(() => {
   disposed = true
   cancelPendingRepeatSingleClickDeselect()
   emitter.off('songsArea/focus-song', handleFocusSongRequest)
-  emitter.off('dj-library:refresh-selected-playlist', handleDjPlaylistRefresh)
   emitter.off('preview-transfer:open-dialog', handlePreviewMoveRequest)
   emitter.off('pioneerUsb/open-delete-playlist', handleUsbDeletePlaylistRequest)
   emitter.off('songFileMissing', handleSongFileMissing)

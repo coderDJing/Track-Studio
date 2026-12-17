@@ -43,7 +43,10 @@ const props = defineProps<{
   counts: DjFrkbWriteBackCounts
   commentSongs: CommentTagSourceSong[]
   initialSelection: DjFrkbWriteBackSelection
-  confirmCallback?: (selection: DjFrkbWriteBackSelection) => void
+  confirmCallback?: (
+    selection: DjFrkbWriteBackSelection,
+    meta: { persistEnergyComment: boolean; rawEnergyComment: boolean }
+  ) => void
   cancelCallback?: () => void
 }>()
 
@@ -84,7 +87,7 @@ const overflowCommentSongCount = computed(
 const rawInitial = {
   grid: props.counts.grid > 0 && props.initialSelection.grid,
   key: props.counts.key > 0 && props.initialSelection.key,
-  energyComment: hasAnyCommentSourceData.value && props.initialSelection.energyComment
+  energyComment: readyCommentSongCount.value > 0 && props.initialSelection.energyComment
 }
 const hasAnyInitial = rawInitial.grid || rawInitial.key || rawInitial.energyComment
 const selection = reactive({
@@ -123,14 +126,28 @@ const allCommentOverflowOnly = computed(
 
 const emptyOptionHint = computed(() => t('tracks.writeFrkbOptionEmptyHint'))
 
-const handleAffixInput = (id: DjFrkbCommentTagId, part: 'prefix' | 'suffix', event: Event) => {
-  const input = event.target as HTMLInputElement
+const applyAffixSanitize = (
+  id: DjFrkbCommentTagId,
+  part: 'prefix' | 'suffix',
+  input: HTMLInputElement | null
+) => {
+  if (!input) return
   const cleaned = sanitizeCommentTagAffix(input.value)
   commentTags[id][part] = cleaned
   if (input.value !== cleaned) input.value = cleaned
 }
 
-const handleAffixBlur = (def: DjFrkbCommentTagDefinition) => {
+const handleAffixInput = (id: DjFrkbCommentTagId, part: 'prefix' | 'suffix', event: Event) => {
+  if (event instanceof InputEvent && event.isComposing) return
+  applyAffixSanitize(id, part, event.target as HTMLInputElement | null)
+}
+
+const handleAffixBlur = (
+  def: DjFrkbCommentTagDefinition,
+  part: 'prefix' | 'suffix',
+  event: Event
+) => {
+  applyAffixSanitize(def.id, part, event.target as HTMLInputElement | null)
   const item = commentTags[def.id]
   if (def.requiresAffix && !item.prefix && !item.suffix) {
     item.prefix = def.defaultPrefix
@@ -162,7 +179,12 @@ const confirm = () => {
     energyComment: selection.energyComment && readyCommentSongCount.value > 0,
     commentTags: normalizeDjFrkbCommentTagConfig(commentTags)
   }
-  closeWithAnimation(() => props.confirmCallback?.(result))
+  closeWithAnimation(() =>
+    props.confirmCallback?.(result, {
+      persistEnergyComment: readyCommentSongCount.value > 0,
+      rawEnergyComment: selection.energyComment
+    })
+  )
 }
 
 const cancel = () => {
@@ -176,10 +198,15 @@ const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, c
 const handleShellKeydown = (event: KeyboardEvent) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return
   const target = event.target as HTMLElement | null
-  if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+  if (
+    target?.closest?.(
+      'textarea, select, [contenteditable="true"], input:not([type="checkbox"]):not([type="radio"])'
+    )
+  )
+    return
   const key = event.key.toLowerCase()
   if (key === 'e' || event.key === 'Enter') {
-    if (key === 'enter' && target?.closest?.('button, [role="combobox"]')) return
+    if (key === 'enter' && target?.closest?.('button, input, [role="combobox"]')) return
     runDialogShortcut(event, () => confirm())
   }
 }
@@ -353,9 +380,9 @@ onUnmounted(() => {
                       :value="commentTags[def.id].prefix"
                       :placeholder="def.defaultPrefix || t('tracks.commentTagNoPrefix')"
                       :aria-label="`${t(def.labelKey)} ${t('tracks.commentTagPrefixAria')}`"
-                      maxlength="8"
                       @input="handleAffixInput(def.id, 'prefix', $event)"
-                      @blur="handleAffixBlur(def)"
+                      @compositionend="handleAffixInput(def.id, 'prefix', $event)"
+                      @blur="handleAffixBlur(def, 'prefix', $event)"
                     />
                     <template v-if="def.hasSuffix">
                       <span class="comment-affix-sep">#</span>
@@ -365,9 +392,9 @@ onUnmounted(() => {
                         :value="commentTags[def.id].suffix"
                         :placeholder="def.defaultSuffix || t('tracks.commentTagNoPrefix')"
                         :aria-label="`${t(def.labelKey)} ${t('tracks.commentTagSuffixAria')}`"
-                        maxlength="8"
                         @input="handleAffixInput(def.id, 'suffix', $event)"
-                        @blur="handleAffixBlur(def)"
+                        @compositionend="handleAffixInput(def.id, 'suffix', $event)"
+                        @blur="handleAffixBlur(def, 'suffix', $event)"
                       />
                     </template>
                   </div>
@@ -389,7 +416,13 @@ onUnmounted(() => {
           allCommentOverflowOnly
             ? t('tracks.commentTagAllOverflowHint', { max: DJ_USB_MAX_COMMENT_LENGTH })
             : !canConfirm
-              ? t('tracks.reanalysisSelectAtLeastOne')
+              ? selection.energyComment &&
+                readyCommentSongCount === 0 &&
+                overflowCommentSongCount === 0
+                ? previewTagLength === 0
+                  ? t('tracks.commentTagSelectHint')
+                  : t('tracks.writeFrkbOptionEmptyHint')
+                : t('tracks.reanalysisSelectAtLeastOne')
               : ''
         "
         @confirm="confirm"

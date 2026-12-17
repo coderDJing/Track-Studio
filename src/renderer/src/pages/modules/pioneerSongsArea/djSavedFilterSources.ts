@@ -166,6 +166,7 @@ export async function loadDjSavedFilterTracks(
     revision: string
     externalKind?: ExternalLibraryKind | null
     usb?: UsbSavedFilterSource
+    bypassCache?: boolean
   },
   isCurrent: () => boolean
 ) {
@@ -175,10 +176,12 @@ export async function loadDjSavedFilterTracks(
     while (isCurrent() && nextIndex < sources.length) {
       const index = nextIndex++
       const { id } = sources[index]
-      const cache = getCachedRekordboxPlaylistTracks(source.cacheKey, id)
-      if (cache?.revision === source.revision) {
-        results[index] = cache.tracks
-        continue
+      if (!source.bypassCache) {
+        const cache = getCachedRekordboxPlaylistTracks(source.cacheKey, id)
+        if (cache?.revision === source.revision) {
+          results[index] = cache.tracks
+          continue
+        }
       }
       const response = (
         source.externalKind

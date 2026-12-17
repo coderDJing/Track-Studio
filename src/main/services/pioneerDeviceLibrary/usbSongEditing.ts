@@ -111,6 +111,7 @@ export const createUsbSongEditResolver =
       const previous = memoryCues.find(
         (cue) =>
           Math.round(cue.sec * 1000) === Math.round(edit.cue.sec * 1000) &&
+          Boolean(cue.isLoop) === Boolean(edit.cue.isLoop) &&
           Math.round((cue.loopEndSec || 0) * 1000) === Math.round((edit.cue.loopEndSec || 0) * 1000)
       )
       const updated = upsertSongMemoryCueDefinition(previous ? [previous] : [], {
@@ -122,10 +123,19 @@ export const createUsbSongEditResolver =
         (a, b) => a.sec - b.sec
       )
     }
-    if (edit.kind === 'delete-memory-cue')
-      memoryCues = memoryCues.filter(
-        (cue) => Math.round(cue.sec * 1000) !== Math.round(edit.sec * 1000)
-      )
+    if (edit.kind === 'delete-memory-cue') {
+      const hasIdentity = edit.isLoop !== undefined || edit.loopEndSec !== undefined
+      const targetSecMs = Math.round(edit.sec * 1000)
+      const targetIsLoop = Boolean(edit.isLoop)
+      const targetLoopEndMs = targetIsLoop ? Math.round((edit.loopEndSec || 0) * 1000) : 0
+      memoryCues = memoryCues.filter((cue) => {
+        if (Math.round(cue.sec * 1000) !== targetSecMs) return true
+        if (!hasIdentity) return false
+        const cueIsLoop = Boolean(cue.isLoop)
+        const cueLoopEndMs = cueIsLoop ? Math.round((cue.loopEndSec || 0) * 1000) : 0
+        return cueIsLoop !== targetIsLoop || cueLoopEndMs !== targetLoopEndMs
+      })
+    }
     result.hotCues = hotCues
     result.memoryCues = memoryCues
     return { kind: 'set-cues', trackId: track.id, hotCues, memoryCues }
@@ -168,7 +178,13 @@ const runEdit = async (
       throw new Error('无效 Hot Cue 槽位')
     if (
       edit.kind === 'delete-memory-cue' &&
-      (typeof edit.sec !== 'number' || !Number.isFinite(edit.sec) || edit.sec < 0)
+      (typeof edit.sec !== 'number' ||
+        !Number.isFinite(edit.sec) ||
+        edit.sec < 0 ||
+        (edit.loopEndSec !== undefined &&
+          (typeof edit.loopEndSec !== 'number' ||
+            !Number.isFinite(edit.loopEndSec) ||
+            edit.loopEndSec < 0)))
     )
       throw new Error('无效 Memory Cue 时间')
     if (

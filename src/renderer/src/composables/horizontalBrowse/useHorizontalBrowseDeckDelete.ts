@@ -106,10 +106,14 @@ export const useHorizontalBrowseDeckDelete = (params: UseHorizontalBrowseDeckDel
       )) as { songListUuid?: string } | null
       if (!isOriginalSong()) return
       const resolvedSongListUuid = String(sourceResolution?.songListUuid || '')
+      const normalizedDeckSource = String(deckSource || '')
       const effectiveListUuid =
-        resolvedSongListUuid || (currentSongsAreaContainsSong ? currentSongsAreaListUuid : '')
+        resolvedSongListUuid ||
+        (currentSongsAreaContainsSong ? currentSongsAreaListUuid : '') ||
+        normalizedDeckSource
 
-      const isInRecycleBin = effectiveListUuid === RECYCLE_BIN_UUID
+      const isInRecycleBin =
+        effectiveListUuid === RECYCLE_BIN_UUID || normalizedDeckSource === RECYCLE_BIN_UUID
       let permanently = false
 
       if (isInRecycleBin) {
@@ -150,8 +154,10 @@ export const useHorizontalBrowseDeckDelete = (params: UseHorizontalBrowseDeckDel
       }
 
       const eventListUuid =
-        effectiveListUuid || (currentSongsAreaContainsSong ? currentSongsAreaListUuid : '')
-      if (eventListUuid && removedPaths.length > 0) {
+        effectiveListUuid ||
+        (currentSongsAreaContainsSong ? currentSongsAreaListUuid : '') ||
+        normalizedDeckSource
+      if (removedPaths.length > 0) {
         emitter.emit('songsRemoved', {
           listUUID: eventListUuid,
           paths: removedPaths

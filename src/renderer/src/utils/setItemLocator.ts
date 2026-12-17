@@ -24,10 +24,13 @@ export function createSetItemLocator() {
     runtime.setSongsAreaActivePane(pane)
     runtime.lastSongListUUIDByLibrary.SetLibrary = uuid
     runtime.libraryAreaSelected = 'SetLibrary'
-    if (runtime.songsArea.songListUUID !== uuid) replaceSongsAreaPaneSongList(runtime, pane, uuid)
+    const targetPane = runtime.songsAreaPanels.activePane
+    if (runtime.songsArea.songListUUID !== uuid) {
+      replaceSongsAreaPaneSongList(runtime, targetPane, uuid)
+    }
     await nextTick()
     emitter.emit('songsArea/focus-song', {
-      pane,
+      pane: targetPane,
       songListUUID: uuid,
       rowKey: itemId,
       flash: true,

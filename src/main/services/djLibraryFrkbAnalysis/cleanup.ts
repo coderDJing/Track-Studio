@@ -48,11 +48,13 @@ export async function summarizeDjFrkbSource(source: DjFrkbAnalysisSource) {
 }
 
 export async function clearDjFrkbSource(source: DjFrkbAnalysisSource) {
-  const resolved = await resolveDjFrkbSource(source)
-  if (!resolved) return { removed: 0, removedFilePaths: [] as string[] }
-  const { removed, removedFilePaths } = await LibraryCacheDb.clearUsbResidentRoot(resolved.rootPath)
-  if (removedFilePaths.length) {
-    LibraryCacheDb.unregisterExternalAnalysisContexts(removedFilePaths)
+  const resolved = await resolveDjFrkbSource(source, { requireWritableDir: true })
+  if (!resolved) {
+    return { ok: false, removed: 0, removedFilePaths: [] as string[], error: 'usb-unavailable' }
   }
-  return { removed, removedFilePaths }
+  const cleared = await LibraryCacheDb.clearUsbResidentRoot(resolved.rootPath)
+  if (cleared.ok && cleared.removedFilePaths.length) {
+    LibraryCacheDb.unregisterExternalAnalysisContexts(cleared.removedFilePaths)
+  }
+  return cleared
 }

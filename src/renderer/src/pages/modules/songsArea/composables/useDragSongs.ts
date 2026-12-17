@@ -6,7 +6,7 @@ import {
   sameRendererFilePath
 } from '@renderer/utils/filePathComparison'
 
-import { ref, computed } from 'vue'
+import { ref, computed, getCurrentScope, onScopeDispose } from 'vue'
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { ISongInfo } from '../../../../../../types/globals'
@@ -49,6 +49,8 @@ interface UseDragSongsParams {
   songsAreaState?: ISongsAreaPaneRuntimeState
 }
 
+let activeGlobalDragToken = 0
+
 export function useDragSongs(params: UseDragSongsParams = {}) {
   const runtime = useRuntimeStore()
   const songsAreaState = params.songsAreaState ?? runtime.songsArea
@@ -56,11 +58,73 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
   const isDragging = ref(false)
   const dragData = ref<DragSongData | null>(null)
   let dragCleanupTimer: ReturnType<typeof setTimeout> | null = null
+  let ownedDragToken = 0
+  let activeDragMode: SongDragMode = 'internal'
+  let windowListenersBound = false
 
   const clearDragCleanupTimer = () => {
     if (dragCleanupTimer) {
       clearTimeout(dragCleanupTimer)
       dragCleanupTimer = null
+    }
+  }
+  const detachWindowDragListeners = () => {
+    if (!windowListenersBound) return
+    windowListenersBound = false
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('dragend', handleWindowDragEnd, true)
+      window.removeEventListener('blur', handleWindowBlur)
+      window.removeEventListener('focus', handleWindowFocus)
+      window.removeEventListener('keydown', handleWindowKeyDown, true)
+      window.removeEventListener('pointermove', handleWindowPointerMove, true)
+    }
+  }
+  const handleWindowDragEnd = () => {
+    if (ownedDragToken !== activeGlobalDragToken) {
+      detachWindowDragListeners()
+      return
+    }
+    scheduleDragCleanup(150)
+  }
+  const handleWindowBlur = () => {
+    if (ownedDragToken !== activeGlobalDragToken) {
+      detachWindowDragListeners()
+      return
+    }
+    if (activeDragMode === 'internal') endDragSongs()
+  }
+  const handleWindowFocus = () => {
+    if (ownedDragToken !== activeGlobalDragToken) {
+      detachWindowDragListeners()
+      return
+    }
+    if (activeDragMode === 'external') scheduleDragCleanup(200)
+  }
+  const handleWindowKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return
+    if (ownedDragToken !== activeGlobalDragToken) {
+      detachWindowDragListeners()
+      return
+    }
+    if (activeDragMode === 'internal') endDragSongs()
+  }
+  const handleWindowPointerMove = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse' || (event.buttons & 1) !== 0) return
+    if (ownedDragToken !== activeGlobalDragToken) {
+      detachWindowDragListeners()
+      return
+    }
+    endDragSongs()
+  }
+  const attachWindowDragListeners = () => {
+    if (windowListenersBound) return
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      windowListenersBound = true
+      window.addEventListener('dragend', handleWindowDragEnd, true)
+      window.addEventListener('blur', handleWindowBlur)
+      window.addEventListener('focus', handleWindowFocus)
+      window.addEventListener('keydown', handleWindowKeyDown, true)
+      window.addEventListener('pointermove', handleWindowPointerMove, true)
     }
   }
   const setRuntimeDragState = (
@@ -212,6 +276,9 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
     }
     const primarySong = Array.isArray(songOrSongs) ? (songOrSongs[0] ?? null) : songOrSongs
     isDragging.value = true
+    activeGlobalDragToken += 1
+    ownedDragToken = activeGlobalDragToken
+    activeDragMode = dragMode
     setRuntimeDragState(
       songFilePaths,
       sourceSongListUUID,
@@ -220,6 +287,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       primarySong,
       Boolean(options?.cartOnly)
     )
+    attachWindowDragListeners()
     return songFilePaths
   }
 
@@ -229,21 +297,48 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
   const endDragSongs = () => {
     isDragging.value = false
     dragData.value = null
-    clearRuntimeDragState()
     clearDragCleanupTimer()
+    detachWindowDragListeners()
+    if (ownedDragToken === activeGlobalDragToken || ownedDragToken === 0) {
+      activeGlobalDragToken += 1
+      ownedDragToken = 0
+      clearRuntimeDragState()
+    } else {
+      ownedDragToken = 0
+    }
   }
 
-  const scheduleDragCleanup = (delayMs: number = 8000) => {
+  const scheduleDragCleanup = (delayMs: number = 150) => {
     clearDragCleanupTimer()
+    const token = ownedDragToken
     const paths = runtime.draggingSongFilePaths
     dragCleanupTimer = setTimeout(() => {
-      if (runtime.draggingSongFilePaths === paths) endDragSongs()
-      else {
+      dragCleanupTimer = null
+      if (
+        (token > 0 && token === activeGlobalDragToken) ||
+        runtime.draggingSongFilePaths === paths
+      ) {
+        endDragSongs()
+      } else {
         isDragging.value = false
         dragData.value = null
-        dragCleanupTimer = null
+        detachWindowDragListeners()
       }
     }, delayMs)
+  }
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      clearDragCleanupTimer()
+      detachWindowDragListeners()
+      if (ownedDragToken > 0 && ownedDragToken === activeGlobalDragToken) {
+        endDragSongs()
+      } else {
+        isDragging.value = false
+        dragData.value = null
+        ownedDragToken = 0
+      }
+    })
   }
 
   /**

@@ -21,7 +21,7 @@ import confirm from '@renderer/components/confirmDialog'
 import { analyzeFingerprintsForPaths } from '@renderer/utils/fingerprintActions'
 import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { isEditablePioneerUsbSong } from '@renderer/utils/pioneerUsbEditing'
-import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
+import { isNeteaseStreamSong, parseNeteaseSongId } from '@renderer/utils/neteaseSongs'
 import {
   mapExistingNeteaseSongsToLocalFiles,
   mapNeteaseSongsToLocalFiles
@@ -113,10 +113,12 @@ const streamOnlyCanRemoveFromPlaylist = computed(() =>
         runtime.playingData.playingSongListUUID
       )
 )
-const markPlayingSongDownloaded = () => {
-  if (runtime.playingData.playingSong) {
-    runtime.playingData.playingSong.neteaseDownloaded = true
-  }
+const neteaseSongIdOf = (song: ISongInfo) =>
+  String(song.neteaseSongId || parseNeteaseSongId(song.filePath) || '')
+const markPlayingSongDownloaded = (expected: ISongInfo) => {
+  const current = runtime.playingData.playingSong
+  const id = neteaseSongIdOf(expected)
+  if (current && id && neteaseSongIdOf(current) === id) current.neteaseDownloaded = true
 }
 const resolvePlayingSongForLocalAction = async (): Promise<ISongInfo | null> => {
   const song = runtime.playingData.playingSong
@@ -125,7 +127,7 @@ const resolvePlayingSongForLocalAction = async (): Promise<ISongInfo | null> => 
   const mapped = await mapNeteaseSongsToLocalFiles([song])
   const resolved = mapped[0]
   if (!resolved) return null
-  markPlayingSongDownloaded()
+  markPlayingSongDownloaded(song)
   return resolved
 }
 const isPlaying = computed(() => props.playing === true)
@@ -532,23 +534,27 @@ const handleClearTrackCache = async () => {
   await startTrackReanalysisWithDjSources([targetSong])
 }
 
+const blockIfProgressing = async (): Promise<boolean> => {
+  if (!runtime.isProgressing) return false
+  await confirm({
+    title: t('dialog.hint'),
+    content: [t('import.waitForTask')],
+    confirmShow: false
+  })
+  return true
+}
+
 const handleDesktopPlaylist = async (kind: 'rekordbox' | 'serato' | 'traktor' | 'engineDj') => {
   if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) return
   const song = runtime.playingData.playingSong
   if (!song) return
   const sourceListUuid = runtime.playingData.playingSongListUUID
-  if (runtime.isProgressing) {
-    await confirm({
-      title: t('dialog.hint'),
-      content: [t('import.waitForTask')],
-      confirmShow: false
-    })
-    return
-  }
+  if (await blockIfProgressing()) return
   closeMoreMenu()
   const tracks = isNeteaseStreamSong(song) ? await mapNeteaseSongsToLocalFiles([song]) : [song]
   if (!tracks.length) return
-  if (isNeteaseStreamSong(song)) markPlayingSongDownloaded()
+  if (isNeteaseStreamSong(song)) markPlayingSongDownloaded(song)
+  if (await blockIfProgressing()) return
   runtime.isProgressing = true
   try {
     const songListPath = resolvePlaybackSourceSongListPath(sourceListUuid)
@@ -601,14 +607,7 @@ const handleRekordboxXmlExport = async () => {
   const song = runtime.playingData.playingSong
   if (!song) return
   const sourceListUuid = runtime.playingData.playingSongListUUID
-  if (runtime.isProgressing) {
-    await confirm({
-      title: t('dialog.hint'),
-      content: [t('import.waitForTask')],
-      confirmShow: false
-    })
-    return
-  }
+  if (await blockIfProgressing()) return
   if (isNeteaseStreamSong(song)) {
     closeMoreMenu()
     await exportStreamingTracksToRekordboxXml({

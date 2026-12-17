@@ -27,7 +27,9 @@ export const resolveDjFrkbOverlayFields = (current: OverlayCarrier, next: Overla
   const key = hasField(next, 'key')
     ? next.key
     : hasField(current, 'key')
-      ? current.frkbAnalysis?.deviceKey
+      ? 'key' in next
+        ? next.key
+        : current.frkbAnalysis?.deviceKey
       : current.key
   const marker = next.frkbAnalysis
   const gridFromNext = hasField(next, 'grid') || hasField(current, 'grid')

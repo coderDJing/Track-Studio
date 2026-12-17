@@ -31,7 +31,6 @@ const BASE_SPAN_PX_PER_SEC = 1520
 const TURBO_DELAY_MS = 220
 const TURBO_RAMP_MS = 950
 const TURBO_MAX_MULTIPLIER = 2.75
-const HORIZONTAL_TOLERANCE_PX = 36
 
 /** 计算指定容器内部吸顶表头的可见高度（如 .songListHeader 或 thead）。 */
 export function resolveStickyHeaderHeight(host: HTMLElement): number {
@@ -124,6 +123,47 @@ export type LockedDragAutoScrollOptions = {
   onScroll?: () => void
 }
 
+const VERTICAL_OVERSHOOT_PX = 96
+
+const isPointerOverOtherScrollableContainer = (
+  host: HTMLElement,
+  point: DragScrollPoint
+): boolean => {
+  if (
+    typeof document === 'undefined' ||
+    typeof document.elementFromPoint !== 'function' ||
+    typeof window === 'undefined' ||
+    typeof window.getComputedStyle !== 'function'
+  ) {
+    return false
+  }
+  let el = document.elementFromPoint(point.x, point.y) as HTMLElement | null
+  while (el && el !== document.body && el !== document.documentElement) {
+    if (el === host) return false
+    const style = window.getComputedStyle(el)
+    const overflowY = style.overflowY
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
+      el.scrollHeight > el.clientHeight + 1
+    ) {
+      return true
+    }
+    el = el.parentElement
+  }
+  return false
+}
+
+const isPointWithinLockedScrollZone = (
+  host: HTMLElement,
+  point: DragScrollPoint,
+  rect: DOMRect
+): boolean =>
+  point.x >= rect.left &&
+  point.x <= rect.right &&
+  point.y >= rect.top - VERTICAL_OVERSHOOT_PX &&
+  point.y <= rect.bottom + VERTICAL_OVERSHOOT_PX &&
+  !isPointerOverOtherScrollableContainer(host, point)
+
 /**
  * 列表内重排专用锁定滚动器（供 SongListRows 与 SetAutoOrderDialog 使用）：
  * 只要指针 X 仍在该窗格水平范围内，即便指针上移进入表头/工具栏或下移越过底边，也以最大巡航速度平滑滚动。
@@ -154,12 +194,7 @@ export function createLockedDragAutoScroll(options: LockedDragAutoScrollOptions)
     const host = options.resolveHost()
     if (host && pointer && host.scrollHeight > host.clientHeight + 1) {
       const rect = host.getBoundingClientRect()
-      const withinHorizontal =
-        pointer.x >= rect.left - HORIZONTAL_TOLERANCE_PX &&
-        pointer.x <= rect.right + HORIZONTAL_TOLERANCE_PX
-      const withinVerticalWindow = pointer.y >= rect.top - 8 && pointer.y <= rect.bottom + 8
-
-      if (withinHorizontal && withinVerticalWindow) {
+      if (isPointWithinLockedScrollZone(host, pointer, rect)) {
         const headerH = resolveStickyHeaderHeight(host)
         const effectiveTop = rect.top + headerH
         const effectiveBottom = rect.bottom
@@ -233,10 +268,7 @@ export function createLockedDragAutoScroll(options: LockedDragAutoScrollOptions)
       const host = options.resolveHost()
       if (!host) return false
       const rect = host.getBoundingClientRect()
-      return (
-        pointer.x >= rect.left - HORIZONTAL_TOLERANCE_PX &&
-        pointer.x <= rect.right + HORIZONTAL_TOLERANCE_PX
-      )
+      return isPointWithinLockedScrollZone(host, pointer, rect)
     },
     stop() {
       active = false

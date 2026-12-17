@@ -701,15 +701,30 @@ const resolveExternalDropTarget = (
     uuid === RECORDING_LIBRARY_UUID ||
     isSavedSongFilterUuid(uuid) ||
     isNeteaseVirtualUuid(uuid) ||
-    isQqPlaylistUuid(uuid) ||
-    isMixtapeLibraryView.value
+    isQqPlaylistUuid(uuid)
   ) {
     return { kind: 'none', songListUUID: '' }
   }
   const node = libraryUtils.getLibraryTreeByUUID(uuid)
-  if (!node || node.type === 'mixtapeList') return { kind: 'none', songListUUID: '' }
+  if (!node || node.type !== 'songList') return { kind: 'none', songListUUID: '' }
   return { kind: 'local-playlist', songListUUID: uuid }
 }
+
+const clearExternalDropHighlight = () => {
+  if (dragOverExternalPane.value !== null) dragOverExternalPane.value = null
+}
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('dragend', clearExternalDropHighlight)
+  window.addEventListener('drop', clearExternalDropHighlight)
+  window.addEventListener('blur', clearExternalDropHighlight)
+}
+onUnmounted(() => {
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('dragend', clearExternalDropHighlight)
+    window.removeEventListener('drop', clearExternalDropHighlight)
+    window.removeEventListener('blur', clearExternalDropHighlight)
+  }
+})
 
 const dragover = (e: DragEvent) => {
   if (e.dataTransfer === null) {
@@ -796,7 +811,18 @@ const drop = async (e: DragEvent) => {
   const targetSongListUUID = target.songListUUID
   const filePaths: string[] = []
   for (const item of Array.from(e.dataTransfer.files)) {
-    filePaths.push(window.api.showFilesPath(item))
+    const resolved = window.api.showFilesPath(item)
+    if (resolved) filePaths.push(resolved)
+  }
+  if (!filePaths.length) return
+
+  if (runtime.isProgressing) {
+    await confirm({
+      title: t('dialog.hint'),
+      content: [t('import.waitForTask')],
+      confirmShow: false
+    })
+    return
   }
 
   const songListPath = libraryUtils.findDirPathByUuid(targetSongListUUID)
@@ -837,6 +863,14 @@ const drop = async (e: DragEvent) => {
     libraryName: resolveLibraryNameForSongListUuid(targetSongListUUID)
   })
   if (result === 'cancel') {
+    return
+  }
+  if (runtime.isProgressing) {
+    await confirm({
+      title: t('dialog.hint'),
+      content: [t('import.waitForTask')],
+      confirmShow: false
+    })
     return
   }
   runtime.importingSongListUUID = result.importingSongListUUID

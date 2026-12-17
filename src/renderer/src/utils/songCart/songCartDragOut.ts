@@ -242,18 +242,19 @@ const summarize = (done: number, skipped: number) => {
 export const performSongCartDrop = async (
   target: SongTransferTarget,
   options: SongCartDropOptions = {}
-) => {
+): Promise<boolean> => {
   const store = useSongCartStore()
   const evaluation = options.evaluation ?? evaluateSongCartDrop(target, options)
-  if (!evaluation.accepted) return
+  if (!evaluation.accepted) return false
   const okEntries = evaluation.decisions.filter(({ decision }) => decision.ok)
   const skipped = evaluation.decisions.length - okEntries.length
   if (target.kind === 'deck' || target.kind === 'player') {
     const primary = okEntries[0]?.item
-    if (primary && loadSongCartItem(primary, target) && store.autoRemoveOnDragOut) {
-      store.removeItems([primary.id])
+    if (primary && loadSongCartItem(primary, target)) {
+      if (store.autoRemoveOnDragOut) store.removeItems([primary.id])
+      return true
     }
-    return
+    return false
   }
   const reorderItems: SongCartItem[] = []
   const requests = okEntries.flatMap(({ item, decision }) => {
@@ -293,8 +294,11 @@ export const performSongCartDrop = async (
   }
   if (store.autoRemoveOnDragOut && succeededIds.length) store.removeItems(succeededIds)
   const failedOrSkipped = skipped + result.failedKeys.size + reorderFailedCount
-  if (result.canceledKeys.size > 0 && succeededIds.length === 0 && failedOrSkipped === 0) return
+  const didWrite = result.succeededKeys.size > 0 || result.insertedRowKeys.length > 0
+  if (result.canceledKeys.size > 0 && succeededIds.length === 0 && failedOrSkipped === 0)
+    return didWrite
   summarize(succeededIds.length, failedOrSkipped)
+  return didWrite
 }
 
 const cancelMixtapeSession = (delayMs = 0) => {

@@ -89,15 +89,34 @@ export function registerMemoryCueHandlers() {
 
   ipcMain.handle(
     'song:delete-memory-cue',
-    async (_event, payload?: { filePath?: string; sec?: number; durationSec?: number }) => {
+    async (
+      _event,
+      payload?: {
+        filePath?: string
+        sec?: number
+        durationSec?: number
+        isLoop?: boolean
+        loopEndSec?: number
+      }
+    ) => {
       assertLibraryMergeMutationAllowed()
       const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
       const sec = normalizeSongMemoryCueSec(payload?.sec, payload?.durationSec)
       if (!filePath || sec === null) return { filePath, memoryCues: [] as ISongMemoryCue[] }
 
+      const identity =
+        payload?.isLoop !== undefined || payload?.loopEndSec !== undefined
+          ? { isLoop: payload.isLoop, loopEndSec: payload.loopEndSec }
+          : undefined
+
       return await withSerialMemoryCueWrite(filePath, async () => {
         const current = await loadSharedSongMemoryCueDefinition(filePath)
-        const memoryCues = removeSongMemoryCue(current?.memoryCues, sec, payload?.durationSec)
+        const memoryCues = removeSongMemoryCue(
+          current?.memoryCues,
+          sec,
+          payload?.durationSec,
+          identity
+        )
         const persisted = (await persistSharedSongMemoryCueDefinition({
           filePath,
           memoryCues

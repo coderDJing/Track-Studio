@@ -180,7 +180,11 @@ export async function appendQqSet(
     originPathSnapshot: 'QQ 音乐',
     analysis: { title: t.title, artist: t.artist, album: t.album, durationMs: t.seconds * 1000 }
   }))
-  const result = { added: items.length, missing: requested.length - items.length }
+  const result: QqSetAppendResult = {
+    added: items.length,
+    missing: requested.length - items.length,
+    addedMids: tracks.map((t) => t.mid)
+  }
   if (!items.length) return result
   if (items.some((i) => !isQqPendingPath(i.filePath))) throw new Error('没有可加入 SET 的曲目')
   const rows = appendSetItems(target, items)

@@ -28,6 +28,9 @@ type UsbContext = {
   usbUuid?: string
 }
 
+const MAX_REFRESH_RETRIES = 6
+let usbActionOriginSeq = 0
+
 export const usePioneerUsbPlaylistActions = (params: {
   runtime: ReturnType<typeof useRuntimeStore>
   usbUuid?: Ref<string | undefined>
@@ -44,12 +47,16 @@ export const usePioneerUsbPlaylistActions = (params: {
 }) => {
   const usbMutationPending = ref(false)
   let disposed = false
+  const originToken = `pioneer-usb-action-${++usbActionOriginSeq}`
   const usbWriting = computed(() => usbMutationPending.value)
-  const captureContext = (): Pick<
+  const captureContext = (options?: {
+    allowReadOnly?: boolean
+  }): Pick<
     UsbContext,
     'rootPath' | 'libraryType' | 'sourceCacheKey' | 'usbUuid' | 'playlistId' | 'playlistName'
   > | null => {
-    if (!params.enabled.value) return null
+    if (!options?.allowReadOnly && !params.enabled.value) return null
+    if (!params.selectedSourceRootPath.value) return null
     const libraryType = params.selectedLibraryType.value
     if (
       libraryType !== 'oneLibrary' &&
@@ -95,10 +102,13 @@ export const usePioneerUsbPlaylistActions = (params: {
         await params.refreshPlaylistTracks({ reuseRuntime: true })
       return
     }
+    const loadTreeArgs: [string, PioneerUsbLibraryType] | [string, PioneerUsbLibraryType, string] =
+      context.usbUuid
+        ? [context.rootPath, context.libraryType, context.usbUuid]
+        : [context.rootPath, context.libraryType]
     const result = (await window.electron.ipcRenderer.invoke(
       'pioneer-device-library:load-tree',
-      context.rootPath,
-      context.libraryType
+      ...loadTreeArgs
     )) as { treeNodes?: IPioneerPlaylistTreeNode[] }
     const nodes = result.treeNodes || []
     const hasPlaylist = (items: IPioneerPlaylistTreeNode[]): boolean =>
@@ -152,6 +162,11 @@ export const usePioneerUsbPlaylistActions = (params: {
         label
       )
       if (!result) return false
+      emitter.emit('pioneerUsb/changed', {
+        rootPath: context.rootPath,
+        analysisUnchanged: true,
+        originToken
+      })
       try {
         await refreshAfterWrite(context, {
           reorderOnly: operation.kind === 'reorder',
@@ -174,6 +189,7 @@ export const usePioneerUsbPlaylistActions = (params: {
   let refreshRunning = false
   let refreshAgain = false
   let refreshReuseRuntime = true
+  let refreshRetryCount = 0
   const refreshChangedSource = async () => {
     if (disposed) return
     if (refreshRunning) {
@@ -186,32 +202,43 @@ export const usePioneerUsbPlaylistActions = (params: {
         refreshAgain = false
         const reuseRuntime = refreshReuseRuntime
         refreshReuseRuntime = true
-        const context = captureContext()
+        const context = captureContext({ allowReadOnly: true })
         if (context) await refreshAfterWrite(context, { reuseRuntime })
-      } while (refreshAgain)
+      } while (refreshAgain && !disposed)
+      refreshRetryCount = 0
     } catch (error) {
+      if (disposed) return
       // A retry must not lose an earlier notification that may have changed ANLZ.
       refreshReuseRuntime = false
       const message = error instanceof Error ? error.message : String(error)
       if (
-        !disposed &&
+        refreshRetryCount < MAX_REFRESH_RETRIES &&
         (message.includes('此 U 盘正在写入') || message.includes('读取期间 U 盘已更新'))
       ) {
+        refreshRetryCount += 1
+        if (refreshTimer) clearTimeout(refreshTimer)
         refreshTimer = setTimeout(() => {
+          refreshTimer = undefined
           void refreshChangedSource()
         }, 400)
-      } else await showPioneerUsbWriteError(error, t('pioneerUsb.refreshFailureTitle'))
+      } else {
+        refreshRetryCount = 0
+        await showPioneerUsbWriteError(error, t('pioneerUsb.refreshFailureTitle'))
+      }
     } finally {
       refreshRunning = false
     }
   }
   const handleUsbChanged = (value: unknown) => {
     if (!value || typeof value !== 'object' || !('rootPath' in value)) return
+    if ('originToken' in value && value.originToken === originToken) return
     clearRekordboxSourceCachesByKind('usb')
     if (!sameRendererFilePath(value.rootPath, params.selectedSourceRootPath.value)) return
+    refreshRetryCount = 0
     refreshReuseRuntime &&= 'analysisUnchanged' in value && value.analysisUnchanged === true
     if (refreshTimer) clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
+      refreshTimer = undefined
       void refreshChangedSource()
     }, 400)
   }

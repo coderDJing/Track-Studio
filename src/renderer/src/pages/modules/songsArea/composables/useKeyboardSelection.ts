@@ -353,11 +353,12 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       return false
     }
     const activeSongsAreaState = songsAreaState
+    const sourceSongListUUID = activeSongsAreaState.songListUUID
     const selectedKeys = [...activeSongsAreaState.selectedSongFilePath]
     if (!selectedKeys.length) return false
 
-    const isInRecycleBin = activeSongsAreaState.songListUUID === RECYCLE_BIN_UUID
-    const isExternalView = activeSongsAreaState.songListUUID === EXTERNAL_PLAYLIST_UUID
+    const isInRecycleBin = sourceSongListUUID === RECYCLE_BIN_UUID
+    const isExternalView = sourceSongListUUID === EXTERNAL_PLAYLIST_UUID
     if (isExternalView) {
       removeExternalPlaylistSongs(selectedKeys)
       return false
@@ -381,9 +382,11 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       )
       if (itemIds.length === 0) return false
       await window.electron.ipcRenderer.invoke('setList:remove-items', itemIds)
-      activeSongsAreaState.selectedSongFilePath.length = 0
+      if (activeSongsAreaState.songListUUID === sourceSongListUUID) {
+        activeSongsAreaState.selectedSongFilePath.length = 0
+      }
       if (
-        runtime.playingData.playingSongListUUID === activeSongsAreaState.songListUUID &&
+        runtime.playingData.playingSongListUUID === sourceSongListUUID &&
         runtime.playingData.playingSong?.setItemId &&
         itemIds.includes(runtime.playingData.playingSong.setItemId)
       ) {
@@ -391,9 +394,9 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
         runtime.playingData.playingSongListData = []
         runtime.playingData.playingSong = null
       }
-      emitter.emit('playlistContentChanged', { uuids: [activeSongsAreaState.songListUUID] })
+      emitter.emit('playlistContentChanged', { uuids: [sourceSongListUUID] })
       emitter.emit('songsRemoved', {
-        listUUID: activeSongsAreaState.songListUUID,
+        listUUID: sourceSongListUUID,
         itemIds
       })
       return false
@@ -442,7 +445,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
     }
 
     const buildDelSongsPayload = (paths: string[]) => {
-      const songListPath = libraryUtils.findDirPathByUuid(activeSongsAreaState.songListUUID)
+      const songListPath = libraryUtils.findDirPathByUuid(sourceSongListUUID)
       if (songListPath) {
         return { filePaths: paths, songListPath }
       }
@@ -490,22 +493,41 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       })
     }
 
+    const selectedSnapshot = [...activeSongsAreaState.songInfoArr]
+    const resolvedSelectedPaths = resolveSelectedFilePathsForState(
+      activeSongsAreaState,
+      selectedKeys
+    )
+
     let shouldDelete = true
     if (isInRecycleBin) {
+      if (runtime.isProgressing) {
+        await confirm({
+          title: t('dialog.hint'),
+          content: [t('import.waitForTask')],
+          confirmShow: false
+        })
+        return false
+      }
       const res = await confirm({
         title: t('common.delete'),
         confirmText: t('recycleBin.permanentlyDelete'),
-        content: [t('tracks.confirmDeleteSelected'), t('tracks.deleteHint')]
+        content: [t('tracks.confirmDeleteSelected'), t('tracks.deleteHint')],
+        confirmOnEnter: false,
+        destructive: true
       })
       shouldDelete = res === 'confirm'
+      if (shouldDelete && runtime.isProgressing) {
+        await confirm({
+          title: t('dialog.hint'),
+          content: [t('import.waitForTask')],
+          confirmShow: false
+        })
+        return false
+      }
     }
 
     if (shouldDelete && !isSeparateLibraryActive()) {
-      const selectedSnapshot = [...activeSongsAreaState.songInfoArr]
-      const resolvedSelectedPaths = resolveSelectedFilePathsForState(
-        activeSongsAreaState,
-        selectedKeys
-      )
       let removedPathsForEvent = [...resolvedSelectedPaths]
       const selectedPathSet = new Set(resolvedSelectedPaths.map((item) => normalizePath(item)))
       const optimisticRestoreItems: OptimisticRestoreItem[] = selectedSnapshot
@@ -514,22 +536,27 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
 
       clearPlayingStateIfTouched(selectedPathSet)
       emitter.emit('songsArea/optimistic-remove', {
-        listUUID: activeSongsAreaState.songListUUID,
+        listUUID: sourceSongListUUID,
         paths: resolvedSelectedPaths
       })
 
       try {
         let deleteSummary: DeleteSummary
         if (isInRecycleBin) {
-          const summary = await window.electron.ipcRenderer.invoke(
-            'permanentlyDelSongs',
-            resolvedSelectedPaths
-          )
-          deleteSummary = {
-            total: Number(summary?.total || 0),
-            success: Number(summary?.success || 0),
-            failed: Number(summary?.failed || 0),
-            removedPaths: Array.isArray(summary?.removedPaths) ? summary.removedPaths : []
+          runtime.isProgressing = true
+          try {
+            const summary = await window.electron.ipcRenderer.invoke(
+              'permanentlyDelSongs',
+              resolvedSelectedPaths
+            )
+            deleteSummary = {
+              total: Number(summary?.total || 0),
+              success: Number(summary?.success || 0),
+              failed: Number(summary?.failed || 0),
+              removedPaths: Array.isArray(summary?.removedPaths) ? summary.removedPaths : []
+            }
+          } finally {
+            runtime.isProgressing = false
           }
         } else {
           deleteSummary = await requestDeleteSongs(resolvedSelectedPaths)
@@ -546,7 +573,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
             : []
         if (failedRestoreItems.length > 0) {
           emitter.emit('songsArea/optimistic-restore', {
-            listUUID: activeSongsAreaState.songListUUID,
+            listUUID: sourceSongListUUID,
             items: failedRestoreItems
           })
         }
@@ -558,7 +585,7 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       } catch {
         if (optimisticRestoreItems.length > 0) {
           emitter.emit('songsArea/optimistic-restore', {
-            listUUID: activeSongsAreaState.songListUUID,
+            listUUID: sourceSongListUUID,
             items: optimisticRestoreItems
           })
         }
@@ -583,28 +610,30 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       )
       if (removedPathsForEvent.length > 0) {
         emitter.emit('songsRemoved', {
-          listUUID: activeSongsAreaState.songListUUID,
+          listUUID: sourceSongListUUID,
           paths: removedPathsForEvent
         })
       }
-      activeSongsAreaState.selectedSongFilePath.length = 0
-      if (Number.isFinite(firstRemovedIndex) && remainingAfterDelete.length > 0) {
-        const nextSong =
-          remainingAfterDelete[Math.min(firstRemovedIndex, remainingAfterDelete.length - 1)]
-        if (nextSong) {
-          const nextKey = getRowKeyForState(activeSongsAreaState, nextSong)
-          activeSongsAreaState.selectedSongFilePath.push(nextKey)
-          selectionAnchorKey = nextKey
-          selectionFocusKey = nextKey
+      if (activeSongsAreaState.songListUUID === sourceSongListUUID) {
+        activeSongsAreaState.selectedSongFilePath.length = 0
+        if (Number.isFinite(firstRemovedIndex) && remainingAfterDelete.length > 0) {
+          const nextSong =
+            remainingAfterDelete[Math.min(firstRemovedIndex, remainingAfterDelete.length - 1)]
+          if (nextSong) {
+            const nextKey = getRowKeyForState(activeSongsAreaState, nextSong)
+            activeSongsAreaState.selectedSongFilePath.push(nextKey)
+            selectionAnchorKey = nextKey
+            selectionFocusKey = nextKey
+          }
+        } else {
+          selectionAnchorKey = null
+          selectionFocusKey = null
         }
-      } else {
-        selectionAnchorKey = null
-        selectionFocusKey = null
       }
       // 兜底：通知库区刷新当前歌单（包含回收站内删除与普通歌单删除）
       try {
-        if (activeSongsAreaState.songListUUID) {
-          emitter.emit('playlistContentChanged', { uuids: [activeSongsAreaState.songListUUID] })
+        if (sourceSongListUUID) {
+          emitter.emit('playlistContentChanged', { uuids: [sourceSongListUUID] })
         }
       } catch {}
     }

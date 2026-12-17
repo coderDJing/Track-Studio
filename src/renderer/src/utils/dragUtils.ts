@@ -127,8 +127,8 @@ const isValidDrop = (
   const dragItemFather = libraryUtils.getFatherLibraryTreeByUUID(dragItemData.uuid)
   const targetDirFather = libraryUtils.getFatherLibraryTreeByUUID(targetDir.uuid)
 
-  // 不能拖拽到父目录
-  if (dragItemFather === targetDir) return false
+  // 不能将子项再次放入直属父目录内部；允许拖到父目录上方/下方移出到同级
+  if (dragItemFather === targetDir && dragApproach === 'center') return false
 
   // 同级目录的特殊处理
   if (dragItemFather === targetDirFather) {
@@ -167,7 +167,10 @@ export const handleDragOver = (e: DragEvent, dirData: IDir | null, dragState: Dr
 
   // 外部拖拽处理
   if (!runtime.dragItemData) {
-    if (dirData.type === 'songList') {
+    const hasExternalFiles = Boolean(
+      e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')
+    )
+    if (dirData.type === 'songList' && !isNeteaseVirtualUuid(dirData.uuid) && hasExternalFiles) {
       e.dataTransfer!.dropEffect = 'copy'
       dragState.dragApproach = 'center'
     } else {
@@ -355,11 +358,11 @@ export const handleDrop = async (
     dragState.dragApproach = '' // 确保状态被重置
     return false
   }
-  if (!dirData || !fatherDirData) return false
   const approach = dragState.dragApproach
   dragState.dragApproach = ''
 
   try {
+    if (!dirData || !fatherDirData) return false
     if (runtime.dragItemData) {
       // 创建拖拽项的深拷贝，这样即使原项被删除也有备份
       let dragItemData = JSON.parse(JSON.stringify(runtime.dragItemData))
@@ -447,7 +450,11 @@ export const handleDrop = async (
         await libraryUtils.diffLibraryTreeExecuteFileOperation()
         return false
       }
-    } else if (e.dataTransfer?.files.length && dirData.type === 'songList') {
+    } else if (
+      e.dataTransfer?.files.length &&
+      dirData.type === 'songList' &&
+      !isNeteaseVirtualUuid(dirData.uuid)
+    ) {
       if (runtime.songDragActive && runtime.draggingSongFilePaths.length > 0) {
         return false
       }

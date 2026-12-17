@@ -114,7 +114,10 @@ export const handleSongsAreaCartDrop = async (
     const existing = findExistingRowInPane(ctx, target, item)
     return existing ? ctx.getRowKey(existing) : ''
   }
+  const targetUuid = 'uuid' in target ? target.uuid : ''
+  const isSameTarget = () => Boolean(targetUuid) && ctx.songsAreaState.songListUUID === targetUuid
   const reorderRows = async (rowKeys: string[], targetIndex: number) => {
+    if (!isSameTarget()) return
     if (target.kind === 'mixtapeList') {
       await ctx.reorderMixtape({ sourceItemIds: rowKeys, targetIndex })
       return
@@ -124,29 +127,39 @@ export const handleSongsAreaCartDrop = async (
   const waitForRows =
     target.kind === 'songList'
       ? async (rowKeys: string[]) => {
+          if (!isSameTarget()) return false
           await ctx.openSongList()
+          if (!isSameTarget()) return false
           return waitForRowKeys(
-            () => ctx.songsAreaState.songInfoArr.map((song) => ctx.getRowKey(song)),
+            () =>
+              isSameTarget()
+                ? ctx.songsAreaState.songInfoArr.map((song) => ctx.getRowKey(song))
+                : [],
             rowKeys,
             rendererFilePathKey
           )
         }
       : target.kind === 'setList'
-        ? async (rowKeys: string[]) =>
-            waitForRowKeys(
-              () => ctx.songsAreaState.songInfoArr.map((song) => ctx.getRowKey(song)),
+        ? async (rowKeys: string[]) => {
+            if (!isSameTarget()) return false
+            return waitForRowKeys(
+              () =>
+                isSameTarget()
+                  ? ctx.songsAreaState.songInfoArr.map((song) => ctx.getRowKey(song))
+                  : [],
               rowKeys,
               (key) => key.trim()
             )
+          }
         : undefined
-  await performSongCartDrop(target, {
+  const didWrite = await performSongCartDrop(target, {
     presenceOf,
     insertIndex,
     rowKeyOf,
     reorderRows: allowReorder ? reorderRows : undefined,
     waitForRows
   })
-  if (target.kind === 'songList' && !allowReorder) {
+  if (didWrite && target.kind === 'songList' && !allowReorder && isSameTarget()) {
     await ctx.openSongList()
   }
 }

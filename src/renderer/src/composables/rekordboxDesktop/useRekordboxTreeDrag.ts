@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { getCurrentScope, onScopeDispose, ref } from 'vue'
 import type { IPioneerPlaylistTreeNode } from '../../../../types/globals'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { ensureRekordboxDesktopWriteAvailable } from '@renderer/utils/rekordboxDesktopWriteAvailability'
@@ -11,6 +11,7 @@ import {
   findNodeById,
   isDescendantNode,
   isMovableTreeNode,
+  isWritablePlaylistNode,
   moveTreeNode,
   moveTreeNodeToRootEnd,
   type MoveTreeNodeResult,
@@ -41,6 +42,24 @@ export function useRekordboxTreeDrag(
   const resetDragState = () => {
     dragSourceId.value = null
     dragTarget.value = null
+  }
+
+  const handleGlobalDragReset = () => {
+    if (dragSourceId.value !== null || dragTarget.value !== null) {
+      resetDragState()
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('dragend', handleGlobalDragReset)
+    window.addEventListener('drop', handleGlobalDragReset)
+    window.addEventListener('blur', handleGlobalDragReset)
+    if (getCurrentScope()) {
+      onScopeDispose(() => {
+        window.removeEventListener('dragend', handleGlobalDragReset)
+        window.removeEventListener('drop', handleGlobalDragReset)
+        window.removeEventListener('blur', handleGlobalDragReset)
+      })
+    }
   }
 
   const handleDragStartNode = (event: DragEvent, node: IPioneerPlaylistTreeNode) => {
@@ -118,33 +137,52 @@ export function useRekordboxTreeDrag(
 
   const persistMovedTree = async (sourceId: number, moved: MoveTreeNodeResult) => {
     const previousTree = cloneTreeNodes(rawTreeNodes.value)
+    const previousSelectedArea = selectedArea.value
+    const previousSelectedUUID = runtime.dialogSelectedSongListUUID
+    const sourceNode = findNodeById(previousTree, sourceId)
+    const shouldSelectMovedNode = isWritablePlaylistNode(sourceNode)
+    const preferredPlaylistId = shouldSelectMovedNode ? sourceId : Number(previousSelectedUUID) || 0
+
     rawTreeNodes.value = moved.nodes
-    selectedArea.value = 'tree'
-    runtime.dialogSelectedSongListUUID = String(sourceId)
+    if (shouldSelectMovedNode) {
+      selectedArea.value = 'tree'
+      runtime.dialogSelectedSongListUUID = String(sourceId)
+    }
+
+    const restorePreviousState = () => {
+      rawTreeNodes.value = previousTree
+      selectedArea.value = previousSelectedArea
+      runtime.dialogSelectedSongListUUID = previousSelectedUUID
+    }
 
     await runWithDialogWriting(async () => {
-      if (!(await ensureRekordboxDesktopWriteAvailable('move'))) {
-        rawTreeNodes.value = previousTree
-        return
-      }
-
-      const response = (await window.electron.ipcRenderer.invoke(
-        buildRekordboxSourceChannel('desktop', 'move-playlist'),
-        {
-          playlistId: moved.playlistId,
-          parentId: moved.parentId,
-          seq: moved.seq
+      try {
+        if (!(await ensureRekordboxDesktopWriteAvailable('move'))) {
+          restorePreviousState()
+          return
         }
-      )) as RekordboxDesktopMovePlaylistResponse
 
-      if (!response.ok) {
-        rawTreeNodes.value = previousTree
-        await showFailureDialog(response.summary.errorMessage, response.summary.logPath)
-        return
+        const response = (await window.electron.ipcRenderer.invoke(
+          buildRekordboxSourceChannel('desktop', 'move-playlist'),
+          {
+            playlistId: moved.playlistId,
+            parentId: moved.parentId,
+            seq: moved.seq
+          }
+        )) as RekordboxDesktopMovePlaylistResponse
+
+        if (!response?.ok) {
+          restorePreviousState()
+          await showFailureDialog(response?.summary?.errorMessage || '', response?.summary?.logPath)
+          return
+        }
+
+        clearRekordboxSourceCachesByKind('desktop')
+        await loadTree(preferredPlaylistId || undefined)
+      } catch (error) {
+        restorePreviousState()
+        await showFailureDialog(error instanceof Error ? error.message : String(error || ''))
       }
-
-      clearRekordboxSourceCachesByKind('desktop')
-      await loadTree(sourceId)
     })
   }
 
@@ -171,7 +209,6 @@ export function useRekordboxTreeDrag(
   }
 
   const handleDragEndNode = () => {
-    if (dialogWriting.value) return
     resetDragState()
   }
 
@@ -210,7 +247,13 @@ export function useRekordboxTreeDrag(
     const sourceId = dragSourceId.value
     const targetState = { ...dragTarget.value }
     resetDragState()
-    if (!targetState.approach) return
+    if (
+      targetState.placement !== 'node' ||
+      targetState.nodeId !== node.id ||
+      !targetState.approach
+    ) {
+      return
+    }
 
     const moved = moveTreeNode(rawTreeNodes.value, sourceId, node.id, targetState.approach)
     if (!moved) return

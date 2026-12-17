@@ -131,8 +131,8 @@ const handleState = (_event: unknown, next: MiniPlayerCoverPopupPayload) => {
   void reportSize()
 }
 
-const sendPointer = (inside: boolean) => {
-  window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.coverPopupPointer, { inside })
+const sendPointer = (inside: boolean, menuOpen = openContextMenuCount > 0) => {
+  window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.coverPopupPointer, { inside, menuOpen })
 }
 
 const setPointerInsideWindow = (inside: boolean) => {
@@ -158,7 +158,7 @@ const buildCoverSnapshot = (): CoverSaveSnapshot | null => {
 const runWhileMenuOpen = (task: () => Promise<void>) => {
   focusPopup()
   openContextMenuCount += 1
-  sendPointer(true)
+  sendPointer(true, true)
   window.setTimeout(() => {
     if (disposed) {
       openContextMenuCount = Math.max(0, openContextMenuCount - 1)
@@ -166,7 +166,7 @@ const runWhileMenuOpen = (task: () => Promise<void>) => {
     }
     void task().finally(() => {
       openContextMenuCount = Math.max(0, openContextMenuCount - 1)
-      if (!disposed && openContextMenuCount === 0 && !pointerInsideWindow) sendPointer(false)
+      if (!disposed && openContextMenuCount === 0) sendPointer(pointerInsideWindow, false)
     })
   }, 0)
 }
@@ -228,7 +228,8 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true
-  sendPointer(false)
+  openContextMenuCount = 0
+  sendPointer(false, false)
   resizeObserver?.disconnect()
   resizeObserver = null
   document.documentElement.removeEventListener('mouseenter', handleWindowPointerEnter)

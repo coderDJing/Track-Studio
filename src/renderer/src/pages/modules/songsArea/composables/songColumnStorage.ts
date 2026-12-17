@@ -514,11 +514,28 @@ export const normalizeSongColumns = (
       if (persistFilters) {
         column.filterActive = saved.filterActive === true
         column.filterCuratedOnly = saved.filterCuratedOnly === true
+        if (saved.filterNegated === true) column.filterNegated = true
+        if (
+          typeof saved.filterDateRelativeDays === 'number' &&
+          Number.isFinite(saved.filterDateRelativeDays) &&
+          saved.filterDateRelativeDays > 0
+        ) {
+          column.filterDateRelativeDays = Math.floor(saved.filterDateRelativeDays)
+        }
         if (['eq', 'gte', 'lte', 'between'].includes(String(saved.filterOp))) {
           column.filterOp = saved.filterOp as ISongsAreaColumn['filterOp']
         }
         for (const field of filterTextFields) {
           if (typeof saved[field] === 'string') column[field] = saved[field]
+        }
+        if (
+          column.filterType === 'date' &&
+          column.filterActive &&
+          !column.filterDateRelativeDays &&
+          !String(column.filterDate || '').trim() &&
+          !String(column.filterDateTo || '').trim()
+        ) {
+          column.filterActive = false
         }
       }
       columns.push(column)

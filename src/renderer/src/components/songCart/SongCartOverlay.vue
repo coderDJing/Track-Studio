@@ -488,16 +488,19 @@ const canLocateItem = (item: SongCartItem) => {
 
 const locateItem = async (item: SongCartItem) => {
   if (!canLocateItem(item)) return
-  if (item.originKind === 'recording') {
-    runtime.libraryAreaSelected = 'RecordingLibrary'
-    runtime.songsArea.songListUUID = RECORDING_LIBRARY_UUID
-    return
-  }
   const libraryName =
-    item.originKind === 'recycle'
-      ? ('RecycleBin' as const)
-      : resolveCoreLibraryNameByUuid(item.sourceListUuid)
+    item.originKind === 'recording'
+      ? ('RecordingLibrary' as const)
+      : item.originKind === 'recycle'
+        ? ('RecycleBin' as const)
+        : resolveCoreLibraryNameByUuid(item.sourceListUuid)
   if (!libraryName) return
+  const songListUUID =
+    item.originKind === 'recording'
+      ? RECORDING_LIBRARY_UUID
+      : item.originKind === 'recycle'
+        ? RECYCLE_BIN_UUID
+        : item.sourceListUuid
   const rowKey =
     item.originKind === 'set'
       ? item.song.setItemId
@@ -509,7 +512,7 @@ const locateItem = async (item: SongCartItem) => {
     runtime.songsAreaPanels.activePane,
     {
       libraryName,
-      songListUUID: item.originKind === 'recycle' ? RECYCLE_BIN_UUID : item.sourceListUuid,
+      songListUUID,
       filePath: item.song.filePath,
       rowKey
     },

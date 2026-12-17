@@ -211,7 +211,7 @@ const showCoverPopup = async () => {
     hostState.value?.playingSongListUUID || runtime.playingData.playingSongListUUID || ''
   )
   coverPopupOpen.value = true
-  await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.showCoverPopup, {
+  const shown = await window.electron.ipcRenderer.invoke(MINI_PLAYER_CHANNELS.showCoverPopup, {
     filePath: qqCoverPath(current.qqMusicOrigin) || current.filePath,
     title: String(current.title || ''),
     artist: String(current.artist || ''),
@@ -226,6 +226,7 @@ const showCoverPopup = async () => {
       height: rect.height
     }
   })
+  if (!shown) coverPopupOpen.value = false
 }
 
 const handleCoverEnter = () => {
@@ -241,7 +242,16 @@ const scheduleCoverPopupHide = () => {
   }, 200)
 }
 
-const handleCoverPopupPointer = (_event: unknown, payload: { inside?: boolean }) => {
+const handleCoverPopupPointer = (
+  _event: unknown,
+  payload: { inside?: boolean; closed?: boolean }
+) => {
+  if (payload?.closed) {
+    clearCoverHideTimer()
+    coverPointerInsidePopup = false
+    coverPopupOpen.value = false
+    return
+  }
   coverPointerInsidePopup = !!payload?.inside
   if (coverPointerInsidePopup) {
     clearCoverHideTimer()

@@ -52,7 +52,9 @@ let tooltipMeasuredSize: { width: number; height: number } | null = null
 let ignoreMenuBlurUntil = 0
 
 const isUsableWindow = (target: BrowserWindow | null): target is BrowserWindow =>
-  !!target && !target.isDestroyed()
+  !!target &&
+  !target.isDestroyed() &&
+  (typeof target.webContents?.isDestroyed !== 'function' || !target.webContents.isDestroyed())
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -227,13 +229,16 @@ const resolveOverlayScreenAnchor = (
 
 const loadPopupUrl = (target: BrowserWindow, fileName: string) => {
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    target.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/${fileName}`)
-    return
+    return target.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/${fileName}`)
   }
-  target.loadFile(path.join(__dirname, `../renderer/${fileName}`))
+  return target.loadFile(path.join(__dirname, `../renderer/${fileName}`))
 }
 
-const createFramelessPopup = (size: { width: number; height: number }, fileName: string) => {
+const createFramelessPopup = (
+  size: { width: number; height: number },
+  fileName: string,
+  onFailure?: (target: BrowserWindow) => void
+) => {
   const target = new BrowserWindow({
     width: size.width,
     height: size.height,
@@ -261,10 +266,21 @@ const createFramelessPopup = (size: { width: number; height: number }, fileName:
   } catch {}
   restrictExternalNavigation(target.webContents)
   target.setMenu(null)
+  const handleFailure = (reason: string, detail: unknown) => {
+    log.error(`[mini-player-overlay] ${fileName} ${reason}`, detail)
+    onFailure?.(target)
+  }
   target.webContents.on('render-process-gone', (_event, details) => {
-    log.error(`[mini-player-overlay] ${fileName} render-process-gone`, details)
+    handleFailure('render-process-gone', details)
   })
-  loadPopupUrl(target, fileName)
+  target.webContents.on('did-fail-load', (_event, code, desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return
+    handleFailure('did-fail-load', { code, desc, url })
+  })
+  const loadResult = loadPopupUrl(target, fileName)
+  if (loadResult && typeof loadResult.catch === 'function') {
+    void loadResult.catch((error) => handleFailure('load-failed', error))
+  }
   return target
 }
 
@@ -349,26 +365,44 @@ const presentOverlay = (target: BrowserWindow, kind: MiniPlayerOverlayKind) => {
   } catch {}
 }
 
+const failOverlayWindow = (target: BrowserWindow) => {
+  if (overlayWindow === target) {
+    overlayWindow = null
+    finishOverlay({ type: 'dismiss' })
+  }
+  try {
+    if (!target.isDestroyed()) target.destroy()
+  } catch {}
+}
+
 const ensureOverlayWindow = () => {
   if (isUsableWindow(overlayWindow)) return overlayWindow
-  overlayWindow = createFramelessPopup(
+  const target = createFramelessPopup(
     { width: MINI_PLAYER_OVERLAY_MENU_WIDTH, height: MINI_PLAYER_OVERLAY_MENU_HEIGHT },
-    'miniPlayerOverlay.html'
+    'miniPlayerOverlay.html',
+    failOverlayWindow
   )
-  overlayWindow.on('closed', () => {
+  overlayWindow = target
+  target.on('closed', () => {
+    if (overlayWindow !== target) return
     overlayWindow = null
+    finishOverlay({ type: 'dismiss' })
   })
-  overlayWindow.on('blur', () => {
+  target.on('blur', () => {
+    if (overlayWindow !== target) return
     if (!latestOverlay || latestOverlay.state.kind !== 'menu') return
     if (Date.now() < ignoreMenuBlurUntil) return
     finishOverlay({ type: 'dismiss' })
   })
-  overlayWindow.once('ready-to-show', () => {
-    if (!latestOverlay || !isUsableWindow(overlayWindow)) return
-    if (!applyOverlayBounds()) return
-    presentOverlay(overlayWindow, latestOverlay.state.kind)
+  target.once('ready-to-show', () => {
+    if (overlayWindow !== target || !latestOverlay || !isUsableWindow(target)) return
+    if (!applyOverlayBounds()) {
+      finishOverlay({ type: 'dismiss' })
+      return
+    }
+    presentOverlay(target, latestOverlay.state.kind)
   })
-  return overlayWindow
+  return target
 }
 
 const showOverlayWindow = (
@@ -381,7 +415,10 @@ const showOverlayWindow = (
   latestOverlay = { state: nextState, localAnchor, size }
   const target = ensureOverlayWindow()
   if (target.webContents.isLoading()) return
-  applyOverlayBounds()
+  if (!applyOverlayBounds()) {
+    finishOverlay({ type: 'dismiss' })
+    return
+  }
   presentOverlay(target, nextState.kind)
 }
 
@@ -421,7 +458,7 @@ export const destroyMiniPlayerOverlay = () => {
 
 export const repositionMiniPlayerOverlay = (windowBounds?: Rectangle) => {
   if (!latestOverlay || !isUsableWindow(overlayWindow) || !overlayWindow.isVisible()) return
-  applyOverlayBounds(windowBounds)
+  applyOverlayBounds(windowBounds, { notify: false })
 }
 
 const parseTooltipPayload = (value: unknown): MiniPlayerTooltipPayload | null => {
@@ -470,19 +507,38 @@ const applyTooltipBounds = (
   return true
 }
 
+const failTooltipWindow = (target: BrowserWindow) => {
+  if (tooltipWindow === target) {
+    tooltipWindow = null
+    latestTooltip = null
+    tooltipMeasuredSize = null
+  }
+  try {
+    if (!target.isDestroyed()) target.destroy()
+  } catch {}
+}
+
 const ensureTooltipWindow = () => {
   if (isUsableWindow(tooltipWindow)) return tooltipWindow
-  tooltipWindow = createFramelessPopup({ width: 280, height: 48 }, 'miniPlayerTooltip.html')
-  tooltipWindow.setIgnoreMouseEvents(true, { forward: true })
-  tooltipWindow.on('closed', () => {
+  const target = createFramelessPopup(
+    { width: 280, height: 48 },
+    'miniPlayerTooltip.html',
+    failTooltipWindow
+  )
+  tooltipWindow = target
+  target.setIgnoreMouseEvents(true, { forward: true })
+  target.on('closed', () => {
+    if (tooltipWindow !== target) return
     tooltipWindow = null
+    latestTooltip = null
+    tooltipMeasuredSize = null
   })
-  tooltipWindow.once('ready-to-show', () => {
-    if (!latestTooltip || !isUsableWindow(tooltipWindow)) return
+  target.once('ready-to-show', () => {
+    if (tooltipWindow !== target || !latestTooltip || !isUsableWindow(target)) return
     if (!applyTooltipBounds()) return
-    showInactive(tooltipWindow)
+    showInactive(target)
   })
-  return tooltipWindow
+  return target
 }
 
 const showTooltipWindow = (payload: MiniPlayerTooltipPayload, source: BrowserWindow) => {

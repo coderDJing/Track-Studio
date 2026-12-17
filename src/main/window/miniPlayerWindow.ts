@@ -52,6 +52,8 @@ let lastHostPlayheadPublishedAtMs: number | null = null
 const playheadForwardDiagnostics = createMiniPlayerForwardDiagnostics()
 let ipcBound = false
 let mainListenersAttached = false
+let appQuitListenerAttached = false
+let appQuitting = false
 let restoringMain = false
 let allowDestroy = false
 let persistTimer: ReturnType<typeof setTimeout> | null = null
@@ -367,6 +369,14 @@ export const restoreMain = () => {
   destroyMiniWindow(true)
 }
 
+const attachAppQuitListener = () => {
+  if (appQuitListenerAttached || typeof app?.on !== 'function') return
+  appQuitListenerAttached = true
+  app.on('before-quit', () => {
+    appQuitting = true
+  })
+}
+
 const attachMainWindowListeners = () => {
   const main = getMainWindow()
   if (!isUsableWindow(main) || mainListenersAttached) return
@@ -389,7 +399,9 @@ const loadMiniPlayerUrl = (target: BrowserWindow) => {
 }
 
 const failMiniPlayer = (target: BrowserWindow) => {
-  if (miniPlayerWindow === target) destroyMiniWindow(handoff?.isPresented() === true)
+  if (miniPlayerWindow === target) {
+    destroyMiniWindow(!appQuitting && handoff?.isPresented() === true)
+  }
 }
 
 const createMiniPlayerWindow = (controlsHidden: boolean) => {
@@ -504,6 +516,20 @@ const createMiniPlayerWindow = (controlsHidden: boolean) => {
   })
   target.on('close', (event) => {
     if (allowDestroy) return
+    if (appQuitting) {
+      if (miniPlayerWindow === target) {
+        cancelPendingBoundsSave()
+        if (isUsableWindow(target)) rememberManualResize(target)
+        persistBounds(true)
+        destroyCoverPopup()
+        destroyMiniPlayerOverlay()
+        miniPlayerWindow = null
+        handoff?.cancel()
+        handoff = null
+        restoreMainTaskbar()
+      }
+      return
+    }
     event.preventDefault()
     restoreMain()
   })
@@ -514,6 +540,7 @@ const createMiniPlayerWindow = (controlsHidden: boolean) => {
 }
 
 const open = (controlsHidden = false) => {
+  attachAppQuitListener()
   attachMainWindowListeners()
   if (isUsableWindow(miniPlayerWindow)) {
     if (handoff?.isPresented()) {
@@ -768,6 +795,7 @@ const ensureIpcHandlers = () => {
 
 export const bindMiniPlayerWindow = (params: { getMainWindow: () => BrowserWindow | null }) => {
   getMainWindow = params.getMainWindow
+  attachAppQuitListener()
   bindMiniPlayerCoverPopup({
     getMiniWindow: () => miniPlayerWindow,
     resolveAlwaysOnTop

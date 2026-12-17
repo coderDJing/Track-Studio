@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import { mainFilePathKey } from '../../filePathComparison'
 import * as LibraryCacheDb from '../../libraryCacheDb'
 import { stripSongCoreAnalysisFields } from '../../libraryCacheDb/songCache'
 import { resolveCanonicalSongBeatGridV2 } from '../../../shared/songAnalysisCompleteness'
@@ -43,16 +44,21 @@ export async function dropDjFrkbFields(
 
 /** 移除指定曲目在 <U盘>/.frkb/analysis/ 中的 FRKB 覆盖，恢复显示 U 盘原有的设备数据。 */
 export async function restoreDjFrkbTracks(source: DjFrkbAnalysisSource, filePaths: string[]) {
-  const resolved = await resolveDjFrkbSource(source)
-  if (!resolved || !filePaths.length) return [] as string[]
+  if (!filePaths.length) return { ok: true, removedFilePaths: [] as string[] }
+  const resolved = await resolveDjFrkbSource(source, { requireWritableDir: true })
+  if (!resolved) return { ok: false, removedFilePaths: [] as string[], error: 'usb-unavailable' }
+  const seen = new Set<string>()
   const removedFilePaths: string[] = []
   for (const filePath of filePaths) {
     const context = buildDjFrkbContext(resolved, filePath)
     if (!context) continue
+    const key = mainFilePathKey(context.filePath)
+    if (seen.has(key)) continue
+    seen.add(key)
     if (await LibraryCacheDb.removeExternalAnalysisCacheEntry(context)) {
       removedFilePaths.push(context.filePath)
     }
   }
-  await LibraryCacheDb.flushUsbResidentRoot(resolved.rootPath)
-  return removedFilePaths
+  const flushed = await LibraryCacheDb.flushUsbResidentRoot(resolved.rootPath)
+  return { ok: flushed, removedFilePaths: flushed ? removedFilePaths : [] }
 }

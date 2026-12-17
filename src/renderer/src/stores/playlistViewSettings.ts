@@ -4,6 +4,7 @@ import type { IDir, ISongsAreaColumn } from 'src/types/globals'
 import type { SongsAreaColumnMode } from './runtime'
 import { isDjPlaylistKey } from '@renderer/utils/djPlaylist'
 import { isQqPlaylistUuid } from '@shared/qqMusic'
+import { isNeteaseVirtualUuid } from '@shared/netease'
 import {
   captureColumnFilters,
   isSavedSongFilterUuid,
@@ -299,7 +300,11 @@ export const usePlaylistViewSettingsStore = defineStore('playlistViewSettings', 
     removePlaylists(
       tree.uuid,
       Object.keys(settings).filter(
-        (uuid) => !isDjPlaylistKey(uuid) && !isQqPlaylistUuid(uuid) && !keep.has(uuid)
+        (uuid) =>
+          !isDjPlaylistKey(uuid) &&
+          !isQqPlaylistUuid(uuid) &&
+          !isNeteaseVirtualUuid(uuid) &&
+          !keep.has(uuid)
       ),
       persistFilters
     )

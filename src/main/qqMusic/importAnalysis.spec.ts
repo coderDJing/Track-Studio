@@ -134,7 +134,7 @@ it.each(['FilterLibrary', 'CuratedLibrary', 'selected SET', 'playlist SET'])(
     if (route === 'selected SET') {
       const notify = vi.fn()
       const result = await appendQqSet('target', 'downloaded', [missing, mid, mid], notify)
-      expect(result).toEqual({ added: 1, missing: 1 })
+      expect(result).toEqual({ added: 1, missing: 1, addedMids: [mid] })
       const ready = await fulfillQqSet('qqmusic-pending:downloaded:' + mid, notify)
       expect(ready.error).toBeUndefined()
       copied = ready.filePath!

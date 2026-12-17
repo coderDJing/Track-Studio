@@ -43,6 +43,7 @@ import {
   qqActiveDownloads,
   qqLastView,
   qqDownloadIssues,
+  qqLibraryImporting,
   qqLibraryRequest,
   qqDropTarget,
   exportQqTracks,
@@ -172,7 +173,7 @@ function setChecked(mids: Set<string>) {
 }
 const error = ref('')
 const loading = ref(false)
-const importing = ref(false)
+const importing = qqLibraryImporting
 const comparator = createSongListItemComparator({
   caseInsensitiveFileName: false,
   caseInsensitiveFilePath: false
@@ -865,14 +866,14 @@ async function treeRootMenu(event: MouseEvent) {
 }
 async function processRequest() {
   const request = qqLibraryRequest.value
-  if (paneState || !request || syncing.value || !live) return
+  if (paneState || !request || syncing.value || importing.value || !live) return
   qqLibraryRequest.value = null
   if (request.action === 'downloaded') selectList('downloaded')
   else if (request.action === 'login') await signIn()
   else if (request.action === 'logout') await signOut()
   else await sync()
 }
-watch([qqLibraryRequest, syncing], () => {
+watch([qqLibraryRequest, syncing, importing], () => {
   void processRequest()
 })
 onMounted(async () => {

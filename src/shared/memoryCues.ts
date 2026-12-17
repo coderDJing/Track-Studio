@@ -109,12 +109,23 @@ const buildNormalizedSongMemoryCue = (
   }
 }
 
-const isSameMemoryCueIdentity = (left: ISongMemoryCue, right: ISongMemoryCue) => {
+export type MemoryCueIdentity = {
+  isLoop?: boolean
+  loopEndSec?: number
+  engineCue?: EngineMemoryCueAddress
+}
+
+export const isSameMemoryCueIdentity = (left: ISongMemoryCue, right: ISongMemoryCue) => {
   if (left.engineCue || right.engineCue) {
     return sameEngineMemoryCueAddress(left.engineCue, right.engineCue)
   }
-  const leftLoopEndSec = left.loopEndSec || 0
-  const rightLoopEndSec = right.loopEndSec || 0
+  const leftIsLoop =
+    Boolean(left.isLoop) && Number(left.loopEndSec) > left.sec + MEMORY_CUE_EPSILON_SEC
+  const rightIsLoop =
+    Boolean(right.isLoop) && Number(right.loopEndSec) > right.sec + MEMORY_CUE_EPSILON_SEC
+  if (leftIsLoop !== rightIsLoop) return false
+  const leftLoopEndSec = leftIsLoop ? left.loopEndSec || 0 : 0
+  const rightLoopEndSec = rightIsLoop ? right.loopEndSec || 0 : 0
   return (
     Math.abs(left.sec - right.sec) <= MEMORY_CUE_EPSILON_SEC &&
     Math.abs(leftLoopEndSec - rightLoopEndSec) <= MEMORY_CUE_EPSILON_SEC
@@ -148,7 +159,8 @@ export const upsertSongMemoryCue = (value: unknown, sec: number, durationSec?: n
   const normalizedSec = normalizeSongMemoryCueSec(sec, durationSec)
   if (normalizedSec === null) return normalizeSongMemoryCues(value, durationSec)
   const next = normalizeSongMemoryCues(value, durationSec)
-  if (next.some((item) => Math.abs(item.sec - normalizedSec) <= MEMORY_CUE_EPSILON_SEC)) {
+  const candidate: ISongMemoryCue = { sec: normalizedSec, isLoop: false }
+  if (next.some((item) => isSameMemoryCueIdentity(item, candidate))) {
     return next
   }
   next.push({ sec: normalizedSec })
@@ -182,12 +194,34 @@ export const upsertSongMemoryCueDefinition = (
   return next.sort(compareMemoryCue)
 }
 
-export const removeSongMemoryCue = (value: unknown, sec: number, durationSec?: number) => {
+export const removeSongMemoryCue = (
+  value: unknown,
+  sec: number,
+  durationSec?: number,
+  identity?: MemoryCueIdentity
+) => {
   const normalizedSec = normalizeSongMemoryCueSec(sec, durationSec)
   if (normalizedSec === null) return normalizeSongMemoryCues(value, durationSec)
-  return normalizeSongMemoryCues(value, durationSec).filter(
-    (item) => Math.abs(item.sec - normalizedSec) > MEMORY_CUE_EPSILON_SEC
+  const normalized = normalizeSongMemoryCues(value, durationSec)
+  const hasIdentity =
+    identity !== undefined &&
+    (identity.engineCue !== undefined ||
+      identity.isLoop !== undefined ||
+      identity.loopEndSec !== undefined)
+  if (!hasIdentity) {
+    return normalized.filter((item) => Math.abs(item.sec - normalizedSec) > MEMORY_CUE_EPSILON_SEC)
+  }
+  const target = buildNormalizedSongMemoryCue(
+    {
+      sec: normalizedSec,
+      isLoop: identity.isLoop,
+      loopEndSec: identity.loopEndSec,
+      engineCue: identity.engineCue
+    },
+    durationSec
   )
+  if (!target) return normalized
+  return normalized.filter((item) => !isSameMemoryCueIdentity(item, target))
 }
 
 export const areSongMemoryCuesEqual = (left: unknown, right: unknown, durationSec?: number) => {

@@ -33,7 +33,7 @@ export type QqDownloadResult = {
   saved: { mid: string; audio: QqLocalAudio }[]
   failures: QqDownloadFailure[]
 }
-export type QqSetAppendResult = { added: number; missing: number }
+export type QqSetAppendResult = { added: number; missing: number; addedMids?: string[] }
 
 export function qqCoverPath(origin?: { mid: string; albumMid?: string }) {
   if (!origin) return undefined

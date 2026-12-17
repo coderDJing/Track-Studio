@@ -34,6 +34,7 @@ const COVER_POPUP_AUTO_HIDE_DELAY_MS = 350
 const COVER_POPUP_HOVER_MARGIN = 3
 let coverPopupAutoHideTimer: ReturnType<typeof setInterval> | null = null
 let pointerOutsideHoverRegionSince: number | null = null
+let coverPopupMenuOpen = false
 
 const isUsableWindow = (target: BrowserWindow | null): target is BrowserWindow =>
   !!target && !target.isDestroyed()
@@ -141,12 +142,22 @@ const stopCoverPopupAutoHideMonitor = () => {
   pointerOutsideHoverRegionSince = null
 }
 
+const notifyMiniPopupHidden = () => {
+  const mini = getMiniWindow()
+  if (!isUsableWindow(mini)) return
+  try {
+    mini.webContents.send(MINI_PLAYER_CHANNELS.coverPopupPointer, {
+      inside: false,
+      closed: true
+    })
+  } catch {}
+}
+
 const loadCoverPopupUrl = (target: BrowserWindow) => {
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    target.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/miniPlayerCover.html`)
-    return
+    return target.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/miniPlayerCover.html`)
   }
-  target.loadFile(path.join(__dirname, '../renderer/miniPlayerCover.html'))
+  return target.loadFile(path.join(__dirname, '../renderer/miniPlayerCover.html'))
 }
 
 const createCoverPopupWindow = () => {
@@ -182,18 +193,26 @@ const createCoverPopupWindow = () => {
   target.setMenu(null)
   target.webContents.on('render-process-gone', (_event, details) => {
     log.error('[mini-player-cover] render-process-gone', details)
+    if (coverPopupWindow === target) destroyCoverPopup()
   })
-  target.webContents.on('did-fail-load', (_event, code, desc, url) => {
+  target.webContents.on('did-fail-load', (_event, code, desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return
     log.error('[mini-player-cover] did-fail-load', { code, desc, url })
+    if (coverPopupWindow === target) destroyCoverPopup()
   })
   target.on('closed', () => {
     if (coverPopupWindow === target) {
       coverPopupWindow = null
       latestPayload = null
+      coverPopupMenuOpen = false
       stopCoverPopupAutoHideMonitor()
+      notifyMiniPopupHidden()
     }
   })
-  loadCoverPopupUrl(target)
+  void loadCoverPopupUrl(target).catch((error) => {
+    log.error('[mini-player-cover] load failed', error)
+    if (coverPopupWindow === target) destroyCoverPopup()
+  })
   const mini = getMiniWindow()
   if (isUsableWindow(mini)) {
     const zoom = mini.webContents.getZoomFactor()
@@ -224,16 +243,26 @@ const applyPopupBounds = (
 }
 
 export const hideCoverPopup = () => {
+  const hadActivePopup = Boolean(
+    latestPayload || (isUsableWindow(coverPopupWindow) && coverPopupWindow.isVisible())
+  )
   latestPayload = null
+  coverPopupMenuOpen = false
   stopCoverPopupAutoHideMonitor()
-  if (!isUsableWindow(coverPopupWindow)) return
-  try {
-    coverPopupWindow.hide()
-  } catch {}
+  if (isUsableWindow(coverPopupWindow)) {
+    try {
+      coverPopupWindow.hide()
+    } catch {}
+  }
+  if (hadActivePopup) notifyMiniPopupHidden()
 }
 
 const checkCoverPopupPointerPosition = () => {
   if (!latestPayload || !isUsableWindow(coverPopupWindow) || !coverPopupWindow.isVisible()) {
+    pointerOutsideHoverRegionSince = null
+    return
+  }
+  if (coverPopupMenuOpen) {
     pointerOutsideHoverRegionSince = null
     return
   }
@@ -275,7 +304,9 @@ const startCoverPopupAutoHideMonitor = () => {
 }
 
 export const destroyCoverPopup = () => {
+  const hadActivePopup = Boolean(latestPayload || isUsableWindow(coverPopupWindow))
   latestPayload = null
+  coverPopupMenuOpen = false
   stopCoverPopupAutoHideMonitor()
   contentSize = defaultContentSize()
   const target = coverPopupWindow
@@ -285,6 +316,7 @@ export const destroyCoverPopup = () => {
       target.destroy()
     } catch {}
   }
+  if (hadActivePopup) notifyMiniPopupHidden()
 }
 
 export const repositionCoverPopup = (windowBounds?: Rectangle) => {
@@ -306,6 +338,7 @@ export const showCoverPopup = (rawPayload: unknown) => {
     })
     return true
   }
+  if (coverPopupWindow.webContents.isLoading()) return true
   if (!applyPopupBounds(payload)) return false
   showInactive(coverPopupWindow)
   startCoverPopupAutoHideMonitor()
@@ -346,6 +379,10 @@ export const bindMiniPlayerCoverPopup = (params: {
     applyPopupBounds(latestPayload, null, { notify: false, raise: false })
   })
   ipcMain.on(MINI_PLAYER_CHANNELS.coverPopupPointer, (_event, payload: unknown) => {
+    if (isRecord(payload) && typeof payload.menuOpen === 'boolean') {
+      coverPopupMenuOpen = payload.menuOpen
+      if (coverPopupMenuOpen) pointerOutsideHoverRegionSince = null
+    }
     const mini = getMiniWindow()
     if (!isUsableWindow(mini)) return
     try {

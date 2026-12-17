@@ -11,10 +11,15 @@ import {
   createSongBeatGridMapV2FromRekordboxEntries,
   createSongBeatGridMapV2FromFixedGrid
 } from '@shared/songBeatGridMapV2'
-import { RendererFilePathSet } from '@renderer/utils/filePathComparison'
+import { RendererFilePathSet, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import confirm from '@renderer/components/confirmDialog'
 import externalLibraryTargetDialog from '@renderer/components/externalLibraryTargetDialog'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import emitter from '@renderer/utils/mitt'
+import {
+  clearRekordboxSourceCachesByPrefix,
+  setCachedRekordboxSourceTree
+} from '@renderer/utils/rekordboxLibraryCache'
 import { t } from '@renderer/utils/translate'
 import type { ExternalLibraryMutationResponse, ExternalLibraryKind } from '@shared/externalLibrary'
 import type { ExternalTrackMetadata } from '@shared/externalLibrary'
@@ -22,7 +27,7 @@ import type { ExternalLibraryImportRequest } from '@shared/externalLibrary'
 import type { ExternalLibrarySourceProbe } from '@shared/externalLibrary'
 import type { RekordboxDesktopPlaylistSuccessSummary } from '@shared/rekordboxDesktopPlaylist'
 import { isExternalDjPlaybackSource } from './externalDjPlaybackSource'
-import type { ISongInfo } from '../../../types/globals'
+import type { IPioneerPlaylistTreeNode, ISongInfo } from '../../../types/globals'
 import { ensureExternalTrackStorageDirConfigured } from '@renderer/utils/rekordboxTrackStorage'
 
 type ExternalLibraryPlaylistWriteResult = ExternalLibraryMutationResponse['summary'] &
@@ -73,6 +78,72 @@ export const openExternalLibraryPlaylistForSelectedTracks = async (
 
 const hasMissingAudio = (tracks: ISongInfo[]) =>
   tracks.some((track) => !track.filePath?.trim() || track.fileMissing)
+
+const findPlaylistIdByExternalId = (
+  nodes: IPioneerPlaylistTreeNode[],
+  externalId: string
+): number => {
+  if (!externalId) return 0
+  for (const node of nodes) {
+    if (!node.isFolder && node.externalId === externalId) return node.id
+    const childMatch = findPlaylistIdByExternalId(node.children || [], externalId)
+    if (childMatch) return childMatch
+  }
+  return 0
+}
+
+const refreshExternalLibraryAfterWrite = async (params: {
+  kind: ExternalLibraryKind
+  sourcePath: string
+  playlistId?: number
+  externalId?: string
+}) => {
+  const { kind, sourcePath, externalId } = params
+  const prefix = `external-library::${kind}::`
+  clearRekordboxSourceCachesByPrefix(prefix)
+  const runtime = useRuntimeStore()
+  let resolvedPlaylistId = Number(params.playlistId || 0)
+
+  const isSelectedExternal = () =>
+    runtime.externalDjLibrary.selectedKind === kind &&
+    sameRendererFilePath(runtime.externalDjLibrary.selectedSourcePath, sourcePath)
+
+  if (isSelectedExternal()) {
+    try {
+      const result = (await window.electron.ipcRenderer.invoke('external-library:load-tree', {
+        kind,
+        path: sourcePath
+      })) as { treeNodes?: IPioneerPlaylistTreeNode[] }
+      const treeNodes = Array.isArray(result?.treeNodes) ? result.treeNodes : []
+      if (!resolvedPlaylistId && externalId) {
+        resolvedPlaylistId = findPlaylistIdByExternalId(treeNodes, externalId)
+      }
+      if (isSelectedExternal()) {
+        const sourceKey =
+          runtime.externalDjLibrary.selectedSourceKey ||
+          runtime.pioneerDeviceLibrary.selectedSourceKey ||
+          sourcePath
+        setCachedRekordboxSourceTree(`${prefix}${sourceKey}`, treeNodes, {
+          selectedPlaylistId: resolvedPlaylistId || runtime.pioneerDeviceLibrary.selectedPlaylistId
+        })
+        runtime.pioneerDeviceLibrary.treeNodes = treeNodes
+        if (resolvedPlaylistId) {
+          runtime.pioneerDeviceLibrary.selectedPlaylistId = resolvedPlaylistId
+        }
+        runtime.pioneerDeviceLibrary.loading = false
+      }
+    } catch {}
+  }
+
+  emitter.emit('rekordbox-desktop:playlist-content-changed', prefix)
+  emitter.emit('dj-library:refresh-selected-playlist', {
+    sourceKind: kind,
+    sourceKey: isSelectedExternal() ? runtime.externalDjLibrary.selectedSourceKey : undefined,
+    playlistId: resolvedPlaylistId || undefined,
+    externalId: externalId || undefined,
+    skipSavedFilter: true
+  })
+}
 
 async function writeExternalLibraryPlaylist(
   params: ExternalLibraryPlaylistWriteParams,
@@ -260,6 +331,12 @@ async function writeExternalLibraryPlaylist(
       }
     }
   }
+  await refreshExternalLibraryAfterWrite({
+    kind,
+    sourcePath,
+    playlistId: Number(response.summary.playlistId || 0),
+    externalId: target.target.externalId
+  })
   await confirm({
     title: t(
       kind === 'serato' ? 'library.externalWriteSuccessTitle' : `library.${kind}WriteSuccessTitle`

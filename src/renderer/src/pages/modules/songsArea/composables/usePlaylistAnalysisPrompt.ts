@@ -41,6 +41,8 @@ type SongsAreaAnalysisState = {
 
 type ManualBatchEndPayload = {
   batchId?: string
+  canceled?: boolean
+  failed?: number
 }
 
 type OpenSongListAnalysisPromptOptions = {
@@ -51,7 +53,14 @@ type OpenSongListAnalysisPromptOptions = {
 const normalizeFilePathKey = (filePath: string) =>
   normalizeFilePathForComparison(filePath, isCurrentRendererWindowsPathPlatform())
 
-const pendingPlaylistPrompts = new Map<string, () => boolean>()
+type PendingPlaylistPromptEntry = {
+  isCurrent: () => boolean
+  force: boolean
+  manual: boolean
+  promoteManual: () => void
+}
+
+const pendingPlaylistPrompts = new Map<string, PendingPlaylistPromptEntry>()
 let previousPlaylistPrompt: Promise<void> = Promise.resolve()
 
 export function usePlaylistAnalysisPrompt({
@@ -151,7 +160,11 @@ export function usePlaylistAnalysisPrompt({
     const songListUUID = promptOwnedManualBatches.get(batchId)
     if (!songListUUID) return
     promptOwnedManualBatches.delete(batchId)
-    if (songsAreaState.songListUUID !== songListUUID || missingAnalysisFiles.value.length) {
+    const hadIncompleteResult =
+      payload?.canceled === true ||
+      (typeof payload?.failed === 'number' && payload.failed > 0) ||
+      (songsAreaState.songListUUID === songListUUID && missingAnalysisFiles.value.length > 0)
+    if (hadIncompleteResult) {
       markDismissedSongList(songListUUID)
     } else {
       clearDismissedSongList(songListUUID)
@@ -189,9 +202,28 @@ export function usePlaylistAnalysisPrompt({
       playlistRevision.value === revision &&
       songsAreaState.songListUUID === songListUUID &&
       !shouldSkipAnalysisPrompt(songListUUID)
-    if (!isCurrent() || pendingPlaylistPrompts.get(songListUUID)?.()) return
-    pendingPlaylistPrompts.set(songListUUID, isCurrent)
+    if (!isCurrent()) return
+    const existing = pendingPlaylistPrompts.get(songListUUID)
+    if (existing?.isCurrent()) {
+      if (force) existing.force = true
+      if (manual) {
+        existing.manual = true
+        existing.promoteManual()
+      }
+      return
+    }
     const request = { isCurrent, manual }
+    const entry: PendingPlaylistPromptEntry = {
+      isCurrent,
+      force,
+      manual,
+      promoteManual: () => {
+        if (pendingPrompt.value === request) {
+          pendingPrompt.value = { isCurrent, manual: true }
+        }
+      }
+    }
+    pendingPlaylistPrompts.set(songListUUID, entry)
     pendingPrompt.value = request
     const previous = previousPlaylistPrompt
     let releasePrompt!: () => void
@@ -209,7 +241,7 @@ export function usePlaylistAnalysisPrompt({
         clearDismissedSongList(songListUUID)
         return
       }
-      if (!force && isDismissedSongList(songListUUID)) return
+      if (!entry.force && isDismissedSongList(songListUUID)) return
 
       const availableFiles = await filterManualBatchPendingFiles(missingFilesForEvaluation)
       if (!isCurrent()) return
@@ -247,8 +279,8 @@ export function usePlaylistAnalysisPrompt({
       if (isCurrent() && missingAnalysisFiles.value.length) markDismissedSongList(songListUUID)
       console.error('queue playlist analysis failed', error)
     } finally {
-      if (pendingPrompt.value === request) pendingPrompt.value = undefined
-      if (pendingPlaylistPrompts.get(songListUUID) === isCurrent) {
+      if (pendingPrompt.value?.isCurrent === isCurrent) pendingPrompt.value = undefined
+      if (pendingPlaylistPrompts.get(songListUUID) === entry) {
         pendingPlaylistPrompts.delete(songListUUID)
       }
       releasePrompt()

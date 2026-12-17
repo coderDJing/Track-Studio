@@ -25,7 +25,11 @@ export const canEditSongCues = (song: ISongInfo | null | undefined) =>
  * 提交一次 U 盘曲目编辑并处理共享分析文件确认；失败时抛出错误，由调用方决定如何提示。
  * 返回 null 表示用户取消了共享分析文件确认。
  */
-export const requestPioneerUsbSongEdit = async (song: ISongInfo, edit: PioneerUsbSongEdit) => {
+export const requestPioneerUsbSongEdit = async (
+  song: ISongInfo,
+  edit: PioneerUsbSongEdit,
+  options?: { emitChanged?: boolean }
+) => {
   if (!isEditablePioneerUsbSong(song) || !song.pioneerUsbSource) return null
   const request = {
     source: { ...song.pioneerUsbSource },
@@ -53,7 +57,9 @@ export const requestPioneerUsbSongEdit = async (song: ISongInfo, edit: PioneerUs
     response = await save(response.sharedAnalysisRevision)
   }
   if (!response.ok) throw new Error(response.error)
-  emitter.emit('pioneerUsb/changed', { rootPath: song.pioneerUsbSource.rootPath })
+  if (options?.emitChanged !== false) {
+    emitter.emit('pioneerUsb/changed', { rootPath: song.pioneerUsbSource.rootPath })
+  }
   return response.result
 }
 

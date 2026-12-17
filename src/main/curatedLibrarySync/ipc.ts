@@ -63,7 +63,46 @@ const readQuotaCache = () => {
   }
 }
 
-const buildOverview = async (): Promise<CuratedLibrarySyncOverview> => {
+const REMOTE_STATUS_CACHE_TTL_MS = 15_000
+type RemoteStatusSnapshot = Awaited<ReturnType<typeof fetchCuratedLibraryStatus>>
+let cachedRemoteStatus: {
+  userKey: string
+  fetchedAt: number
+  status: RemoteStatusSnapshot
+} | null = null
+let remoteStatusInFlight: { userKey: string; promise: Promise<RemoteStatusSnapshot> } | null = null
+
+const fetchCuratedLibraryStatusDeduplicated = async (
+  userKey: string
+): Promise<RemoteStatusSnapshot> => {
+  const now = Date.now()
+  if (
+    cachedRemoteStatus &&
+    cachedRemoteStatus.userKey === userKey &&
+    now - cachedRemoteStatus.fetchedAt < REMOTE_STATUS_CACHE_TTL_MS
+  ) {
+    return cachedRemoteStatus.status
+  }
+  if (remoteStatusInFlight && remoteStatusInFlight.userKey === userKey) {
+    return remoteStatusInFlight.promise
+  }
+  const promise = fetchCuratedLibraryStatus()
+    .then((status) => {
+      cachedRemoteStatus = { userKey, fetchedAt: Date.now(), status }
+      return status
+    })
+    .finally(() => {
+      if (remoteStatusInFlight?.promise === promise) {
+        remoteStatusInFlight = null
+      }
+    })
+  remoteStatusInFlight = { userKey, promise }
+  return promise
+}
+
+const buildOverview = async (options?: {
+  includeRemote?: boolean
+}): Promise<CuratedLibrarySyncOverview> => {
   const cached = readQuotaCache()
   const conflicts = parseConflictItems(readCuratedLibrarySyncConflicts())
   const failures = parseFailureItems(readCuratedLibrarySyncFailures())
@@ -82,24 +121,33 @@ const buildOverview = async (): Promise<CuratedLibrarySyncOverview> => {
     is.dev
   )
   if (!userKey) {
+    cachedRemoteStatus = null
     return withActivity({
       ...cachedOverview,
       liveConnected: false
     })
   }
   // 首次静默上传时云端快照还是 0 首；不要每次刷新都打 status，以免把设置页卡住。
-  if (isCuratedLibrarySyncRunning()) {
+  if (options?.includeRemote === false || isCuratedLibrarySyncRunning()) {
     return withActivity(cachedOverview)
   }
   try {
-    const status = await fetchCuratedLibraryStatus()
-    writeCuratedLibrarySyncQuotaCache({
-      quotaUsedBytes: status.blobBytes,
-      quotaBytes: status.quotaBytes,
-      fileCount: status.fileCount,
-      revision: status.revision,
-      snapshotReady: status.snapshotReady
-    })
+    const status = await fetchCuratedLibraryStatusDeduplicated(userKey)
+    const changed =
+      cached.quotaUsedBytes !== status.blobBytes ||
+      cached.quotaBytes !== status.quotaBytes ||
+      cached.fileCount !== status.fileCount ||
+      cached.revision !== status.revision ||
+      cached.snapshotReady !== status.snapshotReady
+    if (changed) {
+      writeCuratedLibrarySyncQuotaCache({
+        quotaUsedBytes: status.blobBytes,
+        quotaBytes: status.quotaBytes,
+        fileCount: status.fileCount,
+        revision: status.revision,
+        snapshotReady: status.snapshotReady
+      })
+    }
     return withActivity({
       liveConnected: isCuratedLibraryLiveConnected(),
       snapshotReady: status.snapshotReady,
@@ -126,7 +174,11 @@ export const registerCuratedLibrarySyncIpc = (): void => {
   ipcMain.handle('curatedLibrarySync/isRunning', () => isCuratedLibrarySyncRunning())
   ipcMain.handle('curatedLibrarySync/isLiveConnected', () => isCuratedLibraryLiveConnected())
   ipcMain.handle('curatedLibrarySync/getStatus', () => getCuratedLibrarySyncStatus())
-  ipcMain.handle('curatedLibrarySync/getOverview', () => buildOverview())
+  ipcMain.handle('curatedLibrarySync/getOverview', (_event, rawOptions?: unknown) =>
+    buildOverview({
+      includeRemote: !(isRecord(rawOptions) && rawOptions.includeRemote === false)
+    })
+  )
   ipcMain.handle('curatedLibrarySync/clearConflicts', () => {
     writeCuratedLibrarySyncConflicts([])
     return { ok: true }

@@ -50,14 +50,22 @@ export function registerDjFrkbAnalysisHandlers() {
 
   ipcMain.handle('dj-frkb-analysis:clear', async (event, rawSource: unknown) => {
     const source = parseDjFrkbSource(rawSource)
-    if (!source) return { removed: 0 }
-    const { removed, removedFilePaths } = await clearDjFrkbSource(source)
-    if (!event.sender.isDestroyed()) {
-      for (const filePath of removedFilePaths) {
-        event.sender.send('song-waveform-updated', { filePath })
+    if (!source) return { ok: false, removed: 0, error: 'invalid-source' }
+    try {
+      const { ok, removed, removedFilePaths, error } = await clearDjFrkbSource(source)
+      if (ok && !event.sender.isDestroyed()) {
+        for (const filePath of removedFilePaths) {
+          event.sender.send('song-waveform-updated', { filePath })
+        }
+      }
+      return { ok, removed, error }
+    } catch (error) {
+      return {
+        ok: false,
+        removed: 0,
+        error: error instanceof Error ? error.message : String(error)
       }
     }
-    return { removed }
   })
 
   ipcMain.handle('dj-frkb-analysis:verify', async (_event, rawSource: unknown) => {
@@ -82,14 +90,22 @@ export function registerDjFrkbAnalysisHandlers() {
     async (event, rawSource: unknown, rawPaths: unknown) => {
       const source = parseDjFrkbSource(rawSource)
       const paths = parseFilePaths(rawPaths)
-      if (!source || !paths.length) return { removed: 0 }
-      const removedFilePaths = await restoreDjFrkbTracks(source, paths)
-      if (!event.sender.isDestroyed()) {
-        for (const filePath of removedFilePaths) {
-          event.sender.send('song-waveform-updated', { filePath })
+      if (!source || !paths.length) return { ok: false, removed: 0 }
+      try {
+        const result = await restoreDjFrkbTracks(source, paths)
+        if (result.ok && !event.sender.isDestroyed()) {
+          for (const filePath of result.removedFilePaths) {
+            event.sender.send('song-waveform-updated', { filePath })
+          }
+        }
+        return { ok: result.ok, removed: result.removedFilePaths.length, error: result.error }
+      } catch (error) {
+        return {
+          ok: false,
+          removed: 0,
+          error: error instanceof Error ? error.message : String(error)
         }
       }
-      return { removed: removedFilePaths.length }
     }
   )
 }

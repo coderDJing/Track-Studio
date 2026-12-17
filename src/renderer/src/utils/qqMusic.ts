@@ -189,9 +189,14 @@ export async function importQqTracks(
         emitter.emit('songsArea/clipboardHint', { message: t('library.addToSet') })
       }
       const addedCount = Math.max(0, Number(result.added || 0))
+      const addedMids = Array.isArray(result.addedMids)
+        ? result.addedMids
+        : addedCount >= mids.length
+          ? [...mids]
+          : []
       return {
         canceled: false,
-        succeededMids: addedCount >= mids.length ? [...mids] : mids.slice(0, addedCount),
+        succeededMids: addedMids,
         succeededCount: addedCount
       }
     }
@@ -406,3 +411,4 @@ export const qqDownloadIssues = ref(new Map<string, QqDownloadIssue>())
 export const qqLibraryRequest = ref<{ action: 'downloaded' | 'sync' | 'logout' | 'login' } | null>(
   null
 )
+export const qqLibraryImporting = ref(false)
