@@ -79,7 +79,7 @@ const fullView = computed(() => (props.en ? 'Full view' : '全景'))
         en ? 'Full image' : '查看原图'
       }}</a>
       <small class="capture-info">
-        {{ en ? 'Captured on Windows' : 'Windows 实机截图' }} · 1.3.0 RC · 2026-12-17 ·
+        {{ en ? 'Captured on Windows' : 'Windows 实机截图' }} · 2.0.0 · 2026-12-17 ·
         <a href="#music-credits">{{ en ? 'Music credits' : '曲目与授权' }}</a>
       </small>
     </figcaption>
