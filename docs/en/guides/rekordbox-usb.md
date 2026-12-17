@@ -12,6 +12,8 @@ If your gig USB holds a set you want in your local collection, open the device p
 2. Right-click the device playlist. Choose **Copy to Filter Library** if you still want to audition the selection, or **Copy to Curated Library** for tracks you already want to keep.
 3. Open the destination playlist and load a track you marked on the USB. Its **Hot Cues, Memory Cues, and loops** come with it, so you can jump straight to a familiar mix point.
 
+<ProductShot kind="usb" alt="Five tracks on a rekordbox USB playlist with waveforms, tempo and key" />
+
 ## Editing the USB playlist
 
 To reorder tracks, create or move playlists, or edit cues on the device, close rekordbox first and open the device playlist in Track Studio. If a drive contains both **Device Library** and **OneLibrary**, use the drive menu to merge, sync, and review conflicts side by side.
@@ -23,4 +25,4 @@ Re-analysis results are saved to `.frkb/analysis/` on the drive without automati
 - **Sidebar Performance History tab**: Browse the play-order snapshot recorded by the CDJs (read-only; never modifies the USB). To import a session into an existing SET playlist or delete a session from the USB, right-click the drive, choose **View Performance History**, and click **Add to SET**.
 - **Sidebar Recordings tab**: Browse and audition `.wav` recordings under `PIONEER REC` and import them into Track Studio’s Recording Library.
 
-[See the USB playlist example](../index.md#usb)
+[See supported DJ libraries](../index.md#sources)

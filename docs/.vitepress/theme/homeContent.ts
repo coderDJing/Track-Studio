@@ -1,291 +1,238 @@
 export const zhHome = {
-  nav: ['演出准备', '完整功能', '下载'],
-  title: ['终结混乱的', 'DJ 音频工作站'],
-  intro: '从一批新歌里挑出想放的，用双轨试好衔接，再把曲序排成下一场 SET 或 Mixtape。',
-  original: '查看原图',
-  heroAlt: [
-    'Track Studio 双轨工作区，上轨为主轨，下轨已开启 Beat Sync，两轨带外侧段落条的拍线在 128 BPM 下对齐；下方为筛选库与我的标签、分析锁列',
-    'Mixtape Studio 工作区截图，展示双主轨 16 小节交接与音量/低频曲线、采样轨转场音效、全局 BPM 速度线及下方交接面板'
-  ],
-  steps: ['Mixtape 混音', '筛选曲库', '双轨试听'],
-  dedup: {
-    title: '文件名改过，这首歌还重复吗？',
-    body: '同一份音频可能散在几个歌单里，封面和标签也各不相同。给歌单做指纹去重，可以按音频内容找出多余副本。',
-    notes: [
-      [
-        '两种比对方式',
-        '想识别换过标签的副本时选音频内容哈希。只想找完全相同的文件时选整文件哈希。'
-      ],
-      [
-        '移除后还能找回',
-        '完成后可查看扫描数和移除数。移除的曲目进入回收站，可以恢复到原歌单或另选目标歌单。'
-      ]
-    ],
-    caption: 'Dance Selections 歌单 · 添加一份副本后，查看桌面版的去重结果'
+  nav: {
+    energy: '能量分析',
+    order: '自动排歌',
+    library: '选曲与试混',
+    features: '完整功能',
+    download: '下载'
   },
-  deckNotes: [
-    [
-      '检查节拍与段落',
-      '大波形外侧显示段落条与边界引导线。遇到速度漂移的录音，可确认目标 BPM 并另存校正副本；支持 ±12 半音移调试听。'
-    ],
-    [
-      '找下一首与标记',
-      '打开「找下一首」按调速范围与能量走向筛歌，并直接在概览波形点击试听；每轨提供 8 个 Hot Cue、Memory Cue 与 Loop。'
-    ],
-    [
-      '留下试混',
-      '默认开启 Beat Sync，配合 -6 LUFS 自动增益、交叉推子和三段 EQ 试过渡。满意时把双轨输出录成 WAV 存进独立录音库。'
-    ]
-  ],
-  mixNotes: [
-    [
-      '带去演出',
-      'SET 支持自动排歌、锁定排歌块与演出前解码体检，可导出带序号和 M3U8 的文件夹、.frkbset 离线包或直接写入 DJ 曲库。'
-    ],
-    [
-      '发布连续混音',
-      '2 条主轨配采样轨与口播轨，内置转场预设、冲突避让、53 种 DJ 效果器与 VST3 机架；支持 WAV/FLAC/MP3、1080p MP4 视频、分轨总线及 Ableton/DJ 工程导出。'
-    ]
-  ],
-  stem: {
-    title: '只想留下人声，或单独拿出鼓组？',
-    body: '在单曲的 Stem 工作台里，用 Demucs 把一首歌分成人声、鼓组、贝斯和其他伴奏四轨。准备过渡时，可以逐轨试听，再决定哪些声部要用。',
-    notes: [
-      ['导出分轨', '选好声部后导出 WAV，在其他制作软件中继续编辑。'],
-      [
-        '按需下载模型',
-        '基础模型（htdemucs）与可选超高质量模型（htdemucs_ft）均按需下载；Windows 支持 CUDA/XPU/DirectML，Apple Silicon 支持 MPS。'
-      ]
-    ],
-    caption: '《Disco Medusae》实测分轨 · 鼓和贝斯清晰，人声轨接近静音'
-  },
-  usb: {
-    title: '插上演出 U 盘，看见原来的歌单。',
-    body: '直接展开 rekordbox 或 Engine DJ 的本机库与 U 盘目录树，查看曲序、波形与标记。Device Library、OneLibrary 与 Engine Library 都能读取。',
-    notes: [
-      [
-        '从设备挑歌与核对',
-        '把 U 盘曲目复制到本地库时保留 Hot Cue、Memory Cue 和 Loop。rekordbox U 盘支持双库合并同步与冲突对照，也可浏览导入 PIONEER REC 录音。'
-      ],
-      [
-        '整理与写回 U 盘',
-        '支持调整 U 盘曲序、编排同盘曲目及编辑 Cue 与网格；重新分析结果保存在盘内 .frkb/analysis/，并可写回拍格/BPM、调性与备注标签块。'
-      ]
-    ],
-    caption: 'rekordbox U 盘示例 · Dance Selections 曲目列表'
-  },
-  cloudTitle: '换一台电脑，接着准备。',
-  cloud: [
-    [
-      '精选库与 SET 同步',
-      '双向同步精选库与 SET 库的歌单树、音频与分析数据；SET 同步覆盖按槽位 Hot Cue、排歌块与分析锁。',
-      '搜索、发现与同步'
-    ],
-    [
-      '网易云曲库',
-      '扫码浏览「我喜欢的音乐」、自建与收藏歌单及专辑。下载后复制到本地可先比对指纹，跳过已有曲目。',
-      '网易云曲库'
-    ],
-    [
-      'QQ 音乐',
-      '支持 QQ、微信或 QQ 音乐 App 扫码登录，浏览歌单与专辑并试听或下载（最高可用 / FLAC / MP3）。',
-      'qq-音乐曲库'
-    ],
-    [
-      'iCloud Drive',
-      '在 macOS 侧栏浏览 iCloud 文件夹。仅存于云端的音频会在试听或复制时按需下载。',
-      'icloud-drive-仅-macos'
-    ]
-  ],
-  library: {
-    title: '把想放的歌，留在精选库。',
-    body: '新歌先放进筛选库，用智能歌单、我的标签与全局暂存箱快速归类。软件里的歌单，对应的就是磁盘上的文件夹。'
-  },
-  decks: {
-    title: '这两首歌，接得上吗？',
-    body: '上轨《EDM Detection Mode》以 128 BPM 播放。下轨《Electrodoodle》原速为 120 BPM，开启 Beat Sync 后跟随上轨。点播放或拖动波形，观察两轨对齐的拍线。',
-    label: '双轨横推 · 波形演示',
-    note: '可拖动波形和交叉推子，演示为静音'
-  },
-  set: {
-    title: '排好曲序，再把过渡做细。',
-    body: '用 SET 歌单安排出场顺序、自动排歌并估算演出时长。制作 Mixtape 时，在双主轨与采样/口播轨上打磨过渡、自动化和母带响度，再一键导出。',
-    link: '查看 Mixtape 与 Stem 功能'
-  },
-  explore: '接入你已有的曲库',
-  integrations: [
-    [
-      'rekordbox',
-      '读取本机与 U 盘歌单，支持 U 盘双库合并、录音导入与分析写回。',
-      'rekordbox-本机与-u-盘曲库集成'
-    ],
-    [
-      'Engine DJ',
-      '浏览与编辑本机歌单、写入专用曲目目录，并支持 Denon/Engine U 盘编排与写回。',
-      'engine-dj-本机与-u-盘曲库集成'
-    ],
-    ['Serato', '浏览和编辑 Crate，把选好的曲目写入 Serato 曲库。', 'serato-曲库集成'],
-    ['Traktor', '读取原生网格，调整歌单顺序并写入 Traktor。', 'traktor-曲库集成']
-  ],
-  all: '全部功能与使用说明',
-  finale: '下一场，从你的曲库开始。',
-  support: 'Windows 10 及以上（x64） · macOS 12 及以上',
-  win: '下载 Windows 版',
-  mac: '下载 macOS 版',
-  or: '或',
-  license: '源码公开 · 非商业许可',
   appearance: ['切换到深色', '切换到浅色'],
-  features: '/features',
-  mixAnchor: 'mixtape-与-stem-工作流'
-}
-export const enHome: typeof zhHome = {
-  nav: ['Workflow', 'Features', 'Download'],
-  title: ['End the Chaos.', 'The Ultimate DJ Audio Workspace.'],
-  intro:
-    'Pick the keepers from a fresh crate, try transitions on two decks, and arrange your next SET or Mixtape.',
-  original: 'View full image',
-  heroAlt: [
-    'Track Studio dual-deck workspace with the top deck as master and the lower deck beat-synced at 128 BPM with outer phrase rails above the Filter library, waveform previews, My Tags, and analysis locks.',
-    'Mixtape Studio screenshot showing a 16-bar transition with volume and low-EQ curves across two main decks, sample-lane SFX, an expanded BPM tempo ramp, and the Transition Inspector below'
+  intro: '为 DJ 打造的曲库管理与混音工作站',
+  libraryAlt:
+    'Track Studio 双轨横推主界面，三频与联结面板已展开，两首歌在 128 BPM 下对齐，下方为曲库',
+  compatible: '可接入的 DJ 曲库',
+  sources: [
+    ['rekordbox', 'rekordbox-本机与-u-盘曲库集成'],
+    ['Engine DJ', 'engine-dj-本机与-u-盘曲库集成'],
+    ['Serato', 'serato-曲库集成'],
+    ['Traktor', 'traktor-曲库集成']
   ],
-  steps: ['Mixtape Studio', 'Curate', 'Compare decks'],
-  dedup: {
-    title: 'Different filenames. Same recording?',
-    body: 'A track can turn up in several crates with different artwork or tags. Run fingerprint deduplication on a playlist to find extra copies by audio content.',
-    notes: [
-      [
-        'Choose what to compare',
-        'Use an audio-content hash to catch copies with edited tags. Use a whole-file hash to find byte-for-byte duplicates.'
-      ],
-      [
-        'Recover a removed track',
-        'Review the scanned and removed counts. Removed tracks go to the recycle bin and can be restored to the original playlist or another target.'
-      ]
-    ],
-    caption:
-      'Dance Selections · Confirm to see the desktop result for a playlist with one extra copy'
+  energy: {
+    label: '能量分析',
+    title: '同样是 128 BPM，',
+    question: '哪首更推？',
+    body: '两首歌同为 B♭ 小调，Drop 冲击都是 86。从《I Want Your Soul》接到《Tell Me What You Want》，律动评分从 37 升到 67，持续推动力也更强。',
+    driving: '持续推动力',
+    curve: '整首歌的能量变化',
+    alt: '并排对比两首示例曲的能量面板，查看舞池能量、律动、持续推动力和段落动态',
+    more: '了解能量与段落分析',
+    anchor: '能量与段落分析'
   },
-  deckNotes: [
-    [
-      'Check grids and phrases',
-      'Inspect outer phrase rails and boundary guides alongside the detail waveform. Repair drifting BPM to a copy and audition ±12 semitone pitch shifts.'
-    ],
-    [
-      'Find next track and cues',
-      'Use Find Next Track by tempo range and energy direction, with click-to-audition overview waveforms. Each deck offers eight Hot Cues, Memory Cues, and loops.'
-    ],
-    [
-      'Keep a rehearsal take',
-      'Beat Sync starts enabled alongside -6 LUFS auto-gain, crossfader, and three-band EQ. Record the dual-deck output as WAV into a dedicated recording library.'
-    ]
-  ],
-  mixNotes: [
-    [
-      'Take a SET to a gig',
-      'Auto-order SETs with locked blocks and run full-decode pre-gig checks. Export numbered folders with M3U8 playlists, .frkbset packages, or write straight to DJ libraries.'
-    ],
-    [
-      'Publish a continuous mix',
-      'Two main deck lanes plus sample and voiceover lanes, 19 transition presets, clash fixes, 53 DJ FX, and a VST3 rack. Export WAV/FLAC/MP3, 1080p MP4 video, buses, and Ableton or DJ sets.'
-    ]
-  ],
-  stem: {
-    title: 'Keep the vocal. Isolate the drums.',
-    body: 'Open a track in the Stem workbench to separate vocals, drums, bass, and other instruments with Demucs. Audition individual parts before choosing what to bring into a transition.',
-    notes: [
-      ['Export stems', 'Save the parts you need as WAV files for editing in another application.'],
-      [
-        'On-demand models',
-        'Download the base (htdemucs) or optional ultra (htdemucs_ft) model when needed. Windows supports CUDA/XPU/DirectML; Apple Silicon supports MPS.'
-      ]
-    ],
-    caption:
-      'Disco Medusae · The separated drums and bass stand out. The vocal stem is nearly silent.'
+  order: {
+    label: '自动排歌',
+    title: '让整场 SET 逐渐升温',
+    body: '选「渐强」和「速度与能量优先」，看看这三首歌怎么接。从《I Want Your Soul》排到《Low Rider》，速度只快了 1 BPM，持续推动力从 77 升到 84，再到 92。',
+    lock: '有几首歌已经试混得很顺？锁成一组，自动排歌时就会一起移动，组内顺序不变。压轴曲也能单独锁定。',
+    modes: ['平稳', '渐强', '渐弱', '冲顶', '波浪'],
+    alt: '自动排歌的渐强预览，三首曲目按持续推动力 77、84、92 排列，速度从 128 到 129 BPM',
+    more: '查看 SET 编排方法',
+    anchor: 'set-编排与演出前检查'
   },
-  usb: {
-    title: 'Plug in the USB. Open your playlists.',
-    body: 'Browse rekordbox or Engine DJ desktop and USB drives with track order, waveforms, and markers intact. Device Library, OneLibrary, and Engine Library are all supported.',
-    notes: [
-      [
-        'Bring tracks in and sync',
-        'Hot Cues, Memory Cues, and loops carry over when copied locally. Merge or sync rekordbox Device Library and OneLibrary with conflict review, and import PIONEER REC recordings.'
-      ],
-      [
-        'Edit and write back',
-        'Reorder playlists, arrange existing same-USB tracks, and edit cues and grids. Re-analysis stays in .frkb/analysis/ on the drive, with optional write-back for grids, key, and comment tags.'
-      ]
-    ],
-    caption: 'Example rekordbox USB library · Dance Selections track list'
-  },
-  cloudTitle: 'Pick up on another computer.',
-  cloud: [
-    [
-      'Curated & SET sync',
-      'Two-way sync for Curated and SET libraries—trees, audio, and analysis, plus per-slot Hot Cues, locked blocks, and analysis locks for SETs.',
-      'search-discovery-and-sync'
-    ],
-    [
-      'NetEase Cloud Music',
-      'Browse liked tracks, playlists, and saved albums from the sidebar. Check fingerprints when importing to skip existing tracks.',
-      'netease-cloud-music-library'
-    ],
-    [
-      'QQ Music',
-      'Sign in with QQ, WeChat, or QQ Music QR codes to browse playlists and albums, audition streams, and download best available, FLAC, or MP3.',
-      'qq-music-library'
-    ],
-    [
-      'iCloud Drive',
-      'On macOS, browse iCloud folders and download cloud-only audio when you audition it or copy it locally.',
-      'icloud-drive-macos-only'
-    ]
-  ],
   library: {
-    title: 'Build a crate worth playing.',
-    body: 'Start in the Filter library, then sort with smart playlists, My Tags, and the global Crate. Each playlist maps directly to a folder on disk.'
+    title: '把散在各处的歌攒成一场',
+    body: '从本地歌单、DJ 曲库和 U 盘把候选曲拖进暂存箱。给新歌标上「暖场」或「高能推进」，智能歌单就能按标签、速度和调性把它们挑出来。',
+    alt: '筛选库中的曲目波形、自定义标签和 Hot Cue 标记'
   },
   decks: {
-    title: 'Find where the next track comes in.',
-    body: 'EDM Detection Mode sets the tempo at 128 BPM. Beat Sync brings Electrodoodle up from 120 BPM to match. Press play or drag a waveform to follow the aligned beat grids.',
-    label: 'Dual-deck waveform demo',
-    note: 'Drag the waveforms or crossfader. Audio is muted.'
+    title: '临场换方向，找下一首',
+    body: '想让舞池缓一缓？用「找下一首」在当前歌单里挑能量更低、调性合适的歌，隐藏今晚放过的曲目。点 Hot Cue 试听，再用双轨同步节拍，试一次过渡。',
+    alt: '双轨横推的高、中、低频按钮、联结开关和同步波形'
   },
-  set: {
-    title: 'Sequence the set. Shape the transitions.',
-    body: 'Arrange a SET playlist, auto-order tracks, and estimate duration. For a Mixtape, shape transitions, automation, and master loudness across two main lanes plus sample and voiceover lanes.',
-    link: 'Explore Mixtape and stems'
+  mix: {
+    detail:
+      '在双轨上试好接法，再到时间线上编排整套混音。把两首歌叠上 16 小节，画出音量和低频曲线，决定在哪一拍换掉贝斯。',
+    video: '视频导出',
+    alt: 'Mixtape Studio 中两首歌的 16 小节过渡、音量和低频曲线以及采样轨',
+    title: '让下一首慢慢提速',
+    body: '在主控速度轨上画一段线性加速，或只给这次转场解除同步。工程里修正过的拍格不会改动曲库里的原版。'
   },
-  explore: 'Work with your existing library',
-  integrations: [
-    [
-      'rekordbox',
-      'Browse desktop and USB playlists, merge dual USB libraries, import recordings, and write analysis back.',
-      'rekordbox-desktop-and-usb-library-integration'
-    ],
-    [
-      'Engine DJ',
-      'Browse and edit desktop playlists, write tracks into a dedicated folder, and work with Denon/Engine USB drives.',
-      'engine-dj-desktop-and-usb-library-integration'
-    ],
-    [
-      'Serato',
-      'Browse and edit crates, and write selected tracks into your Serato library.',
-      'serato-library-integration'
-    ],
-    [
-      'Traktor',
-      'Read native beat grids, reorder playlists, and write tracks into Traktor.',
-      'traktor-library-integration'
-    ]
-  ],
-  all: 'All features and usage notes',
-  finale: 'Your next set starts here.',
-  support: 'Windows 10 or later (x64) · macOS 12 or later',
-  win: 'Download for Windows',
-  mac: 'Download for macOS',
-  or: 'or',
-  license: 'Source available · Noncommercial license',
+  transition: {
+    title: '两首歌的低频打架了？',
+    body: '转场体检能找出贝斯重叠、人声冲突的位置。试试低频交换，或从 19 套转场预设里换一种接法。'
+  },
+  stem: {
+    label: 'Stem 分轨',
+    title: '留下人声，换一套鼓',
+    body: '把一首歌拆成人声、鼓组、贝斯和其他伴奏，逐轨试听。在 Mixtape 里试试把上一首的人声多留几拍，让下一首的鼓组提前进来。',
+    export: '想接着做自己的 Edit？单独导出 WAV 分轨，或把整套混音导成 Ableton Live 工程。',
+    alt: 'Disco Medusae 在 Stem 工作台中的四条分轨波形、独听和 WAV 导出选项',
+    more: '了解分轨与混音导出',
+    anchor: 'mixtape-与-stem-工作流'
+  },
+  harmony: {
+    title: '换首歌，怎么接更顺？',
+    alt: '调性轮选中 2A、3A、4A 和 3B，同时显示 Camelot 编号和传统调名'
+  },
+  collection: {
+    title: '收歌与整理',
+    lead: '下次打开歌单，\n新歌已经在里面',
+    body: '给精选库设三条规则。最近 30 天加入，124 到 128 BPM，综合能量至少 70。把它存成智能歌单，每次选歌都能看到符合条件的新面孔。',
+    note: '想再挑细一点？加上自己的「暖场」标签，或排除不想放的风格。常用的排序和显示列也能单独保存。',
+    more: '设置智能歌单',
+    alt: '智能歌单「最近入库 · 高能候选」按 124 到 128 BPM、综合能量至少 70、近 30 天筛选'
+  },
+  quality: {
+    title: '同一首歌，留哪一版？',
+    alt: 'Test24.flac 的频谱与音质检测，软件把填充到 24 位的样本标成可疑',
+    more: '查看歌单去重指南'
+  },
+  gig: {
+    title: '演出准备',
+    lead: '朋友发来一串歌名，\n直接贴成 SET',
+    body: '每行一首，连着序号一起贴。Track Studio 会去筛选库和精选库里找本地文件，按原来的顺序排好。',
+    note: '这份歌单有五首，四首直接匹配。第四首写着 Club Mix，库里只有别的版本，等你确认才会加进去。',
+    more: '了解歌单匹配',
+    alt: '粘贴五首歌创建 Midnight Disco SET，自动匹配四首，第四首 Club Mix 等待确认'
+  },
+  drives: {
+    title: '带上 U 盘，也带回昨晚的现场',
+    body: '在 rekordbox 和 Engine DJ 演出盘上预听曲目、调整曲序，修改 Cue、Loop 和拍格。回到电脑，还能从演出历史找回临时换过的歌。',
+    more: '从 rekordbox U 盘导入歌单',
+    alt: '演出盘上的曲目列表，显示预览波形、曲名、艺人、BPM 和调性',
+    libraries: '接着用熟悉的 DJ 曲库'
+  },
+  video: {
+    title: '给整套混音配上画面',
+    body: '给长视频选 16∶9，发竖屏选 9∶16。放上自己的海报和署名，选动态频谱或波形，导出带曲目字幕的 1080p MP4。',
+    note: '下一首进来前 15 秒，画面会按设置显示倒计时。发布时附上 YouTube 或 SoundCloud 章节时间表，听众想找哪首就跳到哪首。',
+    more: '查看视频与音频导出选项',
+    alt: 'Midnight Disco 视频导出预览，横屏动态频谱、霓虹紫配色和切歌倒计时'
+  },
+  all: '查看完整功能指南',
+  download: '下载 Track Studio',
+  support: 'Windows 10 及以上版本（x64）或 macOS 12 及以上版本',
+  release: '发行记录',
+  dedup: '歌单去重指南',
+  usb: '导入 U 盘歌单',
+  license: '非商业许可'
+}
+
+export const enHome: typeof zhHome = {
+  nav: {
+    energy: 'Energy',
+    order: 'Auto-order',
+    library: 'Decks',
+    features: 'All features',
+    download: 'Download'
+  },
   appearance: ['Switch to dark mode', 'Switch to light mode'],
-  features: '/en/features',
-  mixAnchor: 'mixtape-and-stem-workflow'
+  intro: 'A workspace for DJ library prep and mixing',
+  libraryAlt:
+    'Track Studio with the three-band and Link controls visible, two decks synced at 128 BPM and the library below',
+  compatible: 'Works with',
+  sources: [
+    ['rekordbox', 'rekordbox-desktop-and-usb-library-integration'],
+    ['Engine DJ', 'engine-dj-desktop-and-usb-library-integration'],
+    ['Serato', 'serato-library-integration'],
+    ['Traktor', 'traktor-library-integration']
+  ],
+  energy: {
+    label: 'Energy analysis',
+    title: 'Both at 128 BPM.',
+    question: 'Which has more drive?',
+    body: 'Both tracks are in B♭ minor and score 86 for Drop Impact. Mix from I Want Your Soul into Tell Me What You Want and the groove score jumps from 37 to 67, with more sustained drive.',
+    driving: 'Driving score',
+    curve: 'Energy over the track',
+    alt: 'Two energy panel screenshots comparing dancefloor energy, groove, drive and dynamics',
+    more: 'Explore energy and phrase analysis',
+    anchor: 'energy-and-phrase-analysis'
+  },
+  order: {
+    label: 'Auto-order tracks',
+    title: 'Build up the room',
+    body: 'Open with I Want Your Soul. Choose Build and prioritize BPM and energy. Three tracks in, the tempo has climbed just 1 BPM while the driving score goes from 77 to 84 to 92.',
+    lock: 'Got a blend you love? Lock those tracks together so they move as a pair. You can pin your closing track, too.',
+    modes: ['Steady', 'Build', 'Wind down', 'Peak', 'Wave'],
+    alt: 'Auto-order preview with three tracks moving from 128 to 129 BPM and driving scores of 77, 84 and 92',
+    more: 'Explore SET planning',
+    anchor: 'set-planning-and-pre-gig-checks'
+  },
+  library: {
+    title: 'Pull a set together',
+    body: 'Gather tracks from local playlists, DJ libraries and USB drives in the Crate. Tag new finds for warm-up or peak time and let smart playlists sort by tag, tempo and key.',
+    alt: 'Track waveforms, custom tags and Hot Cues in the Filter library'
+  },
+  decks: {
+    title: 'Hear what fits next',
+    body: 'Give the floor a breather. Filter the current playlist by energy and key in Find Next Track, hide songs you’ve played, then audition a Hot Cue. Sync the decks and try the blend.',
+    alt: 'High, mid and low band controls, the Link button and aligned waveforms on both decks'
+  },
+  mix: {
+    detail:
+      'Try a blend on two decks, then shape the full mix on the timeline. Overlap the tracks for 16 bars and draw volume and EQ curves to swap basslines on the beat you choose.',
+    video: 'Video export',
+    alt: 'Mixtape Studio showing a 16-bar transition, volume and low EQ curves, and a sample lane',
+    title: 'Ease into a faster track',
+    body: 'Draw a linear ramp on the master tempo lane or release sync for one transition. Grid edits in the project leave your library grids intact.'
+  },
+  transition: {
+    title: 'Catch a crowded transition',
+    body: 'Two basslines competing, or vocals singing over each other? Run a transition check to find the clash. Try a bass swap or pick a different blend from 19 transition presets.'
+  },
+  stem: {
+    label: 'Stem separation',
+    title: 'Keep the vocal. Swap the drums.',
+    body: 'Split a track into vocals, drums, bass and other instruments. Solo each part, then hold on to the outgoing vocal in Mixtape as you bring in the new drums.',
+    export:
+      'Making your own edit? Export stems as individual WAVs or send the full mix to Ableton Live as a project.',
+    alt: 'Disco Medusae in the Stem workspace with four waveforms, solo controls and WAV export',
+    more: 'Explore stems and mix exports',
+    anchor: 'mixtape-and-stem-workflow'
+  },
+  harmony: {
+    title: 'Which key fits next?',
+    alt: 'Key wheel with 2A, 3A, 4A and 3B selected, showing both Camelot codes and traditional keys'
+  },
+  collection: {
+    title: 'Library prep',
+    lead: 'New finds, already sorted',
+    body: 'Try three rules for your Curated library. Added in the last 30 days, 124 to 128 BPM, overall energy of at least 70. Save a smart playlist and fresh picks will be there next time.',
+    note: 'Narrow the list with a warm-up tag or exclude a genre. Keep a separate sort order and column layout for each smart playlist.',
+    more: 'Set up a smart playlist',
+    alt: 'Smart playlist for tracks at 124–128 BPM, overall energy of at least 70 and added in the last 30 days'
+  },
+  quality: {
+    title: 'Which copy should you keep?',
+    alt: 'Spectrum and audio quality report flagging a padded 24-bit test file',
+    more: 'Read the deduplication guide'
+  },
+  gig: {
+    title: 'Gig prep',
+    lead: 'Paste a tracklist. Get a SET.',
+    body: 'Paste a list from a friend, one song per line, numbers and all. Track Studio looks up local files in your Filter and Curated libraries and keeps the running order.',
+    note: 'Four of these five titles matched. Track four calls for a Club Mix. The library has a different version, so you decide whether to use it.',
+    more: 'How matching works',
+    alt: 'Pasted Midnight Disco tracklist with four exact matches and one Club Mix awaiting review'
+  },
+  drives: {
+    title: 'Bring last night back on USB',
+    body: 'Preview tracks, change the running order and edit cues, loops and grids on rekordbox and Engine DJ drives. Back home, find the tracks you played on the fly.',
+    more: 'Import a rekordbox USB playlist',
+    alt: 'USB library track list with waveform previews, titles, artists, BPM and keys',
+    libraries: 'Keep working in your DJ library'
+  },
+  video: {
+    title: 'Put your mix on screen',
+    body: 'Choose 16:9 for a full-length set or 9:16 for a vertical post. Add your own poster and signature, pick a spectrum or waveform and export a 1080p MP4 with track titles.',
+    note: 'Show a countdown 15 seconds before the next track. Include YouTube or SoundCloud chapter timestamps so listeners can jump straight to a favorite.',
+    more: 'Explore video and audio exports',
+    alt: 'Midnight Disco export preview with a landscape spectrum, neon purple theme and next track countdown'
+  },
+  all: 'Explore the full feature guide',
+  download: 'Download Track Studio',
+  support: 'For Windows 10 or later (x64) and macOS 12 or later',
+  release: 'Release notes',
+  dedup: 'Playlist deduplication',
+  usb: 'Import a USB playlist',
+  license: 'Noncommercial license'
 }

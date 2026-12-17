@@ -16,4 +16,6 @@ In Settings, find **Track fingerprint analysis mode**. Choose **Content-based** 
 2. Confirm to scan that playlist and move extra copies to Track Studio’s recycle bin. The results show how many tracks were analyzed and how many duplicates were moved.
 3. To recover a copy, select it in the recycle bin and choose **Restore to original playlist** (it follows renamed or moved original playlists), or pick another target playlist in Filter or Curated.
 
-[See the playlist deduplication example](../index.md#dedup)
+In this example, Track Studio checked six tracks by audio content and moved one duplicate to the recycle bin.
+
+<ProductShot kind="dedup" alt="Content-based scan results for six tracks with one duplicate" />

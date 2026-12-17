@@ -1,8 +1,8 @@
 ---
 layout: false
-title: Track Studio – DJ Library Management & Set Preparation
+title: Track Studio – DJ Library Management & Mixing
 titleTemplate: false
-description: Organize real DJ audio files, deduplicate by audio content, curate with smart playlists and Crate, and work with rekordbox, Engine DJ, Serato, and Traktor. Audition on two decks, plan SETs, and build Mixtapes on Windows or macOS.
+description: Try transitions on two decks, then arrange the full mix in Mixtape Studio. Compare track energy and auto-order a DJ set. Track Studio works with rekordbox, Engine DJ, Serato and Traktor on Windows and macOS.
 lastUpdated: false
 ---
 

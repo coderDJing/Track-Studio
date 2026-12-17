@@ -12,6 +12,8 @@ description: 在 Windows 或 macOS 上用 Track Studio 读取 rekordbox 的 Devi
 2. 右键点击设备歌单。如果还想逐首试听筛选，选 **复制到筛选库**。如果已经定下选曲，选 **复制到精选库**。
 3. 复制完成后，打开本地目标歌单，载入一首在设备上设过标记的曲目。原来的 **Hot Cue、Memory Cue 和 Loop** 会随曲目保留，可以直接跳到熟悉的位置试听。
 
+<ProductShot kind="usb" alt="rekordbox U 盘歌单中的五首曲目及波形、速度和调性" />
+
 ## 如果还要整理 U 盘
 
 要在设备上调整曲序、新建/移动歌单或编辑 Cue，先关闭 rekordbox，再在 Track Studio 中打开对应的设备歌单。对于同时包含 **Device Library** 与 **OneLibrary** 的 U 盘，可在设备菜单中执行双库合并、同步与并排冲突对照。
@@ -23,4 +25,4 @@ description: 在 Windows 或 macOS 上用 Track Studio 读取 rekordbox 的 Devi
 - **侧栏「演出历史」标签页**：查看 CDJ 记下的实际播放顺序快照（只读，不修改 U 盘）。如需将某场演出导入到现有 SET 歌单或删除盘内记录，请右键点击该 U 盘选择 **查看演出历史**，再在场次页点击 **加入 SET**。
 - **侧栏「录音」标签页**：浏览、试听 `PIONEER REC` 目录下的 `.wav` 录音，并导入到 Track Studio 录音库。
 
-[看官网上的 U 盘歌单示例](../index.md#usb)
+[查看支持的 DJ 曲库](../index.md#sources)

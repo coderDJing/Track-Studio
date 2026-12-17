@@ -1,5 +1,4 @@
 import { defineConfig } from 'vitepress'
-import { appBridgeViteConfig } from './appBridge'
 import { buildSeoHead, siteUrl } from './seo'
 import { previewSizes, previewSources, workspaceImages } from './workspaceImages'
 
@@ -7,9 +6,7 @@ export default defineConfig({
   title: 'Track Studio',
   description: 'Track Studio — DJ 音乐整理与演出准备工作站',
   base: '/Track-Studio/',
-  appearance: true,
-  // 首页直接渲染应用的真实组件，需要应用的别名与导入约定
-  vite: appBridgeViteConfig,
+  appearance: 'dark',
   lastUpdated: true,
   cleanUrls: true,
   sitemap: { hostname: siteUrl },
@@ -54,7 +51,8 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: '首页', link: '/' },
-          { text: '完整功能', link: '/features' }
+          { text: '完整功能', link: '/features' },
+          { text: '下载', link: '/#download' }
         ],
         outline: { label: '本页目录', level: 2 }
       }
@@ -66,7 +64,8 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: 'Home', link: '/en/' },
-          { text: 'Features', link: '/en/features' }
+          { text: 'All features', link: '/en/features' },
+          { text: 'Download', link: '/en/#download' }
         ]
       },
       description:
