@@ -79,6 +79,7 @@ import { registerBpmFixHandlers } from './ipc/bpmFixHandlers'
 import { registerMixtapeDragSessionHandlers } from './ipc/mixtapeDragSessionHandlers'
 import { registerMixtapeProjectTempoHandlers } from './ipc/mixtapeProjectTempoHandlers'
 import { registerSongSearchHandlers } from './ipc/songSearchHandlers'
+import { registerSavedFilterHandlers } from './ipc/savedFilterHandlers'
 import { registerSpotifySearchHandlers } from './ipc/spotifySearchHandlers'
 import { markGlobalSongSearchDirty } from './services/globalSongSearch'
 import { registerPlayHistoryHandlers } from './ipc/playHistoryHandlers'
@@ -385,6 +386,7 @@ registerBpmFixHandlers()
 registerMixtapeDragSessionHandlers()
 registerMixtapeProjectTempoHandlers()
 registerSongSearchHandlers()
+registerSavedFilterHandlers()
 registerSpotifySearchHandlers()
 registerPlayHistoryHandlers()
 registerSongCartHandlers()

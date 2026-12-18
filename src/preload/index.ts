@@ -354,6 +354,7 @@ const invokePrefixes = [
   'recordingLibrary:',
   'recycleBin:',
   'rekordbox-xml-export:',
+  'saved-filter:',
   'setList:',
   'similarTracks:',
   'song-search:',

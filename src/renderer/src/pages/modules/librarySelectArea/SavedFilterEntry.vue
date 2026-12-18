@@ -9,6 +9,7 @@ const props = defineProps<{
   name: string
   active: boolean
   missingCount: number
+  trackCount?: number | null
 }>()
 const emit = defineEmits<{
   open: []
@@ -32,7 +33,11 @@ function editScope() {
 <template>
   <div
     class="saved-filter-entry-row"
-    :class="{ 'is-active': active, 'has-missing': missingCount > 0 }"
+    :class="{
+      'is-active': active,
+      'has-missing': missingCount > 0,
+      'has-count': !missingCount && typeof trackCount === 'number'
+    }"
   >
     <button
       ref="entryButton"
@@ -45,6 +50,13 @@ function editScope() {
     >
       <span ref="nameSpan" class="saved-filter-entry__name">{{ name }}</span>
     </button>
+    <span
+      v-if="!missingCount && typeof trackCount === 'number'"
+      class="saved-filter-entry__count"
+      aria-hidden="true"
+    >
+      {{ trackCount }}
+    </span>
     <bubbleBoxTrigger
       v-if="missingCount"
       tag="span"
@@ -107,8 +119,29 @@ function editScope() {
   text-align: start;
   cursor: pointer;
 }
-.saved-filter-entry-row.has-missing .saved-filter-entry {
+.saved-filter-entry-row.has-missing .saved-filter-entry,
+.saved-filter-entry-row.has-count .saved-filter-entry {
   padding-right: 4px;
+}
+.saved-filter-entry__count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  height: 16px;
+  margin-right: 6px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background-color: var(--hover);
+  color: var(--text-weak);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.saved-filter-entry-row:hover .saved-filter-entry__count,
+.saved-filter-entry-row.is-active .saved-filter-entry__count {
+  background-color: var(--bg-elev);
 }
 .saved-filter-entry__name {
   flex: 1;

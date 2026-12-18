@@ -30,6 +30,7 @@ import {
   buildSavedFilterContextMenuArr,
   runLocalSavedFilterMenuAction
 } from './savedFilterContextMenu'
+import { useSavedFilterTrackCounts } from './useSavedFilterTrackCounts'
 
 const filterIconStyle = { '--saved-filter-icon': `url("${filterIcon}")` }
 const props = defineProps<{
@@ -81,6 +82,14 @@ const missingScopeCounts = computed(() => {
           ])
       : []
   )
+})
+const { counts: trackCounts } = useSavedFilterTrackCounts({
+  runtime,
+  sourceLibrary: () => props.sourceLibrary,
+  expanded,
+  entries,
+  scopeOptions,
+  missingScopeCounts
 })
 
 function setExpanded(value: boolean) {
@@ -256,6 +265,7 @@ async function showMenu(event: MouseEvent, entryId: string) {
           :name="entry.name"
           :active="activeEntry?.id === entry.id"
           :missing-count="missingScopeCounts.get(entry.id) ?? 0"
+          :track-count="trackCounts[entry.id] ?? null"
           @open="open(entry)"
           @menu="showMenu($event, entry.id)"
           @edit-scope="
