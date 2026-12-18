@@ -64,11 +64,9 @@ const cancel = () => {
   closing = true
   closeWithAnimation(() => emits('cancel'))
 }
-const {
-  titleId: uuid,
-  keepTabInDialog,
-  handleEscape
-} = useScopedDialogFocus(shell, cancel, { focusShell: false })
+// 禁止打开弹窗时自动聚焦到搜索框（属于负优化）：焦点落在 <input> 里会吞掉 W / S / E 等
+// 高频单键导航与确认快捷键，这里必须让默认焦点留在弹窗容器 shell 上，仅在用户主动点搜索框时聚焦。
+const { titleId: uuid, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, cancel)
 const props = defineProps({
   libraryName: {
     type: String,
@@ -548,9 +546,8 @@ onMounted(() => {
     if (!event.repeat && !event.isComposing && event.keyCode !== 229) cancel()
     return false
   })
-  void nextTick(() => {
-    searchInputRef.value?.focus({ preventScroll: true })
-  })
+  // 不要在这里自动 focus searchInputRef：打开选择歌单弹窗时自动聚焦搜索框是负优化，
+  // 会导致 W / S / E 等快捷键被输入框拦截失效；用户需要搜索时再手动点击搜索框。
 })
 onUnmounted(() => {
   closing = true
