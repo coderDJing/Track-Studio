@@ -51,20 +51,13 @@ import {
 } from './libraryContextMenuHelpers'
 import { handleRekordboxXmlPlaylistExport } from './handleRekordboxXmlPlaylistExport'
 import { exportSetPackageForPlaylist, importSetPackageIntoLibrary } from './setPackageTransfer'
+import { runPlaylistFingerprintDeduplicateAction } from './deduplicatePlaylistAction'
 import type { IDir, IMenu, IMetadataAutoFillSummary } from '../../../../types/globals'
-import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
 import { isNeteaseNodeUuid, isNeteasePlaylistUuid } from '@shared/netease'
 import {
   handleNeteaseLibraryContextMenu,
   handleNeteasePlaylistContextMenu
 } from '@renderer/utils/neteaseActions'
-
-type PlaylistDedupSummary = {
-  removedFilePaths?: string[]
-  fingerprintMode?: 'pcm' | 'file'
-  analyzeFailedCount?: number
-  scannedCount?: number
-}
 
 type LibraryItemEmitter = {
   emit: (event: string, payload?: unknown) => void
@@ -878,84 +871,13 @@ export function useLibraryContextMenu({
         break
       }
       case 'playlist.fingerprintDeduplicate': {
-        if (runtime.isProgressing) {
-          await confirmTaskBusy()
-          return
-        }
-        const confirmResult = await confirm({
-          confirmText: t('playlist.fingerprintDeduplicate'),
-          title: t('playlist.deduplicateConfirmTitle'),
-          content: [t('playlist.deduplicateConfirm')]
+        await runPlaylistFingerprintDeduplicateAction({
+          isSetList: dirDataRef.value?.type === 'setList',
+          operateUuids: getOperateUuids(),
+          runtime,
+          emitter,
+          confirmTaskBusy
         })
-        if (confirmResult !== 'confirm') {
-          return
-        }
-        const operateUuids = collectSongListUuids(getOperateUuids())
-        if (!operateUuids.length) break
-        runtime.isProgressing = true
-        const normalizePath = (p: string | undefined | null) =>
-          normalizeFilePathForComparison(
-            p,
-            isWindowsPathPlatform(runtime.setting.platform || runtime.platform)
-          )
-        try {
-          let totalRemoved = 0
-          let totalScanned = 0
-          let totalAnalyzeFailed = 0
-          let fingerprintMode: string | undefined
-          for (const uuid of operateUuids) {
-            const songListPath = libraryUtils.findDirPathByUuid(uuid)
-            const progressId = `playlist_dedup_${Date.now()}_${uuid}`
-            const summary = (await window.electron.ipcRenderer.invoke(
-              'deduplicateSongListByFingerprint',
-              {
-                songListPath,
-                progressId
-              }
-            )) as PlaylistDedupSummary
-            const removedRaw: string[] = Array.isArray(summary?.removedFilePaths)
-              ? summary.removedFilePaths.filter(Boolean)
-              : []
-            const removedNormalized = removedRaw.map((p) => normalizePath(p)).filter(Boolean)
-            if (removedNormalized.length > 0) {
-              emitter.emit('songsRemoved', { listUUID: uuid, paths: removedNormalized })
-            }
-            try {
-              emitter.emit('playlistContentChanged', { uuids: [uuid] })
-            } catch {}
-            totalRemoved += removedRaw.length
-            totalScanned += summary?.scannedCount || 0
-            totalAnalyzeFailed += summary?.analyzeFailedCount || 0
-            if (summary?.fingerprintMode) {
-              fingerprintMode = summary.fingerprintMode
-            }
-          }
-          const modeLabel =
-            fingerprintMode === 'file' ? t('fingerprints.modeFile') : t('fingerprints.modePCM')
-          const feedbackLines = [
-            t('playlist.deduplicateRemovedCount', { n: totalRemoved }),
-            t('playlist.deduplicateModeUsed', { mode: modeLabel })
-          ]
-          if (totalAnalyzeFailed) {
-            feedbackLines.push(t('import.analysisFailedCount', { count: totalAnalyzeFailed }))
-          }
-          if (totalScanned) {
-            feedbackLines.unshift(t('playlist.deduplicateScannedCount', { n: totalScanned }))
-          }
-          await confirm({
-            title: t('playlist.deduplicateFinished'),
-            content: feedbackLines,
-            confirmShow: false
-          })
-        } catch (error: unknown) {
-          await confirm({
-            title: t('common.error'),
-            content: [getErrorMessage(error)],
-            confirmShow: false
-          })
-        } finally {
-          runtime.isProgressing = false
-        }
         break
       }
       case 'recycleBin.permanentlyDelete': {

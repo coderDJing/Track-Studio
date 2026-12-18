@@ -122,6 +122,7 @@ const availableLibraryActions = ({
       ],
       [{ menuName: 'metadata.autoFillMenu' }, { menuName: 'playlist.batchRename' }],
       [{ menuName: 'tracks.analyzeMissingTracks' }, { menuName: 'tracks.reanalyzePlaylist' }],
+      [{ menuName: 'playlist.fingerprintDeduplicate' }],
       [{ menuName: 'similarTracks.menu' }],
       [{ menuName: 'playlist.setPreflight' }, { menuName: 'playlist.calculateSetDuration' }],
       [{ menuName: 'library.addToMixtape' }],
