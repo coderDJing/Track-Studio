@@ -95,6 +95,8 @@
       "harmonic": "优先保证调性和谐与上升沿情绪升调，放宽微幅速度差",
       "tempoEnergy": "严格贴合目标能量弧线并收紧相邻曲目速度跨度"
     },
+    "setAutoOrderKeepFirst": "锁定开场曲",
+    "setAutoOrderKeepFirstHint": "固定当前第一首（或开头排歌块）作为开场曲，并优化它向下一首的速度与调性衔接",
     "setAutoOrderKeepLast": "锁定压轴曲",
     "setAutoOrderKeepLastHint": "固定当前最后一首（或末尾排歌块）作为压轴收尾，并优化前一首向它的速度与调性衔接",
     "setAutoOrderPreview": "排歌顺序预览",

@@ -730,7 +730,7 @@ onBeforeUnmount(() => {
     ref="panelRef"
     class="song-cart-panel"
     data-native-space-activation
-    :class="{ 'is-drag-over': panelDragOver, 'is-ghosted': panelGhosted }"
+    :class="{ 'is-moving': moving, 'is-drag-over': panelDragOver, 'is-ghosted': panelGhosted }"
     :style="panelStyle"
     :aria-label="t('songCart.title')"
     @keydown.esc="handlePanelEscape"

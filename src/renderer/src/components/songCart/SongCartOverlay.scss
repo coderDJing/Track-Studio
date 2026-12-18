@@ -108,6 +108,11 @@
   box-shadow: var(--drag-ghost-shadow);
   font-size: 12px;
   user-select: none;
+  transition: transform 140ms ease;
+
+  &.is-moving {
+    transition: none;
+  }
 
   &.is-drag-over {
     border-color: var(--accent);
