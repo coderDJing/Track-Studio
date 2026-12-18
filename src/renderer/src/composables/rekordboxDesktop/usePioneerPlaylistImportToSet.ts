@@ -1,5 +1,6 @@
 import { v4 as uuidV4 } from 'uuid'
 import confirm from '@renderer/components/confirmDialog'
+import selectSongList from '@renderer/components/selectSongListDialog'
 import {
   removeChildNode,
   resolveUniqueChildName
@@ -15,6 +16,32 @@ import type {
   PioneerUsbPlaylistImportResult
 } from '@shared/pioneerUsbPlaylistImport'
 import type { IPioneerPlaylistTreeNode } from '../../../../types/globals'
+
+const IMPORT_PLAYLIST_TO_SET_IPC_CHANNEL = 'pioneer-device-library:import-playlist-to-set'
+
+const formatImportErrorMessage = (error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.replace(
+    /^Error invoking remote method 'pioneer-device-library:import-playlist-to-set': (?:Error: )?/,
+    ''
+  )
+}
+
+const showNonImportedResult = async (
+  showFailure: (content: string[]) => Promise<unknown>,
+  result: Exclude<PioneerUsbPlaylistImportResult, { status: 'imported' }>
+) => {
+  if (result.status === 'empty') {
+    await showFailure([t('pioneer.emptyPlaylist')])
+    return
+  }
+  await showFailure([
+    t('pioneer.usbPlaylistMissingAudio', { count: result.count }),
+    ...result.tracks.map(
+      ({ position, name }) => `${position}. ${name || t('pioneer.historyUnknownTrack')}`
+    )
+  ])
+}
 
 export function getPioneerPlaylistImportSource(
   runtime: ReturnType<typeof useRuntimeStore>,
@@ -86,29 +113,17 @@ export async function importPioneerPlaylistToSet(
 
     let result: PioneerUsbPlaylistImportResult
     try {
-      result = await window.electron.ipcRenderer.invoke(
-        'pioneer-device-library:import-playlist-to-set',
-        {
-          ...source,
-          playlistUuid
-        }
-      )
+      result = await window.electron.ipcRenderer.invoke(IMPORT_PLAYLIST_TO_SET_IPC_CHANNEL, {
+        ...source,
+        playlistUuid
+      })
     } catch (error) {
       await removeEmptySet()
       throw error
     }
     if (result.status !== 'imported') {
       await removeEmptySet()
-      if (result.status === 'empty') {
-        await showFailure([t('pioneer.emptyPlaylist')])
-      } else {
-        await showFailure([
-          t('pioneer.usbPlaylistMissingAudio', { count: result.count }),
-          ...result.tracks.map(
-            ({ position, name }) => `${position}. ${name || t('pioneer.historyUnknownTrack')}`
-          )
-        ])
-      }
+      await showNonImportedResult(showFailure, result)
       return
     }
 
@@ -125,13 +140,65 @@ export async function importPioneerPlaylistToSet(
       confirmShow: false
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    await showFailure([
-      message.replace(
-        /^Error invoking remote method 'pioneer-device-library:import-playlist-to-set': (?:Error: )?/,
-        ''
-      )
-    ])
+    await showFailure([formatImportErrorMessage(error)])
+  } finally {
+    runtime.isProgressing = false
+  }
+}
+
+export async function addPioneerPlaylistToExistingSet(
+  runtime: ReturnType<typeof useRuntimeStore>,
+  source: Omit<PioneerUsbPlaylistImportRequest, 'playlistUuid'>
+) {
+  const showFailure = (content: string[]) =>
+    confirm({ title: t('library.setPackageImportFailedTitle'), content, confirmShow: false })
+  if (runtime.isProgressing) {
+    await showFailure([t('import.waitForTask')])
+    return
+  }
+  if (runtime.selectSongListDialogShow) return
+
+  const target = await selectSongList({ libraryName: 'SetLibrary', actionMode: 'copy' })
+  if (target === 'cancel') return
+  if (runtime.isProgressing) {
+    await showFailure([t('import.waitForTask')])
+    return
+  }
+
+  const targetNode = libraryUtils.getLibraryTreeByUUID(target.uuid)
+  if (targetNode?.type !== 'setList') {
+    await showFailure([t('library.setDestinationUnavailable')])
+    return
+  }
+
+  runtime.isProgressing = true
+  try {
+    const result = (await window.electron.ipcRenderer.invoke(IMPORT_PLAYLIST_TO_SET_IPC_CHANNEL, {
+      ...source,
+      playlistUuid: target.uuid
+    })) as PioneerUsbPlaylistImportResult
+    if (result.status !== 'imported') {
+      await showNonImportedResult(showFailure, result)
+      return
+    }
+
+    emitter.emit('playlistContentChanged', { uuids: [target.uuid] })
+    emitter.emit('setList/itemsChanged', { uuids: [target.uuid] })
+    await confirm({
+      title: t('library.addToSet'),
+      content: [
+        t('pioneer.usbPlaylistAddedToSetCount', {
+          name: targetNode.dirName,
+          count: result.count
+        }),
+        ...(result.unreadableCues
+          ? [t('pioneer.usbPlaylistUnreadableCues', { count: result.unreadableCues })]
+          : [])
+      ],
+      confirmShow: false
+    })
+  } catch (error) {
+    await showFailure([formatImportErrorMessage(error)])
   } finally {
     runtime.isProgressing = false
   }

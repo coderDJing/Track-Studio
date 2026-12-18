@@ -72,6 +72,7 @@
     "copyToFilter": "Copy to Filter Library",
     "copyToCurated": "Copy to Curated Library",
     "importUsbPlaylistToSet": "Import to SET Library",
+    "usbPlaylistAddedToSetCount": "Added {count} track(s) to SET “{name}”.",
     "unnamedUsbPlaylist": "USB Playlist",
     "usbPlaylistMissingAudio": "Audio is missing for {count} entries. Repair the USB playlist and try importing again.",
     "usbPlaylistUnreadableCues": "Cue data could not be read in full for {count} entries. The audio was imported.",

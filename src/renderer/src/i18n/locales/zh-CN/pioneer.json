@@ -72,6 +72,7 @@
     "copyToFilter": "复制到筛选库",
     "copyToCurated": "复制到精选库",
     "importUsbPlaylistToSet": "导入到 SET 库",
+    "usbPlaylistAddedToSetCount": "已将 {count} 首曲目加入 SET「{name}」。",
     "unnamedUsbPlaylist": "U 盘歌单",
     "usbPlaylistMissingAudio": "有 {count} 条曲目找不到音频。请修复 U 盘歌单后重新导入。",
     "usbPlaylistUnreadableCues": "有 {count} 条曲目的 Cue 数据未能完整读取，音频已导入。",

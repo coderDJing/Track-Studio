@@ -30,6 +30,7 @@ import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
 import { copyPioneerNodeToLibrary } from '@renderer/composables/rekordboxDesktop/usePioneerCopyToLibrary'
 import { copyPioneerPlaylistToMixtape } from '@renderer/composables/rekordboxDesktop/usePioneerCopyToMixtape'
 import {
+  addPioneerPlaylistToExistingSet,
   getPioneerPlaylistImportSource,
   importPioneerPlaylistToSet
 } from '@renderer/composables/rekordboxDesktop/usePioneerPlaylistImportToSet'
@@ -697,7 +698,12 @@ const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTr
     [
       { menuName: 'pioneer.copyToFilter' },
       { menuName: 'pioneer.copyToCurated' },
-      ...(setImportSource ? [{ menuName: 'pioneer.importUsbPlaylistToSet' as const }] : [])
+      ...(setImportSource
+        ? [
+            { menuName: 'pioneer.importUsbPlaylistToSet' as const },
+            { menuName: 'library.addToSet' as const }
+          ]
+        : [])
     ],
     [{ menuName: 'pioneer.importArtistsToCurated' }],
     [{ menuName: 'similarTracks.menu' }],
@@ -739,6 +745,13 @@ const handleNodeContextmenu = async (event: MouseEvent, node: IPioneerPlaylistTr
       if (setImportSource) {
         return runWithLocalLibraryCopying(() =>
           importPioneerPlaylistToSet(runtime, setImportSource)
+        )
+      }
+      return
+    case 'library.addToSet':
+      if (setImportSource) {
+        return runWithLocalLibraryCopying(() =>
+          addPioneerPlaylistToExistingSet(runtime, setImportSource)
         )
       }
       return
