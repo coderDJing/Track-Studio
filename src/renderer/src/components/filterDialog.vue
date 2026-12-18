@@ -68,7 +68,7 @@ onMounted(() => {
   <div
     class="dialog unselectable"
     :class="{ 'dialog-visible': dialogVisible }"
-    style="font-size: 14px; color: var(--text)"
+    style="font-size: 13px; color: var(--text)"
     @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <div

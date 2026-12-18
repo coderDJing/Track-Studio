@@ -565,5 +565,6 @@ function toggleTarget(option: SavedFilterScopeOption) {
 .saved-scope__empty {
   padding: 5px 4px;
   color: var(--text-weak);
+  font-size: 12px;
 }
 </style>

@@ -710,6 +710,8 @@ defineExpose({
   border: 1px solid var(--vscode-input-border, var(--border));
   background: var(--vscode-input-bg, var(--bg-elev));
   color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
   padding: 0 8px;
   box-sizing: border-box;
   outline: none;
@@ -756,6 +758,7 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  font-size: 13px;
   cursor: pointer;
   user-select: none;
 }
@@ -798,8 +801,10 @@ defineExpose({
 }
 .tag {
   font: inherit;
+  font-size: 12px;
+  box-sizing: border-box;
   height: 24px;
-  line-height: 24px;
+  line-height: 22px;
   padding: 0 8px;
   border: 1px solid var(--border);
   background: var(--bg-elev);

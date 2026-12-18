@@ -556,7 +556,7 @@ watch(
   padding: 14px 20px 16px;
   display: grid;
   gap: 12px;
-  font-size: 14px;
+  font-size: 13px;
 }
 .saved-filter-editor__field {
   display: flex;
@@ -697,8 +697,10 @@ watch(
 }
 .saved-filter-editor__polarity .tag {
   font: inherit;
+  font-size: 12px;
+  box-sizing: border-box;
   height: 24px;
-  line-height: 24px;
+  line-height: 22px;
   padding: 0 8px;
   border: 1px solid var(--border);
   background: var(--bg-elev);
