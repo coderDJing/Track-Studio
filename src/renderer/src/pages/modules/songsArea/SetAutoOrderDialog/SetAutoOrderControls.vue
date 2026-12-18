@@ -173,7 +173,7 @@ function onHarmonyWheel(event: WheelEvent) {
 
 .set-auto-order-controls-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;

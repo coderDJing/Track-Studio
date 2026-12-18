@@ -22,13 +22,20 @@
 }
 
 .set-auto-order-preview {
-  min-height: 0;
-  max-height: 390px;
+  position: relative;
+  height: min(390px, calc(100vh - 300px));
+  min-height: 220px;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg);
   scrollbar-color: var(--scrollbar) transparent;
+}
+
+.set-auto-order-preview.is-recalculating table {
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 120ms ease;
 }
 
 table {
@@ -71,12 +78,15 @@ table {
 }
 .set-auto-order-guide {
   margin: 0;
+  min-height: 17px;
   color: var(--text-weak);
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .set-auto-order-selection-hint {
-  margin-top: -6px;
   color: var(--text);
 }
 
@@ -248,12 +258,24 @@ tbody tr:not(.set-auto-order-hint, .set-order-spacer):active {
   font-size: 12px;
 }
 
+.set-auto-order-status-slot {
+  min-height: 18px;
+  display: flex;
+  align-items: center;
+}
+
 .set-auto-order-note {
   margin: 0;
+  line-height: 18px;
 }
 .set-auto-order-empty {
+  height: 100%;
   margin: 0;
   padding: 18px 12px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
 }
 .set-auto-order-undo {

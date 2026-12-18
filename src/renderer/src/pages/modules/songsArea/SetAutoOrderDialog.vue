@@ -464,23 +464,20 @@ onUnmounted(() => {
           @choose-keep-last="chooseKeepLast"
           @choose-harmony-mode="chooseHarmonyMode"
         />
-        <p class="set-auto-order-guide" role="note">
-          {{ t('playlist.setAutoOrderDragLockGuide') }}
-        </p>
         <p
-          v-if="selectionHint"
-          class="set-auto-order-guide set-auto-order-selection-hint"
-          role="status"
+          class="set-auto-order-guide"
+          :class="{ 'set-auto-order-selection-hint': Boolean(selectionHint) }"
+          :role="selectionHint ? 'status' : 'note'"
         >
-          {{ selectionHint }}
+          {{ selectionHint || t('playlist.setAutoOrderDragLockGuide') }}
         </p>
 
-        <div :ref="bindViewport" class="set-auto-order-preview">
-          <p
-            v-if="loading || previewError || !preview.length"
-            class="set-auto-order-empty"
-            role="status"
-          >
+        <div
+          :ref="bindViewport"
+          class="set-auto-order-preview"
+          :class="{ 'is-recalculating': loading && preview.length > 0 && !previewError }"
+        >
+          <p v-if="previewError || !preview.length" class="set-auto-order-empty" role="status">
             {{
               loading
                 ? t('common.loading')
@@ -683,21 +680,24 @@ onUnmounted(() => {
             </tbody>
           </table>
         </div>
-        <p v-if="previewNotice" class="set-auto-order-note" role="status">
-          {{ previewNotice }}
-        </p>
-        <p
-          v-else-if="!loading && !previewError && (blocks.length || blocksDirty)"
-          class="set-auto-order-note"
-        >
-          {{ blockGuide }}
-        </p>
-        <p
-          v-if="!loading && !previewError && (blocks.length || blocksDirty)"
-          class="set-auto-order-note"
-        >
-          {{ t('playlist.setAutoOrderBlockNote') }}
-        </p>
+        <div class="set-auto-order-status-slot">
+          <p
+            v-if="loading && preview.length > 0 && !previewError"
+            class="set-auto-order-note"
+            role="status"
+          >
+            {{ t('common.loading') }}
+          </p>
+          <p v-else-if="previewNotice" class="set-auto-order-note" role="status">
+            {{ previewNotice }}
+          </p>
+          <p
+            v-else-if="!loading && !previewError && (blocks.length || blocksDirty)"
+            class="set-auto-order-note"
+          >
+            {{ blockGuide }} · {{ t('playlist.setAutoOrderBlockNote') }}
+          </p>
+        </div>
       </div>
 
       <footer class="dialog-footer set-auto-order-footer">
