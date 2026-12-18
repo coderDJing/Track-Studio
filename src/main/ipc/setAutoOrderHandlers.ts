@@ -238,6 +238,8 @@ export function registerSetAutoOrderHandlers(
               typeof payload.options !== 'object' ||
               (payload.options.priority !== undefined &&
                 !isSetAutoOrderPriority(payload.options.priority)) ||
+              (payload.options.keepFirst !== undefined &&
+                typeof payload.options.keepFirst !== 'boolean') ||
               (payload.options.keepLast !== undefined &&
                 typeof payload.options.keepLast !== 'boolean') ||
               (payload.options.harmonyMode !== undefined &&
@@ -249,6 +251,7 @@ export function registerSetAutoOrderHandlers(
         if (
           payload.action === 'apply' &&
           ((payload.priority !== undefined && !isSetAutoOrderPriority(payload.priority)) ||
+            (payload.keepFirst !== undefined && typeof payload.keepFirst !== 'boolean') ||
             (payload.keepLast !== undefined && typeof payload.keepLast !== 'boolean'))
         ) {
           return { status: 'failed' }
@@ -329,6 +332,7 @@ export function registerSetAutoOrderHandlers(
           const planOptions: SetAutoOrderOptions = {
             priority:
               payload.options?.priority ?? savedView?.priority ?? DEFAULT_SET_AUTO_ORDER_PRIORITY,
+            keepFirst: payload.options?.keepFirst ?? savedView?.keepFirst ?? false,
             keepLast: payload.options?.keepLast ?? savedView?.keepLast ?? false,
             harmonyMode: payload.options?.harmonyMode ?? 'auto'
           }
@@ -339,6 +343,7 @@ export function registerSetAutoOrderHandlers(
           const planCacheKey = JSON.stringify([
             inputs,
             planOptions.priority,
+            planOptions.keepFirst,
             planOptions.keepLast,
             planOptions.harmonyMode,
             planBlocks

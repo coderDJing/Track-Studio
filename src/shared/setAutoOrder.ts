@@ -40,6 +40,7 @@ export type SetAutoOrderHarmonyOption = (typeof SET_AUTO_ORDER_HARMONY_OPTIONS)[
 
 export type SetAutoOrderOptions = {
   priority?: SetAutoOrderPriority
+  keepFirst?: boolean
   keepLast?: boolean
   harmonyMode?: SetAutoOrderHarmonyOption
 }
@@ -59,6 +60,7 @@ export type SetAutoOrderView = {
   scrollTop: number
   scrollLeft: number
   priority?: SetAutoOrderPriority
+  keepFirst?: boolean
   keepLast?: boolean
 }
 
@@ -69,6 +71,7 @@ export function isSetAutoOrderView(view: unknown): view is SetAutoOrderView {
     v.mode !== undefined &&
     SET_AUTO_ORDER_MODES.includes(v.mode) &&
     (v.priority === undefined || isSetAutoOrderPriority(v.priority)) &&
+    (v.keepFirst === undefined || typeof v.keepFirst === 'boolean') &&
     (v.keepLast === undefined || typeof v.keepLast === 'boolean') &&
     typeof v.rowKey === 'string' &&
     Number.isFinite(v.rowOffset) &&
@@ -96,6 +99,7 @@ export type SetAutoOrderRequest =
       action: 'apply'
       mode: SetAutoOrderMode
       priority?: SetAutoOrderPriority
+      keepFirst?: boolean
       keepLast?: boolean
       order: SetAutoOrderUndo
       blocks?: SetOrderBlock[]
@@ -204,6 +208,7 @@ function orderLockedTracks(
   tracks: readonly Track[],
   movable: (track: Track) => boolean,
   locked: readonly SetOrderBlock[],
+  keepFirst: boolean,
   keepLast: boolean,
   edge: (from: number, to: number, toSlot?: number) => number,
   position: (track: number, slot: number) => number,
@@ -212,7 +217,9 @@ function orderLockedTracks(
 ) {
   const lastAllIndex = all.length - 1
   const isParticipatory = (allIndex: number) =>
-    allIndex === 0 || (keepLast && allIndex === lastAllIndex) || movable(all[allIndex])
+    (keepFirst && allIndex === 0) ||
+    (keepLast && allIndex === lastAllIndex) ||
+    movable(all[allIndex])
 
   const indexOf = new Map(all.map((track, index) => [track.id, index]))
   const trackIndexByAll = new Array<number>(all.length).fill(-1)
@@ -260,7 +267,7 @@ function orderLockedTracks(
       canonicalId: tracks[trackIdx].id
     })
   }
-  const pinFirst = !frozen.has(0)
+  const pinFirst = keepFirst && !frozen.has(0)
   const pinLast = keepLast && !frozen.has(lastAllIndex) && units.length > 1
   const lastUnitIdx = units.length - 1
   const widths = units.map((unit) => unit.trackIndexes.length)
@@ -346,6 +353,7 @@ const normalizeOrderOptions = (
   if (typeof optionsOrHarmony === 'string') {
     return {
       priority: 'balanced',
+      keepFirst: false,
       keepLast: false,
       harmonyMode: optionsOrHarmony
     }
@@ -354,6 +362,7 @@ const normalizeOrderOptions = (
     priority: isSetAutoOrderPriority(optionsOrHarmony?.priority)
       ? optionsOrHarmony.priority
       : 'balanced',
+    keepFirst: Boolean(optionsOrHarmony?.keepFirst),
     keepLast: Boolean(optionsOrHarmony?.keepLast),
     harmonyMode: optionsOrHarmony?.harmonyMode ?? 'auto'
   }
@@ -366,6 +375,7 @@ function prepareOrder(
 ) {
   const options = normalizeOrderOptions(optionsOrHarmony)
   const { keyPriority, energyWeight, slotScale } = resolvePriorityWeights(options.priority)
+  const keepFirst = options.keepFirst
   const keepLast = options.keepLast
   const all = songs.map(readOrderTrack)
   const scales = new Map<number, number[]>()
@@ -383,7 +393,9 @@ function prepareOrder(
   const movable = (t: Track) =>
     t.logBpm !== undefined || !!t.key || hasScale(t) || !!t.genres.length
   const lastAllIndex = all.length - 1
-  const tracks = all.filter((t, i) => i === 0 || (keepLast && i === lastAllIndex) || movable(t))
+  const tracks = all.filter(
+    (t, i) => (keepFirst && i === 0) || (keepLast && i === lastAllIndex) || movable(t)
+  )
   const n = tracks.length
   const locked = normalizeSetOrderBlocks(
     songs.map((song) => song.setItemId),
@@ -396,31 +408,35 @@ function prepareOrder(
     energyWeight
   )
 
+  const offset = keepFirst ? 0 : 1
   const freeTrackIndices = tracks
     .map((_, i) => i)
-    .filter((i) => i !== 0 && (!keepLast || i !== n - 1))
+    .filter((i) => (!keepFirst || i !== 0) && (!keepLast || i !== n - 1))
 
   const canonicalFree = (compare: (a: Track, b: Track) => number) => [
     0,
     ...freeTrackIndices
       .slice()
       .sort((a, b) => compare(tracks[a], tracks[b]) || (tracks[a].id < tracks[b].id ? -1 : 1))
+      .map((i) => i + offset)
   ]
 
   function plan(mode: SetAutoOrderMode): SetAutoOrderPlan {
     if (n <= 1) {
       return finishOrder(all)
     }
-    const freeLastSlot = keepLast && n > 2 ? n - 2 : n - 1
+    const freeFirstSlot = keepFirst ? 1 : 0
+    const freeLastSlot = keepLast && n > (keepFirst ? 2 : 1) ? n - 2 : n - 1
+    const freeSpan = Math.max(1, freeLastSlot - freeFirstSlot)
     const slotRatios =
       mode === 'steady'
         ? null
         : Array.from({ length: n }, (_, slot) => {
-            if (slot === 0) return mode === 'lower' ? 1 : 0.1
+            if (keepFirst && slot === 0) return mode === 'lower' ? 1 : 0.1
             if (keepLast && slot === n - 1) {
               return mode === 'raise' || mode === 'wave' ? 1 : 0.18
             }
-            const fraction = Math.max(0, slot - 1) / Math.max(1, freeLastSlot - 1)
+            const fraction = Math.max(0, slot - freeFirstSlot) / freeSpan
             return resolveSetArcFractionRatio(fraction, mode)
           })
 
@@ -428,8 +444,8 @@ function prepareOrder(
     if (mode !== 'steady') {
       for (const [version, scale] of scales) {
         const values = [...scale]
-        const opener = tracks[0]
-        if (opener.version === version) {
+        const opener = keepFirst ? tracks[0] : undefined
+        if (opener && opener.version === version) {
           const idx = values.indexOf(opener.energy!)
           if (idx >= 0) values.splice(idx, 1)
         }
@@ -442,12 +458,12 @@ function prepareOrder(
         targets.set(
           version,
           Array.from({ length: n }, (_, slot) => {
-            if (slot === 0 && opener.version === version) return opener.energy!
+            if (keepFirst && slot === 0 && opener?.version === version) return opener.energy!
             if (keepLast && slot === n - 1 && closer?.version === version) return closer.energy!
-            const fraction = Math.max(0, slot - 1) / Math.max(1, freeLastSlot - 1)
+            const fraction = Math.max(0, slot - freeFirstSlot) / freeSpan
             const ratio = resolveSetArcFractionRatio(fraction, mode)
             let target = values[Math.round(ratio * (values.length - 1))]
-            if (opener.version === version) {
+            if (opener && opener.version === version) {
               target += (opener.energy! - target) * Math.max(0, 0.7 - fraction * 2.8)
             }
             if (closer && closer.version === version) {
@@ -500,7 +516,7 @@ function prepareOrder(
       const kIdx = tracks[a].keyId * KEY_COUNT + tracks[b].keyId
       const isHarm = harmony === 'mood' ? MOOD_HARMONIC[kIdx] : FUZZY_HARMONIC[kIdx]
       if (mode === 'steady') return base + (isHarm ? variationTable[idx] : 0)
-      if (a === 0 || !isHarm) return base
+      if ((keepFirst && a === 0) || !isHarm) return base
       const trend =
         toSlot !== undefined && toSlot >= 0 && toSlot < n
           ? slotTrends[toSlot]
@@ -537,15 +553,15 @@ function prepareOrder(
             (tracks[a].id < tracks[b].id ? -1 : 1)
         )
       const slotOrder = Array.from({ length: freeSorted.length }, (_, idx) => {
-        const slot = idx + 1
-        const fraction = Math.max(0, slot - 1) / Math.max(1, freeLastSlot - 1)
+        const slot = freeFirstSlot + idx
+        const fraction = Math.max(0, slot - freeFirstSlot) / freeSpan
         return { idx, ratio: resolveSetArcFractionRatio(fraction, mode) }
       }).sort((a, b) => a.ratio - b.ratio || a.idx - b.idx)
       const arranged = new Array<number>(freeSorted.length)
       for (let rank = 0; rank < slotOrder.length; rank += 1) {
         arranged[slotOrder[rank].idx] = freeSorted[rank]
       }
-      return [0, ...arranged]
+      return [0, ...arranged.map((i) => i + offset)]
     }
 
     const byPair = [
@@ -561,6 +577,7 @@ function prepareOrder(
           tracks,
           movable,
           locked,
+          keepFirst,
           keepLast,
           edge,
           position,
@@ -570,7 +587,7 @@ function prepareOrder(
       )
     }
 
-    const searchCount = keepLast ? n - 1 : n
+    const searchCount = n + offset - Number(keepLast)
     if (searchCount < 3) {
       return finishOrder(all)
     }
@@ -589,7 +606,8 @@ function prepareOrder(
     const slotRegimes = new Uint8Array(searchCount)
     const representativeSlotForRegime = new Int32Array(3).fill(-1)
     for (let toSlot = 1; toSlot < searchCount; toSlot += 1) {
-      const trend = slotTrends[toSlot]
+      const realSlot = toSlot - offset
+      const trend = realSlot > 0 ? slotTrends[realSlot] : 'flat'
       const regimeId = trend === 'rise' ? 0 : trend === 'fall' ? 1 : 2
       slotRegimes[toSlot] = regimeId
       if (representativeSlotForRegime[regimeId] < 0) {
@@ -597,28 +615,31 @@ function prepareOrder(
       }
     }
 
-    const searchCosts = keepLast
-      ? {
-          edge,
-          position: (track: number, slot: number) =>
-            position(track, slot) + (slot === searchCount - 1 ? edge(track, n - 1, n - 1) : 0),
-          slotRegimes,
-          slotRegimeCount: 3,
-          representativeSlotForRegime
-        }
-      : {
-          edge,
-          position,
-          slotRegimes,
-          slotRegimeCount: 3,
-          representativeSlotForRegime
-        }
+    const searchCosts = {
+      edge: (a: number, b: number, toSlot?: number) =>
+        a < offset
+          ? 0
+          : edge(a - offset, b - offset, toSlot !== undefined ? toSlot - offset : undefined),
+      position: (node: number, slot: number) => {
+        if (node < offset) return 0
+        const track = node - offset
+        const realSlot = slot - offset
+        const basePos = position(track, realSlot)
+        return keepLast && slot === searchCount - 1 ? basePos + edge(track, n - 1, n - 1) : basePos
+      },
+      slotRegimes,
+      slotRegimeCount: 3,
+      representativeSlotForRegime
+    }
 
-    const order = searchSetOrder(searchCount, searchCosts, seeds)
+    const rawOrder = searchSetOrder(searchCount, searchCosts, seeds)
+    const order = offset ? rawOrder.slice(offset).map((node) => node - offset) : rawOrder
     const fullOrder = keepLast ? [...order, n - 1] : order
     let slot = 0
     const ordered = all.map((t, i) =>
-      i === 0 || (keepLast && i === lastAllIndex) || movable(t) ? tracks[fullOrder[slot++]] : t
+      (keepFirst && i === 0) || (keepLast && i === lastAllIndex) || movable(t)
+        ? tracks[fullOrder[slot++]]
+        : t
     )
     return finishOrder(ordered)
   }

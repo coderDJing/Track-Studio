@@ -306,11 +306,19 @@ describe('SET auto-order IPC', () => {
       `INSERT INTO set_order_blocks (playlist_uuid, block_id, item_id)
        VALUES ('set', 'pair', 'peak'), ('set', 'pair', 'warm')`
     ).run()
-    const preview = await run({ playlistUuid: 'set', action: 'preview' })
+    const preview = await run({
+      playlistUuid: 'set',
+      action: 'preview',
+      options: { keepFirst: true }
+    })
     if (preview.status !== 'preview') throw new Error('expected a preview')
     expect(preview.blocks).toEqual([{ id: 'pair', itemIds: ['peak', 'warm'] }])
     expect(preview.plans.modes.raise.orderedIds).toEqual(['opening', 'peak', 'warm'])
-    expect(buildSetAutoOrder(preview.tracks, 'raise')).toEqual(['opening', 'warm', 'peak'])
+    expect(buildSetAutoOrder(preview.tracks, 'raise', [], { keepFirst: true })).toEqual([
+      'opening',
+      'warm',
+      'peak'
+    ])
     expect(order()).toEqual(['opening', 'peak', 'warm'])
 
     db.prepare('DELETE FROM set_order_blocks').run()
@@ -342,7 +350,7 @@ describe('SET auto-order IPC', () => {
     expect(cleared.plans.modes.raise.orderedIds).toEqual(['opening', 'warm', 'peak'])
   })
 
-  it('persists peak/wave modes, priority presets, and keepLast in savedView and validates them on apply', async () => {
+  it('persists peak/wave modes, priority presets, keepFirst, and keepLast in savedView and validates them on apply', async () => {
     db.exec(`
       INSERT INTO set_items (id, playlist_uuid, file_path, sort_order, created_at_ms)
       VALUES ('build', 'set', 'build.mp3', 4, 4),
@@ -354,17 +362,20 @@ describe('SET auto-order IPC', () => {
     const preview = await run({
       playlistUuid: 'set',
       action: 'preview',
-      options: { priority: 'tempoEnergy', keepLast: true }
+      options: { priority: 'tempoEnergy', keepFirst: true, keepLast: true }
     })
     expect(preview.status).toBe('preview')
     if (preview.status !== 'preview') throw new Error('expected preview')
+    expect(preview.plans.modes.peak.orderedIds[0]).toBe('opening')
     expect(preview.plans.modes.peak.orderedIds.at(-1)).toBe('closer')
+    expect(preview.plans.modes.wave.orderedIds[0]).toBe('opening')
     expect(preview.plans.modes.wave.orderedIds.at(-1)).toBe('closer')
     expect(preview.plans.modes.peak.orderedIds).not.toEqual(preview.tracks.map((t) => t.setItemId))
 
     const view = {
       mode: 'peak',
       priority: 'tempoEnergy',
+      keepFirst: true,
       keepLast: true,
       rowKey: 'closer',
       rowOffset: 12,
@@ -378,6 +389,7 @@ describe('SET auto-order IPC', () => {
         action: 'apply',
         mode: 'peak',
         priority: 'tempoEnergy',
+        keepFirst: true,
         keepLast: true,
         order: {
           previousIds: preview.tracks.map((t) => t.setItemId),

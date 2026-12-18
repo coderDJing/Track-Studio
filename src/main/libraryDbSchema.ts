@@ -875,6 +875,7 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
       scroll_top REAL NOT NULL,
       scroll_left REAL NOT NULL,
       priority TEXT NOT NULL DEFAULT 'balanced',
+      keep_first INTEGER NOT NULL DEFAULT 0,
       keep_last INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS set_order_blocks (
@@ -892,6 +893,11 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
   if (!setOrderViewCols.has('priority')) {
     instance.exec(
       "ALTER TABLE set_auto_order_views ADD COLUMN priority TEXT NOT NULL DEFAULT 'balanced'"
+    )
+  }
+  if (!setOrderViewCols.has('keep_first')) {
+    instance.exec(
+      'ALTER TABLE set_auto_order_views ADD COLUMN keep_first INTEGER NOT NULL DEFAULT 0'
     )
   }
   if (!setOrderViewCols.has('keep_last')) {

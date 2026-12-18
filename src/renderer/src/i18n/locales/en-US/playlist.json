@@ -95,6 +95,8 @@
       "harmonic": "Prioritize harmonic joins and rising-slope key lifts over minor BPM steps",
       "tempoEnergy": "Track the target energy arc closely with tighter neighbor tempo matching"
     },
+    "setAutoOrderKeepFirst": "Lock opener",
+    "setAutoOrderKeepFirstHint": "Keep the current first track (or opening block) at the start and bridge smoothly into the next track",
     "setAutoOrderKeepLast": "Lock closer",
     "setAutoOrderKeepLastHint": "Keep the current last track (or closing block) at the end and bridge smoothly into it",
     "setAutoOrderPreview": "Track order preview",

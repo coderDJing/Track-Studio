@@ -36,6 +36,7 @@ const runtime = useConfirmDialogPresence()
 const scope = 'setAutoOrderDialog'
 const mode = ref<SetAutoOrderMode>('steady')
 const priority = ref<SetAutoOrderPriority>(DEFAULT_SET_AUTO_ORDER_PRIORITY)
+const keepFirst = ref(false)
 const keepLast = ref(false)
 const harmonyMode = ref<SetAutoOrderHarmonyOption>('auto')
 const tracks = shallowRef<SetAutoOrderSong[]>([])
@@ -204,6 +205,7 @@ const {
   restore,
   chooseMode,
   choosePriority,
+  chooseKeepFirst,
   chooseKeepLast,
   chooseHarmonyMode,
   disposeSession
@@ -220,6 +222,7 @@ const {
   syncViewportMetrics,
   mode,
   priority,
+  keepFirst,
   keepLast,
   harmonyMode,
   tracks,
@@ -456,11 +459,13 @@ onUnmounted(() => {
           :playlist-name="playlistName"
           :mode="mode"
           :priority="priority"
+          :keep-first="keepFirst"
           :keep-last="keepLast"
           :harmony-mode="harmonyMode"
           :disabled="busy || loading"
           @choose-mode="chooseMode"
           @choose-priority="choosePriority"
+          @choose-keep-first="chooseKeepFirst"
           @choose-keep-last="chooseKeepLast"
           @choose-harmony-mode="chooseHarmonyMode"
         />
@@ -584,7 +589,7 @@ onUnmounted(() => {
                       >
                         {{ song.title }}
                       </bubbleBoxTrigger>
-                      <span v-if="position === 0" class="set-auto-order-opener">{{
+                      <span v-if="keepFirst && position === 0" class="set-auto-order-opener">{{
                         t('playlist.setAutoOrderOpener')
                       }}</span>
                       <span

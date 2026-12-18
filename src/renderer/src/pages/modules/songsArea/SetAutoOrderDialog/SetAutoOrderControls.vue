@@ -17,6 +17,7 @@ const props = defineProps<{
   playlistName: string
   mode: SetAutoOrderMode
   priority: SetAutoOrderPriority
+  keepFirst: boolean
   keepLast: boolean
   harmonyMode: SetAutoOrderHarmonyOption
   disabled: boolean
@@ -25,6 +26,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   chooseMode: [mode: SetAutoOrderMode]
   choosePriority: [priority: SetAutoOrderPriority]
+  chooseKeepFirst: [keepFirst: boolean]
   chooseKeepLast: [keepLast: boolean]
   chooseHarmonyMode: [harmonyMode: HarmonyMode]
 }>()
@@ -145,6 +147,21 @@ function onHarmonyWheel(event: WheelEvent) {
           </bubbleBoxTrigger>
         </div>
       </div>
+
+      <bubbleBoxTrigger
+        tag="div"
+        class="set-auto-order-keep-last"
+        :title="t('playlist.setAutoOrderKeepFirstHint')"
+      >
+        <singleCheckbox
+          :model-value="keepFirst"
+          :disabled="disabled"
+          size="compact"
+          @update:model-value="emit('chooseKeepFirst', $event)"
+        >
+          {{ t('playlist.setAutoOrderKeepFirst') }}
+        </singleCheckbox>
+      </bubbleBoxTrigger>
 
       <bubbleBoxTrigger
         tag="div"

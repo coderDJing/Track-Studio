@@ -35,6 +35,7 @@ export function useSetAutoOrderSession(options: {
   syncViewportMetrics: () => void
   mode: Ref<SetAutoOrderMode>
   priority: Ref<SetAutoOrderPriority>
+  keepFirst: Ref<boolean>
   keepLast: Ref<boolean>
   harmonyMode: Ref<SetAutoOrderHarmonyOption>
   tracks: ShallowRef<SetAutoOrderSong[]>
@@ -70,6 +71,7 @@ export function useSetAutoOrderSession(options: {
     syncViewportMetrics,
     mode,
     priority,
+    keepFirst,
     keepLast,
     harmonyMode,
     tracks,
@@ -108,6 +110,7 @@ export function useSetAutoOrderSession(options: {
 
   const currentOrderOptions = (): SetAutoOrderOptions => ({
     priority: priority.value,
+    keepFirst: keepFirst.value,
     keepLast: keepLast.value,
     harmonyMode: harmonyMode.value
   })
@@ -138,6 +141,7 @@ export function useSetAutoOrderSession(options: {
     return {
       mode: mode.value,
       priority: priority.value,
+      keepFirst: keepFirst.value,
       keepLast: keepLast.value,
       rowKey: row?.dataset.setItemId ?? '',
       rowOffset: row ? row.offsetTop - host.scrollTop : 0,
@@ -228,6 +232,7 @@ export function useSetAutoOrderSession(options: {
           ? {
               options: {
                 priority: priority.value,
+                keepFirst: keepFirst.value,
                 keepLast: keepLast.value,
                 harmonyMode: harmonyMode.value
               }
@@ -270,6 +275,7 @@ export function useSetAutoOrderSession(options: {
         priority.value = isSetAutoOrderPriority(viewToRestore.priority)
           ? viewToRestore.priority
           : DEFAULT_SET_AUTO_ORDER_PRIORITY
+        keepFirst.value = Boolean(viewToRestore.keepFirst)
         keepLast.value = Boolean(viewToRestore.keepLast)
       }
     } catch (error) {
@@ -406,6 +412,7 @@ export function useSetAutoOrderSession(options: {
       action: 'apply',
       mode: mode.value,
       priority: priority.value,
+      keepFirst: keepFirst.value,
       keepLast: keepLast.value,
       order: {
         previousIds: tracks.value.map((song) => song.setItemId),
@@ -435,6 +442,16 @@ export function useSetAutoOrderSession(options: {
     if (next === priority.value || busy.value || loading.value || confirmingDiscard.value) return
     if (!(await confirmDiscardIfNeeded('switchMode')) || disposed) return
     priority.value = next
+    recalculateLocalPlans()
+    selectedIds.value = []
+    selectionAnchor.value = -1
+    selectionFocus.value = -1
+  }
+
+  async function chooseKeepFirst(next: boolean) {
+    if (next === keepFirst.value || busy.value || loading.value || confirmingDiscard.value) return
+    if (!(await confirmDiscardIfNeeded('switchMode')) || disposed) return
+    keepFirst.value = next
     recalculateLocalPlans()
     selectedIds.value = []
     selectionAnchor.value = -1
@@ -472,6 +489,7 @@ export function useSetAutoOrderSession(options: {
     restore,
     chooseMode,
     choosePriority,
+    chooseKeepFirst,
     chooseKeepLast,
     chooseHarmonyMode,
     disposeSession

@@ -54,9 +54,22 @@ describe('buildSetAutoOrder', () => {
       track('warm', { energyScore: 45 }),
       track('middle', { energyScore: 65 })
     ]
-    expect(buildSetAutoOrder(songs, 'raise')).toEqual(['opening', 'warm', 'middle', 'peak'])
-    expect(buildSetAutoOrder(songs, 'lower')).toEqual(['opening', 'peak', 'middle', 'warm'])
-    expect(buildSetAutoOrder(songs, 'steady')[0]).toBe('opening')
+    expect(buildSetAutoOrder(songs, 'raise', [], { keepFirst: true })).toEqual([
+      'opening',
+      'warm',
+      'middle',
+      'peak'
+    ])
+    expect(buildSetAutoOrder(songs, 'lower', [], { keepFirst: true })).toEqual([
+      'opening',
+      'peak',
+      'middle',
+      'warm'
+    ])
+    expect(buildSetAutoOrder(songs, 'steady', [], { keepFirst: true })[0]).toBe('opening')
+    // 默认不锁定开场曲时，算法可自由挑选最适合曲线起点的曲目作为开场
+    expect(buildSetAutoOrder(songs, 'raise')[0]).toBe('warm')
+    expect(buildSetAutoOrder(songs, 'lower')[0]).toBe('peak')
   })
 
   it('uses high-energy coverage and drive to separate otherwise equivalent tracks', () => {
@@ -74,13 +87,19 @@ describe('buildSetAutoOrder', () => {
         energyAnalysis: { highEnergyCoverageScore: 35, drivingScore: 60 }
       })
     ]
-    expect(buildSetAutoOrder(songs, 'raise')).toEqual(['opening', 'single-peak', 'driving'])
-    expect(buildSetAutoOrder([songs[0], songs[2], songs[1]], 'lower')).toEqual([
+    expect(buildSetAutoOrder(songs, 'raise', [], { keepFirst: true })).toEqual([
       'opening',
-      'driving',
-      'single-peak'
+      'single-peak',
+      'driving'
     ])
-    expect(buildSetAutoOrder(songs, 'steady')).toEqual(['opening', 'single-peak', 'driving'])
+    expect(
+      buildSetAutoOrder([songs[0], songs[2], songs[1]], 'lower', [], { keepFirst: true })
+    ).toEqual(['opening', 'driving', 'single-peak'])
+    expect(buildSetAutoOrder(songs, 'steady', [], { keepFirst: true })).toEqual([
+      'opening',
+      'single-peak',
+      'driving'
+    ])
   })
 
   it.each([
@@ -209,7 +228,10 @@ describe('whole-SET search', () => {
       track('d', { bpm: 120, energyScore: 60 })
     ]
     for (const mode of SET_AUTO_ORDER_MODES) {
-      expect(buildSetAutoOrder(songs, mode).slice(0, 2)).toEqual(['a', 'c'])
+      expect(buildSetAutoOrder(songs, mode, [], { keepFirst: true }).slice(0, 2)).toEqual([
+        'a',
+        'c'
+      ])
     }
   })
 
@@ -246,17 +268,22 @@ describe('whole-SET search', () => {
         })
       )
       for (const mode of SET_AUTO_ORDER_MODES) {
-        const result = buildSetAutoOrder(songs, mode)
-        expect(new Set(result)).toEqual(new Set(songs.map((t) => t.setItemId)))
-        expect(result[0]).toBe('id-0')
-        expect(result[7]).toBe('id-7')
-        if (n > 10) expect(result[10]).toBe('id-10')
-        expect(
-          buildSetAutoOrder(
-            result.map((id) => songs.find((t) => t.setItemId === id)!),
-            mode
-          )
-        ).toEqual(result)
+        for (const keepFirst of [false, true]) {
+          const options = { keepFirst }
+          const result = buildSetAutoOrder(songs, mode, [], options)
+          expect(new Set(result)).toEqual(new Set(songs.map((t) => t.setItemId)))
+          if (keepFirst) expect(result[0]).toBe('id-0')
+          expect(result[7]).toBe('id-7')
+          if (n > 10) expect(result[10]).toBe('id-10')
+          expect(
+            buildSetAutoOrder(
+              result.map((id) => songs.find((t) => t.setItemId === id)!),
+              mode,
+              [],
+              options
+            )
+          ).toEqual(result)
+        }
       }
     }
   )
@@ -286,7 +313,7 @@ describe('order blocks', () => {
     ]
     const blocks = [block('pair', ['hi', 'lo'])]
     for (const mode of SET_AUTO_ORDER_MODES) {
-      const order = buildSetAutoOrder(songs, mode, blocks)
+      const order = buildSetAutoOrder(songs, mode, blocks, { keepFirst: true })
       expect(order[0]).toBe('opening')
       together(order, ['hi', 'lo'])
       expect(new Set(order)).toEqual(new Set(songs.map((song) => song.setItemId)))
@@ -294,27 +321,35 @@ describe('order blocks', () => {
         buildSetAutoOrder(
           order.map((id) => songs.find((song) => song.setItemId === id)!),
           mode,
-          blocks
+          blocks,
+          { keepFirst: true }
         )
       ).toEqual(order)
     }
-    const raised = buildSetAutoOrder(songs, 'raise', blocks)
+    const raised = buildSetAutoOrder(songs, 'raise', blocks, { keepFirst: true })
     expect(raised.indexOf('hi')).toBeGreaterThan(1)
-    expect(buildSetAutoOrder(songs, 'raise')).not.toEqual(raised)
+    expect(buildSetAutoOrder(songs, 'raise', [], { keepFirst: true })).not.toEqual(raised)
   })
 
-  it('does not reorder inside a block that contains the opener, and leaves that block at the start', () => {
+  it('does not reorder inside a block that contains the opener, and leaves that block at the start when keepFirst is enabled', () => {
     const songs = [
       track('opening', { energyScore: 40 }),
       track('second', { energyScore: 90 }),
       track('third', { energyScore: 50 })
     ]
-    expect(buildSetAutoOrder(songs, 'raise')).toEqual(['opening', 'third', 'second'])
-    expect(buildSetAutoOrder(songs, 'raise', [block('open', ['opening', 'second'])])).toEqual([
+    expect(buildSetAutoOrder(songs, 'raise', [], { keepFirst: true })).toEqual([
       'opening',
-      'second',
-      'third'
+      'third',
+      'second'
     ])
+    expect(
+      buildSetAutoOrder(songs, 'raise', [block('open', ['opening', 'second'])], {
+        keepFirst: true
+      })
+    ).toEqual(['opening', 'second', 'third'])
+    // 不锁开场曲时，开头块保持内部顺序但可整体移动
+    const freeBlockOrder = buildSetAutoOrder(songs, 'raise', [block('open', ['opening', 'second'])])
+    together(freeBlockOrder, ['opening', 'second'])
   })
 
   it('keeps several blocks intact and does not let another track land inside one', () => {
@@ -342,7 +377,9 @@ describe('order blocks', () => {
       track('near', { bpm: 128, energyScore: 46 }),
       track('near2', { bpm: 129, energyScore: 50 })
     ]
-    const order = buildSetAutoOrder(songs, 'raise', [block('pair', ['hi', 'lo'])])
+    const order = buildSetAutoOrder(songs, 'raise', [block('pair', ['hi', 'lo'])], {
+      keepFirst: true
+    })
     expect(order[3]).toBe('missing')
     together(order, ['hi', 'lo'])
     expect(order.indexOf('hi')).toBeGreaterThan(3)
@@ -412,7 +449,9 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
       ])
     )
     const energyById = new Map(rawVector.map((s) => [s.setItemId, s.energyScore!]))
-    const plans = JSON.parse(JSON.stringify(buildSetAutoOrderPlans(rawVector)))
+    const plans = JSON.parse(
+      JSON.stringify(buildSetAutoOrderPlans(rawVector, [], { keepFirst: true }))
+    )
 
     expect(Object.keys(plans.modes).sort()).toEqual([...SET_AUTO_ORDER_MODES].sort())
     for (const mode of SET_AUTO_ORDER_MODES) {
@@ -421,7 +460,7 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
       expect(ids).toHaveLength(rawVector.length)
       // Strict idempotence on every mode
       const reordered = ids.map((id) => rawVector.find((s) => s.setItemId === id)!)
-      expect(buildSetAutoOrder(reordered, mode)).toEqual(ids)
+      expect(buildSetAutoOrder(reordered, mode, [], { keepFirst: true })).toEqual(ids)
     }
 
     // Exact golden outputs for cross-platform 1:1 portability verification
@@ -485,7 +524,7 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
       track('warm', { bpm: 125, key: '9A', energyScore: 55 }),
       track('closer', { bpm: 133, key: '4A', energyScore: 62 })
     ]
-    const lockedExact = buildSetAutoOrder(exactSet, 'peak', [], { keepLast: true })
+    const lockedExact = buildSetAutoOrder(exactSet, 'peak', [], { keepFirst: true, keepLast: true })
     expect(lockedExact[0]).toBe('open')
     expect(lockedExact[lockedExact.length - 1]).toBe('closer')
     expect(lockedExact[lockedExact.length - 2]).toBe('bridge-to-closer')
@@ -506,6 +545,7 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
       block('close-pair', ['t-16', 't-17'])
     ]
     const lockedLarge = buildSetAutoOrder(largeSet, 'peak', blocks, {
+      keepFirst: true,
       keepLast: true,
       priority: 'balanced'
     })
@@ -515,6 +555,7 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
     const reorderedLarge = lockedLarge.map((id) => largeSet.find((s) => s.setItemId === id)!)
     expect(
       buildSetAutoOrder(reorderedLarge, 'peak', blocks, {
+        keepFirst: true,
         keepLast: true,
         priority: 'balanced'
       })
@@ -592,7 +633,11 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
         }
       })
     ]
-    expect(buildSetAutoOrder(songs, 'steady')).toEqual(['opener', 'smooth-intro', 'abrupt-intro'])
+    expect(buildSetAutoOrder(songs, 'steady', [], { keepFirst: true })).toEqual([
+      'opener',
+      'smooth-intro',
+      'abrupt-intro'
+    ])
   })
 
   it('escapes >25-slot 2-Swap local optima via global Relocate & controlled 2-opt on large playlists within lightweight runtime', () => {
@@ -647,11 +692,11 @@ describe('SET auto-order golden vectors & Phase 2 upgrades', () => {
       track('exact-tempo-clash-key', { bpm: 125, key: '2B', energyScore: 56 }),
       track('same-key-tempo-step', { bpm: 131, key: '8A', energyScore: 66 })
     ]
-    expect(buildSetAutoOrder(tradeOffSet, 'steady', [], { priority: 'harmonic' })[1]).toBe(
-      'same-key-tempo-step'
-    )
-    expect(buildSetAutoOrder(tradeOffSet, 'steady', [], { priority: 'tempoEnergy' })[1]).toBe(
-      'exact-tempo-clash-key'
-    )
+    expect(
+      buildSetAutoOrder(tradeOffSet, 'steady', [], { priority: 'harmonic', keepFirst: true })[1]
+    ).toBe('same-key-tempo-step')
+    expect(
+      buildSetAutoOrder(tradeOffSet, 'steady', [], { priority: 'tempoEnergy', keepFirst: true })[1]
+    ).toBe('exact-tempo-clash-key')
   })
 })
