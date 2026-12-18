@@ -37,6 +37,8 @@ import {
   buildExternalLibraryBrowserTracks,
   buildExternalLibraryBrowserTree,
   buildSeratoWaveformOverviews,
+  collectExternalFolderPlaylists,
+  collectExternalPlaylistTrackIds,
   isExternalLibraryKind
 } from '../services/externalLibrary/browserAdapter'
 import type {
@@ -203,11 +205,8 @@ const hydrateSeratoTrackSubset = async (
 
 const selectSnapshotTracks = (snapshot: ExternalLibrarySnapshot, playlistId: number) => {
   if (playlistId === 1) return snapshot.tracks
-  const playlist = snapshot.playlists.find(
-    (item) => getPlaylistNumericId(item) === Number(playlistId)
-  )
-  if (!playlist) return []
-  const selectedIds = new Set(playlist.trackIds)
+  const selectedIds = new Set(collectExternalPlaylistTrackIds(snapshot, playlistId))
+  if (!selectedIds.size) return []
   return snapshot.tracks.filter((track) => selectedIds.has(track.id))
 }
 
@@ -741,25 +740,42 @@ export function registerExternalLibraryHandlers() {
       const snapshot = request.fresh
         ? await readCurrentLibrary(kind, sourcePath)
         : await readLibrary(kind, sourcePath)
-      const smart =
-        kind === 'engineDj' &&
-        snapshot.playlists.find((p) => p.isSmartPlaylist && getPlaylistNumericId(p) === playlistId)
-      const view = smart
-        ? {
-            ...snapshot,
-            playlists: [
-              {
-                ...smart,
-                trackIds: withEngineDb(sourcePath, false, (db) =>
-                  engineSmartlistMembers(
-                    db,
-                    engineRoot(sourcePath),
-                    smart.id.slice(smartPrefix.length)
-                  )
+      const targetPlaylist =
+        kind === 'engineDj'
+          ? snapshot.playlists.find((p) => getPlaylistNumericId(p) === playlistId)
+          : undefined
+      const engineSmartTargets =
+        kind === 'engineDj' && targetPlaylist
+          ? targetPlaylist.isFolder
+            ? collectExternalFolderPlaylists(snapshot, playlistId).filter((p) => p.isSmartPlaylist)
+            : targetPlaylist.isSmartPlaylist
+              ? [targetPlaylist]
+              : []
+          : []
+      const view = engineSmartTargets.length
+        ? (() => {
+            const resolvedById = withEngineDb(
+              sourcePath,
+              false,
+              (db) =>
+                new Map(
+                  engineSmartTargets.map((smart) => [
+                    smart.id,
+                    engineSmartlistMembers(
+                      db,
+                      engineRoot(sourcePath),
+                      smart.id.slice(smartPrefix.length)
+                    )
+                  ])
                 )
-              }
-            ]
-          }
+            )
+            return {
+              ...snapshot,
+              playlists: snapshot.playlists.map((item) =>
+                resolvedById.has(item.id) ? { ...item, trackIds: resolvedById.get(item.id)! } : item
+              )
+            }
+          })()
         : snapshot
       const selectedTracks = selectSnapshotTracks(view, playlistId)
       const browserSnapshot = {

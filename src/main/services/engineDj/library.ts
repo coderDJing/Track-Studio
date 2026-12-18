@@ -131,10 +131,12 @@ export function resolveAudio(root: string, storedPath: string) {
 
 export function readEngineTracks(root: string, playlistId: number, includeRuntime = true) {
   if (!path.isAbsolute(root)) throw new Error('Engine DJ 设备路径无效')
-  if (!Number.isSafeInteger(playlistId) || playlistId <= 0)
+  if (!Number.isSafeInteger(playlistId) || playlistId === 0)
     throw new Error('Engine DJ 歌单 ID 无效')
   const canonicalRoot = realpathSync(root)
-  const historyId = getPioneerHistoryId(playlistId)
+  const historyId = playlistId > 0 ? getPioneerHistoryId(playlistId) : null
+  const isFolder = playlistId < 0
+  const folderRowId = isFolder ? -playlistId : 0
   const database = historyId === null ? 'm.db' : 'hm.db'
   return readLibrary(
     canonicalRoot,
@@ -147,7 +149,9 @@ export function readEngineTracks(root: string, playlistId: number, includeRuntim
           ? db
               .prepare('SELECT title FROM Historylist WHERE id=? AND coalesce(isDeleted,0)=0')
               .get(historyId)?.title
-          : db.prepare('SELECT title FROM Playlist WHERE id = ?').get(playlistId)?.title
+          : db
+              .prepare('SELECT title FROM Playlist WHERE id = ?')
+              .get(isFolder ? folderRowId : playlistId)?.title
       if (typeof playlistName !== 'string') throw new Error('未找到 Engine DJ 歌单')
       const hasTrackRating = (
         db.prepare('PRAGMA table_info(Track)').all() as Array<{ name?: unknown }>
@@ -155,28 +159,95 @@ export function readEngineTracks(root: string, playlistId: number, includeRuntim
       const columnsWithRating = hasTrackRating
         ? `${TRACK_COLUMNS}, t.rating AS rating`
         : `${TRACK_COLUMNS}, 0 AS rating`
-      const raw = all
-        ? db
-            .prepare('SELECT t.id AS id, ' + columnsWithRating + ' FROM Track t ORDER BY t.id')
-            .all()
-        : historyId !== null
+      let rows: Array<Record<string, unknown>>
+      if (isFolder) {
+        const treeRows = db
+          .prepare('SELECT id, parentListId AS parent, nextListId AS next FROM Playlist')
+          .all() as Array<LinkedRow & { parent: number }>
+        const siblings = new Map<number, Array<LinkedRow & { parent: number }>>()
+        for (const row of treeRows) {
+          const group = siblings.get(row.parent)
+          if (group) group.push(row)
+          else siblings.set(row.parent, [row])
+        }
+        const targetListIds: number[] = [folderRowId]
+        const visited = new Set<number>([folderRowId])
+        const collect = (parent: number) => {
+          const children = siblings.get(parent) || []
+          let sorted: Array<LinkedRow & { parent: number }>
+          try {
+            sorted = ordered(children)
+          } catch {
+            sorted = children
+          }
+          for (const child of sorted) {
+            if (visited.has(child.id)) continue
+            visited.add(child.id)
+            targetListIds.push(child.id)
+            if (siblings.has(child.id)) collect(child.id)
+          }
+        }
+        collect(folderRowId)
+        const rawFolderRows = db
+          .prepare(
+            'SELECT e.id, e.listId, e.nextEntityId AS next, ' +
+              columnsWithRating +
+              ` FROM PlaylistEntity e LEFT JOIN Track t ON t.id = CASE
+        WHEN e.databaseUuid = (SELECT uuid FROM Information LIMIT 1) THEN e.trackId
+        ELSE (SELECT id FROM Track WHERE originDatabaseUuid = e.databaseUuid AND originTrackId = e.trackId)
+        END WHERE e.listId IN (${targetListIds.map(() => '?').join(', ')})`
+          )
+          .all(...targetListIds) as Array<Record<string, unknown> & LinkedRow & { listId: number }>
+        const byList = new Map<number, typeof rawFolderRows>()
+        for (const row of rawFolderRows) {
+          const list = byList.get(row.listId)
+          if (list) list.push(row)
+          else byList.set(row.listId, [row])
+        }
+        const seenTrackIds = new Set<number>()
+        rows = []
+        for (const listId of targetListIds) {
+          const listRows = byList.get(listId)
+          if (!listRows?.length) continue
+          let orderedListRows: typeof listRows
+          try {
+            orderedListRows = ordered(listRows)
+          } catch {
+            orderedListRows = listRows
+          }
+          for (const row of orderedListRows) {
+            const trackId = Number(row.trackId) || 0
+            if (!trackId || seenTrackIds.has(trackId)) continue
+            seenTrackIds.add(trackId)
+            rows.push(row)
+          }
+        }
+      } else {
+        const raw = all
           ? db
-              .prepare(
-                'SELECT e.id, ' +
-                  columnsWithRating +
-                  ' FROM HistorylistEntity e LEFT JOIN Track t ON t.id=e.trackId WHERE e.listId=? ORDER BY e.startTime,e.id'
-              )
-              .all(historyId)
-          : db
-              .prepare(
-                'SELECT e.id, e.nextEntityId AS next, ' +
-                  columnsWithRating +
-                  ` FROM PlaylistEntity e LEFT JOIN Track t ON t.id = CASE
+              .prepare('SELECT t.id AS id, ' + columnsWithRating + ' FROM Track t ORDER BY t.id')
+              .all()
+          : historyId !== null
+            ? db
+                .prepare(
+                  'SELECT e.id, ' +
+                    columnsWithRating +
+                    ' FROM HistorylistEntity e LEFT JOIN Track t ON t.id=e.trackId WHERE e.listId=? ORDER BY e.startTime,e.id'
+                )
+                .all(historyId)
+            : db
+                .prepare(
+                  'SELECT e.id, e.nextEntityId AS next, ' +
+                    columnsWithRating +
+                    ` FROM PlaylistEntity e LEFT JOIN Track t ON t.id = CASE
         WHEN e.databaseUuid = (SELECT uuid FROM Information LIMIT 1) THEN e.trackId
         ELSE (SELECT id FROM Track WHERE originDatabaseUuid = e.databaseUuid AND originTrackId = e.trackId)
         END WHERE e.listId = ?`
-              )
-              .all(playlistId)
+                )
+                .all(playlistId)
+        rows =
+          all || historyId !== null ? raw : ordered(raw as ((typeof raw)[number] & LinkedRow)[])
+      }
       const hasArtwork = db
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='AlbumArt'")
         .get()
@@ -185,8 +256,6 @@ export function readEngineTracks(root: string, playlistId: number, includeRuntim
             'SELECT a.hash,t.dateAdded FROM Track t LEFT JOIN AlbumArt a ON a.id=t.albumArtId WHERE t.id=?'
           )
         : null
-      const rows =
-        all || historyId !== null ? raw : ordered(raw as ((typeof raw)[number] & LinkedRow)[])
       const performance = performanceTable(db)
       const tracks: IPioneerPlaylistTrack[] = rows.map((row, index) => {
         const storedPath = String(row.path || '')

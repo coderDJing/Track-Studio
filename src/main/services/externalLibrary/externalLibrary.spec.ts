@@ -276,6 +276,61 @@ describe('External library browser adapter', () => {
     })
   })
 
+  it('aggregates and deduplicates tracks across nested playlists when loading a folder', () => {
+    const folderSnapshot: ExternalLibrarySnapshot = {
+      ...snapshot,
+      tracks: [
+        { ...snapshot.tracks[0], id: 't1', title: 'One', filePath: 'D:/Music/1.mp3' },
+        { ...snapshot.tracks[0], id: 't2', title: 'Two', filePath: 'D:/Music/2.mp3' },
+        { ...snapshot.tracks[0], id: 't3', title: 'Three', filePath: 'D:/Music/3.mp3' }
+      ],
+      playlists: [
+        {
+          id: 'folder-root',
+          parentId: null,
+          name: 'Club',
+          isFolder: true,
+          isSmartPlaylist: false,
+          order: 0,
+          trackIds: []
+        },
+        {
+          id: 'pl-1',
+          parentId: 'folder-root',
+          name: 'Warmup',
+          isFolder: false,
+          isSmartPlaylist: false,
+          order: 0,
+          trackIds: ['t1', 't2']
+        },
+        {
+          id: 'folder-sub',
+          parentId: 'folder-root',
+          name: 'Peak',
+          isFolder: true,
+          isSmartPlaylist: false,
+          order: 1,
+          trackIds: []
+        },
+        {
+          id: 'pl-2',
+          parentId: 'folder-sub',
+          name: 'Main',
+          isFolder: false,
+          isSmartPlaylist: false,
+          order: 0,
+          trackIds: ['t2', 't3']
+        }
+      ]
+    }
+    const result = buildExternalLibraryBrowserTracks(
+      folderSnapshot,
+      getPlaylistNumericId(folderSnapshot.playlists[0])
+    )
+    expect(result.tracks.map((track) => track.title)).toEqual(['One', 'Two', 'Three'])
+    expect(result.tracks.map((track) => track.entryIndex)).toEqual([0, 1, 2])
+  })
+
   it('keeps the native grid when an automatic FRKB analysis cache also exists', () => {
     const track = buildExternalLibraryBrowserTracks(snapshot, 1).tracks[0]
     const beatGridMap = createSongBeatGridMapV2FromFixedGrid({ bpm: 126.25, firstBeatMs: 240 })

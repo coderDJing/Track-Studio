@@ -820,7 +820,7 @@ const syncExpandedWhenTreeChanges = () => {
   const currentSelectedPlaylistId = Number(runtime.pioneerDeviceLibrary.selectedPlaylistId) || 0
   if (hasUsbHistoryView.value && isPlayHistorySessionNodeId(currentSelectedPlaylistId)) return
   const selected = findNodeById(originalTreeNodes.value, currentSelectedPlaylistId)
-  if (currentSelectedPlaylistId > 0 && selected && !selected.isFolder) return
+  if (currentSelectedPlaylistId !== 0 && selected) return
   runtime.pioneerDeviceLibrary.selectedPlaylistId = 0
 }
 

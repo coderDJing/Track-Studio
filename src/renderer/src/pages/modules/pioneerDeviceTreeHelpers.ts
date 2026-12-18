@@ -67,6 +67,8 @@ export const refreshDesktopSourceTree = async (
   originalTreeNodes: IPioneerPlaylistTreeNode[],
   preferredPlaylistId = 0
 ) => {
+  const isSelectableTreeNode = (node: IPioneerPlaylistTreeNode | null | undefined) =>
+    Boolean(node && (node.isFolder || isPlayablePlaylistNode(node)))
   if (isExternalSource) {
     const selectedBefore = findNodeById(
       originalTreeNodes,
@@ -81,15 +83,15 @@ export const refreshDesktopSourceTree = async (
     })) as { treeNodes?: IPioneerPlaylistTreeNode[] }
     const treeNodes = Array.isArray(result?.treeNodes) ? result.treeNodes : []
     const preferredNode =
-      preferredPlaylistId > 0 ? findNodeById(treeNodes, preferredPlaylistId) : null
+      preferredPlaylistId !== 0 ? findNodeById(treeNodes, preferredPlaylistId) : null
     const currentSelectedNode = selectedBefore?.externalId
       ? findExternalNode(treeNodes, selectedBefore.externalId)
       : null
     const nextSelectedId =
-      preferredPlaylistId > 0 && isPlayablePlaylistNode(preferredNode)
+      preferredPlaylistId !== 0 && isSelectableTreeNode(preferredNode)
         ? preferredPlaylistId
-        : isPlayablePlaylistNode(currentSelectedNode)
-          ? currentSelectedNode.id
+        : isSelectableTreeNode(currentSelectedNode)
+          ? currentSelectedNode!.id
           : 0
     syncRuntimeDesktopTree(runtime, true, treeNodes, nextSelectedId)
     return
@@ -101,15 +103,15 @@ export const refreshDesktopSourceTree = async (
   }
   const treeNodes = Array.isArray(result?.treeNodes) ? result.treeNodes : []
   const preferredNode =
-    preferredPlaylistId > 0 ? findNodeById(treeNodes, preferredPlaylistId) : null
+    preferredPlaylistId !== 0 ? findNodeById(treeNodes, preferredPlaylistId) : null
   const currentSelectedNode =
-    Number(runtime.pioneerDeviceLibrary.selectedPlaylistId) > 0
+    Number(runtime.pioneerDeviceLibrary.selectedPlaylistId) !== 0
       ? findNodeById(treeNodes, Number(runtime.pioneerDeviceLibrary.selectedPlaylistId))
       : null
   const nextSelectedId =
-    preferredPlaylistId > 0 && isPlayablePlaylistNode(preferredNode)
+    preferredPlaylistId !== 0 && isSelectableTreeNode(preferredNode)
       ? preferredPlaylistId
-      : isPlayablePlaylistNode(currentSelectedNode)
+      : isSelectableTreeNode(currentSelectedNode)
         ? Number(runtime.pioneerDeviceLibrary.selectedPlaylistId) || 0
         : 0
   syncRuntimeDesktopTree(runtime, false, treeNodes, nextSelectedId)

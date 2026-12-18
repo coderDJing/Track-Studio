@@ -196,16 +196,53 @@ export function readOneLibraryPlaylistTracks(
         `
           SELECT
             p."${parentKey}" AS id,
-            p."name" AS name
+            p."name" AS name${isHistory ? '' : ',\n            p."attribute" AS attribute'}
           FROM "${parentTable}" p
           WHERE p."${parentKey}" = ?
           LIMIT 1
         `
       )
-      .get(playlistId) as { id?: number; name?: string } | undefined
+      .get(playlistId) as { id?: number; name?: string; attribute?: number } | undefined
 
     if (!playlistRow?.id) {
       throw new OneLibraryPlaylistNotFoundError(playlistId)
+    }
+
+    const isFolder = !isHistory && toSafeNumber(playlistRow.attribute) === 1
+    let descendantPlaylistIds: number[] = []
+    if (isFolder) {
+      const treeRows = db
+        .prepare(
+          `
+            SELECT
+              p."playlist_id" AS id,
+              p."playlist_id_parent" AS parentId,
+              p."attribute" AS attribute,
+              p."sequenceNo" AS "order"
+            FROM "playlist" p
+            ORDER BY p."sequenceNo", p."playlist_id"
+          `
+        )
+        .all() as Array<{ id?: number; parentId?: number; attribute?: number; order?: number }>
+      const childrenByParent = new Map<number, Array<{ id: number; isFolder: boolean }>>()
+      for (const row of treeRows) {
+        const id = toSafeNumber(row?.id)
+        const parentId = toSafeNumber(row?.parentId)
+        if (!id) continue
+        const list = childrenByParent.get(parentId) || []
+        list.push({ id, isFolder: toSafeNumber(row?.attribute) === 1 })
+        childrenByParent.set(parentId, list)
+      }
+      const visited = new Set<number>([playlistId])
+      const collect = (folderId: number) => {
+        for (const child of childrenByParent.get(folderId) || []) {
+          if (visited.has(child.id)) continue
+          visited.add(child.id)
+          if (child.isFolder) collect(child.id)
+          else descendantPlaylistIds.push(child.id)
+        }
+      }
+      collect(playlistId)
     }
 
     const contentColumns = new Set(
@@ -237,7 +274,23 @@ export function readOneLibraryPlaylistTracks(
       }
     }
 
-    const rows = db
+    if (isFolder && !descendantPlaylistIds.length) {
+      return {
+        databasePath,
+        playlistId,
+        playlistName: toSafeText(playlistRow?.name),
+        trackTotal: 0,
+        tracks: [],
+        colorNames
+      }
+    }
+
+    const whereClause = isFolder
+      ? `pc."playlist_id" IN (${descendantPlaylistIds.map(() => '?').join(', ')})`
+      : `pc."${parentKey}" = ?`
+    const queryParams = isFolder ? descendantPlaylistIds : [playlistId]
+
+    const rawRows = db
       .prepare(
         `
           SELECT
@@ -275,11 +328,36 @@ export function readOneLibraryPlaylistTracks(
           LEFT JOIN "genre" g ON g."genre_id" = c."genre_id"
           LEFT JOIN "key" k ON k."key_id" = c."key_id"
           LEFT JOIN "image" i ON i."image_id" = c."image_id"
-          WHERE pc."${parentKey}" = ?
+          WHERE ${whereClause}
           ORDER BY pc."sequenceNo", pc."content_id"
         `
       )
-      .all(playlistId) as PlaylistTrackRow[]
+      .all(...queryParams) as PlaylistTrackRow[]
+
+    let rows = rawRows
+    if (isFolder) {
+      const playlistOrder = new Map(descendantPlaylistIds.map((id, index) => [id, index]))
+      rows = rawRows.slice().sort((left, right) => {
+        const orderDiff =
+          (playlistOrder.get(toSafeNumber(left?.playlistId)) ?? Number.MAX_SAFE_INTEGER) -
+          (playlistOrder.get(toSafeNumber(right?.playlistId)) ?? Number.MAX_SAFE_INTEGER)
+        if (orderDiff !== 0) return orderDiff
+        return toSafeNumber(left?.entryIndex) - toSafeNumber(right?.entryIndex)
+      })
+      const seenTrackIds = new Set<number>()
+      const deduped: PlaylistTrackRow[] = []
+      for (const row of rows) {
+        const trackId = toSafeNumber(row?.trackId)
+        if (!trackId || seenTrackIds.has(trackId)) continue
+        seenTrackIds.add(trackId)
+        deduped.push({
+          ...row,
+          playlistId,
+          entryIndex: deduped.length + 1
+        })
+      }
+      rows = deduped
+    }
 
     const tracks: PioneerPlaylistTrackRecordRaw[] = rows.map((row) => {
       const colorId = toSafeNumber(row?.colorId)

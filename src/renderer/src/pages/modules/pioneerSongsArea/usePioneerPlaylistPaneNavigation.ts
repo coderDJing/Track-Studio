@@ -22,7 +22,7 @@ export function usePioneerPlaylistPaneNavigation(params: {
     const result = await showSourceMenu(nodeId, {
       ...args,
       menuArr:
-        node && !node.isFolder
+        node && !node.isPlayHistoryNotice
           ? [
               [{ menuName: 'playlist.showInLeftPane' }, { menuName: 'playlist.showInRightPane' }],
               ...args.menuArr
@@ -48,13 +48,16 @@ export function usePioneerPlaylistPaneNavigation(params: {
     if (
       params.shouldSuppressClick() ||
       params.isBusy() ||
-      node.isFolder ||
       node.isPlayHistoryNotice ||
       (node.isSmartPlaylist && !node.canBrowseSmartPlaylist)
     )
       return
     openDjPlaylist(runtime, node.id)
-    if (params.isEditable() && runtime.pioneerDeviceLibrary.selectedPlaylistId === node.id) {
+    if (
+      params.isEditable() &&
+      !node.isFolder &&
+      runtime.pioneerDeviceLibrary.selectedPlaylistId === node.id
+    ) {
       emitter.emit('dj-library:refresh-selected-playlist', {
         sourceKey: runtime.pioneerDeviceLibrary.selectedSourceKey,
         playlistId: node.id

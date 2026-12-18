@@ -605,6 +605,74 @@ export async function loadPioneerPlaylistTracksByDrivePath(
     }
     loaded = normalizePioneerPlaylistTrackDump(result, safePlaylistId, databasePath)
 
+    if (historyId === null && !loaded.tracks.length) {
+      const treeDump =
+        await readPioneerPlaylistTreeInWorker<RustPioneerPlaylistTreeDump>(databasePath)
+      if (!treeDump?.error) {
+        const tree = normalizePioneerPlaylistTreeDump(treeDump, databasePath)
+        const folderNode = tree.nodes.find((node) => node.id === safePlaylistId && node.isFolder)
+        if (folderNode) {
+          const childrenByParent = new Map<number, PioneerPlaylistNodeRecord[]>()
+          for (const node of tree.nodes) {
+            const list = childrenByParent.get(node.parentId) || []
+            list.push(node)
+            childrenByParent.set(node.parentId, list)
+          }
+          for (const list of childrenByParent.values()) {
+            list.sort((left, right) => left.order - right.order || left.id - right.id)
+          }
+          const descendantPlaylistIds: number[] = []
+          const visited = new Set<number>([safePlaylistId])
+          const collect = (folderId: number) => {
+            for (const child of childrenByParent.get(folderId) || []) {
+              if (visited.has(child.id)) continue
+              visited.add(child.id)
+              if (child.isFolder) collect(child.id)
+              else descendantPlaylistIds.push(child.id)
+            }
+          }
+          collect(safePlaylistId)
+
+          const seenTrackIds = new Set<number>()
+          const aggregatedTracks: PioneerPlaylistTrackRecordRaw[] = []
+          let mergedColorNames: Record<number, string> | undefined = loaded.colorNames
+          for (const childPlaylistId of descendantPlaylistIds) {
+            const childDump = await readPioneerPlaylistTracksInWorker<RustPioneerPlaylistTrackDump>(
+              databasePath,
+              childPlaylistId
+            )
+            if (childDump?.error) continue
+            const childLoaded = normalizePioneerPlaylistTrackDump(
+              childDump,
+              childPlaylistId,
+              databasePath
+            )
+            if (!mergedColorNames && childLoaded.colorNames) {
+              mergedColorNames = childLoaded.colorNames
+            }
+            for (const track of childLoaded.tracks) {
+              const trackId = Number(track?.trackId) || 0
+              if (!trackId || seenTrackIds.has(trackId)) continue
+              seenTrackIds.add(trackId)
+              aggregatedTracks.push({
+                ...track,
+                playlistId: safePlaylistId,
+                entryIndex: aggregatedTracks.length + 1
+              })
+            }
+          }
+          loaded = {
+            databasePath,
+            playlistId: safePlaylistId,
+            playlistName: folderNode.name || loaded.playlistName,
+            trackTotal: aggregatedTracks.length,
+            tracks: aggregatedTracks,
+            colorNames: mergedColorNames
+          }
+        }
+      }
+    }
+
     // An independent library may legitimately contain additional members.
     if (
       historyId === null &&

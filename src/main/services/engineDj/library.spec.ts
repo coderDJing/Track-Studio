@@ -79,4 +79,14 @@ describe('Engine DJ USB browsing', () => {
     writer.exec('UPDATE PlaylistEntity SET nextEntityId=2 WHERE id=1')
     expect(() => readEngineTracks(root, 2)).toThrow('顺序记录不完整')
   })
+  it('aggregates and deduplicates tracks across descendant playlists for a folder node', () => {
+    const tree = readEngineTree(root).treeNodes
+    const folder = tree[1]
+    expect(folder.isFolder).toBe(true)
+    expect(folder.id).toBe(-1)
+    const { tracks, playlistName } = readEngineTracks(root, folder.id)
+    expect(playlistName).toBe('Set')
+    expect(tracks.map((t) => t.title)).toEqual(['First', 'Last'])
+    expect(tracks.map((t) => t.entryIndex)).toEqual([1, 2])
+  })
 })

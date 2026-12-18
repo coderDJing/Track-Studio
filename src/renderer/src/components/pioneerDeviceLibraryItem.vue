@@ -84,9 +84,7 @@ const hasChildren = computed(
 const isExpanded = computed(() => props.expandedIds.has(props.node.id))
 const displayName = computed(() => getPlaylistNodeDisplayName(props.node))
 const paddingLeft = computed(() => `${Math.max(0, props.depth) * 10}px`)
-const isSelected = computed(
-  () => !props.node.isFolder && runtime.pioneerDeviceLibrary.selectedPlaylistId === props.node.id
-)
+const isSelected = computed(() => runtime.pioneerDeviceLibrary.selectedPlaylistId === props.node.id)
 const dragApproach = computed(() =>
   props.dragTargetNodeId === props.node.id ? props.dragTargetApproach || '' : ''
 )
@@ -104,7 +102,8 @@ const canDrag = computed(
 )
 
 const togglePlaylistChildren = (event: MouseEvent) => {
-  if (!props.node.acceptsChildPlaylists || !hasChildren.value || props.interactionDisabled) return
+  if (props.interactionDisabled) return
+  if (!props.node.isFolder && (!props.node.acceptsChildPlaylists || !hasChildren.value)) return
   event.stopPropagation()
   emit('toggleFolder', props.node)
 }
@@ -112,7 +111,10 @@ const togglePlaylistChildren = (event: MouseEvent) => {
 const handleClick = () => {
   if (props.interactionDisabled) return
   if (props.node.isFolder) {
-    emit('toggleFolder', props.node)
+    if (!isExpanded.value) {
+      emit('toggleFolder', props.node)
+    }
+    emit('selectPlaylist', props.node)
     return
   }
   emit('selectPlaylist', props.node)

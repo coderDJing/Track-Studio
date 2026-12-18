@@ -191,6 +191,63 @@ export const buildExternalLibraryBrowserTree = (snapshot: ExternalLibrarySnapsho
   warnings: snapshot.warnings
 })
 
+export const collectExternalFolderPlaylists = (
+  snapshot: ExternalLibrarySnapshot,
+  playlistId: number
+): ExternalLibraryPlaylist[] => {
+  const folder = snapshot.playlists.find(
+    (item) => getPlaylistNumericId(item) === Number(playlistId)
+  )
+  if (!folder?.isFolder) return []
+  const childrenByParent = new Map<string, ExternalLibraryPlaylist[]>()
+  for (const item of snapshot.playlists) {
+    if (snapshot.kind === 'traktor' && item.isSmartPlaylist && !item.smartRulesSupported) continue
+    if (!item.parentId) continue
+    const list = childrenByParent.get(item.parentId) || []
+    list.push(item)
+    childrenByParent.set(item.parentId, list)
+  }
+  for (const list of childrenByParent.values()) {
+    list.sort((left, right) => left.order - right.order)
+  }
+  const descendants: ExternalLibraryPlaylist[] = []
+  const visited = new Set<string>([folder.id])
+  const collect = (parentId: string) => {
+    for (const child of childrenByParent.get(parentId) || []) {
+      if (visited.has(child.id)) continue
+      visited.add(child.id)
+      if (!child.isFolder) descendants.push(child)
+      if (childrenByParent.has(child.id)) collect(child.id)
+    }
+  }
+  collect(folder.id)
+  return descendants
+}
+
+export const collectExternalPlaylistTrackIds = (
+  snapshot: ExternalLibrarySnapshot,
+  playlistId: number
+): string[] => {
+  if (Number(playlistId) === ALL_TRACKS_PLAYLIST_ID) {
+    return snapshot.tracks.map((track) => track.id)
+  }
+  const playlist = snapshot.playlists.find(
+    (item) => getPlaylistNumericId(item) === Number(playlistId)
+  )
+  if (!playlist) return []
+  if (!playlist.isFolder) return playlist.trackIds
+  const seen = new Set<string>()
+  const deduped: string[] = []
+  for (const child of collectExternalFolderPlaylists(snapshot, playlistId)) {
+    for (const trackId of child.trackIds) {
+      if (seen.has(trackId)) continue
+      seen.add(trackId)
+      deduped.push(trackId)
+    }
+  }
+  return deduped
+}
+
 export const buildExternalLibraryBrowserTracks = (
   snapshot: ExternalLibrarySnapshot,
   playlistId: number
@@ -199,10 +256,7 @@ export const buildExternalLibraryBrowserTracks = (
   const playlist = snapshot.playlists.find(
     (item) => getPlaylistNumericId(item) === Number(playlistId)
   )
-  const selectedTrackIds =
-    Number(playlistId) === ALL_TRACKS_PLAYLIST_ID
-      ? snapshot.tracks.map((track) => track.id)
-      : playlist?.trackIds || []
+  const selectedTrackIds = collectExternalPlaylistTrackIds(snapshot, playlistId)
   const playlistName =
     Number(playlistId) === ALL_TRACKS_PLAYLIST_ID ? '全部曲目' : playlist?.name || ''
 

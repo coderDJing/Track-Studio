@@ -171,6 +171,90 @@ def _build_playlist_tracks_payload(request_payload: Dict[str, Any]) -> Dict[str,
                 tracks.append(record)
                 if parse_anlz_grid:
                     deferred_grid_jobs.append((record, _resolve_dat_anlz_abs_path(db, content, share_dir)))
+        elif bool(getattr(playlist, "is_folder", False)):
+            all_playlists = (
+                db.get_playlist()
+                .order_by(tables.DjmdPlaylist.ParentID, tables.DjmdPlaylist.Seq)
+                .all()
+            )
+            children_by_parent: Dict[int, List[Any]] = {}
+            for item in all_playlists:
+                item_id = _parse_int(getattr(item, "ID", 0))
+                if not item_id:
+                    continue
+                parent_id = _parse_int(getattr(item, "ParentID", 0))
+                children_by_parent.setdefault(parent_id, []).append(item)
+
+            descendant_playlists: List[Any] = []
+            visited = {playlist_id}
+
+            def _collect_descendants(folder_id: int) -> None:
+                for child in children_by_parent.get(folder_id, []):
+                    child_id = _parse_int(getattr(child, "ID", 0))
+                    if not child_id or child_id in visited:
+                        continue
+                    visited.add(child_id)
+                    if bool(getattr(child, "is_folder", False)):
+                        _collect_descendants(child_id)
+                    else:
+                        descendant_playlists.append(child)
+
+            _collect_descendants(playlist_id)
+
+            normal_ids = [
+                getattr(item, "ID", None)
+                for item in descendant_playlists
+                if not bool(getattr(item, "is_smart_playlist", False))
+            ]
+            entries_by_playlist: Dict[int, List[Any]] = {}
+            if normal_ids:
+                entries_query = _with_content_eager_options(
+                    db.get_playlist_songs()
+                    .filter(tables.DjmdSongPlaylist.PlaylistID.in_(normal_ids))
+                    .order_by(tables.DjmdSongPlaylist.TrackNo),
+                    True,
+                )
+                for entry in entries_query.all():
+                    entry_playlist_id = _parse_int(getattr(entry, "PlaylistID", 0))
+                    if entry_playlist_id:
+                        entries_by_playlist.setdefault(entry_playlist_id, []).append(entry)
+
+            seen_content_ids = set()
+            for child_playlist in descendant_playlists:
+                child_id = _parse_int(getattr(child_playlist, "ID", 0))
+                if bool(getattr(child_playlist, "is_smart_playlist", False)):
+                    smart_contents = _with_content_eager_options(
+                        db.get_playlist_contents(child_playlist), False
+                    ).all()
+                    child_contents = smart_contents
+                else:
+                    child_contents = [
+                        getattr(entry, "Content", None)
+                        for entry in entries_by_playlist.get(child_id, [])
+                    ]
+                for content in child_contents:
+                    if content is None:
+                        continue
+                    content_id = _parse_int(getattr(content, "ID", 0))
+                    if not content_id or content_id in seen_content_ids:
+                        continue
+                    seen_content_ids.add(content_id)
+                    record = _build_track_record(
+                        db,
+                        content,
+                        playlist_id,
+                        playlist_name,
+                        len(tracks) + 1,
+                        share_dir,
+                        db_dir,
+                        row_key=f"rekordbox-folder:{playlist_id}:{content_id}",
+                        parse_anlz_grid=False,
+                    )
+                    tracks.append(record)
+                    if parse_anlz_grid:
+                        deferred_grid_jobs.append(
+                            (record, _resolve_dat_anlz_abs_path(db, content, share_dir))
+                        )
         else:
             entries_query = _with_content_eager_options(
                 db.get_playlist_songs(PlaylistID=getattr(playlist, "ID", playlist_id)).order_by(
