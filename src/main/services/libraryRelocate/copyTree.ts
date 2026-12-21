@@ -1,9 +1,10 @@
 import fs from 'fs-extra'
+import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { hashFileSha256 } from '../../curatedLibrarySync/hashFile'
 import { LibraryRelocateError, type LibraryInventory, type VerifiedLibraryFiles } from './types'
 import { LIBRARY_RELOCATE_DEST_MARKER } from './types'
-import { pathsEqual, toRelativePathKey } from './paths'
+import { pathsEqual, relocateNameKey, toRelativePathKey } from './paths'
 import { collectLibraryInventory, isIgnoredRelocateName } from './inventory'
 
 const COPY_RETRY_LIMIT = 3
@@ -164,9 +165,9 @@ export const verifyLibraryTree = async (params: {
 }): Promise<VerifiedLibraryFiles> => {
   const source = await collectLibraryInventory(params.sourcePath)
   const dest = await collectLibraryInventory(params.destPath)
-  const destDirectories = new Set(dest.directories)
+  const destDirectories = new Set(dest.directories.map(relocateNameKey))
   for (const directory of source.directories) {
-    if (!destDirectories.has(directory)) {
+    if (!destDirectories.has(relocateNameKey(directory))) {
       throw new LibraryRelocateError('VERIFY_FAILED', `目标缺少目录：${directory}`)
     }
   }
@@ -226,8 +227,44 @@ export const renameLibraryRoot = async (params: {
   }
 }
 
+// macOS exFAT 上 readdir 返回的分解名可以读取，却可能无法 unlink/rmdir。
+// 用原生 realpath 取回实际写入的末级名称，不能一律改成 NFC，原名也可能是分解形式。
+const removeDarwinEntry = async (entryPath: string): Promise<void> => {
+  const stat = await statIfPresent(entryPath)
+  if (!stat) return // 删除主文件时系统可能已经移除了对应的 AppleDouble。
+  const name = path.basename(entryPath)
+  let target = entryPath
+  if (!stat.isSymbolicLink() && name !== relocateNameKey(name)) {
+    const actual = path.basename(await realpath(entryPath))
+    if (actual !== name) {
+      target = path.join(path.dirname(entryPath), actual)
+      const resolved = await fs.lstat(target)
+      if (
+        relocateNameKey(actual) !== relocateNameKey(name) ||
+        resolved.dev !== stat.dev ||
+        resolved.ino !== stat.ino
+      ) {
+        throw new LibraryRelocateError('VERIFY_FAILED', `清理时路径已改变：${entryPath}`)
+      }
+    }
+  }
+  if (!stat.isDirectory()) {
+    await fs.unlink(target)
+    return
+  }
+  // 先删正文，后删元数据，最后移除归属标记，清理中断后仍可安全重试。
+  const order = (child: string) =>
+    child === LIBRARY_RELOCATE_DEST_MARKER ? 2 : child.startsWith('._') ? 1 : 0
+  const children = await fs.readdir(target)
+  for (const child of children.sort((a, b) => order(a) - order(b))) {
+    await removeDarwinEntry(path.join(target, child))
+  }
+  await fs.rmdir(target)
+}
+
 export const removeRelocateDirectory = async (dirPath: string): Promise<void> => {
   if (!dirPath) return
+  if (process.platform === 'darwin') return removeDarwinEntry(dirPath)
   await fs.remove(dirPath)
 }
 

@@ -8,7 +8,7 @@ import {
   LIBRARY_RELOCATE_MERGE_MARKERS,
   LibraryRelocateError
 } from './types'
-import { isPathInside, pathsEqual } from './paths'
+import { isPathInside, pathsEqual, relocateNameKey } from './paths'
 import type { LibraryInventory, LibraryInventoryFile } from './types'
 
 const SQLITE_FILE_NAME = 'FRKB.database.sqlite'
@@ -81,7 +81,17 @@ export const collectLibraryInventory = async (
 
   const walk = async (dirPath: string): Promise<void> => {
     const entries = await fs.readdir(dirPath, { withFileTypes: true })
-    const names = new Set(entries.map((entry) => entry.name))
+    const names = new Set<string>()
+    for (const entry of entries) {
+      const key = relocateNameKey(entry.name)
+      if (names.has(key)) {
+        throw new LibraryRelocateError(
+          'VERIFY_FAILED',
+          `文件名规范化后冲突：${path.join(dirPath, entry.name)}`
+        )
+      }
+      names.add(key)
+    }
     for (const entry of entries) {
       if (isIgnoredRelocateName(entry.name)) continue
       // 只跳过 SET 扫描用 mkdtemp 创建的临时目录，保留同级的树事务日志和恢复目录。
@@ -105,7 +115,7 @@ export const collectLibraryInventory = async (
       }
       if (
         entry.name.startsWith('._') &&
-        names.has(entry.name.slice(2)) &&
+        names.has(relocateNameKey(entry.name.slice(2))) &&
         (await isAppleDouble(absPath))
       ) {
         continue

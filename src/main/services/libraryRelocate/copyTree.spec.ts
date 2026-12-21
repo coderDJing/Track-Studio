@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import fsExtra from 'fs-extra'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { copyLibraryTree, verifyLibraryTree } from './copyTree'
+import { copyLibraryTree, removeRelocateDirectory, verifyLibraryTree } from './copyTree'
 import { collectLibraryInventory } from './inventory'
+import { toRelativePathKey } from './paths'
 import { LIBRARY_RELOCATE_DEST_MARKER } from './types'
 
 const tempRoots: string[] = []
@@ -23,6 +25,62 @@ afterEach(async () => {
 })
 
 describe('copyLibraryTree', () => {
+  it.runIf(process.platform === 'darwin')(
+    '跨卷核对组合和分解形式的目录、音频、空歌单，仍拒绝同大小的内容变化',
+    async () => {
+      const sourcePath = await makeDir('apfs')
+      const destPath = await makeDir('exfat')
+      const folder = 'Café'
+      const files = ['journée.mp3', 'RÜFÜS.flac', '아이릿.wav']
+      for (const root of [sourcePath, destPath]) {
+        const form = root === sourcePath ? 'NFC' : 'NFD'
+        const dir = path.join(root, folder.normalize(form))
+        await fs.mkdir(path.join(dir, '空歌单 한글'.normalize(form)), { recursive: true })
+        for (const file of files) await fs.writeFile(path.join(dir, file.normalize(form)), file)
+      }
+      const verified = await verifyLibraryTree({ sourcePath, destPath })
+      expect(verified.size).toBe(files.length)
+      for (const file of files) {
+        const key = toRelativePathKey(sourcePath, path.join(sourcePath, folder, file))
+        expect(verified.get(key)?.dest.relativePath.normalize('NFC')).toBe(path.join(folder, file))
+      }
+      const changed = path.join(destPath, folder, files[0]).normalize('NFD')
+      await fs.writeFile(changed, 'Journée.mp3')
+      await expect(verifyLibraryTree({ sourcePath, destPath })).rejects.toMatchObject({
+        code: 'VERIFY_FAILED'
+      })
+    }
+  )
+
+  it.runIf(process.platform === 'darwin')(
+    '清理时使用实际写入的文件名，最后删除归属标记且不跟随符号链接',
+    async () => {
+      const root = await makeDir('cleanup')
+      const other = path.join(await makeDir('other'), 'keep')
+      await fs.writeFile(other, 'outside')
+      await fs.symlink(other, path.join(root, 'link'))
+      const original = 'journée.mp3'
+      const decomposed = '한글.wav'.normalize('NFD')
+      const names = [LIBRARY_RELOCATE_DEST_MARKER, original, decomposed]
+      for (const name of names) await fs.writeFile(path.join(root, name), 'test')
+      const listed = [LIBRARY_RELOCATE_DEST_MARKER, original.normalize('NFD'), decomposed, 'link']
+      const directoryReader: { readdir(dir: string): Promise<string[]> } = fsExtra
+      const read = vi.spyOn(directoryReader, 'readdir').mockResolvedValueOnce(listed)
+      const unlink = vi.spyOn(fsExtra, 'unlink')
+      try {
+        await removeRelocateDirectory(root)
+        expect(unlink).toHaveBeenCalledWith(path.join(root, original))
+        expect(unlink).toHaveBeenCalledWith(path.join(root, decomposed))
+        expect(unlink).toHaveBeenLastCalledWith(path.join(root, LIBRARY_RELOCATE_DEST_MARKER))
+        expect(await fs.readFile(other, 'utf8')).toBe('outside')
+        await expect(fs.stat(root)).rejects.toMatchObject({ code: 'ENOENT' })
+      } finally {
+        read.mockRestore()
+        unlink.mockRestore()
+      }
+    }
+  )
+
   it('扫描缓存轮换不影响复制与续传，SET 托管音频、恢复文件和普通同名目录仍要校验', async () => {
     const sourcePath = await makeDir('source')
     const destPath = path.join(await makeDir('target'), 'Lib')
