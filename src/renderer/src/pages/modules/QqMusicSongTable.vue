@@ -496,12 +496,12 @@ function drag(e: DragEvent, s: ISongInfo) {
 }
 </script>
 <template>
-  <div ref="table" @keydown="navigate" class="qq-table" tabindex="0">
+  <div ref="table" class="qq-table" tabindex="0" data-playback-list @keydown="navigate">
     <SongsAreaPaneHeader
       v-if="id"
-      :pane="pane"
       v-model:search-query="query"
       v-model:compatible-key-only="paneState.compatibleKeyOnly"
+      :pane="pane"
       :title="title"
       :virtual-playlist-uuid="playlistUuid"
       :show-empty-recycle-bin-button="false"

@@ -923,6 +923,7 @@ onUnmounted(() => {
   <section
     class="icloud-songs"
     tabindex="0"
+    data-playback-list
     :aria-label="t('icloud.title')"
     @keydown="keydown"
     @dragover.stop.prevent="cloudDragover"
@@ -1077,9 +1078,9 @@ onUnmounted(() => {
     </footer>
     <ColumnHeaderContextMenu
       v-model="menuOpen"
+      v-model:independent-settings="independentSettings"
       :target-event="menuEvent"
       :columns="columns"
-      v-model:independent-settings="independentSettings"
       :settings-hint-key="independentSettingsHint"
       @reset-to-shared-settings="resetColumns"
       @toggle-column-visibility="toggleColumn"

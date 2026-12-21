@@ -816,6 +816,7 @@ onBeforeUnmount(() => {
       ref="bodyRef"
       class="song-cart-panel__body"
       role="listbox"
+      data-playback-list
       :aria-label="t('songCart.title')"
       aria-multiselectable="true"
       tabindex="0"

@@ -1,8 +1,8 @@
+// Run: pnpm exec vitest run src/renderer/src/composables/horizontalBrowse/useHorizontalBrowseHotkeys.spec.ts
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  isHorizontalBrowseEditableTarget,
   isHorizontalBrowseHotCueHotkey,
   resolveHorizontalBrowseHotCueSlotByCode
 } from './useHorizontalBrowseHotkeys'
@@ -77,31 +77,6 @@ describe('next-track trigger vs open popover hotkey isolation', () => {
     )
     expect(source).not.toMatch(/class="next-track-anchor"[^>]*data-horizontal-browse-next-track/)
     expect(source).toMatch(/class="next-track-panel"[\s\S]*?data-horizontal-browse-next-track/)
-
-    class FakeElement {}
-    const hadHtmlElement = 'HTMLElement' in globalThis
-    const previousHtmlElement = globalThis.HTMLElement
-    Object.assign(globalThis, { HTMLElement: FakeElement })
-    try {
-      const trigger = Object.assign(new FakeElement(), {
-        isContentEditable: false,
-        closest: () => null
-      })
-      const panelButton = Object.assign(new FakeElement(), {
-        isContentEditable: false,
-        closest: (selector: string) =>
-          selector.includes('[data-horizontal-browse-next-track]') ? trigger : null
-      })
-
-      expect(isHorizontalBrowseEditableTarget(trigger as unknown as EventTarget)).toBe(false)
-      expect(isHorizontalBrowseEditableTarget(panelButton as unknown as EventTarget)).toBe(true)
-    } finally {
-      if (hadHtmlElement) {
-        Object.assign(globalThis, { HTMLElement: previousHtmlElement })
-      } else {
-        delete (globalThis as { HTMLElement?: unknown }).HTMLElement
-      }
-    }
   })
 
   it('isolates the teleported pitch popover from deck hotkeys and protects tempo nudge Space activation', () => {
@@ -127,29 +102,5 @@ describe('next-track trigger vs open popover hotkey isolation', () => {
     expect(moveButtonSource).toMatch(
       /class="deck-move-button__menu[\s\S]*?data-horizontal-browse-popover/
     )
-
-    class FakeElement {}
-    const hadHtmlElement = 'HTMLElement' in globalThis
-    const previousHtmlElement = globalThis.HTMLElement
-    Object.assign(globalThis, { HTMLElement: FakeElement })
-    try {
-      const pitchPanelChild = Object.assign(new FakeElement(), {
-        isContentEditable: false,
-        closest: (selector: string) =>
-          selector.includes('[data-horizontal-browse-popover]') ? {} : null
-      })
-      const comboboxTarget = Object.assign(new FakeElement(), {
-        isContentEditable: false,
-        closest: (selector: string) => (selector.includes('[role="combobox"]') ? {} : null)
-      })
-      expect(isHorizontalBrowseEditableTarget(pitchPanelChild as unknown as EventTarget)).toBe(true)
-      expect(isHorizontalBrowseEditableTarget(comboboxTarget as unknown as EventTarget)).toBe(true)
-    } finally {
-      if (hadHtmlElement) {
-        Object.assign(globalThis, { HTMLElement: previousHtmlElement })
-      } else {
-        delete (globalThis as { HTMLElement?: unknown }).HTMLElement
-      }
-    }
   })
 })

@@ -16,7 +16,6 @@ import {
   watch,
   useTemplateRef,
   computed,
-  readonly,
   toRef,
   shallowRef,
   nextTick
@@ -507,8 +506,6 @@ const togglePlaybackRange = async () => {
 
 // 热键
 const hotkeyActions = {
-  play: handleUserPlay,
-  pause: playerActions.pause,
   fastForward: playerActions.fastForward,
   fastBackward: playerActions.fastBackward,
   nextSong: handleUserNextSong,
@@ -631,10 +628,8 @@ watch(
 const playerState = {
   waveformShow,
   selectSongListDialogShow,
-  confirmShow: readonly(toRef(runtime, 'confirmShow')),
   songsAreaSelectedCount: computed(() => runtime.songsArea.selectedSongFilePath.length),
   activeMenuUUID: toRef(runtime, 'activeMenuUUID'),
-  isPlaying: readonly(isPlaying),
   hotkeysEnabled: computed(() => !runtime.miniPlayerSession.open)
 }
 usePlayerHotkeys(hotkeyActions, playerState, runtime)

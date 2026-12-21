@@ -74,10 +74,8 @@ let volumeCommandSequence = 0
 const requestedVolume = shallowRef<{ id: number; value: number } | null>(null)
 const { notePlaybackUpdate } = useMiniPlayerPlayheadDiagnostics(hostState)
 const activeOverlay = shallowRef<{ kind: MiniPlayerOverlayKind } | null>(null)
-const overlayBusy = computed(() => !!activeOverlay.value && activeOverlay.value.kind !== 'menu')
 const overlayOpen = computed(() => !!activeOverlay.value)
 const windowFocused = ref(false)
-const selectSongListDialogShow = overlayBusy
 const alwaysOnTop = computed(() => runtime.miniPlayerSession.alwaysOnTop !== false)
 const song = computed(() => hostState.value?.song || runtime.playingData.playingSong)
 const trackKey = computed(() =>
@@ -627,17 +625,13 @@ const playerState = {
     get: () => !!song.value,
     set: () => undefined
   }),
-  selectSongListDialogShow,
-  confirmShow: overlayBusy,
+  selectSongListDialogShow: overlayOpen,
   songsAreaSelectedCount: computed(() => 0),
-  activeMenuUUID: toRef(runtime, 'activeMenuUUID'),
-  isPlaying
+  activeMenuUUID: toRef(runtime, 'activeMenuUUID')
 }
 
 usePlayerHotkeys(
   {
-    play: () => sendCommand({ type: 'play' }),
-    pause: () => sendCommand({ type: 'pause' }),
     togglePlayPause: () => sendCommand({ type: 'togglePlayPause' }),
     fastForward: () => sendCommand({ type: 'fastForward' }),
     fastBackward: () => sendCommand({ type: 'fastBackward' }),
@@ -845,9 +839,9 @@ onUnmounted(() => {
           :title="alwaysOnTop ? t('player.miniWindowUnpin') : t('player.miniWindowPin')"
         />
         <button
+          ref="closeRef"
           type="button"
           :aria-label="t('player.miniWindowRestore')"
-          ref="closeRef"
           class="mini-player__icon canNotDrag"
           @click="restoreMainWindow"
         >

@@ -42,7 +42,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 it('mounted player and global window events use active cloud capabilities instead of old local mutation actions', async () => {
+  const events = new EventTarget()
+  vi.stubGlobal('window', events)
   vi.stubGlobal('Element', HostNode)
+  vi.stubGlobal('HTMLElement', HostNode)
   const local = vi.fn(),
     copy = vi.fn<(target: string) => Promise<void>>(async () => {}),
     toggle = vi.fn()
@@ -52,12 +55,12 @@ it('mounted player and global window events use active cloud capabilities instea
     focusArea: 'songsArea',
     libraryAreaSelected: 'FilterLibrary',
     mainWindowBrowseMode: 'browser',
+    hotkeysScopesHeap: ['windowGlobal'],
     selectSongListDialogShow: false
   } as unknown as ReturnType<typeof useRuntimeStore>
   const actions = guardPlayerActions(runtime, {
-    play: vi.fn(),
-    pause: vi.fn(),
     togglePlayPause: toggle,
+    togglePlaybackRange: vi.fn(),
     delSong: local,
     delAllAbove: local,
     moveToListLibrary: local,
@@ -77,7 +80,6 @@ it('mounted player and global window events use active cloud capabilities instea
   const state = {
     waveformShow: ref(true),
     selectSongListDialogShow: ref(false),
-    confirmShow: ref(false),
     songsAreaSelectedCount: ref(0),
     activeMenuUUID: ref(''),
     hotkeysEnabled: ref(true)
@@ -95,14 +97,13 @@ it('mounted player and global window events use active cloud capabilities instea
     })
   )
   app.mount(root)
-  const events = new EventTarget()
   const listener = (event: Event) => {
     for (const handler of bus.listeners) handler(event as KeyboardEvent)
   }
   events.addEventListener('keydown', listener)
   const press = (key: string) => {
     const event = new Event('keydown', { cancelable: true })
-    Object.defineProperty(event, 'key', { value: key })
+    Object.assign(event, { key, code: key === ' ' ? 'Space' : key })
     events.dispatchEvent(event)
   }
   try {
@@ -128,7 +129,7 @@ it('mounted player and global window events use active cloud capabilities instea
       icloudOrigin: { relativePath: 'track.wav', rootToken: 'root', key: 'icloud-song:track.wav' }
     }
     expect(isCloudSong(runtime.playingData.playingSong)).toBe(true)
-    press('space')
+    press(' ')
     expect(toggle).toHaveBeenCalledTimes(1)
     expect(root.children[0].style.display).not.toBe('none')
     icloudOpen.value = false

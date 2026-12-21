@@ -4,6 +4,12 @@ import { onMounted, onUnmounted, Ref, ref } from 'vue'
 import hotkeys, { KeyHandler } from 'hotkeys-js'
 import type { SongsAreaPaneKey } from '@renderer/stores/runtime'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import {
+  consumePlaybackKey,
+  hasWindowPlaybackScope,
+  isPlaybackInputTarget,
+  usePlaybackHotkeyCapture
+} from '@renderer/composables/usePlaybackHotkeyCapture'
 import emitter from '@renderer/utils/mitt'
 import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { isEditablePioneerUsbSong } from '@renderer/utils/pioneerUsbEditing'
@@ -16,8 +22,6 @@ type RuntimeStoreType = ReturnType<typeof useRuntimeStore>
 
 // 定义传递给 Composable 的参数类型
 interface PlayerActions {
-  play: () => void
-  pause: () => void
   fastForward: () => void
   fastBackward: () => void
   nextSong: () => void
@@ -28,18 +32,15 @@ interface PlayerActions {
   seekToPercent: (percent: number) => void
   volumeUp: () => void
   volumeDown: () => void
-  // 可以添加一个 togglePlayPause 方法来简化 space 键处理
-  togglePlayPause?: () => void
-  togglePlaybackRange?: () => void
+  togglePlayPause: () => void
+  togglePlaybackRange: () => void
 }
 
 interface PlayerState {
   waveformShow: Ref<boolean>
   selectSongListDialogShow: Ref<boolean>
-  confirmShow: Readonly<Ref<boolean>> // 从 runtime store 获取，设为只读
   songsAreaSelectedCount: Readonly<Ref<number>> // 从 runtime store 获取
   activeMenuUUID: { value: string } // 从 runtime store 获取，允许修改
-  isPlaying?: Readonly<Ref<boolean>> // 可选：传入播放状态以优化 space 键
   hotkeysEnabled?: Readonly<Ref<boolean>>
 }
 
@@ -113,8 +114,6 @@ export function usePlayerHotkeys(
     }
   }
   const isPreviewMoveActive = () => !isCloudListActive() && previewMoveTarget.value !== null
-  const isAnySelectSongListDialogVisible = () =>
-    state.selectSongListDialogShow.value || runtime.selectSongListDialogShow
   const areHotkeysEnabled = () => state.hotkeysEnabled?.value !== false
   const emitPreviewMoveRequest = (targetLibraryName: 'FilterLibrary' | 'CuratedLibrary') => {
     const target = previewMoveTarget.value
@@ -130,115 +129,88 @@ export function usePlayerHotkeys(
     return true
   }
 
-  const setupHotkeys = () => {
-    const scope = 'windowGlobal' // 定义快捷键作用域
-    const isImeKeyEvent = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229
+  const volumeAction = (event: KeyboardEvent) => {
+    if (event.code === 'Equal' || event.key === '+') return actions.volumeUp
+    if (!event.shiftKey && (event.code === 'Minus' || event.key === '-')) return actions.volumeDown
+    return null
+  }
 
-    const spaceHandler: KeyHandler = (event) => {
-      if (
-        event.defaultPrevented ||
-        isImeKeyEvent(event) ||
-        (event.target instanceof Element && event.target.closest('button'))
-      )
-        return
-      event.preventDefault()
-      if (
-        event.repeat ||
-        !areHotkeysEnabled() ||
-        !state.waveformShow.value ||
-        isPreviewMoveActive()
-      ) {
-        return
-      }
-      if (actions.togglePlayPause) {
-        actions.togglePlayPause()
-      } else if (state.isPlaying) {
-        if (state.isPlaying.value) {
-          actions.pause()
-        } else {
-          actions.play()
-        }
-      } else {
-        // 降级处理：如果既没有 togglePlayPause 也没有 isPlaying
-        // 这种方式可能不准确，因为 play/pause 内部可能有自己的逻辑
-        actions.pause() // 尝试暂停
-        actions.play() // 尝试播放
+  // 这些按键在捕获阶段分发，避免按钮的按住快进、滑块的方向键等先于播放器执行。
+  const handlePlayback = (event: KeyboardEvent) => {
+    if (event.altKey || state.selectSongListDialogShow.value) return
+    const volume = volumeAction(event)
+    if (volume) {
+      consumePlaybackKey(event)
+      if (areHotkeysEnabled() && !isPreviewMoveActive()) volume()
+      return
+    }
+    if (event.shiftKey && event.code !== 'Backquote') return
+    const code = /^[a-z]$/i.test(event.key) ? 'Key' + event.key.toUpperCase() : event.code
+    let action: () => void
+    let repeat = false
+    switch (code) {
+      case 'Space':
+        action = actions.togglePlayPause
+        break
+      case 'KeyD':
+      case 'ArrowRight':
+        action = actions.fastForward
+        repeat = true
+        break
+      case 'KeyA':
+      case 'ArrowLeft':
+        action = actions.fastBackward
+        repeat = true
+        break
+      case 'KeyW':
+      case 'ArrowUp':
+        action = actions.previousSong
+        break
+      case 'KeyS':
+      case 'ArrowDown':
+        action = actions.nextSong
+        break
+      case 'KeyR':
+        action = actions.togglePlaybackRange
+        break
+      default: {
+        if (code.startsWith('Numpad') && !/^[0-9]$/.test(event.key)) return
+        const ratio = resolveSeekPercentHotkeyRatio(event)
+        if (ratio === null) return
+        action = () => actions.seekToPercent(ratio)
+        repeat = true
       }
     }
-    hotkeys('space', scope, spaceHandler)
+    consumePlaybackKey(event)
+    if (
+      (event.repeat && !repeat) ||
+      !areHotkeysEnabled() ||
+      !state.waveformShow.value ||
+      isPreviewMoveActive()
+    )
+      return
+    action()
+  }
 
-    hotkeys('d,right', scope, (event) => {
-      if (event.defaultPrevented || isImeKeyEvent(event)) return
-      event.preventDefault()
-      if (!areHotkeysEnabled() || !state.waveformShow.value || isPreviewMoveActive()) {
-        return
-      }
-      actions.fastForward()
-    })
+  usePlaybackHotkeyCapture(runtime, {
+    // 三种模式共用主窗口音量，其他播放键只允许当前模式处理。
+    accepts: (event) => runtime.mainWindowBrowseMode === 'browser' || !!volumeAction(event),
+    onKeyDown: handlePlayback
+  })
 
-    // 移除对快进抑制状态的依赖（改由 playerReady 门槛控制）
-
-    hotkeys('a,left', scope, (event) => {
-      if (event.defaultPrevented || isImeKeyEvent(event)) return
-      event.preventDefault()
-      if (!areHotkeysEnabled() || !state.waveformShow.value || isPreviewMoveActive()) {
-        return
-      }
-      actions.fastBackward()
-    })
-
-    hotkeys('s,down', scope, (event) => {
-      if (event.defaultPrevented || isImeKeyEvent(event)) return
-      event.preventDefault()
-      if (
-        event.repeat ||
-        !areHotkeysEnabled() ||
-        !state.waveformShow.value ||
-        isPreviewMoveActive() ||
-        isAnySelectSongListDialogVisible()
-      ) {
-        return
-      }
-      actions.nextSong()
-    })
-
-    hotkeys('w,up', scope, (event) => {
-      if (event.defaultPrevented || isImeKeyEvent(event)) return
-      event.preventDefault()
-      if (
-        event.repeat ||
-        !areHotkeysEnabled() ||
-        !state.waveformShow.value ||
-        isPreviewMoveActive() ||
-        isAnySelectSongListDialogVisible()
-      ) {
-        return
-      }
-      actions.previousSong()
-    })
-
-    hotkeys('r', scope, (event) => {
-      if (event.defaultPrevented || isImeKeyEvent(event)) return
-      if (!areHotkeysEnabled() || runtime.mainWindowBrowseMode !== 'browser') return
-      event.preventDefault()
-      if (
-        event.repeat ||
-        !state.waveformShow.value ||
-        isPreviewMoveActive() ||
-        isAnySelectSongListDialogVisible()
-      ) {
-        return
-      }
-      if (actions.togglePlaybackRange) {
-        actions.togglePlaybackRange()
-        return
-      }
-      runtime.setting.enablePlaybackRange = !runtime.setting.enablePlaybackRange
-      window.electron.ipcRenderer.invoke('setSetting', JSON.parse(JSON.stringify(runtime.setting)))
-    })
+  const setupHotkeys = () => {
+    const scope = 'windowGlobal'
+    const skipLibraryAction = (event: KeyboardEvent) =>
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      runtime.mainWindowBrowseMode !== 'browser' ||
+      !hasWindowPlaybackScope(runtime) ||
+      state.selectSongListDialogShow.value ||
+      isPlaybackInputTarget(event.target)
 
     const deleteHandler: KeyHandler = (event, handler) => {
-      if (event.defaultPrevented || isImeKeyEvent(event)) return
+      if (skipLibraryAction(event)) return
       if (!localPlayerActionsAllowed(runtime.playingData.playingSong)) {
         event.preventDefault()
         return
@@ -273,7 +245,7 @@ export function usePlayerHotkeys(
         return
       }
       // 防止重复触发确认框
-      if (internalShowDelConfirm.value || state.confirmShow.value) {
+      if (internalShowDelConfirm.value) {
         return
       }
 
@@ -295,18 +267,14 @@ export function usePlayerHotkeys(
     hotkeys('f,delete', scope, deleteHandler)
 
     hotkeys('q', scope, (event) => {
-      if (event.defaultPrevented || isImeKeyEvent(event)) return
+      if (skipLibraryAction(event)) return
       event.preventDefault()
       if (event.repeat) return
       if (isCloudListActive()) {
-        if (areHotkeysEnabled() && !isAnySelectSongListDialogVisible()) actions.moveToListLibrary()
+        if (areHotkeysEnabled()) actions.moveToListLibrary()
         return
       }
-      if (
-        !areHotkeysEnabled() ||
-        (!state.waveformShow.value && !isPreviewMoveActive()) ||
-        isAnySelectSongListDialogVisible()
-      ) {
+      if (!areHotkeysEnabled() || (!state.waveformShow.value && !isPreviewMoveActive())) {
         return
       }
       if (emitPreviewMoveRequest('FilterLibrary')) {
@@ -317,18 +285,14 @@ export function usePlayerHotkeys(
     })
 
     hotkeys('e', scope, (event) => {
-      if (event.defaultPrevented || isImeKeyEvent(event)) return
+      if (skipLibraryAction(event)) return
       event.preventDefault()
       if (event.repeat) return
       if (isCloudListActive()) {
-        if (areHotkeysEnabled() && !isAnySelectSongListDialogVisible()) actions.moveToLikeLibrary()
+        if (areHotkeysEnabled()) actions.moveToLikeLibrary()
         return
       }
-      if (
-        !areHotkeysEnabled() ||
-        (!state.waveformShow.value && !isPreviewMoveActive()) ||
-        isAnySelectSongListDialogVisible()
-      ) {
+      if (!areHotkeysEnabled() || (!state.waveformShow.value && !isPreviewMoveActive())) {
         return
       }
       if (emitPreviewMoveRequest('CuratedLibrary')) {
@@ -337,69 +301,12 @@ export function usePlayerHotkeys(
       if (!state.waveformShow.value) return
       actions.moveToLikeLibrary()
     })
-
-    const seekToHotkeyPercent = (event: KeyboardEvent, handlerKey?: string) => {
-      if (event.defaultPrevented || isImeKeyEvent(event)) return
-      event.preventDefault()
-      if (
-        !areHotkeysEnabled() ||
-        !state.waveformShow.value ||
-        isPreviewMoveActive() ||
-        isAnySelectSongListDialogVisible()
-      ) {
-        return
-      }
-      const ratio = resolveSeekPercentHotkeyRatio(event, handlerKey)
-      if (ratio === null) return
-      actions.seekToPercent(ratio)
-    }
-
-    hotkeys('`,shift+`', scope, (event) => {
-      seekToHotkeyPercent(event, '`')
-    })
-
-    hotkeys(
-      '1,2,3,4,5,6,7,8,9,0,num_1,num_2,num_3,num_4,num_5,num_6,num_7,num_8,num_9,num_0',
-      scope,
-      (event, handler) => {
-        seekToHotkeyPercent(event, handler.key)
-      }
-    )
-
-    // +/- 音量控制
-    hotkeys('=,+,shift+=', scope, (event) => {
-      event.preventDefault()
-      if (!areHotkeysEnabled() || isPreviewMoveActive() || isAnySelectSongListDialogVisible())
-        return
-      actions.volumeUp()
-    })
-
-    hotkeys('-', scope, (event) => {
-      event.preventDefault()
-      if (!areHotkeysEnabled() || isPreviewMoveActive() || isAnySelectSongListDialogVisible())
-        return
-      actions.volumeDown()
-    })
   }
 
   const cleanupHotkeys = () => {
-    // 精确解绑在此处绑定的快捷键和作用域
-    hotkeys.unbind('space', 'windowGlobal')
-    hotkeys.unbind('d,right', 'windowGlobal')
-    hotkeys.unbind('a,left', 'windowGlobal')
-    hotkeys.unbind('s,down', 'windowGlobal')
-    hotkeys.unbind('w,up', 'windowGlobal')
     hotkeys.unbind('f,delete', 'windowGlobal')
     hotkeys.unbind('q', 'windowGlobal')
     hotkeys.unbind('e', 'windowGlobal')
-    hotkeys.unbind('`,shift+`', 'windowGlobal')
-    hotkeys.unbind(
-      '1,2,3,4,5,6,7,8,9,0,num_1,num_2,num_3,num_4,num_5,num_6,num_7,num_8,num_9,num_0',
-      'windowGlobal'
-    )
-    hotkeys.unbind('r', 'windowGlobal')
-    hotkeys.unbind('=,+,shift+=', 'windowGlobal')
-    hotkeys.unbind('-', 'windowGlobal')
   }
 
   onMounted(() => {
