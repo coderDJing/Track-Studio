@@ -3,17 +3,22 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { computePlaylistIdentityDigest } from './playlistIdentitySignature'
+import { setLibraryRelocateActive } from './libraryRelocate/activity'
 import {
   beginPlaylistViewSnapshotMutationByRoot,
+  drainPlaylistViewVerifications,
   guardPlaylistViewSnapshotSave,
   openPlaylistViewFast,
-  schedulePlaylistViewVerification
+  schedulePlaylistViewVerification,
+  startPlaylistViewSnapshotIdleVerification,
+  stopPlaylistViewSnapshotIdleVerification
 } from './playlistViewSnapshotService'
 
 const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   scan: vi.fn(),
   loadMeta: vi.fn(),
+  listCandidates: vi.fn(),
   findUuids: vi.fn(),
   save: vi.fn(),
   send: vi.fn()
@@ -33,7 +38,7 @@ vi.mock('../libraryCacheDb/playlistViewSnapshot', () => ({
   normalizeSnapshotListRoot: (value: string) => value.replace(/\\/g, '/').toLowerCase(),
   loadPlaylistViewSnapshotMeta: mocks.loadMeta,
   findPlaylistViewSnapshotUuidsByRoot: mocks.findUuids,
-  listPlaylistViewSnapshotVerificationCandidates: vi.fn(),
+  listPlaylistViewSnapshotVerificationCandidates: mocks.listCandidates,
   savePlaylistViewSnapshot: mocks.save,
   touchPlaylistViewSnapshotIdentity: vi.fn(),
   touchPlaylistViewSnapshotVerified: vi.fn(),
@@ -53,6 +58,41 @@ beforeEach(() => {
     missingWaveformFilePaths: [],
     verifiedAtMs: 1
   })
+})
+
+it('移动曲库时等待已有扫描，停止后续核对和定时读库，结束后恢复', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-relocate-verify-'))
+  try {
+    let finishScan!: () => void
+    mocks.listCandidates.mockReturnValue([])
+    mocks.loadMeta.mockReturnValue({ verifiedAtMs: 0 })
+    mocks.scan.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishScan = resolve
+      })
+    )
+    startPlaylistViewSnapshotIdleVerification()
+    schedulePlaylistViewVerification({ songListUUID: 'in-flight', listRootAbs: root, delayMs: 0 })
+    schedulePlaylistViewVerification({ songListUUID: 'queued', listRootAbs: root, delayMs: 1000 })
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.waitFor(() => expect(mocks.scan).toHaveBeenCalledOnce())
+    setLibraryRelocateActive(true)
+    const drained = vi.fn()
+    const waiting = drainPlaylistViewVerifications().then(drained)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(drained).not.toHaveBeenCalled()
+    expect(mocks.listCandidates).not.toHaveBeenCalled()
+    expect(mocks.loadMeta).toHaveBeenCalledOnce()
+    finishScan()
+    await waiting
+    setLibraryRelocateActive(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.listCandidates).toHaveBeenCalledOnce()
+  } finally {
+    setLibraryRelocateActive(false)
+    stopPlaylistViewSnapshotIdleVerification()
+    await fs.rm(root, { recursive: true, force: true })
+  }
 })
 
 it('refreshes reordered rows even when the disk identity matches a queued verification', async () => {

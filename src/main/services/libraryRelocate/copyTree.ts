@@ -1,7 +1,7 @@
 import fs from 'fs-extra'
 import path from 'node:path'
 import { hashFileSha256 } from '../../curatedLibrarySync/hashFile'
-import { LibraryRelocateError, type LibraryInventoryFile } from './types'
+import { LibraryRelocateError, type LibraryInventory, type VerifiedLibraryFiles } from './types'
 import { LIBRARY_RELOCATE_DEST_MARKER } from './types'
 import { pathsEqual, toRelativePathKey } from './paths'
 import { collectLibraryInventory, isIgnoredRelocateName } from './inventory'
@@ -111,7 +111,7 @@ export const removeRelocateDestMarker = async (paths: RelocatePaths): Promise<vo
 export const copyLibraryTree = async (params: {
   sourcePath: string
   destPath: string
-  files?: LibraryInventoryFile[]
+  inventory?: LibraryInventory
   signal?: AbortSignal
   onProgress?: (
     copiedBytes: number,
@@ -124,11 +124,17 @@ export const copyLibraryTree = async (params: {
   totalBytes: number
   totalFiles: number
 }> => {
-  const files = params.files || (await collectLibraryInventory(params.sourcePath)).files
+  const { files, directories, totalBytes } =
+    params.inventory || (await collectLibraryInventory(params.sourcePath))
   let copiedBytes = 0
   let copiedFiles = 0
-  const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
   await claimCopyDestination({ destPath: params.destPath, sourcePath: params.sourcePath })
+
+  // SET 等歌单的引用保存在 SQLite 中，歌单本身可以是空目录。
+  for (const directory of directories) {
+    throwIfAborted(params.signal)
+    await fs.ensureDir(path.join(params.destPath, directory))
+  }
 
   for (const file of files) {
     throwIfAborted(params.signal)
@@ -141,6 +147,7 @@ export const copyLibraryTree = async (params: {
       destStat?.size === file.size && (await sameContent(file.absPath, destFile, params.signal))
     if (!alreadyCopied) {
       await copyFileWithRetry(file.absPath, destFile, params.signal)
+      await fs.utimes(destFile, new Date(), file.mtimeMs / 1000)
     }
     copiedBytes += file.size
     copiedFiles += 1
@@ -154,9 +161,15 @@ export const verifyLibraryTree = async (params: {
   sourcePath: string
   destPath: string
   signal?: AbortSignal
-}): Promise<void> => {
+}): Promise<VerifiedLibraryFiles> => {
   const source = await collectLibraryInventory(params.sourcePath)
   const dest = await collectLibraryInventory(params.destPath)
+  const destDirectories = new Set(dest.directories)
+  for (const directory of source.directories) {
+    if (!destDirectories.has(directory)) {
+      throw new LibraryRelocateError('VERIFY_FAILED', `目标缺少目录：${directory}`)
+    }
+  }
   if (source.files.length !== dest.files.length || source.totalBytes !== dest.totalBytes) {
     throw new LibraryRelocateError('VERIFY_FAILED', '复制结果与源库文件数或体积不一致', {
       sourceFiles: source.files.length,
@@ -168,6 +181,7 @@ export const verifyLibraryTree = async (params: {
   const destByKey = new Map(
     dest.files.map((file) => [toRelativePathKey(params.destPath, file.absPath), file])
   )
+  const verified: VerifiedLibraryFiles = new Map()
   for (const file of source.files) {
     throwIfAborted(params.signal)
     const key = toRelativePathKey(params.sourcePath, file.absPath)
@@ -179,7 +193,9 @@ export const verifyLibraryTree = async (params: {
     ) {
       throw new LibraryRelocateError('VERIFY_FAILED', `文件校验失败：${file.relativePath}`)
     }
+    verified.set(key, { source: file, dest: matched })
   }
+  return verified
 }
 
 export const renameLibraryRoot = async (params: {

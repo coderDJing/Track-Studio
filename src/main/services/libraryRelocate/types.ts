@@ -91,10 +91,18 @@ export type LibraryInventoryFile = {
   relativePath: string
   absPath: string
   size: number
+  mtimeMs: number
+  signature: string
 }
+
+export type VerifiedLibraryFiles = Map<
+  string,
+  { source: LibraryInventoryFile; dest: LibraryInventoryFile }
+>
 
 export type LibraryInventory = {
   files: LibraryInventoryFile[]
+  directories: string[]
   totalBytes: number
 }
 

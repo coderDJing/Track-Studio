@@ -3,6 +3,10 @@ import fs = require('fs-extra')
 import store from '../store'
 import mainWindow from '../window/mainWindow'
 import { log } from '../log'
+import {
+  isLibraryRelocateActive,
+  isLibraryRelocatePendingOrActive
+} from './libraryRelocate/activity'
 import type { ISongInfo } from '../../types/globals'
 import { runWithConcurrency } from '../nodeTaskUtils'
 import {
@@ -95,7 +99,7 @@ const comparator = createSongListItemComparator({
 
 const pendingTimers = new Map<string, NodeJS.Timeout>()
 const pendingRequests = new Map<string, VerificationRequest>()
-const runningUuids = new Set<string>()
+const runningVerifications = new Map<string, Promise<void>>()
 const rerunUuids = new Set<string>()
 const verificationEpochs = new Map<string, number>()
 const activeMutationCounts = new Map<string, number>()
@@ -137,6 +141,7 @@ const sameStringList = (left: readonly string[], right: readonly string[]): bool
 }
 
 const applyDeferredWaveformAvailability = (payload: DeferredWaveformAvailabilityResult): void => {
+  if (isLibraryRelocateActive()) return
   const songListUUID = normalizeUuid(payload?.songListUUID)
   if (!songListUUID) return
   const meta = loadPlaylistViewSnapshotMeta(songListUUID)
@@ -301,6 +306,7 @@ export function schedulePlaylistViewVerification(input: {
   reason?: PlaylistViewRefreshPayload['reason']
   delayMs?: number
 }): void {
+  if (isLibraryRelocateActive()) return
   const uuid = normalizeUuid(input?.songListUUID)
   const listRootAbs = String(input?.listRootAbs || '').trim()
   if (!uuid || !listRootAbs) return
@@ -330,28 +336,30 @@ export function schedulePlaylistViewVerification(input: {
 }
 
 async function runVerification(request: VerificationRequest): Promise<void> {
+  if (isLibraryRelocateActive()) return
   const uuid = request.songListUUID
   if (hasActiveSnapshotMutation(uuid)) {
     // 删除/移动批次中的目录只是中间态。保留最新请求，等 mutation release 后只核对最终状态。
     pendingRequests.set(uuid, request)
     return
   }
-  if (runningUuids.has(uuid)) {
+  if (runningVerifications.has(uuid)) {
     // 正在核对时又来了事件：记一笔，本轮结束后补一次，不并发起两个 worker。
     rerunUuids.add(uuid)
     pendingRequests.set(uuid, request)
     return
   }
-  runningUuids.add(uuid)
+  const verification = verifyOnce(request)
+  runningVerifications.set(uuid, verification)
   try {
-    await verifyOnce(request)
+    await verification
   } catch (error) {
     log.error('[playlist-snapshot] verify failed', {
       songListUUID: uuid,
       error: error instanceof Error ? error.message : String(error)
     })
   } finally {
-    runningUuids.delete(uuid)
+    runningVerifications.delete(uuid)
     if (rerunUuids.delete(uuid)) {
       const next = pendingRequests.get(uuid) || request
       pendingRequests.delete(uuid)
@@ -599,7 +607,7 @@ export async function verifyPlaylistViewTracks(input: {
     .filter(Boolean)
     .slice(0, MAX_DISTRIBUTED_VERIFY_FILES)
   if (!uuid || filePaths.length === 0) return false
-  if (runningUuids.has(uuid) || pendingTimers.has(uuid)) return false
+  if (runningVerifications.has(uuid) || pendingTimers.has(uuid)) return false
 
   const meta = loadPlaylistViewSnapshotMeta(uuid)
   if (!meta) return false
@@ -644,11 +652,13 @@ export function startPlaylistViewSnapshotIdleVerification(): void {
   if (idleTimer) return
   const tick = () => {
     try {
+      if (isLibraryRelocatePendingOrActive()) return
       const candidates = listPlaylistViewSnapshotVerificationCandidates(IDLE_VERIFY_BATCH)
       const now = Date.now()
       for (const meta of candidates) {
         if (meta.verifiedAtMs > 0 && now - meta.verifiedAtMs < IDLE_VERIFY_MIN_AGE_MS) continue
-        if (runningUuids.has(meta.songListUUID) || pendingTimers.has(meta.songListUUID)) continue
+        if (runningVerifications.has(meta.songListUUID) || pendingTimers.has(meta.songListUUID))
+          continue
         const listRootAbs = resolveCacheListRootAbs(meta.listRoot)
         if (!listRootAbs) continue
         schedulePlaylistViewVerification({
@@ -671,8 +681,19 @@ export function stopPlaylistViewSnapshotIdleVerification(): void {
     clearInterval(idleTimer)
     idleTimer = null
   }
+  clearPendingVerifications()
+}
+
+function clearPendingVerifications(): void {
   for (const timer of pendingTimers.values()) clearTimeout(timer)
   pendingTimers.clear()
   pendingRequests.clear()
   rerunUuids.clear()
+}
+
+/** 移动曲库前等待已启动的扫描退出，避免关闭 SQLite 后仍有核对任务写回。 */
+export async function drainPlaylistViewVerifications(): Promise<void> {
+  clearPendingVerifications()
+  await Promise.allSettled(runningVerifications.values())
+  pendingWaveformAvailabilityByPlaylist.clear()
 }

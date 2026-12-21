@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { copyLibraryTree, verifyLibraryTree } from './copyTree'
 import { collectLibraryInventory } from './inventory'
+import { LIBRARY_RELOCATE_DEST_MARKER } from './types'
 
 const tempRoots: string[] = []
 
@@ -22,6 +23,69 @@ afterEach(async () => {
 })
 
 describe('copyLibraryTree', () => {
+  it('扫描缓存轮换不影响复制与续传，SET 托管音频、恢复文件和普通同名目录仍要校验', async () => {
+    const sourcePath = await makeDir('source')
+    const destPath = path.join(await makeDir('target'), 'Lib')
+    const paths = { sourcePath, destPath }
+    const cache = path.join(sourcePath, '.set-sync-cache')
+    const scan = path.join(cache, 'scan-oFcLUH')
+    await fs.mkdir(scan, { recursive: true })
+    await fs.writeFile(path.join(scan, 'metadata'), 'temporary')
+    const keep = [
+      'library/SetLibrary/__set_custody__/song.wav',
+      'library/.set-sync-cache/scan-oFcLUH/song.wav',
+      '.set-sync-cache/tree-journal.json',
+      '.set-sync-cache/tree-previous/.frkb.uuid'
+    ]
+    for (const file of keep) {
+      await fs.mkdir(path.dirname(path.join(sourcePath, file)), { recursive: true })
+      await fs.writeFile(path.join(sourcePath, file), 'keep')
+    }
+    const emptyPlaylist = 'library/SetLibrary/Friday'
+    await fs.mkdir(path.join(sourcePath, emptyPlaylist))
+    const inventory = await collectLibraryInventory(sourcePath)
+    expect(inventory.files).toHaveLength(keep.length)
+    expect(inventory.totalBytes).toBe(4 * keep.length)
+    await fs.rm(scan, { recursive: true })
+    await copyLibraryTree({ ...paths, inventory })
+    await fs.rmdir(path.join(destPath, emptyPlaylist))
+    await expect(verifyLibraryTree(paths)).rejects.toMatchObject({ code: 'VERIFY_FAILED' })
+    await fs.mkdir(path.join(destPath, '.set-sync-cache', 'scan-old123'))
+    await fs.writeFile(path.join(destPath, '.set-sync-cache', 'scan-old123', 'partial'), 'old')
+    await copyLibraryTree(paths)
+    await verifyLibraryTree(paths)
+    for (const file of keep) {
+      expect(await fs.readFile(path.join(destPath, file), 'utf8')).toBe('keep')
+    }
+    await fs.writeFile(path.join(destPath, keep[0]), 'oops')
+    await expect(verifyLibraryTree(paths)).rejects.toMatchObject({ code: 'VERIFY_FAILED' })
+  })
+
+  it('识别文件、目录和移动标记配对的 AppleDouble，保留普通 ._ 文件并拒绝多余文件', async () => {
+    const sourcePath = await makeDir('source')
+    const destPath = path.join(await makeDir('target'), 'Lib')
+    const paths = { sourcePath, destPath }
+    await fs.mkdir(path.join(sourcePath, 'library'))
+    await fs.writeFile(path.join(sourcePath, 'library', 'track.wav'), 'audio')
+    await fs.writeFile(path.join(sourcePath, 'notes'), 'notes')
+    await fs.writeFile(path.join(sourcePath, '._notes'), 'user')
+    await copyLibraryTree(paths)
+    const metadata = Buffer.alloc(4096)
+    metadata.writeUInt32BE(0x00051607, 0)
+    metadata.writeUInt32BE(0x00020000, 4)
+    metadata.writeUInt16BE(2, 24)
+    for (const name of ['._library', 'library/._track.wav', '._' + LIBRARY_RELOCATE_DEST_MARKER]) {
+      await fs.writeFile(path.join(destPath, name), metadata)
+    }
+    await verifyLibraryTree(paths)
+    expect(await fs.readFile(path.join(destPath, '._notes'), 'utf8')).toBe('user')
+    await fs.writeFile(path.join(destPath, '._library'), 'extra')
+    await expect(verifyLibraryTree(paths)).rejects.toMatchObject({ code: 'VERIFY_FAILED' })
+    await fs.writeFile(path.join(destPath, '._library'), metadata)
+    await fs.writeFile(path.join(destPath, '._orphan'), metadata)
+    await expect(verifyLibraryTree(paths)).rejects.toMatchObject({ code: 'VERIFY_FAILED' })
+  })
+
   it('复制后文件数和体积与源库一致，续传会跳过已完整文件', async () => {
     const source = await makeDir('src')
     await fs.mkdir(path.join(source, 'library', 'nested'), { recursive: true })

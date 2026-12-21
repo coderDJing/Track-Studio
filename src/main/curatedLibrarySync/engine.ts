@@ -3,7 +3,7 @@ import store from '../store'
 import { log } from '../log'
 import mainWindow from '../window/mainWindow'
 import { isLibraryMergeActive } from '../services/libraryMerge'
-import { isLibraryRelocateActive, hasLibraryRelocateJournalSync } from '../services/libraryRelocate'
+import { isLibraryRelocatePendingOrActive } from '../services/libraryRelocate/activity'
 import { beginLibraryTreeWatcherBulkOperation } from '../libraryTreeWatcher'
 import { runPlaybackAwareBackgroundFileIo } from '../services/playbackForegroundActivity'
 import { is } from '@electron-toolkit/utils'
@@ -858,7 +858,7 @@ export const runCuratedLibrarySync = async (
   ) {
     return { status: 'not_configured' }
   }
-  if (isLibraryMergeActive() || isLibraryRelocateActive() || hasLibraryRelocateJournalSync()) {
+  if (isLibraryMergeActive() || isLibraryRelocatePendingOrActive()) {
     return { status: 'busy_library' }
   }
   const pendingJoin = getPendingCuratedLibraryJoinPrompt()

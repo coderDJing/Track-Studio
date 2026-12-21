@@ -1,7 +1,8 @@
 import fs from 'fs-extra'
-import { statfs } from 'node:fs/promises'
+import { open, statfs } from 'node:fs/promises'
 import path from 'node:path'
 import { MANIFEST_FILE_NAME } from '../../databaseManifest'
+import { cueSignature } from '../../setLibrarySync/trackedCues'
 import {
   LIBRARY_RELOCATE_DEST_MARKER,
   LIBRARY_RELOCATE_MERGE_MARKERS,
@@ -20,6 +21,23 @@ const IGNORED_NAMES = new Set([
 ])
 
 export const isIgnoredRelocateName = (name: string): boolean => IGNORED_NAMES.has(name)
+
+// macOS 在 exFAT 上为文件和目录生成 AppleDouble。仅凭 ._ 前缀不能排除用户文件。
+const isAppleDouble = async (filePath: string): Promise<boolean> => {
+  const file = await open(filePath, 'r')
+  try {
+    const header = Buffer.alloc(26)
+    const { bytesRead } = await file.read(header)
+    return (
+      bytesRead === header.length &&
+      header.readUInt32BE(0) === 0x00051607 &&
+      header.readUInt32BE(4) === 0x00020000 &&
+      header.readUInt16BE(24) > 0
+    )
+  } finally {
+    await file.close()
+  }
+}
 
 export const isFrkbLibraryRoot = async (dirPath: string): Promise<boolean> => {
   const root = String(dirPath || '').trim()
@@ -57,15 +75,27 @@ export const collectLibraryInventory = async (
   options: { allowLinks?: boolean } = {}
 ): Promise<LibraryInventory> => {
   const files: LibraryInventoryFile[] = []
+  const directories: string[] = []
+  const setCacheRoot = path.join(root, '.set-sync-cache')
   let totalBytes = 0
 
   const walk = async (dirPath: string): Promise<void> => {
     const entries = await fs.readdir(dirPath, { withFileTypes: true })
+    const names = new Set(entries.map((entry) => entry.name))
     for (const entry of entries) {
       if (isIgnoredRelocateName(entry.name)) continue
+      // 只跳过 SET 扫描用 mkdtemp 创建的临时目录，保留同级的树事务日志和恢复目录。
+      if (
+        dirPath === setCacheRoot &&
+        entry.isDirectory() &&
+        /^scan-[a-zA-Z0-9]{6}$/.test(entry.name)
+      ) {
+        continue
+      }
       const absPath = path.join(dirPath, entry.name)
       const stat = await fs.lstat(absPath)
       if (entry.isDirectory() && stat.isDirectory()) {
+        if (absPath !== setCacheRoot) directories.push(path.relative(root, absPath))
         await walk(absPath)
         continue
       }
@@ -73,17 +103,26 @@ export const collectLibraryInventory = async (
       if (!entry.isFile() || !stat.isFile()) {
         throw new LibraryRelocateError('UNSUPPORTED_ENTRY', absPath)
       }
+      if (
+        entry.name.startsWith('._') &&
+        names.has(entry.name.slice(2)) &&
+        (await isAppleDouble(absPath))
+      ) {
+        continue
+      }
       files.push({
         relativePath: path.relative(root, absPath),
         absPath,
-        size: stat.size
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        signature: cueSignature(stat)
       })
       totalBytes += stat.size
     }
   }
 
   await walk(root)
-  return { files, totalBytes }
+  return { files, directories, totalBytes }
 }
 
 export const getAvailableBytes = async (targetDir: string): Promise<number | null> => {

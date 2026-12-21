@@ -5,6 +5,7 @@ import store from '../store'
 import mainWindow from '../window/mainWindow'
 import { log } from '../log'
 import { enqueueCloudWork } from '../curatedLibrarySync/queue'
+import { isLibraryRelocatePendingOrActive } from '../services/libraryRelocate/activity'
 import { uploadBlobWithResume } from '../curatedLibrarySync/blobTransfer'
 import {
   isLibraryMergeMutationLocked,
@@ -107,6 +108,11 @@ export function enqueueSetLibrarySync(
 ): Promise<SetSyncStatus> {
   if (flight) return flight
   const current = getSetLibrarySyncStatus()
+  // 读取开关本身就会重开 SQLite，必须在它之前拦住定时器、系统唤醒和手动请求。
+  if (isLibraryRelocatePendingOrActive()) {
+    if (!automatic) update({ result: 'failed', error: 'SET_SYNC_BUSY_LIBRARY' })
+    return Promise.resolve(publicStatus())
+  }
   if (!isSetLibrarySyncEnabled()) return Promise.resolve(current)
   if (
     automatic &&

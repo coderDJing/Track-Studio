@@ -3,12 +3,18 @@ import path from 'node:path'
 import store from '../../store'
 import { persistSettingConfig, queueSettingUpdate } from '../../settingsPersistence'
 import { closeLibraryDb } from '../../libraryDb'
+import { stopCloudSyncScheduler } from '../../cloudSyncScheduler'
+import { stopCuratedLibraryLiveSync } from '../../curatedLibrarySync/liveSync'
+import { cancelCuratedLibrarySync } from '../../curatedLibrarySync/engine'
+import { waitForCloudWorkIdle } from '../../curatedLibrarySync/queue'
+import { cancelSetLibrarySync } from '../../setLibrarySync/engine'
 import {
   discardPendingLibraryTreeReconcile,
   stopLibraryTreeWatcher,
   waitForLibraryTreeWatcherIdle
 } from '../../libraryTreeWatcher'
 import { interruptBackgroundTaskExecution } from '../backgroundOrchestrator'
+import { drainPlaylistViewVerifications } from '../playlistViewSnapshotService'
 import { waitForAllRecycleBinCacheTransfers } from '../recycleBinCacheTransferQueue'
 import {
   cancelAllKeyAnalysisForLibraryMerge,
@@ -16,6 +22,7 @@ import {
 } from '../keyAnalysisQueue'
 import { isLibraryMergeActive } from '../libraryMerge'
 import { getLibraryMergeBusySnapshot } from '../libraryMerge/runtime'
+import { isLibraryRelocateActive, setLibraryRelocateActive } from './activity'
 import {
   clearLibraryRelocateJournal,
   patchLibraryRelocateJournal,
@@ -28,6 +35,7 @@ import {
   isFrkbLibraryRoot
 } from './inventory'
 import { previewLibraryRelocate } from './preflight'
+import { rebaseRelocatedPaths } from './rebasePaths'
 import {
   copyLibraryTree,
   isOwnedRelocateDestination,
@@ -43,13 +51,14 @@ import {
   type LibraryRelocateJournal,
   type LibraryRelocatePreview,
   type LibraryRelocateProgress,
-  type PendingRelocateInspection
+  type PendingRelocateInspection,
+  type VerifiedLibraryFiles
 } from './types'
 
-let relocateActive = false
 let abortController: AbortController | null = null
 let latestProgress: LibraryRelocateProgress | null = null
 let enterResolver: (() => void) | null = null
+let resumeBackgroundTasks: (() => void) | null = null
 let lastJournalWriteAt = 0
 
 const JOURNAL_WRITE_INTERVAL_MS = 1500
@@ -101,7 +110,7 @@ const throwIfAborted = (signal?: AbortSignal) => {
   }
 }
 
-export const isLibraryRelocateActive = (): boolean => relocateActive
+export { isLibraryRelocateActive }
 
 export const getLibraryRelocateProgress = (): LibraryRelocateProgress | null => latestProgress
 
@@ -180,6 +189,12 @@ const flushJournal = async (
 }
 
 const quiesceLibraryRuntime = async (): Promise<void> => {
+  // 主窗口已关闭。成功和放弃都会重新打开曲库，由启动流程恢复定时和实时同步。
+  stopCloudSyncScheduler()
+  stopCuratedLibraryLiveSync()
+  cancelSetLibrarySync()
+  await cancelCuratedLibrarySync()
+  await waitForCloudWorkIdle()
   discardPendingLibraryTreeReconcile()
   const treeIdle = await waitForLibraryTreeWatcherIdle(30000)
   if (!treeIdle) {
@@ -187,17 +202,25 @@ const quiesceLibraryRuntime = async (): Promise<void> => {
   }
   stopLibraryTreeWatcher()
   discardPendingLibraryTreeReconcile()
-  await interruptBackgroundTaskExecution()
+  resumeBackgroundTasks ??= await interruptBackgroundTaskExecution()
   await waitForAllRecycleBinCacheTransfers()
   const keyActivity = getKeyAnalysisLibraryMergeActivity()
   if (keyActivity.any && !keyActivity.inFlight) {
     await cancelAllKeyAnalysisForLibraryMerge()
   }
+  await drainPlaylistViewVerifications()
   closeLibraryDb()
 }
 
+const releaseLibraryRuntime = () => {
+  setLibraryRelocateActive(false)
+  abortController = null
+  resumeBackgroundTasks?.()
+  resumeBackgroundTasks = null
+}
+
 const assertRelocateReady = async (sourcePath: string): Promise<void> => {
-  if (relocateActive) {
+  if (isLibraryRelocateActive()) {
     throw new LibraryRelocateError('RELOCATE_ACTIVE', '正在移动曲库')
   }
   if (isLibraryMergeActive()) {
@@ -230,7 +253,7 @@ export const checkLibraryRelocateReady = async (): Promise<{ sourcePath: string 
 const deleteSourceAfterSwitch = async (
   preview: LibraryRelocatePreview,
   onProgress?: (progress: LibraryRelocateProgress) => void,
-  verifiedSource?: { dev: number; ino: number }
+  verifiedSource?: { dev: number; ino: number; files: VerifiedLibraryFiles }
 ): Promise<string | null> => {
   emitProgress(
     {
@@ -247,19 +270,24 @@ const deleteSourceAfterSwitch = async (
     onProgress
   )
   await flushJournal(preview, { phase: 'deleting-source' }, true)
-  if (!(await fs.pathExists(preview.sourcePath))) return null
+  if (!(await fs.pathExists(preview.sourcePath))) {
+    rebaseRelocatedPaths(preview.sourcePath, preview.destPath)
+    return null
+  }
   if (pathsEqual(preview.sourcePath, preview.destPath)) {
     throw new LibraryRelocateError('SAME_PATH', '源路径与目标路径相同，拒绝删除')
   }
   if (!(await isFrkbLibraryRoot(preview.destPath))) {
     throw new LibraryRelocateError('VERIFY_FAILED', '目标目录不是完整曲库，拒绝删除旧目录')
   }
+  let files: VerifiedLibraryFiles
   try {
     await ensureDistinctRoots(preview.sourcePath, preview.destPath)
     if (!(await isOwnedRelocateDestination(preview))) {
       throw new LibraryRelocateError('VERIFY_FAILED', '目标目录缺少本次移动的标记，保留旧目录')
     }
     if (verifiedSource) {
+      files = verifiedSource.files
       const source = await fs.lstat(preview.sourcePath)
       if (
         !source.isDirectory() ||
@@ -269,8 +297,14 @@ const deleteSourceAfterSwitch = async (
         throw new LibraryRelocateError('VERIFY_FAILED', '源目录在校验后已改变，保留旧目录')
       }
     } else {
-      await verifyLibraryTree(preview)
+      files = await verifyLibraryTree(preview)
     }
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  // 更新失败时保留源目录和移动日志，下一次可继续处理。
+  rebaseRelocatedPaths(preview.sourcePath, preview.destPath, files)
+  try {
     await removeRelocateDirectory(preview.sourcePath)
     return null
   } catch (error) {
@@ -286,8 +320,7 @@ const completeRelocate = async (
 ) => {
   await removeRelocateDestMarker(preview)
   await clearLibraryRelocateJournal()
-  relocateActive = false
-  abortController = null
+  releaseLibraryRuntime()
   if (leftoverSourcePath) {
     emitProgress(
       {
@@ -349,7 +382,7 @@ const runCopyRelocate = async (
   await copyLibraryTree({
     sourcePath: preview.sourcePath,
     destPath: preview.destPath,
-    files: inventory.files,
+    inventory,
     signal,
     onProgress: async (copiedBytes, copiedFiles, currentPath) => {
       emitProgress(
@@ -392,8 +425,8 @@ const runCopyRelocate = async (
     onProgress
   )
   await flushJournal(preview, { phase: 'verifying' }, true)
-  const verifiedSource = await fs.lstat(preview.sourcePath)
-  await verifyLibraryTree({ ...preview, signal })
+  const { dev, ino } = await fs.lstat(preview.sourcePath)
+  const files = await verifyLibraryTree({ ...preview, signal })
   throwIfAborted(signal)
   emitProgress(
     {
@@ -411,7 +444,7 @@ const runCopyRelocate = async (
   )
   await flushJournal(preview, { phase: 'switching' }, true)
   await switchDatabaseUrl(preview.destPath)
-  const leftoverMessage = await deleteSourceAfterSwitch(preview, onProgress, verifiedSource)
+  const leftoverMessage = await deleteSourceAfterSwitch(preview, onProgress, { dev, ino, files })
   await completeRelocate(
     preview,
     leftoverMessage ? preview.sourcePath : null,
@@ -460,6 +493,7 @@ const runRenameRelocate = async (
   )
   await flushJournal(preview, { phase: 'switching' }, true)
   await switchDatabaseUrl(preview.destPath)
+  rebaseRelocatedPaths(preview.sourcePath, preview.destPath)
   await completeRelocate(preview, null, null, onProgress)
 }
 
@@ -474,7 +508,7 @@ export const runLibraryRelocate = async (params: {
 }): Promise<LibraryRelocateProgress> => {
   const preview = { ...params.preview }
   const signal = params.signal || abortController?.signal
-  relocateActive = true
+  setLibraryRelocateActive(true)
   try {
     if (preview.sameVolume && !(await isOwnedRelocateDestination(preview))) {
       try {
@@ -512,11 +546,7 @@ export const runLibraryRelocate = async (params: {
     )
     throw error
   } finally {
-    if (latestProgress?.phase !== 'source-cleanup-failed') {
-      relocateActive = latestProgress?.phase === 'failed'
-    } else {
-      relocateActive = false
-    }
+    setLibraryRelocateActive(latestProgress?.phase === 'failed')
   }
 }
 
@@ -569,8 +599,7 @@ export const abortLibraryRelocate = async (params?: {
     }
   }
   await clearLibraryRelocateJournal()
-  relocateActive = false
-  abortController = null
+  releaseLibraryRuntime()
   const sourceExists = !!sourcePath && (await fs.pathExists(sourcePath))
   latestProgress = null
   return { sourceExists, destPath, sourcePath }
@@ -583,7 +612,7 @@ export const autoFinishPendingRelocate = async (
   if (!journal) {
     throw new LibraryRelocateError('JOURNAL_INVALID', '没有可恢复的曲库移动任务')
   }
-  relocateActive = true
+  setLibraryRelocateActive(true)
   abortController = new AbortController()
   const preview: LibraryRelocatePreview = {
     sourcePath: journal.sourcePath,
@@ -598,15 +627,15 @@ export const autoFinishPendingRelocate = async (
     if (!(await fs.pathExists(preview.destPath)) || !(await isFrkbLibraryRoot(preview.destPath))) {
       throw new LibraryRelocateError('VERIFY_FAILED', '目标曲库不完整，无法完成收尾')
     }
-    let verifiedSource: { dev: number; ino: number } | undefined
+    let verifiedSource: { dev: number; ino: number; files: VerifiedLibraryFiles } | undefined
     if (!pathsEqual(String(store.settingConfig.databaseUrl || ''), preview.destPath)) {
       if (await fs.pathExists(preview.sourcePath)) {
         await ensureDistinctRoots(preview.sourcePath, preview.destPath)
         if (!(await isOwnedRelocateDestination(preview))) {
           throw new LibraryRelocateError('VERIFY_FAILED', '目标目录缺少本次移动的标记')
         }
-        verifiedSource = await fs.lstat(preview.sourcePath)
-        await verifyLibraryTree(preview)
+        const { dev, ino } = await fs.lstat(preview.sourcePath)
+        verifiedSource = { dev, ino, files: await verifyLibraryTree(preview) }
       }
       await switchDatabaseUrl(preview.destPath)
     }
@@ -620,7 +649,7 @@ export const autoFinishPendingRelocate = async (
     return latestProgress as LibraryRelocateProgress
   } finally {
     if (latestProgress?.phase !== 'source-cleanup-failed') {
-      relocateActive = false
+      setLibraryRelocateActive(false)
     }
   }
 }
@@ -629,7 +658,7 @@ export const beginRelocateAbortSignal = (): AbortSignal => {
   abortController?.abort()
   abortController = new AbortController()
   latestProgress = null
-  relocateActive = true
+  setLibraryRelocateActive(true)
   return abortController.signal
 }
 

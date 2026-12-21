@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
   guard: 'same',
   libraryLocked: false,
+  hasRelocateJournal: false,
+  readEnabled: vi.fn(),
   scan: vi.fn(),
   request: vi.fn(),
   apply: vi.fn(),
@@ -30,6 +32,9 @@ vi.mock('../services/libraryMerge/mutationGate', () => ({
   isLibraryMergeMutationLocked: () => mocks.libraryLocked,
   tryBeginLibraryMaintenanceMutation: mocks.lock
 }))
+vi.mock('../services/libraryRelocate/journal', () => ({
+  hasLibraryRelocateJournalSync: () => mocks.hasRelocateJournal
+}))
 vi.mock('./scan', () => ({
   scanSetLibrary: mocks.scan,
   setLocalGuard: () => mocks.guard,
@@ -37,7 +42,7 @@ vi.mock('./scan', () => ({
 }))
 vi.mock('./api', () => ({ setSyncRequest: mocks.request, setSyncUserKey: () => mocks.userKey }))
 vi.mock('./state', () => ({
-  isSetLibrarySyncEnabled: () => mocks.enabled,
+  isSetLibrarySyncEnabled: mocks.readEnabled,
   readSetSyncBase: mocks.base
 }))
 vi.mock('./apply', () => ({ applySetSnapshot: mocks.apply }))
@@ -65,6 +70,8 @@ beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
   mocks.enabled = true
+  mocks.hasRelocateJournal = false
+  mocks.readEnabled.mockImplementation(() => mocks.enabled)
   mocks.userKey = 'key'
   mocks.gate = null
   mocks.guard = 'same'
@@ -144,6 +151,23 @@ it('does not run when disabled', async () => {
   expect((await engine.enqueueSetLibrarySync()).running).toBe(false)
   expect(mocks.scan).not.toHaveBeenCalled()
   expect(mocks.request).not.toHaveBeenCalled()
+})
+
+it('移动和启动恢复期间不为检查 SET 开关而重开数据库，结束后允许再次同步', async () => {
+  const engine = await import('./engine')
+  const activity = await import('../services/libraryRelocate/activity')
+  activity.setLibraryRelocateActive(true)
+  await engine.enqueueSetLibrarySync(undefined, true)
+  expect(await engine.enqueueSetLibrarySync()).toMatchObject({ error: 'SET_SYNC_BUSY_LIBRARY' })
+  activity.setLibraryRelocateActive(false)
+  mocks.hasRelocateJournal = true
+  mocks.enabled = false
+  await engine.enqueueSetLibrarySync(undefined, true)
+  expect(mocks.readEnabled).not.toHaveBeenCalled()
+  expect(mocks.scan).not.toHaveBeenCalled()
+  mocks.hasRelocateJournal = false
+  mocks.enabled = true
+  expect((await engine.enqueueSetLibrarySync(undefined, true)).result).toBe('success')
 })
 
 it('cancels a queued SET sync immediately and does no work when the queue reaches it', async () => {

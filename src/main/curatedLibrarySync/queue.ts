@@ -11,6 +11,15 @@ let queued: Promise<unknown> = Promise.resolve()
 let inFlightCurated: InFlightCuratedSync | null = null
 let deferredAutomaticPayload: CuratedLibrarySyncStartPayload | null = null
 
+// 取消只发送中止信号，必须等共享队列中正在执行的任务完成本地收尾才能关闭数据库。
+export const waitForCloudWorkIdle = async (): Promise<void> => {
+  let tail: Promise<unknown>
+  do {
+    tail = queued
+    await tail
+  } while (tail !== queued)
+}
+
 export const enqueueCloudWork = async <T>(task: () => Promise<T>): Promise<T> => {
   const run = queued.then(task, task)
   queued = run.then(
