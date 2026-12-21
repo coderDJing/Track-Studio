@@ -79,8 +79,7 @@ describe('savedFilterContextMenu', () => {
       expect(names).toContain('tracks.reanalyzePlaylist')
       expect(names).toContain('playlist.calculateSetDuration')
       expect(names).toContain('library.addToMixtape')
-      expect(names).toContain('savedFilters.remove')
-      expect(names).not.toContain('playlist.emptyPlaylist')
+      expect(names.slice(-2)).toEqual(['playlist.emptyPlaylist', 'savedFilters.remove'])
       expect(names).not.toContain('tracks.importTracks')
       expect(names).not.toContain('tracks.showInFileExplorer')
     }
@@ -88,11 +87,13 @@ describe('savedFilterContextMenu', () => {
 
   it('adapts available menu actions for SetLibrary, MixtapeLibrary and DJ smart playlists', () => {
     const setNames = collectLeafNames(buildSavedFilterContextMenuArr('SetLibrary'))
+    expect(setNames.slice(-2)).toEqual(['playlist.emptyPlaylist', 'savedFilters.remove'])
     expect(setNames).toContain('rekordboxXmlExport.menuExportPlaylist')
     expect(setNames).toContain('tracks.analyzeMissingTracks')
     expect(setNames).not.toContain('fingerprints.analyzeAndAdd')
 
     const mixNames = collectLeafNames(buildSavedFilterContextMenuArr('MixtapeLibrary'))
+    expect(mixNames.slice(-2)).toEqual(['playlist.emptyPlaylist', 'savedFilters.remove'])
     expect(mixNames).toContain('savedFilters.exportToFolder')
     expect(mixNames).toContain('similarTracks.menu')
     expect(mixNames).toContain('playlist.calculateSetDuration')

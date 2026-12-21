@@ -6,7 +6,10 @@ import type {
 } from 'src/types/globals'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import {
+  getSavedFilterGroups,
   isDjSavedFilterLibrary,
+  isLocalSavedFilterLibrary,
+  useSavedSongFiltersStore,
   type SavedFilterLibrary,
   type SavedSongFilter
 } from '@renderer/stores/savedSongFilters'
@@ -16,6 +19,7 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
 import { isNeteaseStreamSong } from '@renderer/utils/neteaseSongs'
+import { delSongsViaSend } from '@renderer/utils/recycleBinActions'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
 import { externalDjWriteMenuKind } from '@shared/externalLibrary'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
@@ -33,6 +37,7 @@ import {
 } from '@renderer/utils/manualKeyAnalysis'
 import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
 import { uniqueFilePaths } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
+import { buildSavedFilterConditionColumns } from '../songsArea/composables/songColumnStorage'
 import {
   buildSavedFilterSongListPathMap,
   collectSavedFilterSourceUuids,
@@ -63,7 +68,7 @@ export const buildSavedFilterContextMenuArr = (sourceLibrary: SavedFilterLibrary
         [{ menuName: 'savedFilters.exportToFolder' }],
         [{ menuName: 'similarTracks.menu' }],
         [{ menuName: 'playlist.calculateSetDuration' }],
-        [{ menuName: 'savedFilters.remove' }]
+        [{ menuName: 'playlist.emptyPlaylist' }, { menuName: 'savedFilters.remove' }]
       ],
       'playlist'
     )
@@ -89,7 +94,7 @@ export const buildSavedFilterContextMenuArr = (sourceLibrary: SavedFilterLibrary
       [{ menuName: 'tracks.analyzeMissingTracks' }, { menuName: 'tracks.reanalyzePlaylist' }],
       [{ menuName: 'playlist.calculateSetDuration' }],
       [{ menuName: 'library.addToMixtape' }],
-      [{ menuName: 'savedFilters.remove' }]
+      [{ menuName: 'playlist.emptyPlaylist' }, { menuName: 'savedFilters.remove' }]
     ],
     'playlist'
   )
@@ -159,31 +164,31 @@ const notifyRemovedTracksForSavedFilter = (
   entryId: string,
   tracks: ISongInfo[],
   normalizePath: (value: string | undefined | null) => string,
-  payload: { removedPaths?: string[]; removedSetItemIds?: string[]; recycled?: boolean }
+  payload: {
+    removedPaths?: string[]
+    removedSetItemIds?: string[]
+    removedMixtapeItemIds?: string[]
+    recycled?: boolean
+  }
 ) => {
-  const { removedPaths, removedSetItemIds, recycled } = payload
-  if (removedSetItemIds?.length) {
-    const idSet = new Set(removedSetItemIds.filter(Boolean))
+  const { removedPaths, removedSetItemIds, removedMixtapeItemIds, recycled } = payload
+  const itemIds = removedMixtapeItemIds ?? removedSetItemIds
+  if (itemIds?.length) {
+    const idSet = new Set(itemIds.filter(Boolean))
     if (!idSet.size) return
-    const removedTracks = tracks.filter((song) =>
-      Boolean(song.setItemId && idSet.has(song.setItemId))
-    )
+    const itemId = (song: ISongInfo) =>
+      (removedMixtapeItemIds ? song.mixtapeItemId : song.setItemId) || ''
+    const isRemoved = (song: ISongInfo) => idSet.has(itemId(song))
+    const removedTracks = tracks.filter(isRemoved)
     const affectedUuids = collectSavedFilterSourceUuids(removedTracks)
-    prunePlayingDataForSavedFilterRemoval(runtime, entryId, affectedUuids, (song) =>
-      Boolean(song.setItemId && idSet.has(song.setItemId))
-    )
+    prunePlayingDataForSavedFilterRemoval(runtime, entryId, affectedUuids, isRemoved)
     emitter.emit('songsRemoved', { listUUID: entryId, itemIds: [...idSet] })
     for (const group of groupSavedFilterSongsBySourceUuid(removedTracks)) {
-      const groupItemIds = group.songs
-        .map((song) => song.setItemId)
-        .filter((id): id is string => typeof id === 'string' && idSet.has(id))
-      if (groupItemIds.length) {
-        emitter.emit('songsRemoved', { listUUID: group.sourceUuid, itemIds: groupItemIds })
-      }
+      emitter.emit('songsRemoved', { listUUID: group.sourceUuid, itemIds: group.songs.map(itemId) })
     }
     if (affectedUuids.length) {
       emitter.emit('playlistContentChanged', { uuids: affectedUuids })
-      emitter.emit('setList/itemsChanged', { uuids: affectedUuids })
+      if (removedSetItemIds) emitter.emit('setList/itemsChanged', { uuids: affectedUuids })
     }
     return
   }
@@ -203,6 +208,175 @@ const notifyRemovedTracksForSavedFilter = (
   }
 }
 
+const showEmptyPlaylistNotice = (message: string) =>
+  confirm({ title: t('playlist.emptyPlaylist'), content: [message], confirmShow: false })
+
+const checkEmptyPlaylistMatches = async (
+  entry: SavedSongFilter,
+  runtime: ReturnType<typeof useRuntimeStore>
+) => {
+  if (runtime.isProgressing || runtime.libraryTreeLoading) {
+    await confirmTaskBusy()
+    return null
+  }
+  runtime.isProgressing = true
+  const id = 'saved-filter-check-' + entry.id
+  let visible = false
+  const timer = setTimeout(() => {
+    visible = true
+    emitter.emit('renderer-progressSet', {
+      id,
+      titleKey: 'savedFilters.emptyChecking',
+      isInitial: true,
+      noProgress: true
+    })
+  }, 300)
+  try {
+    return await loadMatchedTracksSafely(entry, runtime)
+  } finally {
+    clearTimeout(timer)
+    runtime.isProgressing = false
+    if (visible) emitter.emit('renderer-progressSet', { id, dismiss: true })
+  }
+}
+
+const removeConfirmedMatches = async (
+  entry: SavedSongFilter,
+  runtime: ReturnType<typeof useRuntimeStore>,
+  tracks: ISongInfo[],
+  normalizePath: (value: string | undefined | null) => string,
+  isCurrent: () => boolean
+) => {
+  const libraryUuid = runtime.libraryTree.uuid
+  const isSet = entry.sourceLibrary === 'SetLibrary'
+  const isMixtape = entry.sourceLibrary === 'MixtapeLibrary'
+  const removedPaths: string[] = []
+  const removedIds: string[] = []
+  let pendingSource = ''
+  runtime.isProgressing = true
+  try {
+    for (const { sourceUuid, songs } of groupSavedFilterSongsBySourceUuid(tracks)) {
+      if (!isCurrent()) break
+      pendingSource = sourceUuid
+      if (isSet || isMixtape) {
+        const itemIds = songs.map((song) => (isSet ? song.setItemId : song.mixtapeItemId) || '')
+        if (itemIds.some((id) => !id)) break
+        if (isSet) {
+          const count = await window.electron.ipcRenderer.invoke('setList:remove-items', itemIds)
+          if (count !== itemIds.length) break
+        } else {
+          const result = await window.electron.ipcRenderer.invoke('mixtape:remove', {
+            playlistId: sourceUuid,
+            itemIds
+          })
+          if (result?.removed !== itemIds.length) break
+        }
+        removedIds.push(...itemIds)
+      } else {
+        const songListPath = libraryUtils.findDirPathByUuid(sourceUuid)
+        if (!songListPath) break
+        const summary = await delSongsViaSend({
+          songListPath,
+          filePaths: songs.map((song) => song.filePath)
+        })
+        if (summary.removedPaths?.length) {
+          removedPaths.push(...summary.removedPaths)
+          pendingSource = ''
+        }
+        if (summary.removedPaths?.length !== songs.length) break
+      }
+      pendingSource = ''
+    }
+  } catch (error: unknown) {
+    console.error('[savedFilters] empty playlist failed', error)
+  } finally {
+    runtime.isProgressing = false
+  }
+
+  if (runtime.libraryTree.uuid !== libraryUuid) return
+  notifyRemovedTracksForSavedFilter(runtime, entry.id, tracks, normalizePath, {
+    removedPaths,
+    removedSetItemIds: isSet ? removedIds : undefined,
+    removedMixtapeItemIds: isMixtape ? removedIds : undefined
+  })
+  // SET 和 Mixtape 只返回数量。部分成功或请求中断时重新核对来源，不猜测移除了哪些行。
+  if (pendingSource) {
+    emitter.emit('playlistContentChanged', { uuids: [pendingSource] })
+    if (isSet) emitter.emit('setList/itemsChanged', { uuids: [pendingSource] })
+  }
+  if (removedPaths.length + removedIds.length !== tracks.length) {
+    await showEmptyPlaylistNotice(t('savedFilters.emptyIncomplete'))
+  }
+}
+
+const emptyLocalSavedFilter = async (
+  entry: SavedSongFilter,
+  runtime: ReturnType<typeof useRuntimeStore>,
+  normalizePath: (value: string | undefined | null) => string
+) => {
+  const { sourceLibrary } = entry
+  const libraryUuid = runtime.libraryTree.uuid
+  const saved = useSavedSongFiltersStore()
+  const isCurrent = () =>
+    runtime.libraryTree.uuid === libraryUuid && saved.get(libraryUuid, entry.id) === entry
+
+  // 查看时可以忽略已失效的列，批量删除时不能让失效的条件扩大匹配范围。
+  const groups = getSavedFilterGroups(entry)
+  const columns = buildSavedFilterConditionColumns(sourceLibrary)
+  const validRules =
+    groups.length &&
+    groups.every(({ filters }) =>
+      filters.every(
+        (filter) =>
+          filter.filterActive &&
+          columns.some((column) => column.key === filter.key && column.filterType)
+      )
+    )
+  if (!validRules) return showEmptyPlaylistNotice(t('savedFilters.emptyInvalidRules'))
+
+  const preview = await checkEmptyPlaylistMatches(entry, runtime)
+  if (!preview || !isCurrent()) return
+  if (!preview.length) return showEmptyPlaylistNotice(t('savedFilters.emptyNoMatches'))
+  const isSet = sourceLibrary === 'SetLibrary'
+  const isMixtape = sourceLibrary === 'MixtapeLibrary'
+  const hint = isSet
+    ? 'savedFilters.emptySetHint'
+    : isMixtape
+      ? 'savedFilters.emptyMixtapeHint'
+      : 'savedFilters.emptyLocalHint'
+  const decision = await confirm({
+    title: t('playlist.emptyPlaylist'),
+    confirmText: t('playlist.emptyPlaylist'),
+    content: [
+      t('savedFilters.emptyConfirm', { name: entry.name, count: preview.length }),
+      t(hint, { count: collectSavedFilterSourceUuids(preview).length }),
+      t('savedFilters.emptyKeepRules')
+    ],
+    confirmOnEnter: false,
+    destructive: true
+  })
+  if (decision !== 'confirm' || !isCurrent()) return
+
+  // 重新从来源核对整张智能歌单。即使总数不变，也不能移除确认后才匹配的曲目。
+  const tracks = await checkEmptyPlaylistMatches(entry, runtime)
+  if (!tracks || !isCurrent()) return
+  const identity = (song: ISongInfo) =>
+    JSON.stringify([
+      song.savedFilterSourceUuid,
+      isSet ? song.setItemId : isMixtape ? song.mixtapeItemId : undefined,
+      normalizePath(song.filePath)
+    ])
+  const confirmed = new Set(preview.map(identity))
+  if (
+    runtime.libraryTreeLoading ||
+    tracks.length !== preview.length ||
+    tracks.some((song) => !song.savedFilterSourceUuid || !confirmed.delete(identity(song)))
+  ) {
+    return showEmptyPlaylistNotice(t('savedFilters.emptyChanged'))
+  }
+  await removeConfirmedMatches(entry, runtime, tracks, normalizePath, isCurrent)
+}
+
 export const runLocalSavedFilterMenuAction = async (
   menuName: IMenu['menuName'],
   entry: SavedSongFilter,
@@ -213,6 +387,12 @@ export const runLocalSavedFilterMenuAction = async (
       value,
       isWindowsPathPlatform(runtime.setting.platform || runtime.platform)
     )
+
+  if (menuName === 'playlist.emptyPlaylist') {
+    if (!isLocalSavedFilterLibrary(entry.sourceLibrary)) return false
+    await emptyLocalSavedFilter(entry, runtime, normalizePath)
+    return true
+  }
 
   if (menuName === 'savedFilters.exportToFolder') {
     await exportLocalSavedFilterToFolder(entry, runtime)
