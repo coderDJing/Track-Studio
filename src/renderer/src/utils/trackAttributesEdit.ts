@@ -2,6 +2,7 @@ import confirm from '@renderer/components/confirmDialog'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import emitter from '@renderer/utils/mitt'
+import { retainQueueOrigin } from '@renderer/utils/playbackQueueSnapshot'
 import { requestPioneerUsbSongEdit } from '@renderer/utils/pioneerUsbEditing'
 import {
   prepareAndApplyPioneerUsbWrite,
@@ -231,39 +232,43 @@ export const patchRuntimePlaybackTrackAttributes = (
   updates: readonly TrackAttributeUpdateBroadcastItem[]
 ) => {
   if (!updates.length) return
-  const patchOne = (song: ISongInfo | null): ISongInfo | null => {
-    if (!song) return song
-    let current = song
-    for (const update of updates) {
-      current = patchSongWithTrackAttributeUpdate(current, update)
-    }
-    return current
+  const byPath = new Map<string, TrackAttributeUpdateBroadcastItem[]>()
+  for (const update of updates) {
+    const key = rendererFilePathKey(update.filePath)
+    const group = byPath.get(key)
+    if (group) group.push(update)
+    else byPath.set(key, [update])
   }
-  const nextPlaying = patchOne(runtime.playingData.playingSong)
-  if (nextPlaying !== runtime.playingData.playingSong) {
-    runtime.playingData.playingSong = nextPlaying
+  const patchOne = (song: ISongInfo) => {
+    const group = byPath.get(rendererFilePathKey(song.filePath))
+    return group ? group.reduce<ISongInfo>(patchSongWithTrackAttributeUpdate, song) : song
   }
-  if (Array.isArray(runtime.playingData.playingSongListData)) {
-    let listChanged = false
-    const nextList = runtime.playingData.playingSongListData.map((item) => {
-      let current = item
-      for (const update of updates) {
-        current = patchSongWithTrackAttributeUpdate(current, update)
-      }
-      if (current !== item) listChanged = true
-      return current
+  const patchQueue = (queue: ISongInfo[]) => {
+    let next = queue
+    queue.forEach((song, index) => {
+      const updated = patchOne(song)
+      if (updated === song) return
+      if (next === queue) next = [...queue]
+      next[index] = updated
     })
-    if (listChanged) {
-      runtime.playingData.playingSongListData = nextList
+    return next === queue ? queue : retainQueueOrigin(queue, next)
+  }
+  const { playingData, horizontalBrowseDecks: decks } = runtime
+  if (playingData.playingSong) {
+    const updated = patchOne(playingData.playingSong)
+    if (updated !== playingData.playingSong) playingData.playingSong = updated
+  }
+  const queue = patchQueue(playingData.playingSongListData)
+  if (queue !== playingData.playingSongListData) playingData.playingSongListData = queue
+  for (const deck of ['top', 'bottom'] as const) {
+    const song = decks[`${deck}Song`]
+    if (song) {
+      const updated = patchOne(song)
+      if (updated !== song) decks[`${deck}Song`] = updated
     }
-  }
-  const nextTop = patchOne(runtime.horizontalBrowseDecks.topSong)
-  if (nextTop !== runtime.horizontalBrowseDecks.topSong) {
-    runtime.horizontalBrowseDecks.topSong = nextTop
-  }
-  const nextBottom = patchOne(runtime.horizontalBrowseDecks.bottomSong)
-  if (nextBottom !== runtime.horizontalBrowseDecks.bottomSong) {
-    runtime.horizontalBrowseDecks.bottomSong = nextBottom
+    const source = decks[`${deck}SongListData`]
+    const next = patchQueue(source)
+    if (next !== source) decks[`${deck}SongListData`] = next
   }
 }
 

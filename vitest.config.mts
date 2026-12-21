@@ -16,6 +16,7 @@ export default defineConfig({
             ...nodeScriptSuites,
             '**/rust_package/**',
             '**/CoverThumbnailImage.spec.ts',
+            '**/HorizontalBrowseDeckInfoCard.spec.ts',
             '**/CuratedLibrarySyncSettings.spec.ts',
             '**/TagFilterPicker.spec.ts',
             '**/SongListSidePanel.spec.ts',
@@ -40,6 +41,7 @@ export default defineConfig({
           name: 'vue-client',
           include: [
             '**/CoverThumbnailImage.spec.ts',
+            '**/HorizontalBrowseDeckInfoCard.spec.ts',
             '**/CuratedLibrarySyncSettings.spec.ts',
             '**/TagFilterPicker.spec.ts',
             '**/SongListSidePanel.spec.ts',

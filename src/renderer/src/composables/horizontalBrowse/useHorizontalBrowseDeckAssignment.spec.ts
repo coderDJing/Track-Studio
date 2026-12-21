@@ -9,6 +9,7 @@ import type { ISongInfo } from 'src/types/globals'
 import { createHorizontalBrowseDeckAssigner } from './horizontalBrowseDeckAssignment'
 import { loadRekordboxPlaybackRuntime } from '@renderer/utils/loadRekordboxPlaybackRuntime'
 import { useHorizontalBrowseDeckAssignment } from './useHorizontalBrowseDeckAssignment'
+import { useHorizontalBrowseDeckSongs } from './useHorizontalBrowseDeckSongs'
 
 vi.mock('./horizontalBrowseExternalDjAnalysis', () => ({
   queueHorizontalBrowseDeckAnalysis: vi.fn()
@@ -114,6 +115,36 @@ it('guards user loads on the edited deck and ignores a delayed approval after a 
   } finally {
     scope.stop()
   }
+})
+
+it('preserves a cleared rating and new color when deck metadata finishes loading', async () => {
+  const song: ISongInfo = {
+    ...buildLiteSongInfo('usb.wav'),
+    externalSourceKind: 'usb',
+    rating: 4,
+    colorId: 2,
+    colorName: 'Warm Up'
+  }
+  vi.mocked(loadRekordboxPlaybackRuntime).mockResolvedValueOnce({ ...song, bpm: 128 })
+  const decks = useHorizontalBrowseDeckSongs()
+  const { assignSongToDeck } = createHorizontalBrowseDeckAssigner({
+    ...decks,
+    touchDeckInteraction: vi.fn(),
+    resolveDeckPlaying: () => false,
+    resolveDeckCurrentSeconds: () => 0,
+    shouldDeferDeckSongPriorityAnalysis: () => true,
+    syncDeckDefaultCue: vi.fn(),
+    primeDeckRenderCurrentSeconds: vi.fn(),
+    setDeckBeatGridToNative: vi.fn(),
+    commitDeckStateToNative: vi.fn()
+  })
+  const pending = assignSongToDeck('top', song)
+  decks.topDeckSong.value = { ...song, rating: undefined, colorId: 3, colorName: undefined }
+  await pending
+  expect(decks.topDeckSong.value?.bpm).toBe(128)
+  expect(decks.topDeckSong.value?.rating).toBeUndefined()
+  expect(decks.topDeckSong.value?.colorId).toBe(3)
+  expect(decks.topDeckSong.value?.colorName).toBeUndefined()
 })
 
 it('rejects late metadata from an earlier load of the same audio path', async () => {

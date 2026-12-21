@@ -1,6 +1,6 @@
 // Run: pnpm exec vitest run src/renderer/src/components/SongListSidePanel.spec.ts
 import { computed, reactive } from 'vue'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { showTagPanel } from '@renderer/composables/playerTags'
 import { icloudListPresentation } from '@renderer/utils/icloudListPresentation'
 import {
@@ -87,7 +87,12 @@ vi.mock('./SongListTagPanel.vue', () => ({
 }))
 vi.mock('./bubbleBoxTrigger.vue', () => ({ default: { template: '<button><slot /></button>' } }))
 
+beforeEach(() => {
+  vi.stubGlobal('window', new HostNode('window'))
+})
+
 afterEach(() => {
+  vi.unstubAllGlobals()
   showTagPanel(false)
   icloudListPresentation.value = null
   view.active = 0

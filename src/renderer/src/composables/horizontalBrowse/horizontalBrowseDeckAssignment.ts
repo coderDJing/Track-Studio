@@ -166,15 +166,24 @@ export const createHorizontalBrowseDeckAssigner = (
     })
 
     const finishHydration = async () => {
-      const nextSong = await hydration
-      const nextFilePath = String(nextSong.filePath || '').trim()
+      const hydrated = await hydration
+      const currentSong = params.resolveDeckSong(deck)
+      const nextFilePath = String(hydrated.filePath || '').trim()
       if (
         request !== generation[deck] ||
-        !isSameHorizontalBrowseSongFilePath(params.resolveDeckSong(deck)?.filePath, nextFilePath)
+        !currentSong ||
+        !isSameHorizontalBrowseSongFilePath(currentSong.filePath, nextFilePath)
       ) {
         return
       }
 
+      // 读取网格和标点期间，用户可能已经修改或清除了评分和颜色。
+      const nextSong = {
+        ...hydrated,
+        rating: currentSong.rating,
+        colorId: currentSong.colorId,
+        colorName: currentSong.colorName
+      }
       const nextDurationSec = parseHorizontalBrowseDurationToSeconds(nextSong.duration)
       const nextCueSec = resolveHorizontalBrowseDefaultCuePointSec(nextSong, nextDurationSec)
       const canApplyHydratedCue =

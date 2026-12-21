@@ -1,5 +1,9 @@
 import type { SongStructureUpdate } from '@shared/songStructureUpdate'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
+import {
+  patchSongWithTrackAttributeUpdate,
+  subscribeTrackAttributesUpdated
+} from '@renderer/utils/trackAttributesEdit'
 import type { Ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -59,6 +63,16 @@ type UseHorizontalBrowseDeckSongSyncParams = {
 
 export const useHorizontalBrowseDeckSongSync = (params: UseHorizontalBrowseDeckSongSyncParams) => {
   const runtime = useRuntimeStore()
+
+  // 面板使用独立于播放快照的曲目。只更新属性，避免 setDeckSong 重置正在编辑的速度。
+  const disposeSongSync = subscribeTrackAttributesUpdated((updates) => {
+    for (const deckSong of [params.topDeckSong, params.bottomDeckSong]) {
+      const song = deckSong.value
+      if (!song) continue
+      const next = updates.reduce<ISongInfo>(patchSongWithTrackAttributeUpdate, song)
+      if (next !== song) deckSong.value = next
+    }
+  })
 
   const patchDeckSongSharedGrid = (song: ISongInfo, payload: SharedSongGridPayload) => {
     const nextSong = mergeHorizontalBrowseSongWithSharedGrid(song, payload)
@@ -213,7 +227,7 @@ export const useHorizontalBrowseDeckSongSync = (params: UseHorizontalBrowseDeckS
   }
 
   return {
-    disposeSongSync: () => undefined,
+    disposeSongSync,
     handleExternalDeckSongLoad,
     handleSongGridBatchUpdated,
     handleSongGridUpdated,

@@ -83,6 +83,7 @@ function onStarLeave(star: Exclude<TrackRating, 0>) {
 function onStarClick(star: Exclude<TrackRating, 0>) {
   if (!props.editable) return
   const next: TrackRating = normalizedRating.value === star ? 0 : star
+  if (next === 0) onStarLeave(star)
   emit('change', next)
 }
 

@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { type ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import { icloudOpen } from '@renderer/utils/icloudLibrary'
+import emitter from '@renderer/utils/mitt'
+import { TRACK_ATTRIBUTES_UPDATED_EVENT } from '@renderer/utils/trackAttributesEdit'
 import {
   handleExternalOpenPlay,
   replaceExternalPlaylistFromPaths
@@ -20,15 +22,49 @@ let scope: ReturnType<typeof effectScope>
 beforeEach(() => {
   setActivePinia(createPinia())
   scope = effectScope()
-  scope.run(() => useSpecialLibraryPanes(useRuntimeStore()))
   vi.stubGlobal('window', {
-    electron: { ipcRenderer: { invoke: vi.fn(async () => ({ scanData: [external] })) } }
+    electron: {
+      ipcRenderer: {
+        invoke: vi.fn(async () => ({ scanData: [external] })),
+        on: vi.fn(),
+        removeListener: vi.fn()
+      }
+    }
   })
+  scope.run(() => useSpecialLibraryPanes(useRuntimeStore()))
 })
 afterEach(() => {
   scope.stop()
   icloudOpen.value = false
   vi.unstubAllGlobals()
+})
+
+it('keeps both deck queues in sync with rating changes across playback handoffs', () => {
+  const { playingData, horizontalBrowseDecks: decks } = useRuntimeStore()
+  const song = buildLiteSongInfo('rated.wav')
+  const other = buildLiteSongInfo('other.wav')
+  decks.topSong = { ...song }
+  decks.bottomSong = { ...other }
+  decks.topSongListData = [song, other]
+  decks.bottomSongListData = [other, song]
+  playingData.playingSongListData = [song]
+  const unchanged = decks.bottomSongListData[0]
+  const rate = (rating: number) =>
+    emitter.emit(TRACK_ATTRIBUTES_UPDATED_EVENT, { updates: [{ filePath: song.filePath, rating }] })
+
+  rate(4)
+  expect(decks.topSong?.rating).toBe(4)
+  expect(decks.bottomSong?.rating).toBeUndefined()
+  expect(decks.topSongListData[0].rating).toBe(4)
+  expect(decks.bottomSongListData[1].rating).toBe(4)
+  expect(playingData.playingSongListData[0].rating).toBe(4)
+  expect(decks.bottomSongListData[0]).toBe(unchanged)
+  const queue = decks.topSongListData
+  rate(4)
+  expect(decks.topSongListData).toBe(queue)
+  rate(0)
+  expect(decks.topSongListData[0].rating).toBeUndefined()
+  expect(decks.bottomSongListData[1].rating).toBeUndefined()
 })
 
 it.each(['single', 'left', 'right'] as const)(
