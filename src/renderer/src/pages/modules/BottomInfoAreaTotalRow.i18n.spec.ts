@@ -102,6 +102,52 @@ it('renders zh/en cloud footer with real i18n, ordinary duration format, and no 
   }
 })
 
+it('sums long tracks in both clock formats in the selection and playlist totals', async () => {
+  const previous = fixture.runtime.songsArea
+  fixture.runtime.songsArea = {
+    songListUUID: 'local',
+    songInfoArr: [
+      { filePath: 'a', duration: '1:02:03' },
+      { filePath: 'b', duration: '62:03' },
+      { filePath: 'c', duration: '1::30' }
+    ],
+    selectedSongFilePath: ['a']
+  }
+  const view = await mountFooter()
+  try {
+    expect(view.text()).toContain('已选 1 首 · 1小时2分钟3秒')
+    expect(view.text()).toContain('总时长：2小时4分钟6秒')
+  } finally {
+    view.unmount()
+    fixture.runtime.songsArea = previous
+  }
+})
+
+it('distinguishes missing cloud durations from zero and sums before rounding', async () => {
+  icloudOpen.value = true
+  icloudListPresentation.value = {
+    songs: [
+      { filePath: 'a', duration: '1:00:00.75' },
+      { filePath: 'b', duration: '0.5' },
+      { filePath: 'c', duration: '1::30' },
+      { filePath: 'd', duration: '0:00' }
+    ] as ISongInfo[],
+    selected: ['c'],
+    total: 4,
+    page: true
+  }
+  const view = await mountFooter()
+  try {
+    expect(view.text()).toContain('已选 1 首 · —')
+    expect(view.text()).toContain('总时长：1小时0分钟1秒 (部分曲目时长未知)')
+    icloudListPresentation.value = { ...icloudListPresentation.value, selected: ['d'] }
+    await flush()
+    expect(view.text()).toContain('已选 1 首 · 0秒')
+  } finally {
+    view.unmount()
+  }
+})
+
 it('uses the same compact duration format for ordinary lists and does not invent technical copy', async () => {
   const view = await mountFooter()
   try {

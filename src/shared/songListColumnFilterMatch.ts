@@ -3,6 +3,7 @@ import { normalizeCamelotKey, parseSelectedKeyFilter, getKeyDisplayText } from '
 import { normalizeArtistName, splitArtistNames } from './artistNames'
 import { resolveSongBeatGridV2BpmFilterValues } from './songBeatGridMapV2'
 import { matchTimestampByDateFilter, normalizeAddedAtMs } from './songAddedAt'
+import { parseSongDurationSeconds } from './songDuration'
 import { matchComparableByFilter } from './filterCompare'
 import {
   normalizeTrackColorId,
@@ -77,19 +78,6 @@ export type SharedSongColumnFilterOptions = {
   /** 相对日期计算锚点；测试可注入固定时刻 */
   nowMs?: number
   getOriginalPlaylistDisplay?: (song: ISongInfo) => string
-}
-
-function parseDurationToSeconds(raw: string): number {
-  if (!raw || typeof raw !== 'string') return NaN
-  const parts = raw.trim().split(':')
-  if (parts.length !== 2 && parts.length !== 3) return NaN
-  if (parts.some((part) => !part.trim())) return NaN
-  const nums = parts.map((part) => Number(part))
-  if (nums.some((value) => !Number.isFinite(value) || value < 0)) return NaN
-  if (nums.length === 3) {
-    return nums[0] * 3600 + nums[1] * 60 + nums[2]
-  }
-  return nums[0] * 60 + nums[1]
 }
 
 function parseNumberInput(input: unknown): number {
@@ -264,21 +252,17 @@ export function filterSongColumnsShared(
         ? Boolean(col.filterDuration || col.filterDurationTo)
         : Boolean(col.filterDuration))
     ) {
-      const target = col.filterDuration ? parseDurationToSeconds(col.filterDuration) : null
+      const target = col.filterDuration ? parseSongDurationSeconds(col.filterDuration) : null
       const targetTo =
         col.filterOp === 'between' && col.filterDurationTo
-          ? parseDurationToSeconds(col.filterDurationTo)
+          ? parseSongDurationSeconds(col.filterDurationTo)
           : null
       filtered = applyNegation(
         before,
         before.filter((song) => {
-          const dur = parseDurationToSeconds(String(song.duration ?? ''))
-          if (Number.isNaN(dur)) return false
-          return matchComparableByFilter(
-            dur,
-            col.filterOp,
-            target !== null && Number.isNaN(target) ? null : target,
-            targetTo !== null && Number.isNaN(targetTo) ? null : targetTo
+          const duration = parseSongDurationSeconds(song.duration)
+          return (
+            duration !== null && matchComparableByFilter(duration, col.filterOp, target, targetTo)
           )
         }),
         col.filterNegated

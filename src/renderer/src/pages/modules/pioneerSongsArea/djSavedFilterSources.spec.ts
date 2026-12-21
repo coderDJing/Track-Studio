@@ -85,7 +85,10 @@ const track = (
   durationSec: 240
 })
 
+let projectionScope: ReturnType<typeof effectScope> | undefined
 afterEach(() => {
+  projectionScope?.stop()
+  projectionScope = undefined
   clearRekordboxSourceCache(source.cacheKey)
   vi.unstubAllGlobals()
 })
@@ -275,7 +278,9 @@ it.each([
     const columns = buildSavedFilterViewDefaultColumns(library)
     const columnData = ref(columns)
     const setSavedFilterCount = vi.fn()
-    const projection = usePioneerSongsProjection({
+    vi.stubGlobal('window', { electron: { ipcRenderer: { on: vi.fn(), removeListener: vi.fn() } } })
+    projectionScope = effectScope()
+    const params: Parameters<typeof usePioneerSongsProjection>[0] = {
       originalTracks,
       visibleSongs,
       columnData,
@@ -294,7 +299,8 @@ it.each([
       getPlayingSongListUUID: () => '',
       setPlayingSongListData: vi.fn(),
       emitPioneerSongsAreaLog: vi.fn()
-    })
+    }
+    const projection = projectionScope.run(() => usePioneerSongsProjection(params))!
     await projection.applyFiltersAndSorting()
     expect(
       visibleSongs.value.map(({ mixtapeItemId, originalPlaylistPath }) => [

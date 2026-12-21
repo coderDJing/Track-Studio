@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { reactive } from 'vue'
 import {
   areSongMemoryCuesEqual,
+  formatSongMemoryCueTime,
   normalizeSongMemoryCues,
   upsertSongMemoryCueDefinition
 } from './memoryCues'
@@ -89,4 +90,13 @@ it('sends reactive Engine cue addresses to the waveform worker as structured-clo
     { kind: 'saved-loop', slot: 0 }
   ])
   expect(structuredClone(upsertSongMemoryCueDefinition([], cues[1]))).toEqual([normalized[1]])
+})
+
+it('drops absent memory cue positions and preserves a real cue at track start', () => {
+  expect(normalizeSongMemoryCues([{ sec: null }, { sec: false }, { sec: '  ' }])).toEqual([])
+  const [cue] = normalizeSongMemoryCues([{ sec: '0', order: null, colorIndex: 0 }])
+  expect(cue).toMatchObject({ sec: 0, colorIndex: 0 })
+  expect(cue.order).toBeUndefined()
+  expect(formatSongMemoryCueTime('')).toBe('--:--.---')
+  expect(formatSongMemoryCueTime(cue.sec)).toBe('0:00.000')
 })

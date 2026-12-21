@@ -1,4 +1,5 @@
 import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
+import { parseSongDurationSeconds } from '@shared/songDuration'
 import { getKeySortText } from '@shared/keyDisplay'
 import { compareTrackAttributeForSort } from '@shared/trackAttributes'
 import { getSongListFieldRawValue } from './songListFieldDisplay'
@@ -33,10 +34,7 @@ export function sortSongColumns(
     const raw = getSongListFieldRawValue(song, column.key)
     if (column.key === 'icloudStatus') return status?.(song) || null
     if (raw === undefined || raw === null || raw === '') return null
-    if (column.key === 'duration') {
-      const parts = String(raw).split(':').map(Number)
-      return parts.length === 2 && parts.every(Number.isFinite) ? parts[0] * 60 + parts[1] : null
-    }
+    if (column.key === 'duration') return parseSongDurationSeconds(raw)
     if (column.key === 'bpm' || column.key === 'bitrate' || column.key === 'mixtapeStartSec')
       return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
     if (column.key === 'key') return getKeySortText(String(raw), style ?? 'Classic')

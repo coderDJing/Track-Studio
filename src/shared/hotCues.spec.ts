@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   areSongHotCuesEqual,
+  formatSongHotCueTime,
   normalizeSongHotCues,
   upsertSongHotCue,
   upsertSongHotCueDefinition
@@ -37,4 +38,28 @@ describe('hot cue loop beat metadata', () => {
       upsertSongHotCueDefinition([loop], { ...changed, loopNumerator: 4, loopDenominator: 1 })[0]
     ).toMatchObject({ loopNumerator: 4, loopDenominator: 1 })
   })
+})
+
+it('rejects absent cue positions and slots while retaining an explicit zero', () => {
+  expect(
+    normalizeSongHotCues([
+      { slot: 0, sec: 12 },
+      { slot: null, sec: 90 },
+      { slot: ' ', sec: 80 },
+      { slot: 0, sec: null },
+      { slot: 0, sec: '' },
+      { slot: '1', sec: '0' }
+    ]).map(({ slot, sec }) => [slot, sec])
+  ).toEqual([
+    [0, 12],
+    [1, 0]
+  ])
+})
+
+it('distinguishes a missing time from zero and keeps millisecond precision at the track end', () => {
+  expect(formatSongHotCueTime(null)).toBe('--:--.---')
+  expect(formatSongHotCueTime(0)).toBe('0:00.000')
+  const [cue] = normalizeSongHotCues([{ slot: 0, sec: 4000, colorIndex: null }], 3723.456)
+  expect(cue.colorIndex).toBeUndefined()
+  expect(formatSongHotCueTime(cue.sec)).toBe('1:02:03.456')
 })

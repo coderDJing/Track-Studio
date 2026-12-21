@@ -299,3 +299,88 @@ describe('iCloud default status column placement', () => {
     expect(keys).toEqual(normalizeIcloudColumns(null).map((column) => column.key))
   })
 })
+
+it.each([false, true])(
+  'keeps status in the last visible slot across directory changes and restarts (independent=%s)',
+  (independent) => {
+    const directory = ref('one')
+    const identity = computed(() => directory.value)
+    const ui = useIcloudColumns(undefined, identity)
+    ui.independentSettings.value = independent
+    const store = usePlaylistViewSettingsStore()
+    const sharedLayout = () =>
+      store.getSharedColumns('default', false).map(({ key, order }) => [key, order])
+    const before = sharedLayout()
+    const status = ui.visibleColumns.value.find((col) => col.key === 'icloudStatus')!
+    // SongListHeader fills the visible slots in drag order, leaving hidden columns in place.
+    const visible = [
+      ...ui.visibleColumns.value.filter((col) => col !== status),
+      { ...status, width: 211 }
+    ]
+    let index = 0
+    ui.updateColumns(ui.columns.value.map((col) => (col.show ? visible[index++] : col)))
+    expect(ui.visibleColumns.value.at(-1)?.key).toBe('icloudStatus')
+    ui.sortColumn(status)
+    expect(sharedLayout()).toEqual(before)
+    directory.value = 'two'
+    expect(ui.visibleColumns.value.at(-1)?.key).not.toBe('icloudStatus')
+    directory.value = 'one'
+    expect(ui.visibleColumns.value.at(-1)?.key).toBe('icloudStatus')
+    setActivePinia(createPinia())
+    const reopened = useIcloudColumns(undefined, identity)
+    expect(reopened.visibleColumns.value.at(-1)).toMatchObject({ key: 'icloudStatus', width: 211 })
+    expect(reopened.columns.value.filter((col) => col.order).map((col) => col.key)).toEqual([
+      'icloudStatus'
+    ])
+    if (independent) {
+      reopened.resetColumns()
+      expect(reopened.visibleColumns.value.at(-1)?.key).not.toBe('icloudStatus')
+      expect(reopened.columns.value.find((col) => col.key === 'icloudStatus')?.width).toBe(160)
+    }
+  }
+)
+
+it('keeps local-only sorting until a shared sort column is explicitly selected', () => {
+  const store = usePlaylistViewSettingsStore()
+  store.updateSharedColumns(
+    'default',
+    store.getSharedColumns('default', false).map((col) => ({
+      ...col,
+      order: col.key === 'rating' ? 'desc' : undefined
+    }))
+  )
+  const sharedSort = () =>
+    store
+      .getSharedColumns('default', false)
+      .filter((col) => col.order)
+      .map((col) => col.key)
+  const ui = useIcloudColumns()
+  const status = ui.columns.value.find((col) => col.key === 'icloudStatus')!
+  ui.updateColumns([...ui.columns.value.filter((col) => col !== status), status])
+  expect(ui.columns.value.at(-1)?.key).toBe('icloudStatus')
+  expect(sharedSort()).toEqual(['rating'])
+  ui.sortColumn(status)
+  expect(sharedSort()).toEqual(['rating'])
+  ui.sortColumn(ui.columns.value.find((col) => col.key === 'artist')!)
+  expect(sharedSort()).toEqual(['artist'])
+  expect(ui.columns.value.filter((col) => col.order).map((col) => col.key)).toEqual(['artist'])
+})
+
+it('retains a migrated custom status placement and width on a cold restart', () => {
+  const previous = previousDefaultColumns()
+  const status = previous.find((col) => col.key === 'icloudStatus')!
+  storage.set(
+    'icloudSongColumnData',
+    JSON.stringify([
+      { ...status, width: 242, show: false },
+      ...previous.filter((col) => col !== status)
+    ])
+  )
+  useIcloudColumns()
+  setActivePinia(createPinia())
+  expect(useIcloudColumns().columns.value[0]).toMatchObject({
+    key: 'icloudStatus',
+    width: 242,
+    show: false
+  })
+})

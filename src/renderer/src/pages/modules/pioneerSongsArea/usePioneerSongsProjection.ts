@@ -18,6 +18,7 @@ import { getPioneerHistoryId } from '@shared/pioneerUsbHistory'
 import { isPlayHistorySessionNodeId } from '@shared/playHistory'
 import { getSongListFieldRawValue } from '@renderer/utils/songListFieldDisplay'
 import { filterSongColumns, filterSongsBySavedFilter } from '@renderer/utils/songListColumnFilters'
+import { sortSongColumns } from '@renderer/utils/songListColumnSort'
 import { clearColumnFilter } from '@renderer/utils/songColumnFilterEdit'
 import type { SavedSongFilter } from '@renderer/stores/savedSongFilters'
 import type { RekordboxSourceKind } from '@shared/rekordboxSources'
@@ -333,6 +334,8 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
             ? collator.compare(valueA, valueB)
             : collator.compare(valueB, valueA)
         })
+      } else if (sortedCol.key === 'duration') {
+        filtered = sortSongColumns(filtered, [sortedCol])
       } else if (sortedCol.key === 'addedAtMs') {
         filtered = [...filtered].sort((a, b) => {
           const valueA = Number(a.addedAtMs)

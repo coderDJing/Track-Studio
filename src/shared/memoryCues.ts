@@ -1,28 +1,16 @@
 import type { EngineMemoryCueAddress, ISongMemoryCue } from '../types/globals'
+import { normalizeCueOrder, normalizeCueSeconds } from './cuePosition'
 import { normalizePioneerUsbLoopBeatFields } from './pioneerUsbLoopBeats'
 
 const REKORDBOX_DEFAULT_MEMORY_CUE_COLOR = '#df4d4d'
 
-const clampNumber = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 const MEMORY_CUE_EPSILON_SEC = 0.0001
 const normalizeCueText = (value: unknown) => {
   const text = String(value || '').trim()
   return text || undefined
 }
-const normalizeCueOrder = (value: unknown) => {
-  const numeric = Number(value)
-  return Number.isInteger(numeric) && numeric >= 0 ? numeric : undefined
-}
 
-export const normalizeSongMemoryCueSec = (value: unknown, durationSec?: number) => {
-  const numeric = Number(value)
-  if (!Number.isFinite(numeric) || numeric < 0) return null
-  const bounded =
-    Number.isFinite(Number(durationSec)) && Number(durationSec) > 0
-      ? clampNumber(numeric, 0, Number(durationSec))
-      : Math.max(0, numeric)
-  return Number(bounded.toFixed(3))
-}
+export const normalizeSongMemoryCueSec = normalizeCueSeconds
 
 export const resolveSongMemoryCueDisplayColor = (cue: ISongMemoryCue) =>
   normalizeCueText(cue?.color) ||
@@ -249,16 +237,4 @@ export const areSongMemoryCuesEqual = (left: unknown, right: unknown, durationSe
   })
 }
 
-export const formatSongMemoryCueTime = (value: unknown) => {
-  const numeric = Number(value)
-  if (!Number.isFinite(numeric) || numeric < 0) return '--:--.---'
-  const totalMs = Math.round(numeric * 1000)
-  const hours = Math.floor(totalMs / 3_600_000)
-  const minutes = Math.floor((totalMs % 3_600_000) / 60_000)
-  const seconds = Math.floor((totalMs % 60_000) / 1000)
-  const milliseconds = totalMs % 1000
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`
-  }
-  return `${minutes}:${String(seconds).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`
-}
+export { formatCueTime as formatSongMemoryCueTime } from './cuePosition'

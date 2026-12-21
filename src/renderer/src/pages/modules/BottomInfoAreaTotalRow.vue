@@ -17,18 +17,13 @@ import { activateSongsAreaPane } from '@renderer/utils/songsAreaSplit'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
 import { collectMissingAnalysisFilesFromSongs } from '@renderer/utils/manualKeyAnalysis'
+import { parseSongDurationSeconds } from '@shared/songDuration'
 import type { ISongInfo } from 'src/types/globals'
 
 const runtime = useRuntimeStore()
 const cloud = computed(() => (icloudOpen.value ? icloudListPresentation.value : null))
 const isSplitView = computed(() => !cloud.value && runtime.songsAreaPanels.splitEnabled)
 const displaySongs = computed(() => cloud.value?.songs || runtime.songsArea.songInfoArr)
-const knownDuration = (songs: ISongInfo[]) => {
-  const known = songs.filter((song) => song.duration)
-  if (!known.length) return '—'
-  const text = formatTotalDuration(sumDurations(known.map((song) => song.duration)))
-  return known.length < songs.length ? `${text} (${t('bottomInfo.knownDurationOnly')})` : text
-}
 
 const normalizeAnalysisPath = (value: string) => rendererFilePathKey(String(value || ''))
 
@@ -166,70 +161,67 @@ function formatDurationUnit(unit: 'day' | 'hour' | 'minute' | 'second', count: n
   return t(`bottomInfo.durationUnits.${unit}.${pluralKey}`, { count })
 }
 
-const sumDurations = (durations: string[]) =>
-  durations.reduce((total, duration) => {
-    const parts = String(duration || '').split(':')
-    if (parts.length !== 2 || parts.some((part) => !/^\d+$/.test(part))) return total
-    return total + Number(parts[0]) * 60 + Number(parts[1])
-  }, 0)
-
-const formatTotalDuration = (total: number) => {
+const formatTotalDuration = (songs: ISongInfo[], showUnknown = false) => {
+  let total = 0
+  let unknown = 0
+  for (const song of songs) {
+    const duration = parseSongDurationSeconds(song.duration)
+    if (duration === null) unknown++
+    else total += duration
+  }
+  if (showUnknown && unknown === songs.length) return '—'
   const days = Math.floor(total / 86400)
   const hours = Math.floor((total % 86400) / 3600)
   const minutes = Math.floor((total % 3600) / 60)
-  const seconds = total % 60
+  const seconds = Math.floor(total % 60)
   const segments: string[] = []
   if (days > 0) segments.push(formatDurationUnit('day', days))
   if (days > 0 || hours > 0) segments.push(formatDurationUnit('hour', hours))
   if (days > 0 || hours > 0 || minutes > 0) segments.push(formatDurationUnit('minute', minutes))
   segments.push(formatDurationUnit('second', seconds))
-  return segments.join(currentLocale.value === 'zh-CN' ? '' : ' ')
+  const text = segments.join(currentLocale.value === 'zh-CN' ? '' : ' ')
+  return showUnknown && unknown > 0 ? `${text} (${t('bottomInfo.knownDurationOnly')})` : text
 }
 
 const selectedDuration = (songs: ISongInfo[], keys: string[], songListUUID: string) => {
   const selected = new Set(keys.filter(Boolean))
   const savedFilter = isSavedSongFilterUuid(songListUUID)
   const listType = savedFilter ? undefined : libraryUtils.getLibraryTreeByUUID(songListUUID)?.type
-  return sumDurations(
-    songs
-      .filter((song) => {
-        const key = savedFilter
-          ? getSavedFilterTrackKey(song)
-          : (listType === 'mixtapeList' ||
-                /^(usb|desktop|serato|traktor|engineDj):/.test(songListUUID)) &&
-              song.mixtapeItemId
-            ? song.mixtapeItemId
-            : listType === 'setList' && song.setItemId
-              ? song.setItemId
-              : song.filePath
-        return selected.has(key)
-      })
-      .map((song) => song.duration)
+  return formatTotalDuration(
+    songs.filter((song) => {
+      const key = savedFilter
+        ? getSavedFilterTrackKey(song)
+        : (listType === 'mixtapeList' ||
+              /^(usb|desktop|serato|traktor|engineDj):/.test(songListUUID)) &&
+            song.mixtapeItemId
+          ? song.mixtapeItemId
+          : listType === 'setList' && song.setItemId
+            ? song.setItemId
+            : song.filePath
+      return selected.has(key)
+    })
   )
 }
-const selectedDurationText = computed(() =>
-  cloud.value
-    ? knownDuration(
-        cloud.value.songs.filter((song) => cloud.value!.selected.includes(song.filePath))
-      )
-    : formatTotalDuration(
-        selectedDuration(
-          runtime.songsArea.songInfoArr,
-          runtime.songsArea.selectedSongFilePath,
-          runtime.songsArea.songListUUID
-        )
-      )
-)
+const selectedDurationText = computed(() => {
+  if (cloud.value) {
+    const selected = new Set(cloud.value.selected)
+    return formatTotalDuration(
+      cloud.value.songs.filter((song) => selected.has(song.filePath)),
+      true
+    )
+  }
+  return selectedDuration(
+    runtime.songsArea.songInfoArr,
+    runtime.songsArea.selectedSongFilePath,
+    runtime.songsArea.songListUUID
+  )
+})
 const splitSelectedDurationText = (pane: 'left' | 'right') => {
   const state = runtime.songsAreaPanels.panes[pane]
-  return formatTotalDuration(
-    selectedDuration(state.songInfoArr, state.selectedSongFilePath, state.songListUUID)
-  )
+  return selectedDuration(state.songInfoArr, state.selectedSongFilePath, state.songListUUID)
 }
 const playlistTotalDaysHoursSeconds = computed(() =>
-  cloud.value
-    ? knownDuration(displaySongs.value)
-    : formatTotalDuration(sumDurations(displaySongs.value.map((song) => song.duration)))
+  formatTotalDuration(displaySongs.value, !!cloud.value)
 )
 </script>
 

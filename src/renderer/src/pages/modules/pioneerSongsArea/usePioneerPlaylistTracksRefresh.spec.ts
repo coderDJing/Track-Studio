@@ -1,6 +1,6 @@
 import { resolveDjPlaybackSong } from './djSavedFilterSources'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, effectScope, ref, shallowRef, watch } from 'vue'
 import { usePioneerPlaylistTracks } from './usePioneerPlaylistTracks'
 import { usePioneerSongsProjection } from './usePioneerSongsProjection'
 import type {
@@ -31,7 +31,7 @@ const { testRuntime, invoke, emit } = vi.hoisted(() => ({
   }
 }))
 vi.mock('@renderer/stores/runtime', () => ({ useRuntimeStore: () => testRuntime }))
-vi.mock('@renderer/utils/mitt', () => ({ default: { emit } }))
+vi.mock('@renderer/utils/mitt', () => ({ default: { emit, on: vi.fn(), off: vi.fn() } }))
 
 const makeTrack = (trackId: number, entryIndex: number): IPioneerPlaylistTrack => ({
   rowKey: `pioneer:11:${entryIndex}:${trackId}`,
@@ -56,7 +56,7 @@ const makeTrack = (trackId: number, entryIndex: number): IPioneerPlaylistTrack =
   rekordboxGridEntries: [{ timeMs: 10, bpm: 120, beatNumber: 1 }]
 })
 
-const fixture = (sourceKind: 'usb' | 'desktop' = 'usb') => {
+const createFixture = (sourceKind: 'usb' | 'desktop') => {
   const originalTracks = shallowRef<IPioneerPlaylistTrack[]>([])
   const visibleSongs = ref<ISongInfo[]>([])
   const selectedRowKeys = ref<string[]>([])
@@ -69,13 +69,14 @@ const fixture = (sourceKind: 'usb' | 'desktop' = 'usb') => {
   const selectedExternalKind = computed(() => null)
   const searchQuery = ref('')
   const compatibleKey = ref<string | null>(null)
+  const columnData = ref<ISongsAreaColumn[]>([
+    { key: 'title', columnName: 'title', show: true, width: 120 }
+  ])
   const projection = usePioneerSongsProjection({
     originalTracks,
     visibleSongs,
     selectedRowKeys,
-    columnData: ref<ISongsAreaColumn[]>([
-      { key: 'title', columnName: 'title', show: true, width: 120 }
-    ]),
+    columnData,
     selectedSourceRootPath,
     selectedSourceName: computed(() => 'USB A'),
     selectedSourceKind,
@@ -112,6 +113,7 @@ const fixture = (sourceKind: 'usb' | 'desktop' = 'usb') => {
   return {
     ...loader,
     ...projection,
+    columnData,
     searchQuery,
     compatibleKey,
     originalTracks,
@@ -122,9 +124,16 @@ const fixture = (sourceKind: 'usb' | 'desktop' = 'usb') => {
   }
 }
 
+let scope: ReturnType<typeof effectScope>
+const fixture = (sourceKind: 'usb' | 'desktop' = 'usb') =>
+  scope.run(() => createFixture(sourceKind))!
 let diskTracks: IPioneerPlaylistTrack[]
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  scope.stop()
+  vi.unstubAllGlobals()
+})
 beforeEach(() => {
+  scope = effectScope()
   vi.clearAllMocks()
   testRuntime.playingData.playingSong = null
   testRuntime.playingData.playingSongListUUID = ''
@@ -143,7 +152,9 @@ beforeEach(() => {
         : { ...track }
     )
   }))
-  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+  vi.stubGlobal('window', {
+    electron: { ipcRenderer: { invoke, on: vi.fn(), removeListener: vi.fn() } }
+  })
 })
 
 describe('USB playlist refresh', () => {
@@ -171,6 +182,31 @@ describe('USB playlist refresh', () => {
     invoke.mockResolvedValueOnce({ tracks: [] })
     expect(await resolveDjPlaybackSong(song, usb)).toMatchObject({ fileMissing: true })
     expect(invoke).toHaveBeenCalledTimes(1)
+  })
+
+  it('sorts hour-long DJ sets by elapsed time and includes them in duration filters', async () => {
+    const state = fixture()
+    state.originalTracks.value = diskTracks.map((track, index) => ({
+      ...track,
+      duration: index === 0 ? '1:02:03' : '59:59'
+    }))
+    state.columnData.value = [
+      {
+        key: 'duration',
+        columnName: 'duration',
+        width: 120,
+        show: true,
+        order: 'asc',
+        filterType: 'duration'
+      }
+    ]
+    await state.applyFiltersAndSorting()
+    expect(state.visibleSongs.value.map((song) => song.duration)).toEqual(['59:59', '1:02:03'])
+    state.columnData.value[0].filterActive = true
+    state.columnData.value[0].filterOp = 'gte'
+    state.columnData.value[0].filterDuration = '60:00'
+    await state.applyFiltersAndSorting()
+    expect(state.visibleSongs.value.map((song) => song.duration)).toEqual(['1:02:03'])
   })
 
   it('searches each pane separately and clears an empty search result without losing the loaded roster', async () => {

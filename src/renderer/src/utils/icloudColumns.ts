@@ -10,6 +10,9 @@ import {
 } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
 import { useColumnDragPreview } from '@renderer/pages/modules/songsArea/composables/useColumnDragPreview'
 const storageKey = 'icloudSongColumnData'
+const statusStorageKey = 'icloudColumnStatus:v1'
+// 普通歌单没有状态列。按目录单独保存它所在的相邻位置，null 表示第一列。
+type StatusPreference = ISongsAreaColumn & { afterKey?: string | null }
 const supported = new Set([
   'index',
   'cover',
@@ -65,37 +68,6 @@ export function buildIcloudDefaultColumns() {
   return columns
 }
 
-const supportedIcloudKeys = new Set([...supported, 'icloudStatus'])
-
-function supportedIcloudKeysIn(columns: { key: string }[]) {
-  return columns.map((column) => column.key).filter((key) => supportedIcloudKeys.has(key))
-}
-
-function shouldMigrateLegacyIcloudStatusOrder(columns: ISongsAreaColumn[]) {
-  const keys = supportedIcloudKeysIn(columns)
-  const statusIndex = keys.indexOf('icloudStatus')
-  const titleIndex = keys.indexOf('title')
-  if (statusIndex < 0 || titleIndex < 0 || statusIndex === titleIndex + 1) return false
-  if (
-    keys.length === PREVIOUS_ICLOUD_DEFAULT_COLUMN_KEYS.length &&
-    keys.every((key, index) => key === PREVIOUS_ICLOUD_DEFAULT_COLUMN_KEYS[index])
-  ) {
-    return true
-  }
-  // Status stayed in the previous default position (last among supported columns).
-  return statusIndex === keys.length - 1
-}
-
-function placeIcloudStatusAfterTitle(columns: ISongsAreaColumn[]) {
-  const statusIndex = columns.findIndex((column) => column.key === 'icloudStatus')
-  const titleIndex = columns.findIndex((column) => column.key === 'title')
-  if (statusIndex < 0 || titleIndex < 0 || statusIndex === titleIndex + 1) return columns
-  const next = columns.slice()
-  const [status] = next.splice(statusIndex, 1)
-  next.splice(next.findIndex((column) => column.key === 'title') + 1, 0, status)
-  return next
-}
-
 export function normalizeIcloudColumns(saved: unknown) {
   const columns = normalizeSongColumns(saved, 'default', true, buildIcloudDefaultColumns())
   if (Array.isArray(saved)) {
@@ -111,9 +83,16 @@ export function normalizeIcloudColumns(saved: unknown) {
       columns.splice(columns.findIndex((col) => col.key === previous) + 1, 0, added)
     }
   }
-  return shouldMigrateLegacyIcloudStatusOrder(columns)
-    ? placeIcloudStatusAfterTitle(columns)
-    : columns
+  // 旧版没有备注列，云端状态默认在末尾。新版的末尾位置可能是用户手动设置的。
+  if (
+    Array.isArray(saved) &&
+    !saved.some((column) => column?.key === 'comment') &&
+    columns.at(-1)?.key === 'icloudStatus'
+  ) {
+    const status = columns.pop()!
+    columns.splice(columns.findIndex((column) => column.key === 'title') + 1, 0, status)
+  }
+  return columns
 }
 export { sortSongColumns as sortIcloudSongs } from './songListColumnSort'
 export function useIcloudColumns(
@@ -129,31 +108,54 @@ export function useIcloudColumns(
     compatibleKeyOnly: false,
     columnCacheByMode: {}
   }) as ISongsAreaPaneRuntimeState
-  const extra = ref<Record<string, ISongsAreaColumn>>({})
+  const statusByDirectory = ref<Record<string, StatusPreference>>({})
   try {
-    extra.value = JSON.parse(localStorage.getItem('icloudColumnStatus:v1') || '{}')
+    const saved = JSON.parse(localStorage.getItem(statusStorageKey) || '{}')
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) statusByDirectory.value = saved
   } catch {
     /* discard malformed view preference */
+  }
+  const project = (raw: ISongsAreaColumn[]) => {
+    const columns = normalizeIcloudColumns(raw)
+    const status = statusByDirectory.value[pane.songListUUID]
+    if (status?.key !== 'icloudStatus') return columns
+    const { afterKey, ...statusColumn } = status
+    if (statusColumn.order) {
+      for (const col of columns) col.order = undefined
+    }
+    const index = columns.findIndex((col) => col.key === 'icloudStatus')
+    columns[index] = { ...columns[index], ...statusColumn }
+    if (afterKey === null || (afterKey !== undefined && supported.has(afterKey))) {
+      const [item] = columns.splice(index, 1)
+      columns.splice(columns.findIndex((col) => col.key === afterKey) + 1, 0, item)
+    }
+    return columns
   }
   const scope = {
     libraryUuid,
     canCustomize: computed(() => true),
-    project: (raw: ISongsAreaColumn[]) => {
-      const columns = normalizeIcloudColumns(raw)
-      const status = extra.value[identity.value]
-      return status
-        ? columns.map((col) => (col.key === 'icloudStatus' ? { ...col, ...status } : col))
-        : columns
-    },
-    mergeShared: (columns: ISongsAreaColumn[], shared: ISongsAreaColumn[]) => [
-      ...columns.filter((col) => col.key !== 'icloudStatus'),
-      ...shared.filter((col) => !supported.has(col.key))
-    ]
+    project,
+    mergeShared: (columns: ISongsAreaColumn[], shared: ISongsAreaColumn[]) => {
+      // 只替换 iCloud 支持的列，保留评分、标签等本地列的原位置和未修改的排序。
+      const previous = project(shared).find((col) => col.order)
+      const selected = columns.find((col) => col.order)
+      const keepSort =
+        selected?.key === 'icloudStatus' ||
+        (selected?.key === previous?.key && selected?.order === previous?.order)
+      const sort = keepSort ? shared.find((col) => col.order) : selected
+      const edited = columns.filter((col) => supported.has(col.key))
+      let index = 0
+      return shared.map((col) => {
+        const next = supported.has(col.key) ? edited[index++] : col
+        const order = next.key === sort?.key ? sort.order : undefined
+        return next.order === order ? next : { ...next, order }
+      })
+    }
   }
   const {
     columnData: columns,
     persistColumnData,
-    resetToSharedSettings: resetColumns,
+    resetToSharedSettings,
     independentSettings,
     independentSettingsHint
   } = usePlaylistColumnSettings({
@@ -171,34 +173,38 @@ export function useIcloudColumns(
     },
     { flush: 'sync' }
   )
-  // Previous versions always kept their own snapshot. Keep it as an independent preference on migration.
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
-    if (Array.isArray(saved) && !store.getPlaylist(libraryUuid.value, pane.songListUUID, false)) {
-      independentSettings.value = true
-      store.updatePlaylist(
-        libraryUuid.value,
-        pane.songListUUID,
-        normalizeIcloudColumns(saved),
-        false
-      )
-    }
-  } catch {
-    /* keep shared settings */
-  }
   const menuOpen = ref(false),
     menuEvent = ref<MouseEvent | null>(null)
   const visibleColumns = computed(() => columns.value.filter((column) => column.show))
   const { rowsVisibleColumns, handleColumnDragPreview } = useColumnDragPreview(visibleColumns)
   const updateColumns = (value: ISongsAreaColumn[]) => {
-    const next = normalizeIcloudColumns(value),
-      status = next.find((col) => col.key === 'icloudStatus')!
+    const next = normalizeIcloudColumns(value)
+    const statusIndex = next.findIndex((col) => col.key === 'icloudStatus')
     columns.value = next
     // Persist before changing the projected extra column; its synchronous settings watcher
     // must not restore an older shared snapshot over the user's current edit.
     persistColumnData()
-    extra.value = { ...extra.value, [identity.value]: status }
-    localStorage.setItem('icloudColumnStatus:v1', JSON.stringify(extra.value))
+    statusByDirectory.value[pane.songListUUID] = {
+      ...next[statusIndex],
+      afterKey: next[statusIndex - 1]?.key ?? null
+    }
+    localStorage.setItem(statusStorageKey, JSON.stringify(statusByDirectory.value))
+  }
+  // Previous versions always kept their own snapshot. Keep it as an independent preference on migration.
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
+    if (Array.isArray(saved) && !store.getPlaylist(libraryUuid.value, pane.songListUUID, false)) {
+      independentSettings.value = true
+      updateColumns(saved)
+    }
+  } catch {
+    /* keep shared settings */
+  }
+  const resetColumns = () => {
+    if (!independentSettings.value) return
+    delete statusByDirectory.value[pane.songListUUID]
+    localStorage.setItem(statusStorageKey, JSON.stringify(statusByDirectory.value))
+    resetToSharedSettings()
   }
   const sortColumn = (column: ISongsAreaColumn) => {
     if (column.key === 'cover') return

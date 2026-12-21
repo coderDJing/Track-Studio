@@ -293,3 +293,22 @@ function viStubLocalStorage(storage: Record<string, string>) {
     }
   })
 }
+
+it('compares hours, minutes and seconds by elapsed time, keeping missing durations last', () => {
+  const songs = ['1:02:03', '59:59', '3723', '0:00', '1::03', ''].map((duration, index) => ({
+    ...rows[index],
+    duration
+  }))
+  const col = normalizeIcloudColumns(null).find((column) => column.key === 'duration')!
+  expect(sortSongColumns(songs, [{ ...col, order: 'asc' }])).toEqual(
+    [3, 1, 0, 2, 4, 5].map((index) => songs[index])
+  )
+  expect(sortSongColumns(songs, [{ ...col, order: 'desc' }])).toEqual(
+    [0, 2, 1, 3, 4, 5].map((index) => songs[index])
+  )
+  expect(
+    filterSongColumns(songs, [
+      { ...col, filterActive: true, filterOp: 'gte', filterDuration: '60:00' }
+    ])
+  ).toEqual([songs[0], songs[2]])
+})

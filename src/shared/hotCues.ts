@@ -1,5 +1,6 @@
 import type { ISongHotCue } from '../types/globals'
 import { resolveNearestUnifiedSongBeatGridLine } from './songBeatGridRuntime'
+import { normalizeCueOrder, normalizeCueSeconds, parseCueNumber } from './cuePosition'
 import { normalizePioneerUsbLoopBeatFields } from './pioneerUsbLoopBeats'
 
 export const HOT_CUE_SLOT_COUNT = 8
@@ -31,10 +32,6 @@ const normalizeCueSource = (value: unknown) => {
   const text = String(value || '').trim()
   return text || undefined
 }
-const normalizeCueOrder = (value: unknown) => {
-  const numeric = Number(value)
-  return Number.isInteger(numeric) && numeric >= 0 ? numeric : undefined
-}
 
 export const resolveSongHotCueLabel = (slot: number) =>
   HOT_CUE_SLOT_LABELS[clampNumber(Math.floor(Number(slot) || 0), 0, HOT_CUE_SLOT_COUNT - 1)] || ''
@@ -55,20 +52,12 @@ export const resolveSongHotCueDisplayColor = (cue: ISongHotCue) =>
         : resolveSongHotCueColor(cue?.slot ?? 0))
 
 export const normalizeSongHotCueSlot = (value: unknown) => {
-  const numeric = Number(value)
+  const numeric = parseCueNumber(value)
   if (!Number.isInteger(numeric) || numeric < 0 || numeric >= HOT_CUE_SLOT_COUNT) return null
   return numeric
 }
 
-export const normalizeSongHotCueSec = (value: unknown, durationSec?: number) => {
-  const numeric = Number(value)
-  if (!Number.isFinite(numeric) || numeric < 0) return null
-  const bounded =
-    Number.isFinite(Number(durationSec)) && Number(durationSec) > 0
-      ? clampNumber(numeric, 0, Number(durationSec))
-      : Math.max(0, numeric)
-  return Number(bounded.toFixed(3))
-}
+export const normalizeSongHotCueSec = normalizeCueSeconds
 
 const buildNormalizedSongHotCue = (value: unknown, durationSec?: number): ISongHotCue | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -233,19 +222,7 @@ export const areSongHotCuesEqual = (left: unknown, right: unknown, durationSec?:
   })
 }
 
-export const formatSongHotCueTime = (value: unknown) => {
-  const numeric = Number(value)
-  if (!Number.isFinite(numeric) || numeric < 0) return '--:--.---'
-  const totalMs = Math.round(numeric * 1000)
-  const hours = Math.floor(totalMs / 3_600_000)
-  const minutes = Math.floor((totalMs % 3_600_000) / 60_000)
-  const seconds = Math.floor((totalMs % 60_000) / 1000)
-  const milliseconds = totalMs % 1000
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`
-  }
-  return `${minutes}:${String(seconds).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`
-}
+export { formatCueTime as formatSongHotCueTime } from './cuePosition'
 
 export const resolveNearestHotCueGridSec = (params: {
   currentSec: number
