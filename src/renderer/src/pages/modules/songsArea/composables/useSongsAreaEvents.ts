@@ -779,10 +779,22 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     applySongGridUpdates(payloads)
   }
 
+  const patchCueTargets = (path: string, patch: SongPatchFn, setItemId?: string) => {
+    const patchList = (songs: ISongInfo[]) =>
+      patchSongListByPath(songs, path, patch, normalizePath, setItemId)
+    if (patchList(originalSongInfoArr.value)) triggerRef(originalSongInfoArr)
+    patchList(songsAreaState.songInfoArr)
+    patchPlayingSongByPath(path, patch)
+    if (runtime.playingData.playingSongListData !== songsAreaState.songInfoArr)
+      patchList(runtime.playingData.playingSongListData)
+    if (!setItemId) patchExternalPlaylistSongByPath(path, patch)
+  }
+
   const onSongHotCuesUpdated = (
     _e: unknown,
     payload: {
       filePath?: string
+      setItemId?: string
       hotCues?: ISongHotCue[]
     }
   ) => {
@@ -792,6 +804,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     const normalizedHotCues = normalizeSongHotCues(payload?.hotCues)
 
     const applyHotCuePatch = (song: ISongInfo): ISongInfo => {
+      if (song.setItemId !== payload.setItemId) return song
       if (areSongHotCuesEqual(song.hotCues, normalizedHotCues)) return song
       return {
         ...song,
@@ -799,17 +812,14 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
       }
     }
 
-    patchOriginalSongByPath(normalizedTargetPath, applyHotCuePatch)
-    patchSongsAreaSongByPath(normalizedTargetPath, applyHotCuePatch)
-    patchPlayingSongByPath(normalizedTargetPath, applyHotCuePatch)
-    patchPlayingSongListByPath(normalizedTargetPath, applyHotCuePatch)
-    patchExternalPlaylistSongByPath(normalizedTargetPath, applyHotCuePatch)
+    patchCueTargets(normalizedTargetPath, applyHotCuePatch, payload.setItemId)
   }
 
   const onSongMemoryCuesUpdated = (
     _e: unknown,
     payload: {
       filePath?: string
+      setItemId?: string
       memoryCues?: ISongMemoryCue[]
     }
   ) => {
@@ -819,6 +829,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     const normalizedMemoryCues = normalizeSongMemoryCues(payload?.memoryCues)
 
     const applyMemoryCuePatch = (song: ISongInfo): ISongInfo => {
+      if (song.setItemId !== payload.setItemId) return song
       if (areSongMemoryCuesEqual(song.memoryCues, normalizedMemoryCues)) return song
       return {
         ...song,
@@ -826,11 +837,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
       }
     }
 
-    patchOriginalSongByPath(normalizedTargetPath, applyMemoryCuePatch)
-    patchSongsAreaSongByPath(normalizedTargetPath, applyMemoryCuePatch)
-    patchPlayingSongByPath(normalizedTargetPath, applyMemoryCuePatch)
-    patchPlayingSongListByPath(normalizedTargetPath, applyMemoryCuePatch)
-    patchExternalPlaylistSongByPath(normalizedTargetPath, applyMemoryCuePatch)
+    patchCueTargets(normalizedTargetPath, applyMemoryCuePatch, payload.setItemId)
   }
 
   const applyTrackAttributeUpdates = (updates: TrackAttributeUpdateBroadcastItem[]) => {

@@ -154,11 +154,16 @@ export async function resolveQqSetItem(file: string, itemId: string, notify: Not
   return { filePath }
 }
 
+export type QqSetCues = Pick<import('../../types/globals').ISongInfo, 'hotCues' | 'memoryCues'> & {
+  mid: string
+}
+
 export async function appendQqSet(
   target: string,
   playlist: string,
   mids: string[],
-  notify: Notify
+  notify: Notify,
+  cues?: QqSetCues[]
 ): Promise<QqSetAppendResult> {
   const database = store.databaseDir
   const version = sessionVersion()
@@ -174,11 +179,19 @@ export async function appendQqSet(
       : online
   if (database !== store.databaseDir) throw new Error('曲库已切换')
   const source = new Map(online.map((t) => [t.mid, t]))
+  const marks = new Map(Array.isArray(cues) ? cues.map((row) => [row.mid, row]) : [])
   const items = tracks.map((t) => ({
     filePath: 'qqmusic-pending:' + playlist + ':' + t.mid,
     originPlaylistUuid: 'qqmusic:pl:' + playlist,
     originPathSnapshot: 'QQ 音乐',
-    analysis: { title: t.title, artist: t.artist, album: t.album, durationMs: t.seconds * 1000 }
+    analysis: {
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      durationMs: t.seconds * 1000,
+      hotCues: marks.get(t.mid)?.hotCues,
+      memoryCues: marks.get(t.mid)?.memoryCues
+    }
   }))
   const result: QqSetAppendResult = {
     added: items.length,

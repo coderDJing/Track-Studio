@@ -21,6 +21,7 @@ import { editPioneerUsbSong, isEditablePioneerUsbSong } from '@renderer/utils/pi
 type DeckKey = HorizontalBrowseDeckKey
 
 type SongHotCuePayload = {
+  setItemId?: string
   filePath?: string
   hotCues?: ISongHotCue[]
 } | null
@@ -81,20 +82,24 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
     })
   }
 
-  const patchMatchingDecksHotCues = (filePath: string, hotCues: ISongHotCue[]) => {
+  const patchMatchingDecksHotCues = (song: ISongInfo, hotCues: ISongHotCue[]) => {
     for (const deck of ['top', 'bottom'] as const) {
-      if (sameRendererFilePath(params.resolveDeckSong(deck)?.filePath, filePath)) {
+      const current = params.resolveDeckSong(deck)
+      if (
+        current?.setItemId === song.setItemId &&
+        sameRendererFilePath(current?.filePath, song.filePath)
+      ) {
         patchDeckSongHotCues(deck, hotCues)
       }
     }
   }
 
   const enqueueLocalHotCueWrite = (
-    filePath: string,
+    song: ISongInfo,
     previousHotCues: ISongHotCue[] | undefined,
     task: () => Promise<{ hotCues?: ISongHotCue[] } | null>
   ) => {
-    const key = rendererFilePathKey(filePath)
+    const key = song.setItemId || rendererFilePathKey(song.filePath)
     let state = writeQueues.get(key)
     if (!state) {
       state = {
@@ -115,12 +120,12 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
           queueState.confirmedHotCues = normalizeSongHotCues(result.hotCues)
         }
         if (queueState.pendingCount === 1) {
-          patchMatchingDecksHotCues(filePath, queueState.confirmedHotCues)
+          patchMatchingDecksHotCues(song, queueState.confirmedHotCues)
         }
       } catch (error) {
         console.error('[hotCue] background persist failed', error)
         if (queueState.pendingCount === 1) {
-          patchMatchingDecksHotCues(filePath, queueState.confirmedHotCues)
+          patchMatchingDecksHotCues(song, queueState.confirmedHotCues)
         }
       } finally {
         queueState.pendingCount = Math.max(0, queueState.pendingCount - 1)
@@ -207,14 +212,15 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
           )
         : upsertSongHotCue(previousHotCues, slot, cueDefinition.sec, durationSec)
 
-    patchMatchingDecksHotCues(song.filePath, optimisticHotCues)
+    patchMatchingDecksHotCues(song, optimisticHotCues)
 
     await enqueueLocalHotCueWrite(
-      song.filePath,
+      song,
       previousHotCues,
       () =>
         window.electron.ipcRenderer.invoke('song:set-hot-cue', {
           filePath: song.filePath,
+          ...(song.setItemId ? { setItemId: song.setItemId } : {}),
           slot,
           sec: cueDefinition.sec,
           isLoop: cueDefinition.isLoop,
@@ -249,15 +255,16 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
     const durationSec = params.resolveDeckDurationSeconds(deck)
     const previousHotCues = song.hotCues
     const optimisticHotCues = removeSongHotCue(previousHotCues, slot, durationSec)
-    patchMatchingDecksHotCues(song.filePath, optimisticHotCues)
+    patchMatchingDecksHotCues(song, optimisticHotCues)
     params.syncDeckRenderState({ force: deck })
 
     await enqueueLocalHotCueWrite(
-      song.filePath,
+      song,
       previousHotCues,
       () =>
         window.electron.ipcRenderer.invoke('song:delete-hot-cue', {
           filePath: song.filePath,
+          ...(song.setItemId ? { setItemId: song.setItemId } : {}),
           slot,
           durationSec
         }) as Promise<{ hotCues?: ISongHotCue[] } | null>
@@ -267,7 +274,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
   const handleSongHotCuesUpdated = (_event: unknown, payload: SongHotCuePayload) => {
     const payloadPath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
     if (payloadPath) {
-      const pending = writeQueues.get(rendererFilePathKey(payloadPath))
+      const pending = writeQueues.get(payload?.setItemId || rendererFilePathKey(payloadPath))
       if (pending && pending.pendingCount > 0) return
     }
 

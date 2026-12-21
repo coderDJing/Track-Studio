@@ -1,3 +1,5 @@
+import { chooseSetCueSongs } from './setCueSelection'
+import { toIpcCloneablePayload } from './ipcCloneablePayload'
 import { ref, shallowRef } from 'vue'
 import libraryUtils from './libraryUtils'
 import selectSongList from '@renderer/components/selectSongListDialog'
@@ -150,7 +152,8 @@ export async function importQqTracks(
   mids: string[],
   target: LibraryTransferTarget,
   targetUuid?: string,
-  editable = false
+  editable = false,
+  source?: { songs: ISongInfo[]; cuesChosen?: boolean }
 ): Promise<QqTrackImportOutcome> {
   const owner = qqLastView.owner
   const [{ default: chooseTarget }, { default: confirm }] = await Promise.all([
@@ -168,11 +171,26 @@ export async function importQqTracks(
       return { canceled: true, succeededMids: [], succeededCount: 0 }
     }
     if (target === 'SetLibrary') {
+      const songsByMid = new Map(source?.songs.map((song) => [song.qqMusicOrigin?.mid, song]))
+      const rows = mids
+        .map((mid) => songsByMid.get(mid))
+        .filter((song): song is ISongInfo => !!song)
+      const chosen = source?.cuesChosen ? rows : await chooseSetCueSongs(rows)
+      if (!chosen || owner !== qqLastView.owner)
+        return { canceled: true, succeededMids: [], succeededCount: 0 }
+      const cues = chosen
+        .filter((song) => song.hotCues?.length || song.memoryCues?.length)
+        .map((song) => ({
+          mid: song.qqMusicOrigin!.mid,
+          hotCues: song.hotCues,
+          memoryCues: song.memoryCues
+        }))
       const result: QqSetAppendResult = await window.electron.ipcRenderer.invoke(
         'qqmusic:append-set',
         destination.uuid,
         playlistId,
-        mids
+        mids,
+        ...(cues.length ? [toIpcCloneablePayload(cues)] : [])
       )
       if (owner !== qqLastView.owner) {
         return { canceled: true, succeededMids: [], succeededCount: 0 }
@@ -376,7 +394,15 @@ export async function dropQqSelection(
       !mids.every((mid) => typeof mid === 'string')
     )
       return
-    await importQqTracks(playlistId, mids, library, uuid)
+    const drag = qqDeckDrag.value
+    await importQqTracks(
+      playlistId,
+      mids,
+      library,
+      uuid,
+      false,
+      drag ? { songs: [...drag.sourceSongListData, drag.song] } : undefined
+    )
   } catch (error) {
     const { default: confirm } = await import('@renderer/components/confirmDialog')
     await confirm({ title: t('qqMusic.import'), content: [String(error)], confirmShow: false })

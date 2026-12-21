@@ -1,3 +1,4 @@
+import { runSetCueImport } from '@renderer/utils/setCueSelection'
 import { createVNode, render } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { attachAppContext } from '@renderer/utils/appContext'
@@ -40,13 +41,20 @@ export function openPastedSet(parentUuid?: string) {
     try {
       if (!(await libraryUtils.diffLibraryTreeExecuteFileOperation()))
         throw new Error(t('library.setPackageCreatePlaylistFailed'))
-      try {
-        await window.electron.ipcRenderer.invoke('setList:append-matches', uuid, tracks)
-      } catch (error) {
+      const discardEmptySet = async (cause?: unknown) => {
         removeChildNode(parent, uuid)
         if (!(await libraryUtils.diffLibraryTreeExecuteFileOperation()))
-          throw new Error(t('library.setDestinationUnavailable'))
+          throw new Error(t('library.setDestinationUnavailable'), { cause })
+      }
+      const result = await runSetCueImport<{ status: 'imported' }>((answer) =>
+        window.electron.ipcRenderer.invoke('setList:append-matches', uuid, tracks, answer)
+      ).catch(async (error) => {
+        await discardEmptySet(error)
         throw error
+      })
+      if (!result) {
+        await discardEmptySet()
+        return false as const
       }
       emitter.emit('playlistContentChanged', { uuids: [uuid] })
       emitter.emit('setList/itemsChanged', { uuids: [uuid] })

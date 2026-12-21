@@ -1,3 +1,4 @@
+import { readSetCues } from '../services/setItemCues'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
@@ -225,7 +226,8 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
           throw new Error('SET_SYNC_LOCAL_CHANGED')
         const blockId = song.orderBlockId ?? null
         const metadata = stripMachineLocalSongFields(song)
-        const tracked = cueFiles[cuePathKey(source)]
+        const itemCues = readSetCues(row.analysis_json)
+        const tracked = itemCues ? undefined : cueFiles[cuePathKey(source)]
         const matches =
           tracked && (tracked.audioSha === audio.sha256 || tracked.signature === signature)
         if (matches) {
@@ -235,7 +237,8 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
         const data = Buffer.from(
           stableSetJson({
             ...metadata,
-            setSyncHotCueEdit: matches ? tracked.setSyncHotCueEdit : undefined
+            setSyncHotCueEdit:
+              itemCues?.setSyncHotCueEdit ?? (matches ? tracked.setSyncHotCueEdit : undefined)
           })
         )
         const analysis = {

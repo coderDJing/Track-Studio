@@ -22,7 +22,7 @@ import BaseSelect, { type SelectOption } from './BaseSelect.vue'
 import DialogActionFooter from './DialogActionFooter.vue'
 
 const props = defineProps<{
-  save: (name: string, tracks: SetMatchTrack[]) => Promise<void>
+  save: (name: string, tracks: SetMatchTrack[]) => Promise<void | false>
   close: () => void
 }>()
 useConfirmDialogPresence()
@@ -158,12 +158,12 @@ const actionDisabledHint = computed(() => {
   if (!ready.value || !selected.value.length) return t('library.pasteSetChoose')
   return ''
 })
-function close() {
+function requestClose() {
   if (saving.value || closing.value) return
   closing.value = true
   closeWithAnimation(props.close)
 }
-const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, close, {
+const { titleId, keepTabInDialog, handleEscape } = useScopedDialogFocus(shell, requestClose, {
   focusShell: false
 })
 watch(
@@ -177,7 +177,7 @@ watch(
 )
 async function submit() {
   if (done.value) {
-    close()
+    requestClose()
     return
   }
   if (saving.value || closing.value || busy.value || !ready.value || !selected.value.length) return
@@ -185,11 +185,11 @@ async function submit() {
   actionError.value = ''
   let failed = false
   try {
-    await props.save(
+    const saved = await props.save(
       name.value.trim() || defaultName,
       selected.value.map((c) => ({ ...toRaw(c) }))
     )
-    if (disposed) return
+    if (disposed || saved === false) return
     if (!unresolved.value.length) {
       closing.value = true
       closeWithAnimation(props.close)
@@ -341,11 +341,16 @@ onUnmounted(() => {
         :action-disabled-hint="actionDisabledHint"
         :cancel-disabled="saving || closing"
         hide-shortcuts
-        @cancel="close"
+        @cancel="requestClose"
         @confirm="submit"
       />
       <div v-else class="finished">
-        <button ref="doneCloseButton" type="button" class="button button--primary" @click="close">
+        <button
+          ref="doneCloseButton"
+          type="button"
+          class="button button--primary"
+          @click="requestClose"
+        >
           {{ t('common.close') }}
         </button>
       </div>

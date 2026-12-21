@@ -4,8 +4,13 @@ import { resolveSetItemAbsPath } from '../services/setCustody'
 import type { SetSyncItem } from '../../shared/setLibrarySync'
 import type { SetLocalScan } from './scan'
 
-// Identical audio can carry different pads or analysis locks. These definitions need separate custody files.
-export function planSetItemPaths(local: SetLocalScan, items: SetSyncItem[], custody: string) {
+// Only file-level analysis and locks require separate files. Cue differences belong to rows.
+export function planSetItemPaths(
+  local: SetLocalScan,
+  items: SetSyncItem[],
+  custody: string,
+  fileAnalysis?: Map<string, string>
+) {
   const before = new Map(local.snapshot.items.map((item) => [item.id, item]))
   const byPath = new Map<string, string>()
   const result = new Map<string, { filePath: string; keepLocal: boolean }>()
@@ -27,7 +32,8 @@ export function planSetItemPaths(local: SetLocalScan, items: SetSyncItem[], cust
     const { item, filePath, keepLocal } = candidate
     const key = mainFilePathKey(filePath)
     const locked = item.analysisLocked === true
-    const definition = item.analysis.sha256 + ':' + locked
+    const definition =
+      (fileAnalysis?.get(item.analysis.sha256) ?? item.analysis.sha256) + ':' + locked
     if (byPath.has(key) && byPath.get(key) !== definition) {
       const separate = path.join(
         custody,

@@ -1,3 +1,4 @@
+import { buildSongAnalysisSnapshot, chooseSetCueSongs } from '@renderer/utils/setCueSelection'
 import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import { qqCatalog } from '@renderer/utils/qqMusicCatalogView'
 import { guardPlayerActions } from '@renderer/utils/activeSongListContext'
@@ -147,15 +148,6 @@ export function usePlayerControlsLogic({
     }
   }
   const isNoBpmSong = (song?: ISongInfo | null) => song?.beatGridStatus === 'no-bpm'
-  const buildSongAnalysisSnapshot = (song: ISongInfo) => ({
-    key: song.key,
-    keyAnalysisAlgorithmVersion: song.keyAnalysisAlgorithmVersion,
-    energyScore: song.energyScore,
-    energyAlgorithmVersion: song.energyAlgorithmVersion,
-    energyAnalysis: song.energyAnalysis,
-    hotCues: Array.isArray(song.hotCues) ? song.hotCues.map((cue) => ({ ...cue })) : [],
-    memoryCues: Array.isArray(song.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : []
-  })
   const buildSongsAreaOptimisticRestoreItems = (
     listUUID: string,
     filePaths: string[]
@@ -600,7 +592,7 @@ export function usePlayerControlsLogic({
         const editable = qqCatalog.lists.some(
           (p) => p.id === id && (p.kind === 'liked' || p.kind === 'created')
         )
-        await importQqTracks(id, [mid], libraryName, undefined, editable)
+        await importQqTracks(id, [mid], libraryName, undefined, editable, { songs: [targetSong] })
       } catch (error) {
         await confirm({ title: t('qqMusic.import'), content: [String(error)], confirmShow: false })
       }
@@ -783,6 +775,11 @@ export function usePlayerControlsLogic({
           isFileOperationInProgress.value = false
           return
         }
+        const chosen = await chooseSetCueSongs([songToMove])
+        if (!chosen) {
+          isFileOperationInProgress.value = false
+          return
+        }
         await window.electron.ipcRenderer.invoke('setList:append-items', {
           playlistUuid: targetListUuid,
           items: [
@@ -792,7 +789,7 @@ export function usePlayerControlsLogic({
               originPathSnapshot: sourceNode
                 ? libraryUtils.buildDisplayPathByUuid(effectiveSourceUuid)
                 : '',
-              analysis: buildSongAnalysisSnapshot(songToMove)
+              analysis: buildSongAnalysisSnapshot(chosen[0])
             }
           ]
         })

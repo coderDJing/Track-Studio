@@ -1,5 +1,16 @@
 {
   "library": {
+    "setCueTitle": "加入 SET · 继承标记",
+    "setCueSingle": "是否继承这首曲目的标记？",
+    "setCueBatch": "共 {total} 首曲目，其中 {marked} 首带有标记。勾选要继承标记的曲目。",
+    "setCueAll": "全部继承",
+    "setCueLoops": "含 {count} 个 Loop",
+    "setCueHint": "所有曲目都会加入。未勾选的曲目将空白加入，原曲标记不变。",
+    "setCueIndependent": "加入后可独立编辑标记，不影响原曲。",
+    "setCueBlankAll": "全部空白加入",
+    "setCueBlank": "空白加入",
+    "setCueAdd": "加入 {total} 首",
+    "setCueInherit": "继承标记",
     "setPackageImportAndDeleteSource": "导入并删除源文件夹",
     "setPackagePlaylistNotFound": "SET 歌单不存在，请重新选择。",
     "setPackagePlaylistNotEmpty": "目标 SET 歌单不是空的，请选择空歌单。",

@@ -56,10 +56,16 @@ export const patchSongListByPath = (
   songs: ISongInfo[] | null | undefined,
   normalizedTargetPath: string,
   patch: SongPatchFn,
-  normalizePath: NormalizeSongPathFn
+  normalizePath: NormalizeSongPathFn,
+  setItemId?: string
 ) => {
   if (!songs?.length) return false
-  const targetIndex = findSongIndexByPath(songs, normalizedTargetPath, normalizePath)
+  const targetIndex = setItemId
+    ? songs.findIndex(
+        (song) =>
+          song.setItemId === setItemId && songMatchesPath(song, normalizedTargetPath, normalizePath)
+      )
+    : findSongIndexByPath(songs, normalizedTargetPath, normalizePath)
   return patchSongListAtIndex(songs, targetIndex, patch)
 }
 

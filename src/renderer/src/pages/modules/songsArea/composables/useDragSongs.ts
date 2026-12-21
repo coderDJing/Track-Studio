@@ -1,3 +1,4 @@
+import { buildSongAnalysisSnapshot, chooseSetCueSongs } from '@renderer/utils/setCueSelection'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import {
@@ -155,6 +156,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
     runtime.songDragMode = ''
     runtime.draggingSongFilePaths = []
     runtime.draggingPrimarySong = null
+    runtime.draggingSetSongs = []
     runtime.dragSourceSongListUUID = ''
     runtime.dragSourceMixtapeItemIds = []
     runtime.songDragCartOnly = false
@@ -192,15 +194,6 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       p,
       isWindowsPathPlatform(runtime.setting.platform || runtime.platform)
     )
-  const buildSongAnalysisSnapshot = (song?: ISongInfo | null) => ({
-    key: song?.key,
-    keyAnalysisAlgorithmVersion: song?.keyAnalysisAlgorithmVersion,
-    energyScore: song?.energyScore,
-    energyAlgorithmVersion: song?.energyAlgorithmVersion,
-    energyAnalysis: song?.energyAnalysis,
-    hotCues: Array.isArray(song?.hotCues) ? song.hotCues.map((cue) => ({ ...cue })) : [],
-    memoryCues: Array.isArray(song?.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : []
-  })
 
   const resolveSourceSongsAreaState = (sourceSongListUUID: string) => {
     if (songsAreaState.songListUUID === sourceSongListUUID) return songsAreaState
@@ -278,6 +271,9 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       sourceSongListUUID,
       sourceMixtapeItemIds
     }
+    runtime.draggingSetSongs = (Array.isArray(songOrSongs) ? songOrSongs : [songOrSongs]).filter(
+      (song) => !!song.setItemId
+    )
     const primarySong = Array.isArray(songOrSongs) ? (songOrSongs[0] ?? null) : songOrSongs
     isDragging.value = true
     activeGlobalDragToken += 1
@@ -386,6 +382,12 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
       const isMixtapeTarget = targetNode?.type === 'mixtapeList'
 
       if (isSetTarget) {
+        const primary = runtime.draggingPrimarySong
+        const setSongs = primary?.setItemId
+          ? runtime.draggingSetSongs?.length
+            ? runtime.draggingSetSongs
+            : [primary]
+          : []
         if (
           isNeteasePlaylistUuid(sourceSongListUUID) ||
           sourceSongListUUID === NETEASE_DOWNLOADED_UUID
@@ -467,10 +469,13 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
           const songMap = new RendererFilePathMap(
             sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
           )
-          const songs = orderedSongFilePaths
-            .map((filePath) => songMap.get(filePath))
-            .filter((song): song is ISongInfo => Boolean(song?.filePath))
-          if (!songs.length) return []
+          const selected = setSongs.length
+            ? setSongs
+            : orderedSongFilePaths
+                .map((filePath) => songMap.get(filePath))
+                .filter((song): song is ISongInfo => Boolean(song?.filePath))
+          const songs = await chooseSetCueSongs(selected)
+          if (!songs?.length) return []
           const neteaseSongs =
             savedFilterSourceLibrary === 'SetLibrary' ? songs.filter(isNeteaseStreamSong) : []
           const localSongs =
@@ -480,6 +485,7 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
           if (neteaseSongs.length > 0) {
             await appendNeteaseSongsToSet({
               playlistUuid: targetSongListUUID,
+              cuesChosen: true,
               songs: neteaseSongs,
               originPlaylistUuid: String(neteaseSongs[0]?.savedFilterSourceUuid || ''),
               originPathSnapshot: '网易云音乐'
@@ -516,11 +522,22 @@ export function useDragSongs(params: UseDragSongsParams = {}) {
         const songMap = new RendererFilePathMap(
           sourceSongsAreaState.songInfoArr.map((song) => [song.filePath, song] as const)
         )
-        const items = orderedSongFilePaths.map((filePath) => ({
-          filePath,
+        const selected = setSongs.length
+          ? setSongs
+          : orderedSongFilePaths
+              .map((filePath) =>
+                primary && sameRendererFilePath(primary.filePath, filePath)
+                  ? primary
+                  : songMap.get(filePath)
+              )
+              .filter((song): song is ISongInfo => !!song)
+        const songs = await chooseSetCueSongs(selected)
+        if (!songs) return []
+        const items = songs.map((song) => ({
+          filePath: song.filePath,
           originPlaylistUuid: sourceNode.type === 'songList' ? sourceSongListUUID : null,
           originPathSnapshot,
-          analysis: buildSongAnalysisSnapshot(songMap.get(filePath))
+          analysis: buildSongAnalysisSnapshot(song)
         }))
         if (items.length === 0) {
           return []

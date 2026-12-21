@@ -138,6 +138,7 @@ export async function importSetPackage(
       manifest.tracks.map((track) => ({
         filePath: importedById.get(track.fileId)?.absPath || '',
         analysis: buildSetAnalysisSnapshot(track.song),
+        cues: { hotCues: track.song.hotCues ?? [], memoryCues: track.song.memoryCues ?? [] },
         createdAtMs: track.addedAtMs || null
       }))
     )

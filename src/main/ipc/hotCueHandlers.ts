@@ -1,3 +1,4 @@
+import { getSetItemCues, saveSetItemCues } from '../services/setItemCues'
 import { ipcMain } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -75,9 +76,13 @@ const withSerialHotCueWrite = <T>(filePath: string, task: () => Promise<T>): Pro
 export function registerHotCueHandlers() {
   ipcMain.handle(
     'song:get-hot-cues',
-    async (_event, payload?: { filePath?: string; preserveAbsent?: boolean }) => {
+    async (
+      _event,
+      payload?: { setItemId?: string; filePath?: string; preserveAbsent?: boolean }
+    ) => {
       const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
       if (!filePath) return []
+      if (payload?.setItemId) return getSetItemCues(payload.setItemId, filePath).hotCues
       const result = await loadSharedSongHotCueDefinition(filePath)
       return result?.hotCues ?? (payload?.preserveAbsent ? null : [])
     }
@@ -88,6 +93,7 @@ export function registerHotCueHandlers() {
     async (
       _event,
       payload?: {
+        setItemId?: string
         filePath?: string
         slot?: number
         sec?: number
@@ -104,7 +110,9 @@ export function registerHotCueHandlers() {
         return { filePath, hotCues: [] as ISongHotCue[] }
 
       return await withSerialHotCueWrite(filePath, async () => {
-        const current = await loadSharedSongHotCueDefinition(filePath)
+        const setItemId = payload?.setItemId
+        const itemCues = setItemId ? getSetItemCues(setItemId, filePath) : null
+        const current = itemCues ?? (await loadSharedSongHotCueDefinition(filePath))
         const hotCues =
           payload?.isLoop &&
           normalizeSongHotCueSec(payload?.loopEndSec, payload?.durationSec) !== null
@@ -119,6 +127,16 @@ export function registerHotCueHandlers() {
                 payload?.durationSec
               )
             : upsertSongHotCue(current?.hotCues, slot, sec, payload?.durationSec)
+        if (setItemId && itemCues) {
+          saveSetItemCues(setItemId, {
+            ...itemCues,
+            hotCues,
+            setSyncHotCueEdit: itemCues.setSyncHotCueEdit ?? 'slots'
+          })
+          const result = { filePath, setItemId, hotCues }
+          emitSongHotCuesUpdated(result, slot)
+          return result
+        }
         const persisted = (await persistSharedSongHotCueDefinition({
           filePath,
           hotCues
@@ -133,15 +151,30 @@ export function registerHotCueHandlers() {
 
   ipcMain.handle(
     'song:delete-hot-cue',
-    async (_event, payload?: { filePath?: string; slot?: number; durationSec?: number }) => {
+    async (
+      _event,
+      payload?: { setItemId?: string; filePath?: string; slot?: number; durationSec?: number }
+    ) => {
       assertLibraryMergeMutationAllowed()
       const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
       const slot = normalizeSongHotCueSlot(payload?.slot)
       if (!filePath || slot === null) return { filePath, hotCues: [] as ISongHotCue[] }
 
       return await withSerialHotCueWrite(filePath, async () => {
-        const current = await loadSharedSongHotCueDefinition(filePath)
+        const setItemId = payload?.setItemId
+        const itemCues = setItemId ? getSetItemCues(setItemId, filePath) : null
+        const current = itemCues ?? (await loadSharedSongHotCueDefinition(filePath))
         const hotCues = removeSongHotCue(current?.hotCues, slot, payload?.durationSec)
+        if (setItemId && itemCues) {
+          saveSetItemCues(setItemId, {
+            ...itemCues,
+            hotCues,
+            setSyncHotCueEdit: itemCues.setSyncHotCueEdit ?? 'slots'
+          })
+          const result = { filePath, setItemId, hotCues }
+          emitSongHotCuesUpdated(result, slot)
+          return result
+        }
         const persisted = (await persistSharedSongHotCueDefinition({
           filePath,
           hotCues
@@ -235,7 +268,7 @@ export function registerHotCueHandlers() {
         const songListRoot = await findSongListRoot(path.dirname(filePath))
         if (!songListRoot) continue
 
-        let stat: { size: number; mtimeMs: number } | null = null
+        let stat: { size: number; mtimeMs: number }
         try {
           const fileStat = await fs.stat(filePath)
           stat = { size: fileStat.size, mtimeMs: fileStat.mtimeMs }

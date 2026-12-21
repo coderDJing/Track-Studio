@@ -21,9 +21,10 @@ describe('useHorizontalBrowseDeckHotCues optimistic UI and background persistenc
     vi.unstubAllGlobals()
   })
 
-  const createFixture = () => {
+  const createFixture = (setItemId?: string) => {
     let topSong: ISongInfo | null = {
       filePath: 'D:\\Library\\track.mp3',
+      setItemId,
       fileName: 'track.mp3',
       fileFormat: 'mp3',
       cover: null,
@@ -37,6 +38,7 @@ describe('useHorizontalBrowseDeckHotCues optimistic UI and background persistenc
       container: undefined,
       hotCues: []
     }
+    const bottomSong = setItemId ? { ...topSong, setItemId: 'another' } : null
     let placementSec = 16.25
     const setDeckSong = vi.fn((_deck: 'top' | 'bottom', next: ISongInfo | null) => {
       topSong = next
@@ -45,7 +47,7 @@ describe('useHorizontalBrowseDeckHotCues optimistic UI and background persistenc
 
     type Params = Parameters<typeof useHorizontalBrowseDeckHotCues>[0]
     const hotCues = useHorizontalBrowseDeckHotCues({
-      resolveDeckSong: (deck) => (deck === 'top' ? topSong : null),
+      resolveDeckSong: (deck) => (deck === 'top' ? topSong : bottomSong),
       setDeckSong,
       resolveDeckMarkerPlacementSec: () => placementSec,
       resolveDeckPlaying: () => true,
@@ -70,6 +72,23 @@ describe('useHorizontalBrowseDeckHotCues optimistic UI and background persistenc
       }
     }
   }
+
+  it('keeps optimistic and confirmed Hot Cues on the selected SET occurrence', async () => {
+    const { hotCues, setDeckSong, getSong } = createFixture('chosen')
+    const filePath = getSong()!.filePath
+    invoke.mockResolvedValue({ hotCues: [{ slot: 0, sec: 16.25 }] })
+    await hotCues.handleDeckHotCuePress('top', 0)
+    expect(invoke).toHaveBeenCalledWith(
+      'song:set-hot-cue',
+      expect.objectContaining({ filePath, setItemId: 'chosen' })
+    )
+    expect(setDeckSong.mock.calls.every(([deck]) => deck === 'top')).toBe(true)
+    hotCues.handleSongHotCuesUpdated(null, { filePath, hotCues: [] })
+    hotCues.handleSongHotCuesUpdated(null, { filePath, setItemId: 'other-set', hotCues: [] })
+    expect(getSong()?.hotCues).toMatchObject([{ slot: 0, sec: 16.25 }])
+    hotCues.handleSongHotCuesUpdated(null, { filePath, setItemId: 'chosen', hotCues: [] })
+    expect(getSong()?.hotCues).toEqual([])
+  })
 
   it('shows and enables recall of a newly set Hot Cue immediately while disk I/O is still pending', async () => {
     let resolveWrite!: (value: { filePath: string; hotCues: ISongHotCue[] }) => void

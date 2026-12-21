@@ -1,3 +1,5 @@
+import { prepareSetCueImport } from '../services/setCueImport'
+import type { SetCueAnswer } from '../../shared/setCueSelection'
 import { ipcMain } from 'electron'
 import path from 'node:path'
 import { stat } from 'node:fs/promises'
@@ -29,7 +31,7 @@ export function registerPastedSetHandlers() {
   })
   ipcMain.handle(
     'setList:append-matches',
-    async (_event, uuid: string, tracks: SetMatchTrack[]) => {
+    async (_event, uuid: string, tracks: SetMatchTrack[], cueAnswer?: SetCueAnswer) => {
       assertLibraryMergeMutationAllowed()
       if (!Array.isArray(tracks) || !tracks.length) throw new Error('Invalid selection')
       const root = store.databaseDir
@@ -37,7 +39,7 @@ export function registerPastedSetHandlers() {
         getCoreFsDirName('FilterLibrary'),
         getCoreFsDirName('CuratedLibrary')
       ])
-      const items = []
+      const songs = []
       for (const track of tracks) {
         const listPath = path.resolve(root, track.songListPath)
         const source = path.relative(path.join(root, 'library'), listPath).split(path.sep)[0]
@@ -67,13 +69,16 @@ export function registerPastedSetHandlers() {
         ) {
           throw new Error('Source file changed: ' + track.fileName)
         }
-        items.push({
-          filePath: track.filePath,
-          originPlaylistUuid: track.songListUUID,
-          originPathSnapshot: track.songListPath,
-          analysis: buildSetAnalysisSnapshot(info.info)
-        })
+        songs.push(info.info)
       }
+      const selection = prepareSetCueImport(songs, cueAnswer)
+      if (selection.status === 'choose-cues') return selection
+      const items = tracks.map((track, index) => ({
+        filePath: track.filePath,
+        originPlaylistUuid: track.songListUUID,
+        originPathSnapshot: track.songListPath,
+        analysis: buildSetAnalysisSnapshot(selection.songs[index])
+      }))
       assertLibraryMergeMutationAllowed()
       if (
         store.databaseDir !== root ||
@@ -84,7 +89,7 @@ export function registerPastedSetHandlers() {
       )
         throw new Error('Destination changed')
       if (appendSetItems(uuid, items).length !== items.length) throw new Error('SET write failed')
-      return true
+      return { status: 'imported' }
     }
   )
 }

@@ -68,23 +68,25 @@ export const createHorizontalBrowseDeckAssigner = (
     const startedAt = performance.now()
     sendHorizontalBrowseInteractionTrace('resolve-deck-song:start', { filePath })
     try {
+      const cueRequest = {
+        filePath,
+        preserveAbsent: true,
+        ...(song.setItemId ? { setItemId: song.setItemId } : {})
+      }
       const [payload, hotCuePayload, memoryCuePayload] = await Promise.all([
         window.electron.ipcRenderer.invoke('song:get-shared-grid-definition', { filePath }),
-        window.electron.ipcRenderer.invoke('song:get-hot-cues', { filePath, preserveAbsent: true }),
-        window.electron.ipcRenderer.invoke('song:get-memory-cues', {
-          filePath,
-          preserveAbsent: true
-        })
+        window.electron.ipcRenderer.invoke('song:get-hot-cues', cueRequest),
+        window.electron.ipcRenderer.invoke('song:get-memory-cues', cueRequest)
       ])
       const resolvedHotCuePayload = Array.isArray(hotCuePayload)
-        ? { filePath, hotCues: hotCuePayload as ISongHotCue[] }
+        ? { filePath, setItemId: song.setItemId, hotCues: hotCuePayload as ISongHotCue[] }
         : Array.isArray(song.hotCues) && song.hotCues.length > 0
-          ? { filePath, hotCues: song.hotCues }
+          ? { filePath, setItemId: song.setItemId, hotCues: song.hotCues }
           : null
       const resolvedMemoryCuePayload = Array.isArray(memoryCuePayload)
-        ? { filePath, memoryCues: memoryCuePayload as ISongMemoryCue[] }
+        ? { filePath, setItemId: song.setItemId, memoryCues: memoryCuePayload as ISongMemoryCue[] }
         : Array.isArray(song.memoryCues) && song.memoryCues.length > 0
-          ? { filePath, memoryCues: song.memoryCues }
+          ? { filePath, setItemId: song.setItemId, memoryCues: song.memoryCues }
           : null
       const merged = mergeHorizontalBrowseSongWithMemoryCues(
         mergeHorizontalBrowseSongWithHotCues(

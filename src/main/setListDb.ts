@@ -1,3 +1,4 @@
+import { copySetCues, withSetCues, type SetItemCues } from './services/setItemCues'
 import { v4 as uuidV4 } from 'uuid'
 import path = require('path')
 import { mainFilePathKey } from './filePathComparison'
@@ -149,6 +150,7 @@ export type SetItemRecord = {
 }
 
 type SetAppendItem = {
+  cues?: SetItemCues
   filePath: string
   originPlaylistUuid?: string | null
   originPathSnapshot?: string | null
@@ -289,7 +291,9 @@ export function appendSetItems(playlistUuid: string, items: SetAppendItem[]): Se
       for (const item of normalizedItems) {
         currentOrder += 1
         const id = uuidV4()
-        const analysisJson = stringifyAnalysisJson(item.analysis)
+        const analysisJson = stringifyAnalysisJson(
+          withSetCues(item.analysis ?? null, item.cues ?? copySetCues(item.analysis))
+        )
         const createdAtMs =
           typeof item.createdAtMs === 'number' &&
           Number.isFinite(item.createdAtMs) &&
@@ -410,16 +414,20 @@ export function updateSetItemFilePathReferences(oldFilePath: string, newFilePath
 
 export function updateSetItemAnalysisSnapshot(
   id: string,
-  analysis: Record<string, unknown> | null
+  analysis: Record<string, unknown> | null,
+  expected?: string | null
 ): boolean {
   if (!id) return false
   const db = getLibraryDb()
   if (!db) return false
   try {
     const analysisJson = stringifyAnalysisJson(analysis)
-    const info = db
-      .prepare(`UPDATE ${TABLE} SET analysis_json = ? WHERE id = ?`)
-      .run(analysisJson, id)
+    const info =
+      expected === undefined
+        ? db.prepare('UPDATE set_items SET analysis_json = ? WHERE id = ?').run(analysisJson, id)
+        : db
+            .prepare('UPDATE set_items SET analysis_json = ? WHERE id = ? AND analysis_json IS ?')
+            .run(analysisJson, id, expected)
     return Number(info?.changes || 0) > 0
   } catch (error) {
     log.error('[sqlite] set update item analysis failed', error)

@@ -1,3 +1,4 @@
+import { buildSongAnalysisSnapshot, chooseSetCueSongs } from '@renderer/utils/setCueSelection'
 import { isQqPendingPath } from '@shared/qqMusic'
 import { t } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
@@ -213,14 +214,16 @@ function durationStringToMs(duration?: string): number | undefined {
 }
 
 export const appendNeteaseSongsToSet = async (options: {
+  cuesChosen?: boolean
   playlistUuid: string
   songs: ISongInfo[]
   originPlaylistUuid?: string | null
   originPathSnapshot?: string | null
-}): Promise<void> => {
+}) => {
   const playlistUuid = String(options.playlistUuid || '').trim()
-  const songs = Array.isArray(options.songs) ? options.songs : []
-  if (!playlistUuid || songs.length === 0) return
+  if (!playlistUuid || !options.songs?.length) return false
+  const songs = options.cuesChosen ? options.songs : await chooseSetCueSongs(options.songs)
+  if (!songs) return false
   await invoke('netease:append-to-set', {
     playlistUuid,
     items: songs.map((song) => ({
@@ -235,15 +238,7 @@ export const appendNeteaseSongsToSet = async (options: {
       album: song.album,
       duration: song.duration,
       durationMs: durationStringToMs(song.duration),
-      analysis: {
-        key: song.key,
-        keyAnalysisAlgorithmVersion: song.keyAnalysisAlgorithmVersion,
-        energyScore: song.energyScore,
-        energyAlgorithmVersion: song.energyAlgorithmVersion,
-        energyAnalysis: song.energyAnalysis,
-        hotCues: Array.isArray(song.hotCues) ? song.hotCues.map((cue) => ({ ...cue })) : [],
-        memoryCues: Array.isArray(song.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : []
-      },
+      analysis: buildSongAnalysisSnapshot(song),
       originPlaylistUuid: options.originPlaylistUuid,
       originPathSnapshot: options.originPathSnapshot
     }))
@@ -253,6 +248,7 @@ export const appendNeteaseSongsToSet = async (options: {
     emitter.emit('setList/itemsChanged', { uuids: [playlistUuid] })
     emitter.emit('songsArea/clipboardHint', { message: t('library.addToSet') })
   } catch {}
+  return true
 }
 
 let pendingSetLoads = 0

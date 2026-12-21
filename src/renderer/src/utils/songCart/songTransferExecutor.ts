@@ -1,3 +1,4 @@
+import { buildSongAnalysisSnapshot, chooseSetCueSongs } from '@renderer/utils/setCueSelection'
 import type { ISongInfo } from 'src/types/globals'
 import { resolveSongCartLocalPath, type SongCartItem } from '@shared/songCart'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
@@ -55,16 +56,6 @@ const safeEmit = (event: string, payload: unknown) => {
 }
 
 const localPathOf = (item: SongTransferItem) => resolveSongCartLocalPath(item)
-
-const buildAnalysisSnapshot = (song: ISongInfo) => ({
-  key: song.key,
-  keyAnalysisAlgorithmVersion: song.keyAnalysisAlgorithmVersion,
-  energyScore: song.energyScore,
-  energyAlgorithmVersion: song.energyAlgorithmVersion,
-  energyAnalysis: song.energyAnalysis,
-  hotCues: Array.isArray(song.hotCues) ? song.hotCues.map((cue) => ({ ...cue })) : [],
-  memoryCues: Array.isArray(song.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : []
-})
 
 const targetUuidOf = (target: SongTransferTarget) =>
   target.kind === 'songList' || target.kind === 'setList' || target.kind === 'mixtapeList'
@@ -124,7 +115,7 @@ const appendSetReferences = async (
     filePath: localPathOf(item),
     originPlaylistUuid: item.originKind === 'library' ? item.sourceListUuid : null,
     originPathSnapshot: item.originLabel || null,
-    analysis: buildAnalysisSnapshot(item.song)
+    analysis: buildSongAnalysisSnapshot(item.song)
   }))
   const inserted = await invoke<Array<{ id?: string }>>(
     'setList:append-items',
@@ -308,13 +299,16 @@ const runGroup = async (
     case 'setReference':
       return appendSetReferences(targetUuid, requests)
     case 'setCustody': {
-      const inserted = await appendExternalSongsToSet({
-        playlistUuid: targetUuid,
-        items: requests.map(({ item }) => ({
-          song: { ...item.song, filePath: localPathOf(item) },
-          originPathSnapshot: item.originLabel
-        }))
-      })
+      const inserted = await appendExternalSongsToSet(
+        {
+          playlistUuid: targetUuid,
+          items: requests.map(({ item }) => ({
+            song: { ...item.song, filePath: localPathOf(item) },
+            originPathSnapshot: item.originLabel
+          }))
+        },
+        true
+      )
       const insertedIds = inserted.map((entry) => String(entry?.id || '').trim()).filter(Boolean)
       const succeededCount = Math.min(requests.length, inserted.length)
       return {
@@ -325,6 +319,7 @@ const runGroup = async (
     case 'setNetease':
       await appendNeteaseSongsToSet({
         playlistUuid: targetUuid,
+        cuesChosen: true,
         songs: requests.map(({ item }) => item.song),
         originPlaylistUuid: first.sourceListUuid,
         originPathSnapshot: first.originLabel
@@ -336,7 +331,9 @@ const runGroup = async (
         first.qqPlaylistId,
         qqMidsOf(requests),
         'SetLibrary',
-        targetUuid
+        targetUuid,
+        false,
+        { songs: requests.map(({ item }) => item.song), cuesChosen: true }
       )
       return resolveQqGroupResult(requests, outcome)
     }
@@ -409,6 +406,21 @@ export const executeSongTransfers = async (
   target: SongTransferTarget,
   requests: SongTransferRequest[]
 ): Promise<SongTransferResult> => {
+  if (target.kind === 'setList') {
+    // Ask once before dispatching a mixed cart to separate source handlers.
+    const songs = await chooseSetCueSongs(requests.map(({ item }) => item.song))
+    if (!songs)
+      return {
+        succeededKeys: new Set(),
+        failedKeys: new Set(),
+        canceledKeys: new Set(requests.map((r) => r.key)),
+        insertedRowKeys: []
+      }
+    requests = requests.map((request, index) => ({
+      ...request,
+      item: { ...request.item, song: songs[index] }
+    }))
+  }
   const groups = new Map<string, SongTransferRequest[]>()
   for (const request of requests) {
     const key = groupKeyOf(request)

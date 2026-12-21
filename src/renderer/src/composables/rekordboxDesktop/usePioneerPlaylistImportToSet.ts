@@ -1,3 +1,4 @@
+import { runSetCueImport } from '@renderer/utils/setCueSelection'
 import { v4 as uuidV4 } from 'uuid'
 import confirm from '@renderer/components/confirmDialog'
 import selectSongList from '@renderer/components/selectSongListDialog'
@@ -19,6 +20,15 @@ import type { IPioneerPlaylistTreeNode } from '../../../../types/globals'
 
 const IMPORT_PLAYLIST_TO_SET_IPC_CHANNEL = 'pioneer-device-library:import-playlist-to-set'
 
+type ImportOutcome = Exclude<PioneerUsbPlaylistImportResult, { status: 'choose-cues' }>
+const importWithCueChoice = (request: PioneerUsbPlaylistImportRequest) =>
+  runSetCueImport<ImportOutcome>((cueAnswer) =>
+    window.electron.ipcRenderer.invoke(
+      IMPORT_PLAYLIST_TO_SET_IPC_CHANNEL,
+      cueAnswer ? { ...request, cueAnswer } : request
+    )
+  )
+
 const formatImportErrorMessage = (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error)
   return message.replace(
@@ -29,7 +39,7 @@ const formatImportErrorMessage = (error: unknown) => {
 
 const showNonImportedResult = async (
   showFailure: (content: string[]) => Promise<unknown>,
-  result: Exclude<PioneerUsbPlaylistImportResult, { status: 'imported' }>
+  result: Exclude<ImportOutcome, { status: 'imported' }>
 ) => {
   if (result.status === 'empty') {
     await showFailure([t('pioneer.emptyPlaylist')])
@@ -111,9 +121,9 @@ export async function importPioneerPlaylistToSet(
       return
     }
 
-    let result: PioneerUsbPlaylistImportResult
+    let result: ImportOutcome | null
     try {
-      result = await window.electron.ipcRenderer.invoke(IMPORT_PLAYLIST_TO_SET_IPC_CHANNEL, {
+      result = await importWithCueChoice({
         ...source,
         playlistUuid
       })
@@ -121,8 +131,9 @@ export async function importPioneerPlaylistToSet(
       await removeEmptySet()
       throw error
     }
-    if (result.status !== 'imported') {
+    if (!result || result.status !== 'imported') {
       await removeEmptySet()
+      if (!result) return
       await showNonImportedResult(showFailure, result)
       return
     }
@@ -173,10 +184,11 @@ export async function addPioneerPlaylistToExistingSet(
 
   runtime.isProgressing = true
   try {
-    const result = (await window.electron.ipcRenderer.invoke(IMPORT_PLAYLIST_TO_SET_IPC_CHANNEL, {
+    const result = await importWithCueChoice({
       ...source,
       playlistUuid: target.uuid
-    })) as PioneerUsbPlaylistImportResult
+    })
+    if (!result) return
     if (result.status !== 'imported') {
       await showNonImportedResult(showFailure, result)
       return

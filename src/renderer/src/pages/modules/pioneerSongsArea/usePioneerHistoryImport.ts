@@ -1,3 +1,4 @@
+import { runSetCueImport } from '@renderer/utils/setCueSelection'
 import { onUnmounted, ref } from 'vue'
 import confirm from '@renderer/components/confirmDialog'
 import selectSongList from '@renderer/components/selectSongListDialog'
@@ -107,12 +108,18 @@ export function usePioneerHistoryImport(runtime: ReturnType<typeof useRuntimeSto
       try {
         let preview = initial
         for (;;) {
-          const result = await readOrImportHistory({
-            ...request,
-            playlistUuid: target.uuid,
-            expectedRows: preview.rowKeys,
-            acceptedMissingRows: preview.missing.map(({ rowKey }) => rowKey)
-          })
+          const result = await runSetCueImport<
+            Exclude<PioneerHistoryImportResult, { status: 'choose-cues' }>
+          >((cueAnswer) =>
+            readOrImportHistory({
+              ...(cueAnswer ? { cueAnswer } : {}),
+              ...request,
+              playlistUuid: target.uuid,
+              expectedRows: preview.rowKeys,
+              acceptedMissingRows: preview.missing.map(({ rowKey }) => rowKey)
+            })
+          )
+          if (!result) break
           if (result.status === 'destination-unavailable') {
             if (!disposed) await showError(t('library.setDestinationUnavailable'))
             break

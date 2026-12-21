@@ -55,12 +55,8 @@ import { hashFileSha256 } from '../curatedLibrarySync/hashFile'
 import { downloadBlobFile } from '../curatedLibrarySync/apiClient'
 import { commitSetTree } from './treeTransaction'
 import { assertSetDiskUnchanged, setDiskSignature, setLocalGuard, type SetLocalScan } from './scan'
-import { cuePathKey, cueSignature, type TrackedCues } from './trackedCues'
+import { readSetCues, withSetCues, type SetItemCues } from '../services/setItemCues'
 import { analysisBaseline, readAnalysis, type AnalysisBaseline } from './analysisMerge'
-import {
-  upsertMixtapeItemHotCuesByFilePath,
-  upsertMixtapeItemMemoryCuesByFilePath
-} from '../mixtapeDb'
 import { readSetAnalysisBases, writeSetSyncBase } from './state'
 import { queueSetSyncCleanup, cleanupSetSyncCustody } from './cleanup'
 import { findSetItemsByFilePath, listSetItemsByIds } from '../setListDb'
@@ -168,7 +164,41 @@ async function applyPreparedSnapshot(
     item ? { ...item, blockId: null, analysisLocked: false } : undefined
   const before = new Map(local.snapshot.items.map((i) => [i.id, i]))
   const custody = getSetCustodyDirAbs()
-  const paths = planSetItemPaths(local, target.items, custody)
+  const getAsset = async (asset: SetSyncAsset) => {
+    assertContext()
+    const file = await getSetAsset(
+      asset,
+      local.directory,
+      local.files,
+      userKey,
+      signal,
+      assertContext
+    )
+    assertContext()
+    return file
+  }
+  const previousBases = readSetAnalysisBases(userKey)
+  const bases = new Map<string, AnalysisBaseline>()
+  const fileAnalysis = new Map<string, string>()
+  for (const { analysis } of [...target.items, ...baseSnapshot.items]) {
+    if (bases.has(analysis.sha256)) continue
+    const value =
+      previousBases[analysis.sha256] ??
+      analysisBaseline(readAnalysis(await readFile(await getAsset(analysis), { signal }), analysis))
+    bases.set(analysis.sha256, value)
+    fileAnalysis.set(analysis.sha256, value.otherHash)
+  }
+  // Preserve the serialized Cue fields exactly. Adding default labels or loop flags
+  // here would change the analysis hash immediately after a successful sync.
+  const itemCues = (item: SetSyncItem): SetItemCues => {
+    const base = bases.get(item.analysis.sha256)!
+    return {
+      hotCues: base.hotCues ?? [],
+      memoryCues: base.memoryCues ?? [],
+      setSyncHotCueEdit: base.setSyncHotCueEdit
+    }
+  }
+  const paths = planSetItemPaths(local, target.items, custody, fileAnalysis)
   const changed = target.items.filter(
     (i) => !paths.get(i.id)!.keepLocal || !sameSetValue(content(before.get(i.id)), content(i))
   )
@@ -195,19 +225,6 @@ async function applyPreparedSnapshot(
     wave: Awaited<ReturnType<typeof decodeSetPackageWaveforms>> | null
     detail: Buffer | null
   }> = []
-  const getAsset = async (asset: SetSyncAsset) => {
-    assertContext()
-    const file = await getSetAsset(
-      asset,
-      local.directory,
-      local.files,
-      userKey,
-      signal,
-      assertContext
-    )
-    assertContext()
-    return file
-  }
   assertSetDiskUnchanged(local)
   for (const [index, item] of changed.entries()) {
     const audio = await getAsset(item.audio)
@@ -291,37 +308,9 @@ async function applyPreparedSnapshot(
     prepared.push({ item, filePath, stat, signature, root, info, wave, detail })
     progress(index + 1, changed.length)
   }
-  const previousBases = readSetAnalysisBases(userKey)
-  const analysisBases: Record<string, AnalysisBaseline> = {}
-  for (const { analysis } of baseSnapshot.items) {
-    if (analysisBases[analysis.sha256]) continue
-    analysisBases[analysis.sha256] =
-      previousBases[analysis.sha256] ??
-      analysisBaseline(readAnalysis(await readFile(await getAsset(analysis), { signal }), analysis))
-  }
-  const cueFiles: Record<string, TrackedCues> = {}
-  const signatures = new Map([
-    ...local.disk,
-    ...prepared.map((p) => [p.filePath, p.signature] as const)
-  ])
-  for (const item of target.items) {
-    const file = paths.get(item.id)!.filePath
-    const key = cuePathKey(file)
-    if (cueFiles[key]) continue
-    const { hotCues, memoryCues, setSyncHotCueEdit } =
-      analysisBases[item.analysis.sha256] ??
-      previousBases[item.analysis.sha256] ??
-      analysisBaseline(
-        readAnalysis(await readFile(await getAsset(item.analysis), { signal }), item.analysis)
-      )
-    cueFiles[key] = {
-      audioSha: item.audio.sha256,
-      signature: signatures.get(file) ?? cueSignature(await fs.stat(file)),
-      hotCues,
-      memoryCues,
-      setSyncHotCueEdit
-    }
-  }
+  const analysisBases = Object.fromEntries(
+    baseSnapshot.items.map(({ analysis }) => [analysis.sha256, bases.get(analysis.sha256)!])
+  )
   if (!changed.length) progress(0, 0)
   assertContext()
   if (releaseBusyTracks) {
@@ -376,6 +365,9 @@ async function applyPreparedSnapshot(
       file_path=excluded.file_path, sort_order=excluded.sort_order, analysis_json=excluded.analysis_json,
       origin_playlist_uuid=excluded.origin_playlist_uuid, origin_path_snapshot=excluded.origin_path_snapshot,
       created_at_ms=excluded.created_at_ms`)
+    const existingCache = db.prepare<{ info_json: string }>(
+      'SELECT info_json FROM song_cache WHERE list_root = ? AND file_path = ? AND size = ? AND abs(mtime_ms - ?) <= 1'
+    )
     const upsertCache =
       db.prepare(`INSERT INTO song_cache (list_root, file_path, size, mtime_ms, info_json)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT(list_root, file_path) DO UPDATE SET
@@ -407,18 +399,22 @@ async function applyPreparedSnapshot(
           p.item.order,
           keepOrigin ? previous?.originPlaylistUuid || null : null,
           keepOrigin ? previous?.originPathSnapshot || null : null,
-          JSON.stringify(stripMachineLocalSongFields(p.info)),
+          JSON.stringify(withSetCues(stripMachineLocalSongFields(p.info), itemCues(p.item))),
           p.item.createdAtMs
         )
         const rootKey = resolveListRootInput(p.root)
         const fileKey = rootKey ? resolveFilePathInput(rootKey.abs, p.filePath) : null
         if (!rootKey || !fileKey) throw new Error('SET_SYNC_CACHE_ROOT_MISSING')
+        // SET edits never replace the source track's Cue definitions.
+        const stored = existingCache.get(rootKey.key, fileKey.key, p.stat.size, p.stat.mtimeMs)
+        const source = stored ? JSON.parse(stored.info_json) : null
+        const cacheInfo = { ...p.info, hotCues: source?.hotCues, memoryCues: source?.memoryCues }
         upsertCache.run(
           rootKey.key,
           fileKey.key,
           p.stat.size,
           p.stat.mtimeMs,
-          JSON.stringify(normalizeSongCacheInfoForStorage(p.info, p.filePath))
+          JSON.stringify(normalizeSongCacheInfoForStorage(cacheInfo, p.filePath))
         )
         markPlaylistViewSnapshotContentStale(rootKey.key)
         if (
@@ -496,17 +492,15 @@ async function applyPreparedSnapshot(
         if (!target.nodes.some((next) => next.id === n.id))
           db.prepare('DELETE FROM library_nodes WHERE uuid = ?').run(n.id)
       }
-      upsertMixtapeItemHotCuesByFilePath(
-        prepared
-          .filter((p) => Array.isArray(p.info.hotCues))
-          .map((p) => ({ filePath: p.filePath, hotCues: p.info.hotCues }))
-      )
-      upsertMixtapeItemMemoryCuesByFilePath(
-        prepared
-          .filter((p) => Array.isArray(p.info.memoryCues))
-          .map((p) => ({ filePath: p.filePath, memoryCues: p.info.memoryCues }))
-      )
-      writeSetSyncBase(userKey, baseSnapshot, analysisBases, cueFiles)
+      // Freeze legacy rows before retiring the old per-file sync records.
+      const freeze = db.prepare('UPDATE set_items SET analysis_json = ? WHERE id = ?')
+      const applied = new Set(prepared.map(({ item }) => item.id))
+      for (const item of target.items) {
+        const raw = local.records.get(item.id)?.analysisJson
+        if (applied.has(item.id) || readSetCues(raw)) continue
+        freeze.run(JSON.stringify(withSetCues(JSON.parse(raw || '{}'), itemCues(item))), item.id)
+      }
+      writeSetSyncBase(userKey, baseSnapshot, analysisBases)
       queueSetSyncCleanup(cleanupItems)
     })
     if (lockChanges.length) analysisLockEvents.emit('changed')

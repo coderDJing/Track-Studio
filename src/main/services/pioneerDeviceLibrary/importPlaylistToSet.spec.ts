@@ -94,7 +94,17 @@ it('appends the exact entry order and repeated tracks with hydrated Cue and loop
     }
   )
 
-  await expect(importPioneerUsbPlaylistToSet(request, progress)).resolves.toEqual({
+  const preview = await importPioneerUsbPlaylistToSet(request, progress)
+  expect(preview.status).toBe('choose-cues')
+  if (preview.status !== 'choose-cues') throw new Error('Missing Cue selection')
+  expect(preview.rows.map((row) => row.index)).toEqual([0, 2])
+  expect(appendSetCustodyItems).not.toHaveBeenCalled()
+  await expect(
+    importPioneerUsbPlaylistToSet(
+      { ...request, cueAnswer: { revision: preview.revision, inherit: [0, 2] } },
+      progress
+    )
+  ).resolves.toEqual({
     status: 'imported',
     count: 3,
     unreadableCues: 1
@@ -105,7 +115,7 @@ it('appends the exact entry order and repeated tracks with hydrated Cue and loop
     request.libraryType,
     { includeRuntime: false, includeMissingEntries: true }
   )
-  expect(readPioneerUsbSourceRevision).toHaveBeenCalledTimes(3)
+  expect(readPioneerUsbSourceRevision).toHaveBeenCalledTimes(5)
 })
 
 it('reports missing audio and unresolved entries before it stages any files', async () => {

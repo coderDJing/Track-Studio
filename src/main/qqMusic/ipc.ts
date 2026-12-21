@@ -77,8 +77,15 @@ export function registerQqMusicHandlers(window: () => BrowserWindow | null) {
     const win = window()
     if (win && !win.isDestroyed()) win.webContents.send('qqmusic:set-updated', { playlistUuids })
   }
-  ipcMain.handle('qqmusic:append-set', (_, target: string, playlist: string, mids: string[]) =>
-    appendQqSet(target, playlist, mids, notifySet)
+  ipcMain.handle(
+    'qqmusic:append-set',
+    (
+      _,
+      target: string,
+      playlist: string,
+      mids: string[],
+      cues?: import('./setPending').QqSetCues[]
+    ) => appendQqSet(target, playlist, mids, notifySet, cues)
   )
   ipcMain.handle(
     'qqmusic:fulfill-set',

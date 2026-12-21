@@ -10,6 +10,7 @@ import type { ISongInfo } from '../../../../../../types/globals'
 import { useHorizontalBrowseDeckDrop } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckDrop'
 import { useSelectAndMoveSongs } from './useSelectAndMoveSongs'
 import { useDragSongs } from './useDragSongs'
+import showSetCueDialog from '@renderer/components/setCueDialog'
 
 vi.mock('@renderer/utils/libraryUtils', () => ({
   default: {
@@ -59,6 +60,10 @@ const createSong = (): ISongInfo => ({
   hotCues: [{ slot: 0, sec: 12, label: 'Start' }],
   memoryCues: [{ sec: 24, comment: 'Verse' }]
 })
+
+vi.mock('@renderer/components/setCueDialog', () => ({
+  default: vi.fn(async (rows: { index: number }[]) => new Set(rows.map((row) => row.index)))
+}))
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -263,4 +268,86 @@ describe('song transfer IPC payloads', () => {
       expect(state.songInfoArr).toEqual([song])
     }
   )
+})
+
+describe('SET Cue choices', () => {
+  const setup = () => {
+    const state = useRuntimeStore().songsArea
+    state.songListUUID = 'source'
+    state.songInfoArr = [
+      { ...createSong(), setItemId: 'one', hotCues: [{ slot: 0, sec: 1 }] },
+      { ...createSong(), setItemId: 'two', hotCues: [], memoryCues: [] },
+      {
+        ...createSong(),
+        setItemId: 'three',
+        hotCues: [{ slot: 0, sec: 3, isLoop: true, loopEndSec: 4 }]
+      }
+    ]
+    state.selectedSongFilePath = ['one', 'two', 'three']
+    vi.mocked(libraryUtils.getLibraryTreeByUUID).mockImplementation((uuid) => ({
+      uuid,
+      type: 'setList',
+      dirName: uuid
+    }))
+    return state
+  }
+  it('prompts once for marked rows only and keeps distinct occurrences when dragging', async () => {
+    const state = setup()
+    vi.mocked(showSetCueDialog).mockResolvedValueOnce(new Set([2]))
+    const transfer = useDragSongs({ songsAreaState: state })
+    transfer.startDragSongs(state.songInfoArr, 'SetLibrary', 'source')
+    await transfer.handleDropToSongList('target', 'SetLibrary')
+    expect(showSetCueDialog).toHaveBeenCalledExactlyOnceWith(
+      [
+        expect.objectContaining({ index: 0, hot: 1, memory: 1 }),
+        expect.objectContaining({ index: 2, loops: 1 })
+      ],
+      3
+    )
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(
+      'setList:append-items',
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({
+            analysis: expect.objectContaining({ hotCues: [], memoryCues: [] })
+          }),
+          expect.objectContaining({
+            analysis: expect.objectContaining({ hotCues: [], memoryCues: [] })
+          }),
+          expect.objectContaining({
+            analysis: expect.objectContaining({ hotCues: state.songInfoArr[2].hotCues })
+          })
+        ]
+      })
+    )
+    expect(state.songInfoArr[0].hotCues).toEqual([{ slot: 0, sec: 1 }])
+  })
+  it('cancels the complete batch and keeps the selection', async () => {
+    const state = setup()
+    vi.mocked(showSetCueDialog).mockResolvedValueOnce(null)
+    const transfer = useSelectAndMoveSongs({ songsAreaState: state })
+    transfer.initiateMoveSongs('SetLibrary')
+    await transfer.handleMoveSongsConfirm('target')
+    expect(showSetCueDialog).toHaveBeenCalledOnce()
+    expect(invoke).not.toHaveBeenCalled()
+    expect(state.selectedSongFilePath).toEqual(['one', 'two', 'three'])
+  })
+  it('skips the dialog for a blank source even when another row has the same path', async () => {
+    const state = setup()
+    state.selectedSongFilePath = ['two']
+    const transfer = useSelectAndMoveSongs({ songsAreaState: state })
+    transfer.initiateMoveSongs('SetLibrary')
+    await transfer.handleMoveSongsConfirm('target')
+    expect(showSetCueDialog).not.toHaveBeenCalled()
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(
+      'setList:append-items',
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({
+            analysis: expect.objectContaining({ hotCues: [], memoryCues: [] })
+          })
+        ]
+      })
+    )
+  })
 })

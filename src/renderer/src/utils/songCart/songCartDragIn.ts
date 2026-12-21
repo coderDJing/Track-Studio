@@ -208,6 +208,11 @@ export const extractSongCartDraftsFromDrop = (event: DragEvent): SongCartDraft[]
     } catch {}
   }
 
+  if (runtime.draggingPrimarySong?.setItemId && runtime.draggingSetSongs?.length) {
+    return runtime.draggingSetSongs
+      .map((song) => buildSongCartDraft(song, sourceUuid))
+      .filter((draft): draft is SongCartDraft => draft !== null)
+  }
   const candidates = collectCandidateSongs(sourceUuid)
   const byMixtapeId = new Map(
     candidates

@@ -111,14 +111,14 @@ export const mergeHorizontalBrowseSongWithSharedGrid = (
     nextSong.rekordboxGridEntries = payload.rekordboxGridEntries.map((entry) => ({ ...entry }))
     touched = true
   }
-  if (Array.isArray(payload.hotCues)) {
+  if (!song.setItemId && Array.isArray(payload.hotCues)) {
     const normalizedHotCues = normalizeSongHotCues(payload.hotCues)
     if (!areSongHotCuesEqual(nextSong.hotCues, normalizedHotCues)) {
       nextSong.hotCues = normalizedHotCues
       touched = true
     }
   }
-  if (Array.isArray(payload.memoryCues)) {
+  if (!song.setItemId && Array.isArray(payload.memoryCues)) {
     const normalizedMemoryCues = normalizeSongMemoryCues(payload.memoryCues)
     if (!areSongMemoryCuesEqual(nextSong.memoryCues, normalizedMemoryCues)) {
       nextSong.memoryCues = normalizedMemoryCues
@@ -158,11 +158,17 @@ export const mergeHorizontalBrowseSongWithStructure = (
 
 export const mergeHorizontalBrowseSongWithHotCues = (
   song: ISongInfo,
-  payload: { usbScope?: PioneerUsbEditScope; filePath?: string; hotCues?: ISongHotCue[] } | null
+  payload: {
+    usbScope?: PioneerUsbEditScope
+    filePath?: string
+    setItemId?: string
+    hotCues?: ISongHotCue[]
+  } | null
 ): ISongInfo => {
   if (!payload || !matchesUsbEditScope(song, payload.usbScope)) return song
   const filePath = String(payload.filePath || '').trim()
   if (!filePath || !isSameHorizontalBrowseSongFilePath(filePath, song.filePath)) return song
+  if (song.setItemId !== payload.setItemId) return song
   const normalizedHotCues = normalizeSongHotCues(payload.hotCues)
   if (areSongHotCuesEqual(song.hotCues, normalizedHotCues)) return song
   return {
@@ -176,12 +182,14 @@ export const mergeHorizontalBrowseSongWithMemoryCues = (
   payload: {
     usbScope?: PioneerUsbEditScope
     filePath?: string
+    setItemId?: string
     memoryCues?: ISongMemoryCue[]
   } | null
 ): ISongInfo => {
   if (!payload || !matchesUsbEditScope(song, payload.usbScope)) return song
   const filePath = String(payload.filePath || '').trim()
   if (!filePath || !isSameHorizontalBrowseSongFilePath(filePath, song.filePath)) return song
+  if (song.setItemId !== payload.setItemId) return song
   const normalizedMemoryCues = normalizeSongMemoryCues(payload.memoryCues)
   if (areSongMemoryCuesEqual(song.memoryCues, normalizedMemoryCues)) return song
   return {

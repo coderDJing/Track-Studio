@@ -715,7 +715,9 @@ async function songMenu(event: MouseEvent, clicked: QqTrack, initial: QqTrack[])
     if (destination) {
       importing.value = true
       try {
-        await importQqTracks(id, mids, destination, undefined, editable(id))
+        await importQqTracks(id, mids, destination, undefined, editable(id), {
+          songs: selection.map((track) => queueRow(id, track))
+        })
         await sync()
       } finally {
         importing.value = false
@@ -956,8 +958,8 @@ onUnmounted(() => {
   </div>
   <QqMusicSongTable
     v-else-if="paneState"
-    :pane="pane!"
     :id="requestedId"
+    :pane="pane!"
     :title="
       pane === 'single' || requestedId === 'downloaded' ? name : t('qqMusic.name') + ' / ' + name
     "

@@ -755,7 +755,7 @@ export const useHorizontalBrowseAudioEditSession = (
   }
 
   watch(
-    () => String(params.song.value?.filePath || ''),
+    [() => params.song.value?.filePath, () => params.song.value?.setItemId],
     () => {
       clipSeq = 0
       resetForSong()

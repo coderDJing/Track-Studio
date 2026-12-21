@@ -56,7 +56,10 @@ import { readSetPackageManifest } from './manifest'
 import { cleanupImportedPackage } from './cleanupImportedPackage'
 import * as LibraryCacheDb from '../../libraryCacheDb'
 import { buildWaveformSurfaceCacheDataFromUnifiedDisplay } from '../../../shared/waveformSurfaceCache'
-import { hasUsableSongStructureAnalysis } from '../../../shared/songStructure'
+import {
+  hasCurrentSongStructureAnalysis,
+  hasUsableSongStructureAnalysis
+} from '../../../shared/songStructure'
 import { hasUsableCoreSongAnalysis } from '../../../shared/songAnalysisCompleteness'
 import {
   CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
@@ -207,7 +210,7 @@ const exportFromComputerA = async (withWaveforms = false): Promise<ExportFixture
   const songs = [
     { ...buildSong(trackB, items[0].id, 'Track B', 128), orderBlockId: lockedBlockId },
     { ...buildSong(trackA, items[1].id, 'Track A', 132.5), orderBlockId: lockedBlockId },
-    buildSong(trackB, items[2].id, 'Track B', 128)
+    { ...buildSong(trackB, items[2].id, 'Track B', 128), hotCues: [], memoryCues: [] }
   ]
   if (withWaveforms) {
     for (const [index, filePath] of [trackB, trackA].entries()) {
@@ -365,10 +368,11 @@ describe('SET package export/import', () => {
       expect(available).toBe(true)
       expect(hasUsableCoreSongAnalysis(song, { waveformAvailable: available })).toBe(true)
       expect(hasUsableSongStructureAnalysis(song)).toBe(true)
-      // These exported tracks carry legacy sections. Playback can show them during lazy analysis.
+      // Legacy sections on the same grid remain usable without reanalysis.
+      expect(hasCurrentSongStructureAnalysis(song)).toBe(false)
       expect(
         hasUsableCoreSongAnalysis(song, { includeStructure: true, waveformAvailable: available })
-      ).toBe(false)
+      ).toBe(true)
     }
   })
 

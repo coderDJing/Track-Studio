@@ -1,5 +1,10 @@
+import {
+  applySetItemCues,
+  parseSetItemAnalysisJson,
+  persistSetAnalysisSnapshotIfChanged
+} from '../services/setItemSnapshot'
 import { ipcMain } from 'electron'
-import { cuePathKey, cueSignature, readTrackedCueFiles } from '../setLibrarySync/trackedCues'
+import { cueSignature, readTrackedCueFiles } from '../setLibrarySync/trackedCues'
 import path = require('path')
 import fs = require('fs-extra')
 import { v4 as uuidV4 } from 'uuid'
@@ -70,7 +75,6 @@ import {
   findSetItemsByFilePath,
   findSetItemsByFilePaths,
   updateSetItemFilePath,
-  updateSetItemAnalysisSnapshot,
   normalizeSetItemOrder,
   type SetItemRecord
 } from '../setListDb'
@@ -106,26 +110,6 @@ const hasPositiveInteger = (value: unknown): value is number =>
 
 const hasCompleteKeyAnalysis = (info: Partial<ISongInfo> | null | undefined) =>
   hasUsableKeyAnalysis(info)
-
-function parseSetItemAnalysisJson(raw: unknown): Partial<ISongInfo> | null {
-  if (typeof raw !== 'string' || !raw.trim()) return null
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-    return parsed as Partial<ISongInfo>
-  } catch {
-    return null
-  }
-}
-
-function persistSetAnalysisSnapshotIfChanged(
-  item: SetItemRecord,
-  snapshot: Record<string, unknown> | null
-) {
-  const nextJson = snapshot ? JSON.stringify(snapshot) : ''
-  if (String(item.analysisJson || '') === nextJson) return
-  updateSetItemAnalysisSnapshot(item.id, snapshot)
-}
 
 function mergeSetAnalysisFields(target: ISongInfo, source: Partial<ISongInfo> | null): ISongInfo {
   if (!source) return target
@@ -723,7 +707,7 @@ export async function protectSetReferencedFilesForDeletion(
 export async function loadSetPlaylistSongs(
   playlistUuid: string,
   persistSnapshot = true,
-  options?: { requireComplete?: boolean }
+  options?: { requireComplete?: boolean; initializeCues?: boolean }
 ): Promise<{ scanData: ISongInfo[]; songListUUID: string }> {
   const databaseDir = store.databaseDir
   try {
@@ -884,14 +868,16 @@ export async function loadSetPlaylistSongs(
       for (const itemId of block.itemIds) blockByItem.set(itemId, block.id)
     }
     // 块状态只认当前库里的块：不再属于任何块的行必须清掉标记，否则解除后标记还挂着。
-    const trackedFiles = persistSnapshot ? readTrackedCueFiles() : {}
+    const trackedFiles = readTrackedCueFiles()
     for (const [index, song] of ordered.entries()) {
-      const tracked = trackedFiles[cuePathKey(song.filePath)]
       const stat = statResults.results[index]
-      if (tracked && stat && !(stat instanceof Error) && tracked.signature === stat.signature) {
-        if (tracked.hotCues) song.hotCues = tracked.hotCues
-        if (tracked.memoryCues) song.memoryCues = tracked.memoryCues
-      }
+      applySetItemCues(
+        song,
+        items[index],
+        trackedFiles,
+        stat && !(stat instanceof Error) ? stat.signature : null,
+        persistSnapshot || options?.initializeCues === true
+      )
       const blockId = song.setItemId ? blockByItem.get(song.setItemId) : undefined
       if (blockId) song.orderBlockId = blockId
       else delete song.orderBlockId
@@ -933,7 +919,10 @@ export function registerSetListHandlers() {
     async (_e, playlistUuid: string, options?: { requireComplete?: boolean }) => {
       try {
         const requireComplete = options?.requireComplete === true
-        return await loadSetPlaylistSongs(playlistUuid, !requireComplete, { requireComplete })
+        return await loadSetPlaylistSongs(playlistUuid, !requireComplete, {
+          requireComplete,
+          initializeCues: true
+        })
       } catch (error) {
         if (options?.requireComplete === true) throw error
         return { scanData: [], songListUUID: playlistUuid }

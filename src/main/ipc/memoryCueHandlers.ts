@@ -1,3 +1,4 @@
+import { getSetItemCues, saveSetItemCues } from '../services/setItemCues'
 import { ipcMain } from 'electron'
 import { mainFilePathKey } from '../filePathComparison'
 import type { ISongMemoryCue } from '../../types/globals'
@@ -35,9 +36,13 @@ const withSerialMemoryCueWrite = <T>(filePath: string, task: () => Promise<T>): 
 export function registerMemoryCueHandlers() {
   ipcMain.handle(
     'song:get-memory-cues',
-    async (_event, payload?: { filePath?: string; preserveAbsent?: boolean }) => {
+    async (
+      _event,
+      payload?: { setItemId?: string; filePath?: string; preserveAbsent?: boolean }
+    ) => {
       const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : ''
       if (!filePath) return []
+      if (payload?.setItemId) return getSetItemCues(payload.setItemId, filePath).memoryCues
       const result = await loadSharedSongMemoryCueDefinition(filePath)
       return result?.memoryCues ?? (payload?.preserveAbsent ? null : [])
     }
@@ -48,6 +53,7 @@ export function registerMemoryCueHandlers() {
     async (
       _event,
       payload?: {
+        setItemId?: string
         filePath?: string
         sec?: number
         durationSec?: number
@@ -61,7 +67,9 @@ export function registerMemoryCueHandlers() {
       if (!filePath || sec === null) return { filePath, memoryCues: [] as ISongMemoryCue[] }
 
       return await withSerialMemoryCueWrite(filePath, async () => {
-        const current = await loadSharedSongMemoryCueDefinition(filePath)
+        const setItemId = payload?.setItemId
+        const itemCues = setItemId ? getSetItemCues(setItemId, filePath) : null
+        const current = itemCues ?? (await loadSharedSongMemoryCueDefinition(filePath))
         const memoryCues =
           payload?.isLoop &&
           normalizeSongMemoryCueSec(payload?.loopEndSec, payload?.durationSec) !== null
@@ -75,6 +83,12 @@ export function registerMemoryCueHandlers() {
                 payload?.durationSec
               )
             : upsertSongMemoryCue(current?.memoryCues, sec, payload?.durationSec)
+        if (setItemId && itemCues) {
+          saveSetItemCues(setItemId, { ...itemCues, memoryCues })
+          const result = { filePath, setItemId, memoryCues }
+          emitSongMemoryCuesUpdated(result)
+          return result
+        }
         const persisted = (await persistSharedSongMemoryCueDefinition({
           filePath,
           memoryCues
@@ -92,6 +106,7 @@ export function registerMemoryCueHandlers() {
     async (
       _event,
       payload?: {
+        setItemId?: string
         filePath?: string
         sec?: number
         durationSec?: number
@@ -110,13 +125,21 @@ export function registerMemoryCueHandlers() {
           : undefined
 
       return await withSerialMemoryCueWrite(filePath, async () => {
-        const current = await loadSharedSongMemoryCueDefinition(filePath)
+        const setItemId = payload?.setItemId
+        const itemCues = setItemId ? getSetItemCues(setItemId, filePath) : null
+        const current = itemCues ?? (await loadSharedSongMemoryCueDefinition(filePath))
         const memoryCues = removeSongMemoryCue(
           current?.memoryCues,
           sec,
           payload?.durationSec,
           identity
         )
+        if (setItemId && itemCues) {
+          saveSetItemCues(setItemId, { ...itemCues, memoryCues })
+          const result = { filePath, setItemId, memoryCues }
+          emitSongMemoryCuesUpdated(result)
+          return result
+        }
         const persisted = (await persistSharedSongMemoryCueDefinition({
           filePath,
           memoryCues

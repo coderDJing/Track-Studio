@@ -104,6 +104,10 @@ const createSong = (): ISongInfo => ({
   memoryCues: [{ sec: 24, comment: 'Verse' }]
 })
 
+vi.mock('@renderer/components/setCueDialog', () => ({
+  default: async (rows: { index: number }[]) => new Set(rows.map((row) => row.index))
+}))
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
@@ -872,7 +876,13 @@ describe('reactive data crossing IPC boundaries', () => {
     ])
     invoke.mockResolvedValueOnce({ added: 1, missing: 0 })
     await actions.handleMoveSong('target-set', { libraryName: 'SetLibrary', actionMode: 'copy' })
-    expect(invoke).toHaveBeenCalledWith('qqmusic:append-set', 'target-set', 'liked', [origin.mid])
+    expect(invoke).toHaveBeenCalledWith(
+      'qqmusic:append-set',
+      'target-set',
+      'liked',
+      [origin.mid],
+      [{ mid: origin.mid, hotCues: createSong().hotCues, memoryCues: createSong().memoryCues }]
+    )
     expect(runtime.playingData.playingSong?.filePath).toBe('frkb-preview://qqmusic/test')
   })
 

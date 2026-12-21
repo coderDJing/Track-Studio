@@ -1,3 +1,4 @@
+import { prepareSetCueImport } from '../setCueImport'
 import { stat } from 'node:fs/promises'
 import type { IPioneerPlaylistTrack } from '../../../types/globals'
 import {
@@ -106,10 +107,12 @@ export async function importPioneerHistory(
 
   // Finish the USB read validation before publishing any rows to the local SET.
   try {
+    const selection = prepareSetCueImport(prepared.songs, request.cueAnswer)
+    if (selection.status === 'choose-cues') return selection
     const inserted = await appendSetCustodyItems(
       {
         playlistUuid: prepared.playlistUuid,
-        items: prepared.songs.map((song) => ({
+        items: selection.songs.map((song) => ({
           song: {
             ...song,
             cover: null,

@@ -1,5 +1,16 @@
 {
   "library": {
+    "setCueTitle": "Add to SET · Cue points",
+    "setCueSingle": "Keep the cue points on this track?",
+    "setCueBatch": "{marked} of {total} tracks have cue points. Select the tracks whose cues you want to keep.",
+    "setCueAll": "Keep all cues",
+    "setCueLoops": "Loops included · {count}",
+    "setCueHint": "All tracks will be added. Unchecked tracks start without cues. Source cues stay unchanged.",
+    "setCueIndependent": "Editing cues in this SET won’t change the source track.",
+    "setCueBlankAll": "Add all without cues",
+    "setCueBlank": "Add without cues",
+    "setCueAdd": "Add {total} tracks",
+    "setCueInherit": "Keep cues",
     "setPackageImportAndDeleteSource": "Import and delete source folder",
     "setPackagePlaylistNotFound": "The SET playlist no longer exists. Please select it again.",
     "setPackagePlaylistNotEmpty": "The destination SET playlist is not empty. Choose an empty playlist.",

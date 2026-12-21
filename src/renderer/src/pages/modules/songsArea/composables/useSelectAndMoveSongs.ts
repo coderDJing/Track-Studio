@@ -1,3 +1,4 @@
+import { buildSongAnalysisSnapshot, chooseSetCueSongs } from '@renderer/utils/setCueSelection'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
 import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
 import confirm from '@renderer/components/confirmDialog'
@@ -120,15 +121,6 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
       memoryCues: Array.isArray(song?.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : []
     }
   }
-  const buildSongAnalysisSnapshot = (song?: ISongInfo | null) => ({
-    key: song?.key,
-    keyAnalysisAlgorithmVersion: song?.keyAnalysisAlgorithmVersion,
-    energyScore: song?.energyScore,
-    energyAlgorithmVersion: song?.energyAlgorithmVersion,
-    energyAnalysis: song?.energyAnalysis,
-    hotCues: Array.isArray(song?.hotCues) ? song.hotCues.map((cue) => ({ ...cue })) : [],
-    memoryCues: Array.isArray(song?.memoryCues) ? song.memoryCues.map((cue) => ({ ...cue })) : []
-  })
   const isNoBpmSong = (song?: ISongInfo | null) => song?.beatGridStatus === 'no-bpm'
   const emitNoBpmMixtapeHint = (count: number) => {
     const skipped = Math.max(0, Math.round(Number(count) || 0))
@@ -339,7 +331,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
         const selectedKeys = normalizeUniqueStrings(songsAreaState.selectedSongFilePath)
         const songs = resolveSelectedSongsByRowKey(selectedKeys, sourceNode?.type)
         if (songs.length === 0) return
-        await appendNeteaseSongsToSet({
+        const added = await appendNeteaseSongsToSet({
           playlistUuid: targetSongListUUID,
           songs,
           originPlaylistUuid: sourceSongListUUID,
@@ -347,7 +339,7 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
             ? libraryUtils.buildDisplayPathByUuid(sourceSongListUUID)
             : '网易云音乐'
         })
-        clearSelection()
+        if (added) clearSelection()
         return
       }
       if (
@@ -390,7 +382,9 @@ export function useSelectAndMoveSongs(params: UseSelectAndMoveSongsParams) {
         if (isSavedFilter) await showSavedFilterAddError()
         return
       }
-      const items = tracks.map((song) => ({
+      const chosen = await chooseSetCueSongs(tracks)
+      if (!chosen) return
+      const items = chosen.map((song) => ({
         filePath: song.filePath,
         originPlaylistUuid: isSavedFilter ? song.savedFilterSourceUuid : sourceSongListUUID,
         originPathSnapshot: isSavedFilter ? song.originalPlaylistPath : originPathSnapshot,

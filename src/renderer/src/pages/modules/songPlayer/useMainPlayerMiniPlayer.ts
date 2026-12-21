@@ -105,11 +105,13 @@ export function useMainPlayerMiniPlayer(params: {
       delSong: params.actions.delSong,
       delAllAbove: params.actions.delAllAbove,
       handleMoveSong: async (targetUuid, remote) => {
-        const origin = params.runtime.playingData.playingSong?.qqMusicOrigin
+        const playing = params.runtime.playingData.playingSong
+        const origin = playing?.qqMusicOrigin
         if (!origin || !remote) return params.actions.handleMoveSong(targetUuid, remote)
-        await importQqTracks(origin.id, [origin.mid], remote.libraryName, targetUuid).catch(
-          (error) =>
-            confirm({ title: t('qqMusic.import'), content: [String(error)], confirmShow: false })
+        await importQqTracks(origin.id, [origin.mid], remote.libraryName, targetUuid, false, {
+          songs: [playing]
+        }).catch((error) =>
+          confirm({ title: t('qqMusic.import'), content: [String(error)], confirmShow: false })
         )
       },
       exportTrackWithFolder,

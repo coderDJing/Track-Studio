@@ -1,3 +1,4 @@
+import type { SetCueAnswer, SetCuePreview } from './setCueSelection'
 // DeviceSQL playlist IDs are unsigned 32-bit numbers. Keep history IDs in a
 // separate range so the browser and its playback state cannot confuse them.
 export const PIONEER_HISTORY_ROOT_ID = 0x10_0000_0000_0000
@@ -10,6 +11,7 @@ export const getPioneerHistoryId = (nodeId: number) =>
     : null
 
 export type PioneerHistoryImportRequest = {
+  cueAnswer?: SetCueAnswer
   rootPath: string
   libraryType: 'deviceLibrary' | 'oneLibrary' | 'engineLibrary'
   playlistId: number
@@ -24,6 +26,7 @@ export type PioneerHistorySource = Pick<
 >
 
 export type PioneerHistoryImportResult =
+  | SetCuePreview
   | {
       status: 'preview'
       rowKeys: string[]

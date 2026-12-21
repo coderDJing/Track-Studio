@@ -5,6 +5,13 @@ import path from 'node:path'
 import os from 'node:os'
 import { createHash, randomUUID } from 'node:crypto'
 
+import { registerHotCueHandlers } from '../ipc/hotCueHandlers'
+import { registerMemoryCueHandlers } from '../ipc/memoryCueHandlers'
+import { loadSongCacheEntry } from '../libraryCacheDb/songCache'
+
+const cueHandlers = vi.hoisted(
+  () => new Map<string, (event: null, payload: Record<string, unknown>) => Promise<unknown>>()
+)
 vi.mock('electron', () => ({
   app: {
     getVersion: () => '0.0.0-test',
@@ -13,7 +20,13 @@ vi.mock('electron', () => ({
     isReady: () => true,
     whenReady: () => Promise.resolve()
   },
-  ipcMain: { handle: () => {}, on: () => {} },
+  ipcMain: {
+    handle: (
+      name: string,
+      handler: (event: null, payload: Record<string, unknown>) => Promise<unknown>
+    ) => cueHandlers.set(name, handler),
+    on: () => {}
+  },
   BrowserWindow: class {
     static getAllWindows() {
       return []
@@ -171,12 +184,86 @@ async function buildSource() {
       createPackageWaveformFixture(1)
     )
   ).toBe(true)
-  const rows = appendSetItems(playlist, [{ filePath: audio }, { filePath: audio }])
+  const cues = { hotCues: song.hotCues!, memoryCues: song.memoryCues! }
+  const rows = appendSetItems(playlist, [
+    { filePath: audio, cues },
+    { filePath: audio, cues }
+  ])
   return { root, playlist, audio, rows, scan: await scan() }
 }
 function shareAssets(source: SetLocalScan, receiver: SetLocalScan) {
   for (const [sha, file] of source.files) receiver.files.set(sha, file)
 }
+
+it('freezes legacy Cue data on first display and never refills deliberately cleared rows', async () => {
+  const a = await buildSource()
+  const id = a.rows[0].id
+  const db = getLibraryDb()!
+  db.prepare('UPDATE set_items SET analysis_json = NULL WHERE id = ?').run(id)
+  const legacy = await loadSetPlaylistSongs(a.playlist, false, {
+    requireComplete: true,
+    initializeCues: true
+  })
+  expect(legacy.scanData[0].hotCues).toMatchObject([{ slot: 0, sec: 5 }])
+  registerHotCueHandlers()
+  await cueHandlers.get('song:delete-hot-cue')!(null, { setItemId: id, filePath: a.audio, slot: 0 })
+  const result = await loadSetPlaylistSongs(a.playlist)
+  expect(result.scanData[0].hotCues).toEqual([])
+  expect(result.scanData[1].hotCues).toMatchObject([{ slot: 0, sec: 5 }])
+})
+
+it('isolates SET Cue edits on repeated paths across refresh, sync and source updates', async () => {
+  registerHotCueHandlers()
+  registerMemoryCueHandlers()
+  const a = await buildSource()
+  const [first, second] = appendSetItems(a.playlist, [
+    { filePath: a.audio, analysis: { hotCues: [{ slot: 2, sec: 7 }], memoryCues: [{ sec: 10 }] } },
+    { filePath: a.audio, analysis: null }
+  ])
+  const read = async () => (await loadSetPlaylistSongs(a.playlist)).scanData.slice(-2)
+  const invoke = (name: string, setItemId: string, fields: Record<string, unknown> = {}) =>
+    cueHandlers.get('song:' + name)!(null, { filePath: a.audio, setItemId, ...fields })
+  expect(await read()).toMatchObject([
+    { hotCues: [{ slot: 2, sec: 7 }], memoryCues: [{ sec: 10 }] },
+    { hotCues: [], memoryCues: [] }
+  ])
+  await invoke('set-hot-cue', second.id, { slot: 2, sec: 32, isLoop: true, loopEndSec: 40 })
+  await invoke('add-memory-cue', second.id, { sec: 52 })
+  await invoke('delete-hot-cue', first.id, { slot: 2 })
+  await invoke('delete-memory-cue', first.id, { sec: 10 })
+  expect(await invoke('get-hot-cues', first.id)).toEqual([])
+  expect(await invoke('get-memory-cues', second.id)).toMatchObject([{ sec: 52 }])
+  await expect(
+    invoke('set-hot-cue', second.id, { filePath: a.audio + '.other', slot: 0, sec: 2 })
+  ).rejects.toThrow()
+  await expect(invoke('add-memory-cue', 'gone', { sec: 2 })).rejects.toThrow()
+  const expected = [
+    { setItemId: first.id, hotCues: [], memoryCues: [] },
+    {
+      setItemId: second.id,
+      hotCues: [{ slot: 2, sec: 32, isLoop: true, loopEndSec: 40 }],
+      memoryCues: [{ sec: 52 }]
+    }
+  ]
+  expect(await read()).toMatchObject(expected)
+  const source = await loadSongCacheEntry(path.dirname(a.audio), a.audio)
+  expect(source?.info.hotCues).toMatchObject([{ slot: 0, sec: 5 }])
+  expect(source?.info.memoryCues).toEqual([])
+  await upsertSongCacheEntry(path.dirname(a.audio), a.audio, {
+    ...source!,
+    info: { ...source!.info, hotCues: [{ slot: 6, sec: 100 }], memoryCues: [{ sec: 80 }] }
+  })
+  expect(await read()).toMatchObject(expected)
+  const updated = await scan()
+  await open(path.join(temporary, 'independent-cues'))
+  const b = await scan()
+  shareAssets(updated, b)
+  await applySetSnapshot(b, updated.snapshot, userKey, signal(), () => {})
+  const restored = await read()
+  expect(restored).toMatchObject(expected)
+  expect(restored[0].filePath).toBe(restored[1].filePath)
+  expect((await scan()).snapshot.items).toEqual(updated.snapshot.items)
+})
 
 it('moves a complete SET to another library as custody, retains duplicate identities and syncs reorder/deletion back', async () => {
   const a = await buildSource()
@@ -349,6 +436,9 @@ it('applies remote Cue edits to the existing relative cache key of a mapped sour
   const restored = (await loadSetPlaylistSongs(a.playlist)).scanData
   expect(restored.every((song) => song.hotCues?.[0]?.label === 'Remote cue')).toBe(true)
   expect(restored.every((song) => song.memoryCues?.length === 0)).toBe(true)
+  expect((await loadSongCacheEntry(path.dirname(a.audio), a.audio))?.info.hotCues).toMatchObject([
+    { slot: 0, sec: 5 }
+  ])
   const cache = getLibraryDb()!
     .prepare<{ file_path: string }>('SELECT file_path FROM song_cache')
     .all()

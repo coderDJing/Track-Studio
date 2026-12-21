@@ -43,8 +43,7 @@ vi.mock('../libraryTreeWatcher', () => ({
 
 import { ipcMain } from 'electron'
 import { registerHotCueHandlers } from '../ipc/hotCueHandlers'
-import { emitSongMemoryCuesUpdated } from '../services/songMemoryCueEvents'
-import { emitSongHotCuesUpdated } from '../services/songHotCueEvents'
+import { copySetCues, saveSetItemCues } from '../services/setItemCues'
 import { normalizeSongHotCues } from '../../shared/hotCues'
 import store from '../store'
 import { closeLibraryDb, getLibraryDb, initLibraryDb } from '../libraryDb'
@@ -280,7 +279,11 @@ it.skipIf(!enabled)(
         createPackageWaveformFixture(7)
       )
     ).toBe(true)
-    const rows = appendSetItems(playlist, [{ filePath: audio }, { filePath: audio }])
+    const cues = { hotCues: song.hotCues!, memoryCues: song.memoryCues! }
+    const rows = appendSetItems(playlist, [
+      { filePath: audio, cues },
+      { filePath: audio, cues }
+    ])
     const lockedBlocks = editSetOrderBlocks(playlist, 'lock', [rows[0].id, rows[1].id])
     expect(lockedBlocks).toHaveLength(1)
     const originalSha = sha(await fs.readFile(audio))
@@ -389,15 +392,7 @@ it.skipIf(!enabled)(
       hotCues: [{ slot: 1, sec: 12, label: 'B cue' }],
       memoryCues: []
     }
-    expect(
-      await upsertSongCacheEntry(getSetCustodyDirAbs(), bRow.filePath, {
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-        info: changedSong
-      })
-    ).toBe(true)
-    emitSongHotCuesUpdated({ filePath: bRow.filePath, hotCues: changedSong.hotCues })
-    emitSongMemoryCuesUpdated({ filePath: bRow.filePath, memoryCues: [] })
+    saveSetItemCues(bRow.id, copySetCues(changedSong))
     await sync()
     await open('A')
     await sync()
@@ -407,14 +402,20 @@ it.skipIf(!enabled)(
     expect(updated.hotCues).toEqual(normalizeSongHotCues(changedSong.hotCues))
     expect(updated.memoryCues).toEqual([])
     expect(listSetItemsByPlaylist(playlist).find((r) => r.id === rows[0].id)!.filePath).toBe(audio)
-    record('PASS: B Cue changes and cleared Memory Cues propagate back to original mapped source')
+    record('PASS: Cue changes and cleared Memory Cues follow the original SET row')
 
     registerHotCueHandlers()
-    const cueIpc = async (method: string, filePath: string, slot = 0, sec = 0) => {
+    const cueIpc = async (
+      method: string,
+      filePath: string,
+      slot = 0,
+      sec = 0,
+      setItemId = rows[0].id
+    ) => {
       const handler = vi
         .mocked(ipcMain.handle)
         .mock.calls.find(([name]) => name === 'song:' + method)![1]
-      return Reflect.apply(handler, undefined, [null, { filePath, slot, sec }])
+      return Reflect.apply(handler, undefined, [null, { filePath, slot, sec, setItemId }])
     }
     await cueIpc('set-hot-cue', audio, 0, 32)
     await sync()
@@ -448,7 +449,7 @@ it.skipIf(!enabled)(
     const otherFile = listSetItemsByPlaylist(playlist).find(
       (r) => r.id === extraRows[0].id
     )!.filePath
-    await cueIpc('set-hot-cue', otherFile, 2, 51)
+    await cueIpc('set-hot-cue', otherFile, 2, 51, extraRows[0].id)
     const pads = await enqueueSetLibrarySync()
     expect(pads.result, JSON.stringify(pads)).toBe('conflicts')
     expect(pads.conflicts.every((c) => c.field === 'hotCue.0')).toBe(true)
