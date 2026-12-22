@@ -251,12 +251,15 @@ const handleDeckSongDragStart = (event: DragEvent) => {
 const handleDeckSongDragEnd = () => endPlayerSongDrag()
 
 const canEditDeckAttributes = computed(() => canEditSongTrackAttributes(props.song))
-const showDeckAttributes = computed(
-  () =>
-    Boolean(props.song) &&
-    (canEditDeckAttributes.value ||
-      normalizeTrackRating(props.song?.rating) > 0 ||
-      normalizeTrackColorId(props.song?.colorId) > 0)
+const deckRating = computed(() => normalizeTrackRating(props.song?.rating))
+const deckRatingLabel = computed(() =>
+  deckRating.value > 0
+    ? t('trackAttributes.starsCount', { count: deckRating.value })
+    : t('trackAttributes.unrated')
+)
+const showDeckRating = computed(() => canEditDeckAttributes.value || deckRating.value > 0)
+const showDeckColor = computed(
+  () => canEditDeckAttributes.value || normalizeTrackColorId(props.song?.colorId) > 0
 )
 const handleDeckRatingChange = (rating: TrackRating) => {
   if (!props.song || !canEditDeckAttributes.value) return
@@ -369,27 +372,38 @@ onUnmounted(() => {
               {{ energyText }}
             </bubbleBoxTrigger>
           </template>
-          <template v-if="showDeckAttributes">
-            <span class="deck-info-card__meta-separator"></span>
-            <div class="deck-info-card__attributes">
-              <TrackRatingInlineControl
-                v-if="canEditDeckAttributes || normalizeTrackRating(props.song?.rating) > 0"
-                :rating="props.song?.rating"
-                :editable="canEditDeckAttributes"
-                compact
-                @change="handleDeckRatingChange"
-              />
-              <TrackColorInlinePicker
-                v-if="canEditDeckAttributes || normalizeTrackColorId(props.song?.colorId) > 0"
-                :color-id="props.song?.colorId"
-                :color-name="props.song?.colorName"
-                :editable="canEditDeckAttributes"
-                compact
-                @change="handleDeckColorChange"
-              />
-            </div>
-          </template>
         </div>
+        <template v-if="showDeckRating || showDeckColor">
+          <span class="deck-info-card__meta-separator"></span>
+          <div class="deck-info-card__attributes">
+            <bubbleBoxTrigger
+              v-if="props.compact && showDeckRating"
+              tag="span"
+              class="deck-info-card__rating"
+              role="img"
+              :aria-label="deckRatingLabel"
+              :title="deckRatingLabel"
+            >
+              <span :class="{ 'is-filled': deckRating > 0 }">{{ deckRating ? '★' : '☆' }}</span>
+              <span>{{ deckRating }}</span>
+            </bubbleBoxTrigger>
+            <TrackRatingInlineControl
+              v-else-if="showDeckRating"
+              :rating="deckRating"
+              :editable="canEditDeckAttributes"
+              compact
+              @change="handleDeckRatingChange"
+            />
+            <TrackColorInlinePicker
+              v-if="showDeckColor"
+              :color-id="props.song?.colorId"
+              :color-name="props.song?.colorName"
+              :editable="canEditDeckAttributes"
+              compact
+              @change="handleDeckColorChange"
+            />
+          </div>
+        </template>
         <slot name="tempo-control" />
         <span v-if="$slots['next-track']" class="deck-info-card__next-track">
           <slot name="next-track" />
@@ -657,6 +671,18 @@ onUnmounted(() => {
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
+}
+
+.deck-info-card__rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-weak);
+  font: 12px/1 var(--font-mono);
+
+  .is-filled {
+    color: var(--track-star-color);
+  }
 }
 
 .deck-info-card__stats {

@@ -252,9 +252,9 @@ provide(
   :deep(.deck-info-card__stats) {
     grid-area: readings;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 66px;
-    grid-template-areas: 'clock tempo' 'meta tempo';
-    column-gap: 10px;
+    grid-template-columns: minmax(0, 1fr) auto 66px;
+    grid-template-areas: 'clock attributes tempo' 'meta meta tempo';
+    column-gap: 6px;
     row-gap: 4px;
     margin: 0;
   }
@@ -267,7 +267,15 @@ provide(
   }
   :deep(.deck-info-card__clock) {
     grid-area: clock;
-    gap: 8px;
+    gap: 6px;
+  }
+  :deep(.deck-info-card__attributes) {
+    grid-area: attributes;
+    gap: 2px;
+  }
+  :deep(.deck-info-card__clock .deck-info-card__meta-line),
+  :deep(.deck-info-card__meta-line--key) {
+    flex-shrink: 1;
   }
   :deep(.deck-info-card__elapsed) {
     color: var(--text);
@@ -280,7 +288,7 @@ provide(
   :deep(.deck-info-card__track-meta) {
     grid-area: meta;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
   }
   :deep(.deck-info-card__track-meta .deck-info-card__meta-line) {
     font-size: 11px;

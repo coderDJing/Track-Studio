@@ -2,7 +2,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { h, shallowRef } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
-import { flush, HostNode, nodes, renderer } from '../../../../tests/vueHost'
+import { flush, HostNode, nodes, renderer, text } from '../../../../tests/vueHost'
 import { buildLiteSongInfo } from '../../../main/services/songInfoLite'
 import { useHorizontalBrowseDeckSongs } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSongs'
 import { useHorizontalBrowseDeckSongSync } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSongSync'
@@ -108,6 +108,53 @@ it.each(['top', 'bottom'] as const)('封面只在单击时弹出，拖拽保留 
     expect(cover().props.draggable).toBe(false)
     fire('onClick', 0)
     expect(eject).toHaveBeenCalledTimes(3)
+  } finally {
+    app.unmount()
+  }
+})
+
+it('收起双轨时只读显示单星和分数，展开后恢复星级编辑', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  vi.stubGlobal('window', {
+    electron: { ipcRenderer: { invoke: vi.fn() } },
+    removeEventListener: vi.fn()
+  })
+  const compact = shallowRef(true)
+  const song = shallowRef(buildLiteSongInfo('D:/Music/track.wav'))
+  const root = new HostNode('root')
+  const app = renderer.createApp({
+    render: () =>
+      h(HorizontalBrowseDeckInfoCard, {
+        song: song.value,
+        compact: compact.value,
+        showEnergy: true,
+        beatSyncEnabled: false,
+        beatSyncPending: false,
+        masterActive: false,
+        masterPending: false,
+        masterFailed: false,
+        keyHighlighted: false
+      })
+  })
+  app.use(pinia).mount(root)
+  try {
+    const find = (name: string) => nodes(root).filter((node) => node.classList.contains(name))
+    expect(text(find('deck-info-card__rating')[0])).toBe('☆0')
+    song.value = { ...song.value, rating: 5 }
+    await flush()
+    const [rating] = find('deck-info-card__rating')
+    expect(text(rating)).toBe('★5')
+    expect(rating.type).toBe('span')
+    expect(rating.props.onClick).toBeUndefined()
+    expect(find('track-rating-star-btn')).toHaveLength(0)
+    expect(find('track-color-trigger')[0].type).toBe('button')
+
+    compact.value = false
+    await flush()
+    expect(find('deck-info-card__rating')).toHaveLength(0)
+    expect(find('track-rating-star-btn')).toHaveLength(5)
+    expect(find('track-rating-star-btn')[4].props['aria-pressed']).toBe(true)
   } finally {
     app.unmount()
   }
