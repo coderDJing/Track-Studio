@@ -6,6 +6,8 @@ import type { CacheIoWorkerRequest, CacheIoWorkerResponse } from '../services/li
 import { SetPackageError } from '../services/setPackage/manifest'
 import { exportTrackWaveforms } from '../services/setPackage/waveformTransfer'
 import { transferTrackCaches, transferTrackCoreCache } from '../services/trackCacheTransfer'
+import { buildPersistedWaveformView } from '../services/persistedWaveform'
+import { collectTransferableArrayBuffers } from './transferableBuffers'
 
 async function runTask(request: CacheIoWorkerRequest) {
   switch (request.operation) {
@@ -24,6 +26,11 @@ parentPort?.on('message', async (request: CacheIoWorkerRequest) => {
   const { id, databaseDir } = request
   let response: CacheIoWorkerResponse
   try {
+    if (request.operation === 'render-waveform') {
+      const result = buildPersistedWaveformView(request.params)
+      parentPort?.postMessage({ id, result }, collectTransferableArrayBuffers(result))
+      return
+    }
     const result = await withLibraryCacheWorkerConnection(databaseDir, async () => {
       store.databaseDir = databaseDir
       try {

@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { onSenderDestroyed } from './senderLifecycle'
 import { log } from '../log'
 import { markGlobalSongSearchDirty } from '../services/globalSongSearch'
 import {
@@ -94,7 +95,7 @@ export function registerMediaMetadataHandlers() {
       if (session) {
         if (!songCoverCleanupAttachedSenderIds.has(senderId)) {
           songCoverCleanupAttachedSenderIds.add(senderId)
-          event.sender.once('destroyed', () => {
+          onSenderDestroyed(event.sender, () => {
             songCoverCleanupAttachedSenderIds.delete(senderId)
             songCoverSessions.clearSender(senderId)
           })

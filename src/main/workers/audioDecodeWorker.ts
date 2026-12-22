@@ -1,5 +1,12 @@
 import { parentPort } from 'node:worker_threads'
 import type { MixxxWaveformData } from '../waveformCodec'
+import type { PlaybackWaveform } from '../services/audioDecodePool'
+import { COMPACT_VISUAL_WAVEFORM_COLOR_RAW_RATE } from '../../shared/compactVisualWaveform'
+import {
+  buildUnifiedDisplayWaveformDetailFromMixxx,
+  UNIFIED_DISPLAY_WAVEFORM_DETAIL_RATE
+} from '../../shared/unifiedDisplayWaveform'
+import { buildWaveformSurfaceCacheDataFromUnifiedDisplay } from '../../shared/waveformSurfaceCache'
 import {
   collectTransferableArrayBuffers,
   copyBuffersToTransferableViews
@@ -7,6 +14,7 @@ import {
 
 type DecodeJob = {
   jobId: number
+  needPlaybackWaveform?: boolean
   filePath: string
   analyzeKey?: boolean
   needWaveform?: boolean
@@ -38,6 +46,7 @@ type DecodeResultPayload = {
   decoderBackend?: string
   mixxxWaveformData?: MixxxWaveformData | null
   rawWaveformData?: RawWaveformData | null
+  playbackWaveform?: PlaybackWaveform | null
   keyText?: string
   keyError?: string
   metrics?: {
@@ -218,14 +227,14 @@ const computeRawWaveform = (
   }
 }
 
-const decodeWithCache = async (
-  filePath: string,
-  analyzeKey: boolean,
-  needWaveform: boolean,
-  waveformTargetRate?: number,
-  needRawWaveform: boolean = false,
-  rawTargetRate?: number
-): Promise<DecodeResultPayload> => {
+const decodeWithCache = async (job: DecodeJob): Promise<DecodeResultPayload> => {
+  const { filePath, analyzeKey, needPlaybackWaveform } = job
+  const waveformTargetRate = needPlaybackWaveform
+    ? UNIFIED_DISPLAY_WAVEFORM_DETAIL_RATE
+    : job.waveformTargetRate
+  const rawTargetRate = needPlaybackWaveform
+    ? COMPACT_VISUAL_WAVEFORM_COLOR_RAW_RATE
+    : job.rawTargetRate
   const startedAt = Date.now()
   const rust = loadRust()
   const decodeStartedAt = Date.now()
@@ -237,7 +246,7 @@ const decodeWithCache = async (
 
   let mixxxWaveformData: MixxxWaveformData | null = null
   let waveformMs = 0
-  if (needWaveform) {
+  if (job.needWaveform || needPlaybackWaveform) {
     const target = Number(waveformTargetRate)
     const useCustomRate = Number.isFinite(target) && target > BASE_WAVEFORM_RATE
     const waveformStartedAt = Date.now()
@@ -267,7 +276,7 @@ const decodeWithCache = async (
 
   let rawWaveformData: RawWaveformData | null = null
   let rawMs = 0
-  if (needRawWaveform) {
+  if (job.needRawWaveform || needPlaybackWaveform) {
     const rawStartedAt = Date.now()
     const target =
       Number.isFinite(rawTargetRate) && Number(rawTargetRate) > 0
@@ -285,6 +294,15 @@ const decodeWithCache = async (
     } finally {
       rawMs = Date.now() - rawStartedAt
     }
+  }
+
+  let playbackWaveform: PlaybackWaveform | null = null
+  if (needPlaybackWaveform && mixxxWaveformData && rawWaveformData) {
+    const start = Date.now()
+    const detail = buildUnifiedDisplayWaveformDetailFromMixxx(mixxxWaveformData, rawWaveformData)
+    const surfaces = buildWaveformSurfaceCacheDataFromUnifiedDisplay(detail)
+    if (detail && surfaces) playbackWaveform = { detail, surfaces }
+    waveformMs += Date.now() - start
   }
 
   let keyText: string | undefined
@@ -309,8 +327,9 @@ const decodeWithCache = async (
     channels: result.channels,
     totalFrames: result.totalFrames,
     decoderBackend: result.decoderBackend,
-    mixxxWaveformData,
-    rawWaveformData,
+    mixxxWaveformData: job.needWaveform ? mixxxWaveformData : null,
+    rawWaveformData: job.needRawWaveform ? rawWaveformData : null,
+    playbackWaveform,
     keyText,
     keyError,
     metrics: {
@@ -333,14 +352,7 @@ parentPort?.on('message', async (job: DecodeJob) => {
     if (!job?.filePath) {
       throw new Error('Missing file path')
     }
-    response.result = await decodeWithCache(
-      job.filePath,
-      Boolean(job.analyzeKey),
-      Boolean(job.needWaveform),
-      job.waveformTargetRate,
-      Boolean(job.needRawWaveform),
-      job.rawTargetRate
-    )
+    response.result = await decodeWithCache(job)
   } catch (error) {
     response.error = (error as Error)?.message ?? String(error)
   }

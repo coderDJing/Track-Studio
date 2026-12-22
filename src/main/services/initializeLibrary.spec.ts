@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import fsExtra from 'fs-extra'
 import { initializeLibraryAtPath } from './initializeLibrary'
 import url, { setUserDataDir } from '../url'
 import store from '../store'
@@ -111,6 +112,18 @@ it('restores the active root and leaves the startup config intact on a late fail
   } finally {
     load.mockRestore()
   }
+})
+
+it('stops the reset and surfaces a locked directory instead of removing the remaining files', async () => {
+  const previous = store.databaseDir
+  const locked = Object.assign(new Error('Library directory in use'), { code: 'EBUSY' })
+  const remove = vi.spyOn(fsExtra, 'remove').mockRejectedValueOnce(locked)
+  await expect(initializeLibraryAtPath(target, { reset: true })).rejects.toBe(locked)
+  expect(remove).toHaveBeenCalledExactlyOnceWith(path.join(target, 'library'))
+  expect(await readFile(path.join(target, 'songFingerprint', 'songFingerprint.json'), 'utf8')).toBe(
+    '["candidate-only"]'
+  )
+  expect(store.databaseDir).toBe(previous)
 })
 
 it('surfaces a migration failure when no progress window is showing it', async () => {

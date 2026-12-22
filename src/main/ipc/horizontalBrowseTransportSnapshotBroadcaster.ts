@@ -1,4 +1,6 @@
 import mainWindow from '../window/mainWindow'
+import { reportCaughtError } from '../caughtError'
+import { TransportBindingLoadError } from './horizontalBrowseTransportBridge'
 import {
   HORIZONTAL_BROWSE_TRANSPORT_SNAPSHOT_EVENT,
   type HorizontalBrowseTransportSnapshot
@@ -25,7 +27,11 @@ export const broadcastHorizontalBrowseTransportSnapshot = (
   }
   try {
     targetWindow.webContents.send(HORIZONTAL_BROWSE_TRANSPORT_SNAPSHOT_EVENT, capturedSnapshot)
-  } catch {}
+  } catch (error) {
+    if (!targetWindow.isDestroyed() && !targetWindow.webContents.isDestroyed()) {
+      reportCaughtError('horizontal-browse-transport:send', error)
+    }
+  }
 }
 
 export const startHorizontalBrowseTransportSnapshotBroadcaster = (
@@ -39,7 +45,14 @@ export const startHorizontalBrowseTransportSnapshotBroadcaster = (
       if (!active && !lastBroadcastWasActive) return
       lastBroadcastWasActive = active
       broadcastHorizontalBrowseTransportSnapshot(snapshot)
-    } catch {}
+    } catch (error) {
+      if (error instanceof TransportBindingLoadError) {
+        // 加载失败已由 bridge 记录，停止轮询同一个无法加载的二进制。
+        stopHorizontalBrowseTransportSnapshotBroadcaster()
+      } else {
+        reportCaughtError('horizontal-browse-transport:snapshot', error)
+      }
+    }
   }, SNAPSHOT_BROADCAST_INTERVAL_MS)
 }
 

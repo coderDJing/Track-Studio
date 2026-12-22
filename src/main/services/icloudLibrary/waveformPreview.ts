@@ -3,11 +3,8 @@ import fs from 'node:fs/promises'
 import { constants } from 'node:fs'
 import path from 'node:path'
 import type { WaveformListPreviewData } from '../../../shared/waveformSurfaceCache'
-import {
-  buildWaveformSurfaceCacheDataFromUnifiedDisplay,
-  normalizeWaveformSurfaceData
-} from '../../../shared/waveformSurfaceCache'
-import { buildUnifiedDisplayWaveformDetailFromPersistedMixxx } from '../../../shared/unifiedDisplayWaveform'
+import { normalizeWaveformSurfaceData } from '../../../shared/waveformSurfaceCache'
+import { renderPersistedWaveform } from '../persistedWaveform'
 import * as LibraryCacheDb from '../../libraryCacheDb'
 import {
   audioName,
@@ -107,8 +104,7 @@ async function analyzedListPreview(file: string): Promise<WaveformListPreviewDat
       mtimeMs: info.mtimeMs
     })
     if (!waveform) return null
-    const unified = buildUnifiedDisplayWaveformDetailFromPersistedMixxx(waveform)
-    return buildWaveformSurfaceCacheDataFromUnifiedDisplay(unified)?.listPreview || null
+    return await renderPersistedWaveform(waveform, 'listPreview')
   } catch {
     return null
   }

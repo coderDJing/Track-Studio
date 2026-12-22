@@ -2,6 +2,7 @@ import type { ISettingConfig } from '../types/globals'
 import store from './store'
 import { getLibraryDb, initLibraryDb, getMetaValue, setMetaValue } from './libraryDb'
 import { log } from './log'
+import { reportCaughtError } from './caughtError'
 import { persistSettingConfig } from './settingsPersistence'
 import type { SqliteDatabase } from './libraryDb'
 import {
@@ -91,71 +92,36 @@ function isArrayEqual(a: string[] | null, b: string[] | null): boolean {
   return true
 }
 
-function readLibrarySettings(db: SqliteDatabase): Partial<LibrarySettingValues> {
+function readLibrarySettings(db: SqliteDatabase) {
   const result: Partial<LibrarySettingValues> = {}
-  try {
-    const modeRaw = getMetaValue(db, LIBRARY_SETTING_META_KEYS.fingerprintMode)
-    if (modeRaw) {
-      const parsed = parseStoredValue(modeRaw)
-      const mode = normalizeFingerprintMode(parsed)
-      if (mode) result.fingerprintMode = mode
+  const failed = new Set<keyof LibrarySettingValues>()
+  const read = (key: keyof LibrarySettingValues) => {
+    try {
+      const raw = getMetaValue(db, LIBRARY_SETTING_META_KEYS[key])
+      return raw === null ? undefined : parseStoredValue(raw)
+    } catch (error) {
+      failed.add(key)
+      reportCaughtError('library-settings:read:' + key, error)
+      return undefined
     }
-  } catch {}
+  }
 
-  try {
-    const audioRaw = getMetaValue(db, LIBRARY_SETTING_META_KEYS.audioExt)
-    if (audioRaw) {
-      const parsed = parseStoredValue(audioRaw)
-      const list = normalizeAudioExt(parsed)
-      if (list !== null) result.audioExt = list
-    }
-  } catch {}
-
-  try {
-    const persistRaw = getMetaValue(db, LIBRARY_SETTING_META_KEYS.persistSongFilters)
-    if (persistRaw) {
-      const parsed = parseStoredValue(persistRaw)
-      const flag = normalizePersistSongFilters(parsed)
-      if (flag !== null) result.persistSongFilters = flag
-    }
-  } catch {}
-
-  try {
-    const userKeyRaw = getMetaValue(db, LIBRARY_SETTING_META_KEYS.cloudSyncUserKey)
-    if (userKeyRaw !== null) {
-      const parsed = parseStoredValue(userKeyRaw)
-      const userKey = normalizeUserKey(parsed)
-      if (userKey !== null) result.cloudSyncUserKey = userKey
-    }
-  } catch {}
-
-  try {
-    const autoRaw = getMetaValue(db, LIBRARY_SETTING_META_KEYS.cloudSyncAutoEnabled)
-    if (autoRaw !== null) {
-      const parsed = parseStoredValue(autoRaw)
-      const flag = normalizeBooleanFlag(parsed)
-      if (flag !== null) result.cloudSyncAutoEnabled = flag
-    }
-  } catch {}
-
-  try {
-    const intervalRaw = getMetaValue(db, LIBRARY_SETTING_META_KEYS.cloudSyncAutoIntervalMs)
-    if (intervalRaw !== null) {
-      const parsed = parseStoredValue(intervalRaw)
-      result.cloudSyncAutoIntervalMs = normalizeCloudSyncAutoIntervalMs(parsed)
-    }
-  } catch {}
-
-  try {
-    const curatedRaw = getMetaValue(db, LIBRARY_SETTING_META_KEYS.curatedLibrarySyncEnabled)
-    if (curatedRaw !== null) {
-      const parsed = parseStoredValue(curatedRaw)
-      const flag = normalizeBooleanFlag(parsed)
-      if (flag !== null) result.curatedLibrarySyncEnabled = flag
-    }
-  } catch {}
-
-  return result
+  const mode = normalizeFingerprintMode(read('fingerprintMode'))
+  if (mode) result.fingerprintMode = mode
+  const audio = normalizeAudioExt(read('audioExt'))
+  if (audio !== null) result.audioExt = audio
+  const persist = normalizePersistSongFilters(read('persistSongFilters'))
+  if (persist !== null) result.persistSongFilters = persist
+  const userKey = normalizeUserKey(read('cloudSyncUserKey'))
+  if (userKey !== null) result.cloudSyncUserKey = userKey
+  const auto = normalizeBooleanFlag(read('cloudSyncAutoEnabled'))
+  if (auto !== null) result.cloudSyncAutoEnabled = auto
+  const interval = read('cloudSyncAutoIntervalMs')
+  if (interval !== undefined)
+    result.cloudSyncAutoIntervalMs = normalizeCloudSyncAutoIntervalMs(interval)
+  const curated = normalizeBooleanFlag(read('curatedLibrarySyncEnabled'))
+  if (curated !== null) result.curatedLibrarySyncEnabled = curated
+  return { result, failed }
 }
 
 function writeLibrarySettings(db: SqliteDatabase, values: Partial<LibrarySettingValues>): void {
@@ -205,7 +171,9 @@ function writeLibrarySettings(db: SqliteDatabase, values: Partial<LibrarySetting
         JSON.stringify(values.curatedLibrarySyncEnabled)
       )
     }
-  } catch {}
+  } catch (error) {
+    reportCaughtError('library-settings:write', error)
+  }
 }
 
 function getDbForCurrentLibrary(): SqliteDatabase | null {
@@ -422,7 +390,7 @@ export async function syncLibrarySettingsFromDb(
   const db = dirPath ? initLibraryDb(dirPath) : getLibraryDb()
   if (!db) return
   const current = pending ?? store.settingConfig
-  const dbValues = readLibrarySettings(db)
+  const { result: dbValues, failed } = readLibrarySettings(db)
   const toWrite: Partial<LibrarySettingValues> = {}
   let changed = false
 
@@ -515,6 +483,8 @@ export async function syncLibrarySettingsFromDb(
     }
   }
 
+  // 读失败不等于字段缺失，不能用当前配置覆盖尚未成功读取的曲库设置。
+  for (const key of failed) delete toWrite[key]
   if (Object.keys(toWrite).length > 0) {
     writeLibrarySettings(db, toWrite)
   }

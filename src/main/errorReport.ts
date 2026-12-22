@@ -1,13 +1,18 @@
-import fs = require('fs-extra')
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
 import store from './store'
 import { clearLogFileSync, getLogPath, log } from './log'
-import { persistSettingConfig } from './settingsPersistence'
+import {
+  persistSettingConfig,
+  persistSettingConfigSync,
+  queueSettingUpdate
+} from './settingsPersistence'
 import { fetchWithSystemProxy } from './fetchWithSystemProxy'
 import { resolveBaseUrl } from './serverDiscovery'
 
-// 正式阈值：累计运行 100 小时上报一次；失败后每 1 小时重试一次
 const USAGE_UPLOAD_THRESHOLD_MS = 100 * 60 * 60 * 1000
 const RETRY_THRESHOLD_MS = 60 * 60 * 1000
+const CHECKPOINT_MS = 5 * 60 * 1000
 const TICK_MS = 5000
 
 const ERROR_API = {
@@ -17,43 +22,47 @@ const ERROR_API = {
 
 let timer: NodeJS.Timeout | null = null
 let tickInFlight = false
+let unsavedMs = 0
 
-function getLogFilePath() {
-  return getLogPath()
-}
-
-async function readPendingLogText(): Promise<string> {
+// 上传期间还会有新日志。只移除服务端已确认的字节前缀，若文件已轮转则保留现有内容。
+// 本进程的日志追加是同步的，检查与原子替换之间不能让出事件循环。
+function acknowledgeUpload(file: string, uploaded: Buffer) {
+  const current = fs.readFileSync(file)
+  if (!current.subarray(0, uploaded.length).equals(uploaded)) return
+  const temporary = file + '.' + randomUUID() + '.tmp'
   try {
-    const file = getLogFilePath()
-    if (!(await fs.pathExists(file))) {
-      return ''
-    }
-    const stat = await fs.stat(file)
-    if (!stat.isFile() || stat.size <= 0) {
-      return ''
-    }
-    return await fs.readFile(file, 'utf8')
-  } catch (e) {
-    log.error('[errorReport] 读取日志失败', e)
-    return ''
+    fs.writeFileSync(temporary, current.subarray(uploaded.length), { flag: 'wx', mode: 0o600 })
+    fs.renameSync(temporary, file)
+  } finally {
+    fs.rmSync(temporary, { force: true })
   }
 }
 
 async function uploadLogText(text: string): Promise<boolean> {
   try {
     const baseUrl = await resolveBaseUrl()
+    if (!timer || !store.settingConfig.enableErrorReport) return false
     const res = await fetchWithSystemProxy(`${baseUrl}${ERROR_API.PATH}`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${ERROR_API.API_SECRET_KEY}`,
         'Content-Type': 'text/plain'
       },
-      body: text
+      body: text,
+      signal: AbortSignal.timeout(60_000)
     })
-    const json = (await res.json().catch(() => ({}))) as { success?: boolean }
+    const json = (await res.json().catch(() => null)) as {
+      success?: boolean
+      error?: unknown
+    } | null
     const ok = res.ok && json?.success === true
     if (!ok) {
-      log.error('[errorReport] 上报失败', { status: res.status, json })
+      // 只记录服务端错误码，不把代理返回的整段响应写进下一次上报。
+      const code =
+        typeof json?.error === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(json.error)
+          ? json.error
+          : 'INVALID_RESPONSE'
+      log.error('[errorReport] 上报失败', { status: res.status, code })
     }
     return ok
   } catch (e) {
@@ -62,78 +71,102 @@ async function uploadLogText(text: string): Promise<boolean> {
   }
 }
 
-async function persistSettings() {
+async function uploadPendingLog(): Promise<boolean> {
+  const file = getLogPath()
+  let pending: Buffer
   try {
-    await persistSettingConfig()
-  } catch (e) {
-    log.error('[errorReport] 持久化设置失败', e)
-  }
-}
-
-async function tryUploadOnce(trigger: 'auto' | 'manual'): Promise<boolean> {
-  const setting = store.settingConfig
-  const text = await readPendingLogText()
-  if (!text || !text.trim()) {
-    // 日志为空：自动触发时重置累计时长，避免每个 tick 都重复尝试
-    if (trigger === 'auto') {
-      setting.errorReportUsageMsSinceLastSuccess = 0
-      await persistSettings()
-    }
+    pending = await fs.promises.readFile(file)
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return true
+    log.error('[errorReport] 读取日志失败', error)
     return false
   }
-  const success = await uploadLogText(text)
-  if (success) {
-    setting.errorReportUsageMsSinceLastSuccess = 0
-    setting.errorReportRetryMsSinceLastFailure = -1
-    clearLogFileSync()
-    await persistSettings()
-    return true
+  const text = pending.toString('utf8')
+  if (!text.trim()) return true
+  if (!(await uploadLogText(text))) return false
+  try {
+    acknowledgeUpload(file, pending)
+  } catch (error) {
+    log.error('[errorReport] 清理已上传日志失败', error)
   }
-  // 失败进入重试窗口
-  setting.errorReportRetryMsSinceLastFailure = 0
-  await persistSettings()
-  return false
+  return true
+}
+
+async function checkpoint() {
+  await persistSettingConfig()
+  unsavedMs = 0
+}
+
+async function advanceClock() {
+  const setting = store.settingConfig
+  if (!timer || !setting.enableErrorReport) return false
+  if (!Number.isFinite(setting.errorReportUsageMsSinceLastSuccess)) {
+    setting.errorReportUsageMsSinceLastSuccess = 0
+  }
+  if (!Number.isFinite(setting.errorReportRetryMsSinceLastFailure)) {
+    setting.errorReportRetryMsSinceLastFailure = -1
+  }
+  setting.errorReportUsageMsSinceLastSuccess += TICK_MS
+  unsavedMs += TICK_MS
+  const retrying = setting.errorReportRetryMsSinceLastFailure >= 0
+  if (retrying) setting.errorReportRetryMsSinceLastFailure += TICK_MS
+  const due = retrying
+    ? setting.errorReportRetryMsSinceLastFailure >= RETRY_THRESHOLD_MS
+    : setting.errorReportUsageMsSinceLastSuccess >= USAGE_UPLOAD_THRESHOLD_MS
+  if (!due && unsavedMs % CHECKPOINT_MS === 0) await checkpoint()
+  return due
 }
 
 async function onTick() {
   if (tickInFlight) return
   tickInFlight = true
   try {
-    const setting = store.settingConfig
-    if (!setting.enableErrorReport) return
-
-    // 初始化字段
-    if (typeof setting.errorReportUsageMsSinceLastSuccess !== 'number') {
-      setting.errorReportUsageMsSinceLastSuccess = 0
-    }
-    if (typeof setting.errorReportRetryMsSinceLastFailure !== 'number') {
-      setting.errorReportRetryMsSinceLastFailure = -1
-    }
-
-    // 累计运行时长
-    setting.errorReportUsageMsSinceLastSuccess += TICK_MS
-
-    // 若失败重试窗口开启，则累计重试计时
-    if (setting.errorReportRetryMsSinceLastFailure >= 0) {
-      setting.errorReportRetryMsSinceLastFailure += TICK_MS
-      if (setting.errorReportRetryMsSinceLastFailure >= RETRY_THRESHOLD_MS) {
-        await tryUploadOnce('auto')
-      }
-      return
-    }
-
-    // 正常阈值触发
-    if (setting.errorReportUsageMsSinceLastSuccess >= USAGE_UPLOAD_THRESHOLD_MS) {
-      await tryUploadOnce('auto')
-    }
+    if (!(await queueSettingUpdate(advanceClock))) return
+    // 上传期间允许保存设置。完成后从主进程重新取当前配置，避免修改过期对象。
+    const success = await uploadPendingLog()
+    await queueSettingUpdate(async () => {
+      if (!timer || !store.settingConfig.enableErrorReport) return
+      const setting = store.settingConfig
+      if (success) setting.errorReportUsageMsSinceLastSuccess = 0
+      setting.errorReportRetryMsSinceLastFailure = success ? -1 : 0
+      await checkpoint()
+    })
+  } catch (error) {
+    log.error('[errorReport] 更新上报进度失败', error)
   } finally {
     tickInFlight = false
   }
 }
 
-function setup() {
-  if (timer) clearInterval(timer)
-  timer = setInterval(onTick, TICK_MS)
+function saveProgressSync() {
+  try {
+    persistSettingConfigSync()
+    unsavedMs = 0
+  } catch (error) {
+    log.error('[errorReport] 保存上报进度失败', error)
+  }
 }
 
-export default { setup }
+function setup(packagedVersion?: string) {
+  const setting = store.settingConfig
+  if (packagedVersion && packagedVersion !== setting.lastRunAppVersion) {
+    // 每行已记录版本。开启上报时，即使频繁升级 RC 也保留待上传日志及重试进度。
+    if (!setting.enableErrorReport) {
+      clearLogFileSync()
+      setting.errorReportUsageMsSinceLastSuccess = 0
+      setting.errorReportRetryMsSinceLastFailure = -1
+    }
+    setting.lastRunAppVersion = packagedVersion
+    saveProgressSync()
+  }
+  if (!timer) timer = setInterval(onTick, TICK_MS)
+}
+
+function stop() {
+  if (!timer) return
+  clearInterval(timer)
+  timer = null
+  if (unsavedMs > 0) saveProgressSync()
+}
+
+export default { setup, stop }

@@ -24,10 +24,7 @@ class QmKeyDetector {
         m_keyMode = std::make_unique<GetKeyMode>(config);
         const std::size_t windowSize = static_cast<std::size_t>(m_keyMode->getBlockSize());
         const std::size_t stepSize = static_cast<std::size_t>(m_keyMode->getHopSize());
-        m_ready = m_helper.initialize(windowSize, stepSize,
-                [this](double* pWindow, std::size_t) {
-                    return this->handleWindow(pWindow);
-                });
+        m_ready = m_helper.initialize(windowSize, stepSize);
     }
 
     bool isReady() const {
@@ -39,14 +36,15 @@ class QmKeyDetector {
             return false;
         }
         m_currentFrame += static_cast<std::int64_t>(frames);
-        return m_helper.processStereoSamples(interleaved, frames);
+        return m_helper.processStereoSamples(interleaved, frames,
+                [this](double* window) { return handleWindow(window); });
     }
 
     int finalize() {
         if (!m_ready) {
             return 0;
         }
-        m_helper.finalize();
+        m_helper.finalize([this](double* window) { return handleWindow(window); });
         return calculateGlobalKey();
     }
 

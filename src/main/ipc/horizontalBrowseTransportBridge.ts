@@ -190,16 +190,21 @@ type RustHorizontalBrowseTransportBinding = {
   horizontalBrowseTransportRecordingSnapshot?: () => HorizontalBrowseTransportRecordingStatus
 }
 
-let cachedBinding: RustHorizontalBrowseTransportBinding | null = null
+export class TransportBindingLoadError extends Error {}
+
+let cachedBinding: RustHorizontalBrowseTransportBinding | TransportBindingLoadError | null = null
 
 const resolveBinding = (): RustHorizontalBrowseTransportBinding => {
+  if (cachedBinding instanceof TransportBindingLoadError) throw cachedBinding
   if (cachedBinding) return cachedBinding
   try {
     cachedBinding = require('rust_package') as RustHorizontalBrowseTransportBinding
     return cachedBinding
   } catch (error) {
+    // A failed native import cannot be repaired by polling the same binary every 250 ms.
+    cachedBinding = new TransportBindingLoadError('rust_package unavailable', { cause: error })
     log.error('[horizontal-browse-transport] load rust_package failed', error)
-    return {}
+    throw cachedBinding
   }
 }
 

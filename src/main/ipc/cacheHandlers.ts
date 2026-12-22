@@ -1,4 +1,5 @@
 import { isAnalysisLocked } from '../services/analysisLocks'
+import { reportWaveformError } from '../caughtError'
 import { ipcMain } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { FIXED_MIXTAPE_STEM_MODE } from '../../shared/mixtapeStemMode'
@@ -36,14 +37,11 @@ import {
   normalizeTrackReanalysisSelection,
   resolveTrackReanalysisPlan
 } from '../../shared/trackReanalysisSelection'
-import {
-  buildUnifiedDisplayWaveformDetailFromPersistedMixxx,
-  type UnifiedDisplayWaveformDetailData
-} from '../../shared/unifiedDisplayWaveform'
-import {
-  buildWaveformSurfaceCacheDataFromUnifiedDisplay,
-  type WaveformGlobalOverviewData,
-  type WaveformListPreviewData
+import { renderPersistedWaveform } from '../services/persistedWaveform'
+import type { UnifiedDisplayWaveformDetailData } from '../../shared/unifiedDisplayWaveform'
+import type {
+  WaveformGlobalOverviewData,
+  WaveformListPreviewData
 } from '../../shared/waveformSurfaceCache'
 import { getAnalysisRuntimeDownloadState } from '../services/analysisRuntimeDownload'
 import { getBeatThisRuntimeAvailabilitySnapshot } from '../workers/beatThisRuntime'
@@ -175,7 +173,7 @@ export function registerCacheHandlers() {
     })
   }
 
-  const loadExternalUnifiedDisplayWaveform = async (
+  const loadExternalWaveform = async (
     filePath: string,
     stat: { size: number; mtimeMs: number },
     manualOnly = false
@@ -185,11 +183,7 @@ export function registerCacheHandlers() {
       if (entry?.info.externalWaveformPreference !== 'frkb-manual' || !entry.hasWaveform)
         return null
     }
-    const waveform = await LibraryCacheDb.loadExternalAnalysisWaveformCacheDataByFilePath(
-      filePath,
-      stat
-    )
-    return waveform ? buildUnifiedDisplayWaveformDetailFromPersistedMixxx(waveform) : null
+    return LibraryCacheDb.loadExternalAnalysisWaveformCacheDataByFilePath(filePath, stat)
   }
 
   const loadUnifiedDisplayWaveform = async (
@@ -209,7 +203,8 @@ export function registerCacheHandlers() {
       return null
     }
     if (!listRoot) {
-      const data = await loadExternalUnifiedDisplayWaveform(filePath, file.stat, options.manualOnly)
+      const waveform = await loadExternalWaveform(filePath, file.stat, options.manualOnly)
+      const data = await renderPersistedWaveform(waveform, 'detail')
       if (
         !data &&
         options.queueIfMissing &&
@@ -230,7 +225,8 @@ export function registerCacheHandlers() {
         await LibraryCacheDb.removeMixtapeRawWaveformCacheEntry(listRoot, filePath)
         return data
       }
-    } catch {
+    } catch (error) {
+      reportWaveformError('detail-cache', error)
       await LibraryCacheDb.removeUnifiedDisplayWaveformCacheEntry(listRoot, filePath)
     }
     await clearLegacyLargeWaveformCaches(listRoot, filePath)
@@ -259,12 +255,8 @@ export function registerCacheHandlers() {
     if (statResult.status === 'unavailable') return null
     try {
       if (!listRoot) {
-        const unified = await loadExternalUnifiedDisplayWaveform(
-          filePath,
-          statResult.stat,
-          options.manualOnly
-        )
-        return buildWaveformSurfaceCacheDataFromUnifiedDisplay(unified)?.listPreview || null
+        const waveform = await loadExternalWaveform(filePath, statResult.stat, options.manualOnly)
+        return await renderPersistedWaveform(waveform, 'listPreview')
       }
       if (options.manualOnly) return null
       const data = await LibraryCacheDb.loadWaveformListPreviewCacheData(
@@ -287,8 +279,8 @@ export function registerCacheHandlers() {
         queueSurfaceAnalysis(filePath, priority)
       }
       return null
-    } catch {
-      return null
+    } catch (error) {
+      return reportWaveformError('list-preview', error)
     }
   }
 
@@ -313,12 +305,8 @@ export function registerCacheHandlers() {
     if (statResult.status === 'unavailable') return null
     try {
       if (!listRoot) {
-        const unified = await loadExternalUnifiedDisplayWaveform(
-          filePath,
-          statResult.stat,
-          options.manualOnly
-        )
-        return buildWaveformSurfaceCacheDataFromUnifiedDisplay(unified)?.globalOverview || null
+        const waveform = await loadExternalWaveform(filePath, statResult.stat, options.manualOnly)
+        return await renderPersistedWaveform(waveform, 'globalOverview')
       }
       if (options.manualOnly) return null
       const data = await LibraryCacheDb.loadWaveformGlobalOverviewCacheData(
@@ -337,8 +325,8 @@ export function registerCacheHandlers() {
         queueSurfaceAnalysis(filePath, priority)
       }
       return null
-    } catch {
-      return null
+    } catch (error) {
+      return reportWaveformError('global-overview', error)
     }
   }
 
@@ -520,7 +508,7 @@ export function registerCacheHandlers() {
       const listRootRaw = typeof payload?.listRoot === 'string' ? payload.listRoot.trim() : ''
       const data = await loadUnifiedDisplayWaveform(filePath, parsePayloadListRoot(listRootRaw), {
         manualOnly: payload?.manualOnly === true
-      }).catch(() => null)
+      }).catch((error) => reportWaveformError('detail', error))
       return data ? { status: 'ready' as const, data } : { status: 'missing' as const, data: null }
     }
   )
@@ -555,7 +543,7 @@ export function registerCacheHandlers() {
       for (const filePath of normalizedPaths) {
         const data = await loadUnifiedDisplayWaveform(filePath, resolvedListRoot, {
           queueIfMissing: true
-        }).catch(() => null)
+        }).catch((error) => reportWaveformError('detail', error))
         items.push({ filePath, data })
       }
 
@@ -768,7 +756,8 @@ export function registerCacheHandlers() {
               data: stem.data ?? null
             }))
           })
-        } catch {
+        } catch (error) {
+          reportWaveformError('mixtape-stems', error)
           items.push({ sourceFilePath, stems: [] })
         }
       }

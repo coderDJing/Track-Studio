@@ -30,6 +30,10 @@ export type SetSyncSnapshot = {
   items: SetSyncItem[]
 }
 export type SetSyncResolution = 'local' | 'cloud'
+export type SetSyncEnableResult = {
+  enabled: boolean
+  error?: 'SET_SYNC_USER_KEY_REQUIRED'
+}
 export type SetSyncDecision = {
   resolution: SetSyncResolution
   conflictToken: string

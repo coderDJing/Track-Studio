@@ -398,6 +398,8 @@ export const buildRawWaveformColorProfile = (
   detailRate: number,
   colorRateDivisor: number
 ): RawWaveformColorProfile | null => {
+  const rawFrames = Math.floor(Math.min(rawData.loadedFrames ?? rawData.frames, rawData.frames))
+  if (!Number.isFinite(rawFrames) || rawFrames <= 0) return null
   const colorFrames = Math.max(
     1,
     Math.ceil(Math.max(1, frameCount) / Math.max(1, colorRateDivisor))
@@ -412,7 +414,6 @@ export const buildRawWaveformColorProfile = (
   const rawRate = Math.max(1, Number(rawData.rate) || 1)
   const safeDetailRate = Math.max(1, Number(detailRate) || 1)
   const divisor = Math.max(1, Math.floor(Number(colorRateDivisor) || 1))
-  const rawFrames = Math.max(1, Math.floor(Number(rawData.loadedFrames ?? rawData.frames) || 1))
   let hasProfile = false
 
   for (let index = 0; index < colorFrames; index += 1) {

@@ -122,6 +122,25 @@ beforeEach(() => {
   })
 })
 
+it('普通设置保存不会用旧的界面快照覆盖主进程上报进度', async () => {
+  const stale = {
+    ...mocks.store.settingConfig,
+    errorReportUsageMsSinceLastSuccess: 0,
+    errorReportRetryMsSinceLastFailure: -1,
+    lastRunAppVersion: 'old',
+    enableErrorReport: false
+  }
+  const progress = {
+    errorReportUsageMsSinceLastSuccess: 360000,
+    errorReportRetryMsSinceLastFailure: 5000,
+    lastRunAppVersion: 'current'
+  }
+  Object.assign(mocks.store.settingConfig, progress)
+  await invoke('setSetting', stale)
+  expect(mocks.store.settingConfig).toMatchObject({ ...progress, enableErrorReport: false })
+  expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining(progress))
+})
+
 describe('cloud sync userKey lifecycle', () => {
   it('SET 上传占用同步队列时，保存未修改的密钥立即成功', async () => {
     mocks.setSyncEnabled = true

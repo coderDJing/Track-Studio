@@ -27,6 +27,7 @@ import { migrateLibrarySchemaToV38 } from '../librarySchemaV37Migration'
 import { migrateLibrarySchemaV38ToV39 } from '../librarySchemaV38Migration'
 import { migrateLibrarySchemaV39ToV40 } from '../librarySchemaV40Migration'
 import { log } from '../log'
+import { reportCaughtError } from '../caughtError'
 import { cleanOrphanDataOnStartup } from '../services/orphanDataCleanup'
 import { clearLibraryStemSessionCacheOnStartup } from '../services/libraryStemSessionCache'
 import { restartCloudSyncScheduler } from '../cloudSyncScheduler'
@@ -83,7 +84,8 @@ const prepareDatabase = async (coldStart: boolean): Promise<void> => {
       startupWindow.closeWindow()
       return
     }
-  } catch (_e) {
+  } catch (error) {
+    reportCaughtError('library-startup:check', error)
     startupWindow.setStage('selecting-library')
     openLibrarySetupWindow({
       mode: 'required',
@@ -152,7 +154,9 @@ const prepareDatabase = async (coldStart: boolean): Promise<void> => {
         await writeManifest(store.settingConfig.databaseUrl, app.getVersion())
       }
       await ensureManifestMinVersion(store.settingConfig.databaseUrl, app.getVersion())
-    } catch {}
+    } catch (error) {
+      reportCaughtError('library-startup:manifest', error)
+    }
     const proceed = await ensureLegacyMigration(store.settingConfig.databaseUrl)
     if (!proceed) {
       startupWindow.closeWindow()
@@ -207,6 +211,7 @@ const prepareDatabase = async (coldStart: boolean): Promise<void> => {
       startupWindow.closeWindow()
       return
     }
+    reportCaughtError('library-startup:open', error)
     openLibrarySetupWindow({
       mode: 'required',
       errorHint: {

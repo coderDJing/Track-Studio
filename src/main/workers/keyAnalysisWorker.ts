@@ -289,7 +289,7 @@ const decodeSongEnergyPcmForFile = async (filePath: string): Promise<DecodedBeat
   })
 }
 
-const analyzeKeyForFile = (
+export const analyzeKeyForFile = (
   filePath: string,
   options: StructureWorkerOptions & {
     fastAnalysis: boolean
@@ -336,6 +336,9 @@ const analyzeKeyForFileInternal = async (
   const result: KeyResultPayload = {}
   const needsKey = Boolean(options.needsKey)
   const needsBpm = Boolean(options.needsBpm) && getBeatThisRuntimeAvailabilitySnapshot() !== false
+  // The worker can discover a missing runtime after the main process has queued this job.
+  // Keep the BPM failure explicit so dependent work cannot consume a stale or missing grid.
+  if (options.needsBpm && !needsBpm) result.bpmError = 'Beat This! Python runtime not available'
   const needsWaveform = Boolean(options.needsWaveform)
   const needsEnergy = Boolean(options.needsEnergy)
   const needsStructure = Boolean(options.needsStructure)
@@ -437,7 +440,7 @@ const analyzeKeyForFileInternal = async (
         detail: analyzePlanDetail
       })
       const analyzeStartAt = Date.now()
-      let hasAnalysisError = false
+      let hasAnalysisError = Boolean(result.bpmError)
 
       if (needsKey) {
         reportDiagnosticPhase?.('key:native-start')
@@ -675,14 +678,9 @@ const analyzeKeyForFileInternal = async (
       reusableNativeLibavWaveformDecoded = releaseAnalysisPcm(reusableNativeLibavWaveformDecoded)
     }
 
-    if (needsEnergy && !(needsBpm && result.bpmError)) {
+    if (needsEnergy && !result.bpmError) {
       reportDiagnosticPhase?.('energy:start')
       try {
-        if (!energyDecoded) {
-          reportDiagnosticPhase?.('decode:energy-pcm')
-          energyDecoded = await decodeSongEnergyPcmForFile(filePath)
-        }
-        if (!energyDecoded) throw new Error('missing 32 kHz mono PCM for song energy analyzer')
         const cachedGridProjection = projectSongBeatGridMapV2ToFixedGrid(options.cachedBeatGridMap)
         const analyzedEnergyGrid = normalizeSongEnergyBeatGrid(result.bpm, result.firstBeatMs)
         const cachedEnergyGrid = normalizeSongEnergyBeatGrid(
@@ -703,6 +701,11 @@ const analyzeKeyForFileInternal = async (
         if (dynamicAudioGridMap && !dynamicDefinition) {
           throw new Error('dynamic song energy requires a validated timeline grid')
         }
+        if (!energyDecoded) {
+          reportDiagnosticPhase?.('decode:energy-pcm')
+          energyDecoded = await decodeSongEnergyPcmForFile(filePath)
+        }
+        if (!energyDecoded) throw new Error('missing 32 kHz mono PCM for song energy analyzer')
         if (dynamicDefinition) {
           const decodedAudioSec = energyDecoded.totalFrames / energyDecoded.sampleRate
           if (Math.abs(decodedAudioSec - dynamicDefinition.durationAudioSec) > 0.25) {
@@ -777,10 +780,10 @@ const analyzeKeyForFileInternal = async (
     return result
   } finally {
     reportDiagnosticPhase?.('job:release-leftover-pcm')
-    beatGridDecoded = releaseAnalysisPcm(beatGridDecoded)
-    energyDecoded = releaseAnalysisPcm(energyDecoded)
-    decoded = releaseAnalysisPcm(decoded)
-    reusableNativeLibavWaveformDecoded = releaseAnalysisPcm(reusableNativeLibavWaveformDecoded)
+    releaseAnalysisPcm(beatGridDecoded)
+    releaseAnalysisPcm(energyDecoded)
+    releaseAnalysisPcm(decoded)
+    releaseAnalysisPcm(reusableNativeLibavWaveformDecoded)
     requestAnalysisMemoryReclaim()
   }
 }

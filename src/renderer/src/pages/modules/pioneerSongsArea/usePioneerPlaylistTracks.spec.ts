@@ -9,6 +9,9 @@ import type { IPioneerPlaylistTrack, ISongInfo } from '../../../../../types/glob
 
 vi.mock('@renderer/stores/runtime', () => ({ useRuntimeStore: () => ({}) }))
 vi.mock('@renderer/utils/mitt', () => ({ default: { emit: vi.fn() } }))
+const alert = vi.hoisted(() => vi.fn())
+vi.mock('@renderer/components/confirmDialog', () => ({ default: alert }))
+vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
 
 import { usePioneerPlaylistTracks } from './usePioneerPlaylistTracks'
 import { REKORDBOX_COLLECTION_PLAYLIST_ID } from '@shared/djLibraryCollection'
@@ -32,7 +35,44 @@ describe('DJ playlist track revision cache', () => {
   afterEach(() => {
     clearRekordboxSourceCache(sourceCacheKey)
     clearRekordboxSourceCache('rekordbox-collection-test')
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('explains OneLibrary corruption on open and leaves the visible list alone during refresh', async () => {
+    const invoke = vi.fn().mockRejectedValue(new Error('ONE_LIBRARY_DATABASE_CORRUPT'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+    const originalTracks = shallowRef<IPioneerPlaylistTrack[]>([])
+    const selectedRowKeys = ref<string[]>([])
+    const { loadPlaylistTracks, refreshPlaylistTracks } = usePioneerPlaylistTracks({
+      selectedSourceCacheKey: computed(() => 'usb::damaged'),
+      selectedPlaylistId: computed(() => 2),
+      selectedSourceKind: computed(() => 'usb'),
+      selectedExternalKind: computed(() => null),
+      selectedSourceRootPath: computed(() => 'E:/'),
+      selectedLibraryType: computed(() => 'oneLibrary'),
+      originalTracks,
+      visibleSongs: ref<ISongInfo[]>([]),
+      loading: ref(false),
+      selectedRowKeys,
+      applyFiltersAndSorting: vi.fn(),
+      isCurrentPlaylistLoadTarget: () => true,
+      emitPioneerSongsAreaLog: vi.fn()
+    })
+    await loadPlaylistTracks()
+    expect(alert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: ['library.oneLibraryDatabaseCorrupt']
+      })
+    )
+    const rows = [track('Existing')]
+    originalTracks.value = rows
+    selectedRowKeys.value = [rows[0].rowKey]
+    await expect(refreshPlaylistTracks()).rejects.toThrow('ONE_LIBRARY_DATABASE_CORRUPT')
+    expect(alert).toHaveBeenCalledOnce()
+    expect(originalTracks.value).toBe(rows)
+    expect(selectedRowKeys.value).toEqual([rows[0].rowKey])
   })
 
   it('opens a large Rekordbox collection without hydrating every grid or probing audio', async () => {

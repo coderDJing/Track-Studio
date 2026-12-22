@@ -252,6 +252,7 @@
     "ejectUsbDriveInvalidPath": "未找到可弹出的 U 盘路径。",
     "neteaseLibrary": "网易云音乐",
     "engineDjUnsupportedSmartlist": "当前版本无法读取这个智能歌单的规则，可在 Engine DJ 中查看。",
+    "oneLibraryDatabaseCorrupt": "无法读取歌单。U 盘上的 OneLibrary 数据库（exportLibrary.db）可能已损坏。请先备份 U 盘，再用 rekordbox 检查曲库或重新导出。",
     "djExportMissingAudio": "歌单中有音频文件缺失，请定位文件后重新写入。",
     "engineDjLibrary": "Engine DJ 库",
     "engineDjLoadingPlaylistTree": "正在读取 Engine DJ 库歌单树...",

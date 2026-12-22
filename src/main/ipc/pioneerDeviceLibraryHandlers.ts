@@ -1,4 +1,5 @@
 import { resolveDeviceWaveformStyle } from '../services/pioneerDeviceLibrary/waveformStyle'
+import { onSenderDestroyed } from './senderLifecycle'
 import path from 'node:path'
 import {
   usbRecovery,
@@ -159,7 +160,7 @@ export function registerPioneerDeviceLibraryHandlers() {
           sender.send('pioneer-device-library:inspect-sync-progress', id, progress)
       }
       inspections.set(key, cancelFlag)
-      sender.once('destroyed', cancel)
+      const detach = onSenderDestroyed(sender, cancel)
       try {
         const drives = await listPioneerRemovableDrives()
         if (Atomics.load(cancelFlag, 0)) return null
@@ -176,7 +177,7 @@ export function registerPioneerDeviceLibraryHandlers() {
         if (Atomics.load(cancelFlag, 0)) return null
         throw error
       } finally {
-        sender.removeListener('destroyed', cancel)
+        detach()
         inspections.delete(key)
       }
     }

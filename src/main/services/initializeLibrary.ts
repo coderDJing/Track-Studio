@@ -2,6 +2,7 @@ import { app, type BrowserWindow } from 'electron'
 import fs = require('fs-extra')
 import path = require('path')
 import store from '../store'
+import { reportCaughtError } from '../caughtError'
 import { initDatabaseStructure } from '../initDatabase'
 import FingerprintStore from '../fingerprintStore'
 import {
@@ -129,29 +130,17 @@ export const initializeLibraryAtPath = async (
   }
 
   if (options?.reset === true) {
-    try {
-      stopCuratedLibraryLiveSync()
-      await cancelCuratedLibrarySync()
-    } catch {}
+    stopCuratedLibraryLiveSync()
+    await cancelCuratedLibrarySync()
     stopLibraryTreeWatcher()
     closeLibraryDb()
-    try {
-      await fs.remove(path.join(dirPath, 'library'))
-    } catch {}
-    try {
-      await fs.remove(path.join(dirPath, 'songFingerprint'))
-    } catch {}
-    try {
-      await fs.remove(path.join(dirPath, 'FRKB.database.frkbdb'))
-    } catch {}
-    try {
-      await fs.remove(getLibraryDbPath(dirPath))
-    } catch {}
   } else if (store.databaseDir && store.databaseDir !== dirPath) {
     try {
       stopCuratedLibraryLiveSync()
       await cancelCuratedLibrarySync()
-    } catch {}
+    } catch (error) {
+      reportCaughtError('library-switch:cancel-sync', error)
+    }
     stopLibraryTreeWatcher()
     closeLibraryDb()
   }
@@ -180,6 +169,14 @@ export const initializeLibraryAtPath = async (
   }
   let committed = false
   try {
+    if (options?.reset === true) {
+      // fs.remove 允许目标不存在。其他错误必须交给 library-setup:init 和向导，
+      // 不能在清理失败后继续删除其余文件或把残留的旧库当成新库。
+      await fs.remove(path.join(dirPath, 'library'))
+      await fs.remove(path.join(dirPath, 'songFingerprint'))
+      await fs.remove(path.join(dirPath, 'FRKB.database.frkbdb'))
+      await fs.remove(databasePath)
+    }
     const initResult = await initDatabaseStructure(dirPath, {
       createSamples: options?.createSamples !== false
     })

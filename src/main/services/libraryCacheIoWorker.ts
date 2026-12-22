@@ -4,10 +4,15 @@ import store from '../store'
 import { resolveMainWorkerPath } from '../workerPath'
 import { SetPackageError, type SetPackageAssetEntry } from './setPackage/manifest'
 import type { updateSongCacheEntry } from './songCacheMaintenance'
+import type { buildPersistedWaveformView, PersistedWaveformRequest } from './persistedWaveform'
 import type { ExportTrackWaveformsParams } from './setPackage/waveformTransfer'
 import type { TrackCacheTransferContext, TrackCacheTransferParams } from './trackCacheTransfer'
 
 type CacheIoOperations = {
+  'render-waveform': {
+    params: PersistedWaveformRequest
+    result: ReturnType<typeof buildPersistedWaveformView>
+  }
   'transfer-core': { params: TrackCacheTransferParams; result: TrackCacheTransferContext | null }
   'transfer-track': { params: TrackCacheTransferParams; result: void }
   'update-song-cache': { params: Parameters<typeof updateSongCacheEntry>; result: boolean }

@@ -877,7 +877,7 @@ interface ISettingConfig {
   lastSeenWhatsNewVersion?: string
   // 若上次拉取失败，需要下次继续尝试的版本号
   pendingWhatsNewForVersion?: string
-  // 上次启动的应用版本（用于升级后清理旧日志）
+  // 上次启动的应用版本（仅关闭上报时在升级后清理旧日志）
   lastRunAppVersion?: string
   // 旧版让用户自建 AcoustID 应用时保存的应用密钥，查询不再读取
   acoustIdClientKey?: string

@@ -76,7 +76,7 @@ const resolveAttackByte = (height: number, previousHeight: number, previousSmoot
 
 export const buildUnifiedDisplayWaveformDetailFromMixxx = (
   source: UnifiedDisplayWaveformBuildSource,
-  rawColorSource: RawWaveformColorSource
+  rawColorSource: RawWaveformColorSource | null
 ): UnifiedDisplayWaveformDetailData | null => {
   const duration = Math.max(0, Number(source?.duration) || 0)
   const sampleRate = Math.max(0, Number(source?.sampleRate) || 0)
@@ -95,7 +95,9 @@ export const buildUnifiedDisplayWaveformDetailFromMixxx = (
     Math.max(1, Math.ceil(detailFrames / UNIFIED_DISPLAY_WAVEFORM_BODY_RATE_DIVISOR))
   )
   const overviewHeight = new Uint8Array(overviewFrames)
-  const colorProfile = buildRawWaveformColorProfile(rawColorSource, detailFrames, detailRate, 1)
+  const colorProfile = rawColorSource
+    ? buildRawWaveformColorProfile(rawColorSource, detailFrames, detailRate, 1)
+    : null
   const colorIndex = colorProfile?.colorIndex?.length
     ? colorProfile.colorIndex
     : new Uint8Array(detailFrames).fill(3)
@@ -187,16 +189,8 @@ export const buildUnifiedDisplayWaveformDetailFromMixxx = (
 export const buildUnifiedDisplayWaveformDetailFromPersistedMixxx = (
   source: PersistedMixxxWaveformBuildSource
 ): UnifiedDisplayWaveformDetailData | null => {
-  const empty = new Float32Array(0)
-  const detail = buildUnifiedDisplayWaveformDetailFromMixxx(source, {
-    rate: 1,
-    frames: 0,
-    loadedFrames: 0,
-    minLeft: empty,
-    maxLeft: empty,
-    minRight: empty,
-    maxRight: empty
-  })
+  // The persisted bands below already contain the colors. There is no PCM to transform.
+  const detail = buildUnifiedDisplayWaveformDetailFromMixxx(source, null)
   if (!detail) return null
 
   const sourceFrames = Math.min(

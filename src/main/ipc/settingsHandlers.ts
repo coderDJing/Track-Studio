@@ -75,6 +75,10 @@ export function registerSettingsHandlers(deps: Dependencies) {
       const normalizedSetting = {
         ...setting,
         windowsContextMenuSignature: previousSettings.windowsContextMenuSignature,
+        // 上报计时由主进程推进，设置面板打开时的快照可能早已过期。
+        errorReportUsageMsSinceLastSuccess: previousSettings.errorReportUsageMsSinceLastSuccess,
+        errorReportRetryMsSinceLastFailure: previousSettings.errorReportRetryMsSinceLastFailure,
+        lastRunAppVersion: previousSettings.lastRunAppVersion,
         // userKey 只能由 cloudSync/config/save 校验后修改，不能被 renderer 的旧设置覆盖。
         cloudSyncUserKey: store.settingConfig.cloudSyncUserKey,
         // 全局快捷键跟随主进程注册结果，普通设置保存不改变它们。

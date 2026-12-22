@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import path from 'node:path'
-import { attachPioneerPlaylistRuntime } from './tree'
+import { attachPioneerPlaylistRuntime, loadPioneerPlaylistTracksByDrivePath } from './tree'
+import { readOneLibraryPlaylistTracks } from './oneLibraryDb'
 import {
   readPioneerBeatGridsInWorker,
   readPioneerCuesInWorker,
@@ -9,7 +10,9 @@ import {
 import type { IPioneerPlaylistTrack } from '../../../types/globals'
 
 vi.mock('../../log', () => ({ log: { error: vi.fn() } }))
-vi.mock('./deviceDetection', () => ({ probePioneerDeviceLibraryRoot: vi.fn() }))
+vi.mock('./deviceDetection', () => ({
+  probePioneerDeviceLibraryRoot: async () => ({ oneLibraryDbPath: 'exportLibrary.db' })
+}))
 vi.mock('./oneLibraryDb', () => ({
   OneLibraryPlaylistNotFoundError: class extends Error {},
   readOneLibraryPlaylistTracks: vi.fn(),
@@ -57,6 +60,20 @@ const makeTrack = (): IPioneerPlaylistTrack => ({
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(readPioneerBeatGridsInWorker).mockResolvedValue({ total: 1 })
+})
+
+it('distinguishes a damaged OneLibrary database from other failures without returning empty rows', async () => {
+  const read = vi.mocked(readOneLibraryPlaylistTracks)
+  read.mockImplementationOnce(() => {
+    throw new Error('database disk image is malformed')
+  })
+  const load = () => loadPioneerPlaylistTracksByDrivePath(fixtureRoot, 11, 'oneLibrary')
+  await expect(load()).rejects.toThrow('ONE_LIBRARY_DATABASE_CORRUPT')
+  const other = new Error('Drive removed')
+  read.mockImplementationOnce(() => {
+    throw other
+  })
+  await expect(load()).rejects.toBe(other)
 })
 
 describe('strict cue runtime attachment', () => {

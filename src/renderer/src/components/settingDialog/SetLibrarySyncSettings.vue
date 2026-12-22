@@ -5,7 +5,7 @@ import bubbleBoxTrigger from '../bubbleBoxTrigger.vue'
 import confirm from '../confirmDialog'
 import SetLibrarySyncConflicts from './SetLibrarySyncConflicts.vue'
 import { t } from '@renderer/utils/translate'
-import type { SetSyncResolution, SetSyncStatus } from '@shared/setLibrarySync'
+import type { SetSyncEnableResult, SetSyncResolution, SetSyncStatus } from '@shared/setLibrarySync'
 
 const enabled = ref(false)
 const busy = ref(false)
@@ -125,22 +125,20 @@ async function changeEnabled(value: boolean) {
     typeof HTMLElement !== 'undefined' &&
     activeElement instanceof HTMLElement &&
     activeElement.id === 'set-library-cloud-sync'
-  const previous = enabled.value
   enabledRevision += 1
-  enabled.value = value
   busy.value = true
   error.value = ''
   try {
-    const result: { enabled: boolean } = await window.electron.ipcRenderer.invoke(
+    const result: SetSyncEnableResult = await window.electron.ipcRenderer.invoke(
       'setLibrarySync/setEnabled',
       value
     )
-    if (mounted) enabled.value = result.enabled
-  } catch (e) {
     if (mounted) {
-      enabled.value = previous
-      error.value = String(e)
+      enabled.value = result.enabled
+      error.value = result.error || ''
     }
+  } catch (e) {
+    if (mounted) error.value = String(e)
   } finally {
     busy.value = false
     if (mounted) {

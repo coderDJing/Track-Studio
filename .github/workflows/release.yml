@@ -826,6 +826,13 @@ jobs:
             node_name="$(basename "$node_file")"
             node_arches="$(lipo -archs "$node_file" 2>/dev/null || true)"
 
+            # 旧版 macOS 的系统 libc++ 缺少此析构函数，构建机上能加载也不能保证兼容。
+            imports="$(nm -arch all -u "$node_file")"
+            if grep -Fq '__ZNSt3__117bad_function_callD1Ev' <<< "$imports"; then
+              echo "::error::$node_name 仍依赖旧版 macOS 不提供的 std::bad_function_call 析构函数。"
+              exit 1
+            fi
+
             # 1) 不能依赖构建机的绝对路径。
             #    build.rs 会把 Homebrew 的 libvpx 等动态库写进 install_name，
             #    那些路径在用户机器上不存在，模块加载会直接失败。

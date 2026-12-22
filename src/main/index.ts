@@ -7,7 +7,6 @@ import { app, BrowserWindow, ipcMain, nativeTheme, protocol } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import {
   log,
-  getLogPath,
   clearLogFileSync,
   configureLogTransports,
   openLogFile,
@@ -257,45 +256,6 @@ const ensurePrimaryWindowVisible = async (): Promise<void> => {
   processExternalOpenQueue()
 }
 
-const maybeClearLogAfterUpgrade = () => {
-  try {
-    if (is.dev) {
-      clearLogFileSync()
-      return
-    }
-
-    const currentVersion = app.getVersion()
-    const setting = store.settingConfig
-    const lastVersion =
-      typeof setting.lastRunAppVersion === 'string' ? String(setting.lastRunAppVersion || '') : ''
-    const logPath = getLogPath()
-    const hasLogFile = fs.pathExistsSync(logPath)
-    let logHasContent = false
-    if (hasLogFile) {
-      try {
-        logHasContent = fs.statSync(logPath).size > 0
-      } catch {
-        logHasContent = false
-      }
-    }
-    const isVersionChanged = !!lastVersion && lastVersion !== currentVersion
-    const shouldClearOnUnknownVersion = !lastVersion && logHasContent
-    if (isVersionChanged || shouldClearOnUnknownVersion) {
-      clearLogFileSync()
-      // 清理旧日志后重置上报计时，避免空日志重复触发
-      setting.errorReportUsageMsSinceLastSuccess = 0
-      setting.errorReportRetryMsSinceLastFailure = -1
-    }
-    if (lastVersion !== currentVersion) {
-      setting.lastRunAppVersion = currentVersion
-      store.settingConfig = setting
-      persistSettingConfigSync(setting)
-    }
-  } catch (error) {
-    log.error('[upgrade] 清理旧日志失败', error)
-  }
-}
-
 protocol.registerSchemesAsPrivileged([
   {
     scheme: PREVIEW_PROTOCOL,
@@ -348,6 +308,7 @@ if (devInstanceLock) {
   process.on('exit', releaseDevInstanceLock)
 }
 
+if (gotTheLock && is.dev) clearLogFileSync()
 const ffmpegPath = resolveBundledFfmpegPath()
 process.env.FRKB_FFMPEG_PATH = ffmpegPath
 void ensureExecutableOnMac(ffmpegPath)
@@ -356,8 +317,7 @@ loadInitialSettings()
 if (is.dev && devInstanceLock?.isPrimaryInstance && devRuntime?.userDataDir) {
   startDevExternalOpenHandoffWatcher(devRuntime.userDataDir)
 }
-maybeClearLogAfterUpgrade()
-errorReport.setup()
+if (gotTheLock) errorReport.setup(is.dev ? undefined : app.getVersion())
 registerWhatsNewHandlers()
 registerPlaybackForegroundActivityHandlers()
 registerLibraryMergeHandlers()
@@ -417,6 +377,7 @@ let appRuntimeCleanupDone = false
 const cleanupAppRuntimeResources = () => {
   if (appRuntimeCleanupDone) return
   appRuntimeCleanupDone = true
+  errorReport.stop()
   stopCloudSyncScheduler()
   stopSetLibrarySync()
   stopCuratedLibraryLiveSync()

@@ -6,8 +6,7 @@ import path from 'node:path'
 import * as LibraryCacheDb from '../../libraryCacheDb'
 import { findSongListRoot } from '../cacheMaintenance'
 import { decodeAudioShared } from '../audioDecodePool'
-import { buildUnifiedDisplayWaveformDetailFromPersistedMixxx } from '../../../shared/unifiedDisplayWaveform'
-import { buildWaveformSurfaceCacheDataFromUnifiedDisplay } from '../../../shared/waveformSurfaceCache'
+import { renderPersistedWaveform } from '../persistedWaveform'
 
 export async function loadEngineExportOverview(filePath: string) {
   const fileStat = await stat(filePath)
@@ -20,12 +19,15 @@ export async function loadEngineExportOverview(filePath: string) {
     )
     if (cached) return cached
   }
-  const overview = (await decodedSurfaces(filePath, fileStat))?.globalOverview
+  const overview = await renderPersistedWaveform(
+    await loadBands(filePath, fileStat),
+    'globalOverview'
+  )
   if (!overview) throw new Error('无法生成 Engine DJ 波形：' + path.basename(filePath))
   return overview
 }
 
-async function decodedSurfaces(filePath: string, fileStat: Stats) {
+async function loadBands(filePath: string, fileStat: Stats) {
   const cached = await LibraryCacheDb.loadExternalAnalysisWaveformCacheDataByFilePath(
     filePath,
     fileStat
@@ -41,8 +43,7 @@ async function decodedSurfaces(filePath: string, fileStat: Stats) {
         traceLabel: 'desktopLibraryWaveform'
       })
     ).mixxxWaveformData
-  const detail = waveform && buildUnifiedDisplayWaveformDetailFromPersistedMixxx(waveform)
-  return buildWaveformSurfaceCacheDataFromUnifiedDisplay(detail)
+  return waveform
 }
 
 const previews = new Map<string, { stamp: string; data: Promise<WaveformListPreviewData | null> }>()
@@ -71,7 +72,7 @@ export async function desktopAudioPreview(filePath: string) {
         )
         if (cached) return cached
       }
-      return (await decodedSurfaces(filePath, fileStat))?.listPreview ?? null
+      return renderPersistedWaveform(await loadBands(filePath, fileStat), 'listPreview')
     })()
     if (previews.size >= 128) previews.delete(previews.keys().next().value!)
     previews.set(key, { stamp, data })

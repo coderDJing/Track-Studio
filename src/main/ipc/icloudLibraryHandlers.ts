@@ -1,4 +1,5 @@
 import { watch as watchDirectory, type FSWatcher } from 'node:fs'
+import { onSenderDestroyed } from './senderLifecycle'
 import { createIcloudMetadataCache, nativeCoverReader } from '../services/icloudLibrary/metadata'
 import { createIcloudWaveformPreviewCache } from '../services/icloudLibrary/waveformPreview'
 import { createFolderChildInspector } from '../services/icloudLibrary/folderChildren'
@@ -358,7 +359,7 @@ export function registerIcloudLibraryHandlers() {
     })
     if (!observed.has(owner)) {
       observed.add(owner)
-      event.sender.once('destroyed', () => {
+      onSenderDestroyed(event.sender, () => {
         stopWatch(owner)
         observed.delete(owner)
       })

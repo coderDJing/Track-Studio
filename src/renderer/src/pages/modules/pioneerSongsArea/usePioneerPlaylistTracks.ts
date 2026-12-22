@@ -560,12 +560,20 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
         error
       })
       if (preserveView) throw error
-      if (String(error).includes('ENGINE_SMARTLIST_RULES_UNSUPPORTED')) {
+      const message = String(error)
+      const readError = message.includes('ENGINE_SMARTLIST_RULES_UNSUPPORTED')
+        ? 'library.engineDjUnsupportedSmartlist'
+        : message.includes('ONE_LIBRARY_DATABASE_CORRUPT')
+          ? 'library.oneLibraryDatabaseCorrupt'
+          : null
+      if (readError) {
         await confirm({
           title: t('common.error'),
-          content: [t('library.engineDjUnsupportedSmartlist')],
+          content: [t(readError)],
           confirmShow: false
         })
+        if (requestToken !== playlistTracksRequestToken) return
+        if (!params.isCurrentPlaylistLoadTarget(sourceCacheKey, playlistId)) return
       }
       if (!params.originalTracks.value.length) {
         params.originalTracks.value = []

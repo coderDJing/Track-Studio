@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { onSenderDestroyed } from './senderLifecycle'
 import { runSetPreflight } from '../services/setPreflight'
 
 export function registerSetPreflightHandlers() {
@@ -9,7 +10,7 @@ export function registerSetPreflightHandlers() {
     const job = new AbortController()
     const abort = () => job.abort()
     jobs.set(key, job)
-    sender.once('destroyed', abort)
+    const detach = onSenderDestroyed(sender, abort)
     try {
       return await runSetPreflight(uuid, runId, job.signal, (event) => {
         if (!sender.isDestroyed()) sender.send('setList:preflight-progress', event)
@@ -19,7 +20,7 @@ export function registerSetPreflightHandlers() {
       throw error
     } finally {
       jobs.delete(key)
-      sender.removeListener('destroyed', abort)
+      detach()
     }
   })
   ipcMain.handle('setList:preflight-cancel', ({ sender }, runId: string) =>

@@ -4,6 +4,8 @@ import { Worker } from 'node:worker_threads'
 import { log } from '../log'
 import { resolveMainWorkerPath } from '../workerPath'
 import type { MixxxWaveformData } from '../waveformCodec'
+import type { UnifiedDisplayWaveformDetailData } from '../../shared/unifiedDisplayWaveform'
+import type { WaveformSurfaceCacheData } from '../../shared/waveformSurfaceCache'
 import { isMissingFileDecodeError } from './decodeErrorUtils'
 
 export type SharedRawWaveformData = {
@@ -33,6 +35,11 @@ type DecodeAudioMetrics = {
   cacheStore?: 'stored' | 'skipped-no-key' | 'skipped-empty-pcm' | 'skipped-invalid-pcm'
 }
 
+export type PlaybackWaveform = {
+  detail: UnifiedDisplayWaveformDetailData
+  surfaces: WaveformSurfaceCacheData
+}
+
 type DecodeAudioResult = {
   pcmData: Buffer
   sampleRate: number
@@ -41,6 +48,7 @@ type DecodeAudioResult = {
   decoderBackend?: string
   mixxxWaveformData?: MixxxWaveformData | null
   rawWaveformData?: SharedRawWaveformData | null
+  playbackWaveform?: PlaybackWaveform | null
   keyText?: string
   keyError?: string
   metrics?: DecodeAudioMetrics
@@ -49,6 +57,7 @@ type DecodeAudioResult = {
 type DecodeAudioPriority = 'high' | 'normal' | 'low'
 
 type DecodeAudioOptions = {
+  needPlaybackWaveform?: boolean
   analyzeKey?: boolean
   needWaveform?: boolean
   waveformTargetRate?: number
@@ -63,6 +72,7 @@ type DecodeAudioOptions = {
 
 type WorkerJob = {
   jobId: number
+  needPlaybackWaveform: boolean
   filePath: string
   analyzeKey: boolean
   needWaveform: boolean
@@ -301,6 +311,7 @@ class AudioDecodeWorkerPool {
       const job: WorkerJob = {
         jobId,
         filePath,
+        needPlaybackWaveform: Boolean(options.needPlaybackWaveform),
         analyzeKey: Boolean(options.analyzeKey),
         needWaveform: Boolean(options.needWaveform),
         waveformTargetRate: options.waveformTargetRate,
@@ -456,6 +467,7 @@ class AudioDecodeWorkerPool {
       worker.postMessage({
         jobId: job.jobId,
         filePath: job.filePath,
+        needPlaybackWaveform: job.needPlaybackWaveform,
         analyzeKey: job.analyzeKey,
         needWaveform: job.needWaveform,
         waveformTargetRate: job.waveformTargetRate,
@@ -503,13 +515,17 @@ const getDecodePool = () => {
 }
 
 const isCoreOnlyRequest = (options: DecodeAudioOptions) =>
-  !options.analyzeKey && !options.needWaveform && !options.needRawWaveform
+  !options.analyzeKey &&
+  !options.needWaveform &&
+  !options.needRawWaveform &&
+  !options.needPlaybackWaveform
 
 const hasKeyAnalysisResult = (result: DecodeAudioResult) =>
   typeof result.keyText === 'string' || typeof result.keyError === 'string'
 
 const canReuseInflightResult = (options: DecodeAudioOptions, result: DecodeAudioResult) => {
   if (options.analyzeKey && !hasKeyAnalysisResult(result)) return false
+  if (options.needPlaybackWaveform && !result.playbackWaveform) return false
   if (options.needWaveform && !result.mixxxWaveformData) return false
   if (
     options.needWaveform &&

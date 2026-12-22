@@ -1,4 +1,5 @@
 import { app, ipcMain } from 'electron'
+import type { SetSyncEnableResult } from '../../shared/setLibrarySync'
 import {
   cancelSetLibrarySync,
   clearSetLibrarySyncConflicts,
@@ -14,9 +15,11 @@ export function registerSetLibrarySyncIpc(): void {
     enabled: isSetLibrarySyncEnabled(),
     status: getSetLibrarySyncStatus()
   }))
-  ipcMain.handle('setLibrarySync/setEnabled', (_event, value: unknown) => {
+  ipcMain.handle('setLibrarySync/setEnabled', (_event, value: unknown): SetSyncEnableResult => {
     if (typeof value !== 'boolean') throw new Error('SET_SYNC_INVALID_ENABLED')
-    if (value && !setSyncUserKey()) throw new Error('SET_SYNC_USER_KEY_REQUIRED')
+    if (value && !setSyncUserKey()) {
+      return { enabled: isSetLibrarySyncEnabled(), error: 'SET_SYNC_USER_KEY_REQUIRED' }
+    }
     setSetLibrarySyncEnabled(value)
     if (value) void enqueueSetLibrarySync()
     else {

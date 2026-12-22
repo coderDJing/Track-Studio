@@ -584,10 +584,22 @@ export async function loadPioneerPlaylistTracksByDrivePath(
 
   let loaded: PioneerPlaylistTrackLoadResult
   if (libraryType === 'oneLibrary') {
-    loaded =
-      historyId === null
-        ? readOneLibraryPlaylistTracks(databasePath, safePlaylistId, false, options)
-        : readOneLibraryPlaylistTracks(databasePath, historyId, true)
+    try {
+      loaded =
+        historyId === null
+          ? readOneLibraryPlaylistTracks(databasePath, safePlaylistId, false, options)
+          : readOneLibraryPlaylistTracks(databasePath, historyId, true)
+    } catch (error) {
+      // Label only failures from the USB database, never errors from the local overlay.
+      if (
+        error instanceof Error &&
+        (('code' in error && error.code === 'SQLITE_CORRUPT') ||
+          error.message.includes('database disk image is malformed'))
+      ) {
+        throw new Error(`ONE_LIBRARY_DATABASE_CORRUPT: ${error.message}`, { cause: error })
+      }
+      throw error
+    }
   } else {
     const result =
       historyId === null

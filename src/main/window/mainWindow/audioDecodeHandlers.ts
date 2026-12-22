@@ -2,6 +2,7 @@ import { ipcMain, type BrowserWindow } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { log } from '../../log'
+import { reportWaveformError } from '../../caughtError'
 import { findSongListRoot } from '../../services/cacheMaintenance'
 import { enqueueKeyAnalysis, isKeyAnalysisPathQueued } from '../../services/keyAnalysisQueue'
 import { shouldEnqueuePlayingAnalysis } from '../../services/keyAnalysis/playingQueuePolicy'
@@ -14,15 +15,7 @@ import { createStageDiagnostics } from '../../services/stageDiagnostics'
 import * as LibraryCacheDb from '../../libraryCacheDb'
 import { applyLiteDefaults, buildLiteSongInfo } from '../../services/songInfoLite'
 import { isInRecordingLibraryAbsPath } from '../../recordingLibraryService'
-import { COMPACT_VISUAL_WAVEFORM_COLOR_RAW_RATE } from '../../../shared/compactVisualWaveform'
-import {
-  buildUnifiedDisplayWaveformDetailFromMixxx,
-  UNIFIED_DISPLAY_WAVEFORM_DETAIL_RATE
-} from '../../../shared/unifiedDisplayWaveform'
-import {
-  buildWaveformSurfaceCacheDataFromUnifiedDisplay,
-  type WaveformGlobalOverviewData
-} from '../../../shared/waveformSurfaceCache'
+import type { WaveformGlobalOverviewData } from '../../../shared/waveformSurfaceCache'
 
 type DecodeRequestOptions = {
   analysisAuthority?: 'frkb'
@@ -78,7 +71,9 @@ export function registerAudioDecodeHandlers(getWindow: () => BrowserWindow | nul
       const permitsFrkbAnalysis =
         options?.analysisAuthority === 'frkb' && options?.suppressFrkbWaveformData !== true
       const sharedGrid = permitsFrkbAnalysis
-        ? await loadSharedSongGridDefinition(filePath).catch(() => null)
+        ? await loadSharedSongGridDefinition(filePath).catch((error) =>
+            reportWaveformError('playback-grid', error)
+          )
         : null
       const needsGridAnalysis =
         permitsFrkbAnalysis &&
@@ -109,17 +104,14 @@ export function registerAudioDecodeHandlers(getWindow: () => BrowserWindow | nul
       const shouldBuildUnifiedDisplayWaveform = !compactVisualWaveformData && Boolean(listRoot)
       const result = await decodeAudioShared(filePath, {
         analyzeKey: false,
-        needWaveform: shouldBuildUnifiedDisplayWaveform,
-        waveformTargetRate: UNIFIED_DISPLAY_WAVEFORM_DETAIL_RATE,
-        needRawWaveform: shouldBuildUnifiedDisplayWaveform,
-        rawTargetRate: COMPACT_VISUAL_WAVEFORM_COLOR_RAW_RATE,
+        needPlaybackWaveform: shouldBuildUnifiedDisplayWaveform,
         fileStat: stat,
         traceLabel: 'readSongFile',
         priority: 'high',
         queueKey: 'readSongFile',
         replaceQueued: true
       })
-      if (shouldBuildUnifiedDisplayWaveform && result.mixxxWaveformData && listRoot && stat) {
+      if (shouldBuildUnifiedDisplayWaveform && result.playbackWaveform && listRoot && stat) {
         const cachedEntry = await LibraryCacheDb.loadSongCacheEntry(listRoot, filePath)
         if (!cachedEntry) {
           const info = applyLiteDefaults(buildLiteSongInfo(filePath), filePath)
@@ -129,33 +121,17 @@ export function registerAudioDecodeHandlers(getWindow: () => BrowserWindow | nul
             info
           })
         }
-        const unified = result.rawWaveformData
-          ? buildUnifiedDisplayWaveformDetailFromMixxx(
-              result.mixxxWaveformData,
-              result.rawWaveformData
-            )
-          : null
-        const surfaceData = buildWaveformSurfaceCacheDataFromUnifiedDisplay(unified)
-        compactVisualWaveformData = surfaceData?.globalOverview ?? null
+        const { detail, surfaces } = result.playbackWaveform
+        compactVisualWaveformData = surfaces.globalOverview
         await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(listRoot, filePath)
         await LibraryCacheDb.removeWaveformCacheEntry(listRoot, filePath)
-        if (unified && surfaceData) {
-          await LibraryCacheDb.upsertUnifiedDisplayWaveformCacheEntry(
-            listRoot,
-            filePath,
-            { size: stat.size, mtimeMs: stat.mtimeMs },
-            unified
-          )
-          await LibraryCacheDb.upsertWaveformSurfaceCacheEntry(
-            listRoot,
-            filePath,
-            { size: stat.size, mtimeMs: stat.mtimeMs },
-            surfaceData
-          )
-        } else {
-          await LibraryCacheDb.removeUnifiedDisplayWaveformCacheEntry(listRoot, filePath)
-          await LibraryCacheDb.removeWaveformSurfaceCacheEntry(listRoot, filePath)
-        }
+        await LibraryCacheDb.upsertUnifiedDisplayWaveformCacheEntry(
+          listRoot,
+          filePath,
+          stat,
+          detail
+        )
+        await LibraryCacheDb.upsertWaveformSurfaceCacheEntry(listRoot, filePath, stat, surfaces)
       }
       const diagnostics = createStageDiagnostics('playback-decode-perf', {
         eventName: 'readSongFile',

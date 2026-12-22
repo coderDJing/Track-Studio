@@ -68,7 +68,7 @@ const resolveBucketRange = (sourceFrames: number, targetIndex: number, targetFra
   return { start, end }
 }
 
-const buildSurfaceData = (
+export const buildWaveformSurfaceFromUnifiedDisplay = (
   kind: WaveformSurfaceKind,
   data: UnifiedDisplayWaveformDetailData
 ): WaveformSurfaceData | null => {
@@ -162,8 +162,8 @@ export const buildWaveformSurfaceCacheDataFromUnifiedDisplay = (
   data: UnifiedDisplayWaveformDetailData | null | undefined
 ): WaveformSurfaceCacheData | null => {
   if (!data) return null
-  const listPreview = buildSurfaceData('listPreview', data)
-  const globalOverview = buildSurfaceData('globalOverview', data)
+  const listPreview = buildWaveformSurfaceFromUnifiedDisplay('listPreview', data)
+  const globalOverview = buildWaveformSurfaceFromUnifiedDisplay('globalOverview', data)
   if (!listPreview || !globalOverview) return null
   return {
     listPreview: listPreview as WaveformListPreviewData,
