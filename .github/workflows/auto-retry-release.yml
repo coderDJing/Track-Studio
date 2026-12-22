@@ -1,0 +1,46 @@
+name: Retry macOS runner allocation
+run-name: 'Retry macOS allocation for ${{ github.event.workflow_run.head_branch || inputs.tag }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Resume a failed release tag using the same retry limits
+        type: string
+        required: true
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.path == '.github/workflows/release.yml')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # 同通道只允许一个等待任务，只有 Release 的新标签校验能抢占它。
+    concurrency:
+      group: retry-macos-${{ contains(github.event.workflow_run.head_branch || inputs.tag, '-') && 'rc' || 'stable' }}
+      cancel-in-progress: false
+    steps:
+      - name: Load retry policy from the default branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Re-run only an unassigned macOS job and its dependents
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/retry-release-macos.mjs retry

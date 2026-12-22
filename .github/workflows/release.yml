@@ -8,18 +8,20 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release-${{ startsWith(github.ref, 'refs/tags/') && (contains(github.ref_name, '-') && 'rc' || 'stable') || format('dispatch-{0}', github.ref_name) }}
-  cancel-in-progress: true
+  # 新版本抢占同通道旧版本。旧运行的重试即使同时入队，也不能反过来取消新版本。
+  cancel-in-progress: ${{ github.run_attempt == '1' }}
 
 jobs:
   validate_release_tag:
-    if: >-
-      ${{
-        github.event_name == 'workflow_dispatch' ||
-        startsWith(github.ref, 'refs/tags/')
-      }}
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    # 与重试等待任务共用通道，新标签开始校验时直接取消旧等待。
+    concurrency:
+      group: retry-macos-${{ startsWith(github.ref, 'refs/tags/') && (contains(github.ref_name, '-') && 'rc' || 'stable') || format('dispatch-{0}', github.ref_name) }}
+      cancel-in-progress: ${{ github.run_attempt == '1' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -43,11 +45,7 @@ jobs:
 
   typecheck:
     needs: [validate_release_tag]
-    if: >-
-      ${{
-        github.event_name == 'workflow_dispatch' ||
-        startsWith(github.ref, 'refs/tags/')
-      }}
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -77,11 +75,7 @@ jobs:
 
   build_win:
     needs: [validate_release_tag]
-    if: >-
-      ${{
-        github.event_name == 'workflow_dispatch' ||
-        startsWith(github.ref, 'refs/tags/')
-      }}
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -399,15 +393,18 @@ jobs:
 
   build_ffmpeg_mac_x64:
     needs: [validate_release_tag]
-    if: >-
-      ${{
-        github.event_name == 'workflow_dispatch' ||
-        startsWith(github.ref, 'refs/tags/')
-      }}
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: macos-15-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - &check_release_retry
+        name: Check that this retry is still the latest release in its channel
+        if: github.run_attempt != '1' && startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/retry-release-macos.mjs check
 
       # Intel macOS has no Homebrew bottle for `ffmpeg`, so `brew install ffmpeg`
       # compiles FFmpeg and its dependency tree from source on every run: 1-2
@@ -478,16 +475,14 @@ jobs:
           path: dist/ffmpeg-x64-dev
 
   build_mac:
-    if: >-
-      ${{
-        github.event_name == 'workflow_dispatch' ||
-        startsWith(github.ref, 'refs/tags/')
-      }}
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: macos-latest
     needs: [validate_release_tag, build_ffmpeg_mac_x64]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - *check_release_retry
 
       - name: Setup PNPM
         uses: pnpm/action-setup@v4
@@ -1071,6 +1066,8 @@ jobs:
           sparse-checkout: |
             .github/scripts
             .github/release-notes
+
+      - *check_release_retry
 
       - name: Download Windows artifacts
         uses: actions/download-artifact@v8
