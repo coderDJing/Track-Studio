@@ -5,10 +5,14 @@ import type { ISongInfo } from 'src/types/globals'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { AudioEditClip } from '@shared/audioEditTimeline'
 import { formatPlayerTime } from '@shared/playerTime'
-import { resolveSongStructureTimeline } from '@shared/songStructureTimeline'
+import {
+  resolveSongStructureTimeline,
+  type ResolvedSongStructureTimeline
+} from '@shared/songStructureTimeline'
 
 const props = defineProps<{
   song: ISongInfo | null
+  timeline?: ResolvedSongStructureTimeline
   currentSeconds: number
   durationSeconds: number
   audioEditClips?: readonly AudioEditClip[]
@@ -19,12 +23,14 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const resolvedTimeline = computed(() =>
-  resolveSongStructureTimeline({
-    song: props.song,
-    durationSeconds: props.durationSeconds,
-    audioEditClips: props.audioEditClips
-  })
+const resolvedTimeline = computed(
+  () =>
+    props.timeline ??
+    resolveSongStructureTimeline({
+      song: props.song,
+      durationSeconds: props.durationSeconds,
+      audioEditClips: props.audioEditClips
+    })
 )
 const totalSeconds = computed(() => resolvedTimeline.value.durationSec)
 

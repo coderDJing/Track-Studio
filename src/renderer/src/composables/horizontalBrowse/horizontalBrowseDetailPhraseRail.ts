@@ -1,10 +1,9 @@
 import { computed } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import type { AudioEditClip } from '@shared/audioEditTimeline'
-import {
-  resolveSongStructureTimeline,
-  type ResolvedSongStructureSection
-} from '@shared/songStructureTimeline'
+import type { ResolvedSongStructureSection } from '@shared/songStructureTimeline'
+import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
+import { useHorizontalBrowsePhraseTimeline } from './horizontalBrowsePhraseTimeline'
 import { HORIZONTAL_BROWSE_DETAIL_PLAYHEAD_RATIO } from './horizontalBrowseWaveform.constants'
 
 type ReadonlyValue<T> = Readonly<{ value: T }>
@@ -150,19 +149,14 @@ type HorizontalBrowseDetailPhraseOverlayParams = {
   song: () => ISongInfo | null
   durationSeconds: () => number
   audioEditClips: () => readonly AudioEditClip[] | null | undefined
+  previewGrid?: () => SongBeatGridMapV2 | null
   viewport: ReadonlyValue<{ startSec: number; durationSec: number }>
 }
 
 export const useHorizontalBrowseDetailPhraseOverlay = (
   params: HorizontalBrowseDetailPhraseOverlayParams
 ) => {
-  const resolvedTimeline = computed(() =>
-    resolveSongStructureTimeline({
-      song: params.song(),
-      durationSeconds: params.durationSeconds(),
-      audioEditClips: params.audioEditClips()
-    })
-  )
+  const resolvedTimeline = useHorizontalBrowsePhraseTimeline(params)
 
   const hasDetailPhrases = computed(() => resolvedTimeline.value.sections.length > 0)
 

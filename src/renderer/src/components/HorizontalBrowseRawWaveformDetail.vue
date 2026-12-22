@@ -18,6 +18,7 @@ import {
   HORIZONTAL_BROWSE_DETAIL_ZOOM_STEP_FACTOR
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseWaveform.constants'
 import { useHorizontalBrowseGridToolbar } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseGridToolbar'
+import { useHorizontalBrowseGridShiftPhase } from '@renderer/composables/horizontalBrowse/horizontalBrowseGridShiftPhase'
 import { useMixtapeBeatAlignGridAdjust } from '@renderer/components/mixtapeBeatAlignGridAdjust'
 import { useMixtapeBeatAlignMetronome } from '@renderer/components/mixtapeBeatAlignMetronome'
 import {
@@ -111,7 +112,6 @@ const waveformTempoScalerBackRef = ref<HTMLDivElement | null>(null)
 const overlayTempoScalerRef = ref<HTMLDivElement | null>(null)
 const overlayTempoScalerBackRef = ref<HTMLDivElement | null>(null)
 const previewPlaying = ref(false)
-const localGridShiftPhaseOffsetSec = ref(0)
 const playbackSyncRevision = computed(() =>
   Math.max(0, Math.floor(Number(props.playbackSyncRevision) || 0))
 )
@@ -183,9 +183,18 @@ const resolveWaveformRenderStyle = () =>
       : 'columns'
 const resolveDetailDeck = () => (props.direction === 'up' ? 'top' : 'bottom')
 
+const gridShiftPhase = useHorizontalBrowseGridShiftPhase({
+  filePath: () => props.song?.filePath,
+  linked: () => presentationLinkedGridActive.value,
+  previewGrid: () => previewBeatGridMap.value,
+  alignPausedPreview: () => {
+    if (!previewPlaying.value || dragging.value)
+      previewStartSec.value = resolvePlaybackAlignedStart(resolveWaveformCurrentSeconds())
+  }
+})
 const resolveWaveformCurrentSeconds = () =>
   normalizePreviewTimelineSeconds(
-    (Number(props.currentSeconds) || 0) + localGridShiftPhaseOffsetSec.value
+    (Number(props.currentSeconds) || 0) + gridShiftPhase.offsetSec.value
   )
 const resolveWaveformPlaybackRate = () => Math.max(0.25, Number(props.playbackRate) || 1)
 const resolveWaveformDensityPlaybackRate = () =>
@@ -237,7 +246,7 @@ const {
 } = presentationState
 
 const usbGridEditing = usePioneerUsbGridEditing({
-  applyPlaybackPhaseCompensation: (deltaMs) => applyLocalGridShiftPhaseCompensation(deltaMs),
+  applyPlaybackPhaseCompensation: gridShiftPhase.apply,
   song: () => props.song,
   previewBpm,
   previewFirstBeatMs,
@@ -361,7 +370,7 @@ const {
   stableWaveformSource: resolveCanvasStableWaveformSource,
   stableRenderRevision: () => stableRenderRevision.value,
   linkedGridActive: () => presentationLinkedGridActive.value || props.sharedPlaybackClock === true,
-  phaseAwareScrollReuse: () => Math.abs(localGridShiftPhaseOffsetSec.value) > 0.000001,
+  phaseAwareScrollReuse: () => Math.abs(gridShiftPhase.offsetSec.value) > 0.000001,
   onPreparingPreviewTimeScale: (timeScale, renderTargetIndex) => {
     liveTempoPreviewController.prepareBuffer(renderTargetIndex, timeScale)
   },
@@ -381,27 +390,6 @@ presentationState.setLastAppliedPreviewTimeScale(
   Math.max(0.25, Number(resolvePreviewTimeScale()) || 1)
 )
 
-const applyLocalGridShiftPhaseCompensation = (deltaMs: number) => {
-  const deltaSec = Number(deltaMs) / 1000
-  if (!Number.isFinite(deltaSec) || Math.abs(deltaSec) <= 0) return
-  localGridShiftPhaseOffsetSec.value += deltaSec
-  if (!previewPlaying.value || dragging.value) {
-    const compensatedSeconds = resolveWaveformCurrentSeconds()
-    previewStartSec.value = resolvePlaybackAlignedStart(compensatedSeconds)
-  }
-}
-watch(presentationLinkedGridActive, (active) => {
-  if (!active && localGridShiftPhaseOffsetSec.value !== 0) {
-    localGridShiftPhaseOffsetSec.value = 0
-  }
-})
-watch(
-  () => props.sharedPlaybackClock,
-  (active) => {
-    // 独立滚动的 Worker 需要收到一次带共用时间戳的新请求。
-    if (active && !resolveCanvasStableWaveformSource() && !dragging.value) scheduleDraw()
-  }
-)
 const scrubPreview = useHorizontalBrowseWaveformScrubPreview({
   dragging,
   immediate: () => presentationLinkedDragActive.value,
@@ -578,7 +566,7 @@ const {
   clampPreviewStart,
   getPreviewPlaybackSec: resolveWaveformCurrentSeconds,
   schedulePreviewDraw: scheduleGridOverlayDraw,
-  applyPlaybackPhaseCompensation: applyLocalGridShiftPhaseCompensation,
+  applyPlaybackPhaseCompensation: gridShiftPhase.apply,
   downbeatBeatInterval: PREVIEW_DOWNBEAT_BEAT_INTERVAL,
   dynamicGridEdit: dynamicBeatGridEdit
 })
@@ -742,7 +730,7 @@ const {
   currentSeconds: () => props.currentSeconds,
   compactVisualWaveformActive,
   previewStartSec,
-  localGridShiftPhaseOffsetSec,
+  clearLocalGridShiftPhaseOffset: gridShiftPhase.clear,
   waveformPlaybackActive: () => waveformPlaybackActive.value,
   linkedGridVisualPending: () => presentationLinkedGridVisualPending.value,
   normalizePreviewTimelineSeconds,
@@ -891,9 +879,7 @@ const { loadWaveform, invalidateLoad } = useHorizontalBrowseRawWaveformSourceLoa
   compactVisualWaveformActive,
   previewStartSec,
   clearPendingLocalGridSignature,
-  clearLocalGridShiftPhaseOffset: () => {
-    localGridShiftPhaseOffsetSec.value = 0
-  },
+  clearLocalGridShiftPhaseOffset: gridShiftPhase.clear,
   clearDragReleaseHandoff: dragReleaseHandoff.clear,
   clearPersistTimer,
   clearPlaybackStableFrameRenderTimer,
@@ -1053,6 +1039,7 @@ const { overlayViewport, audioEditSelectionStyle, audioEditInsertedStyles, audio
 const { hasDetailPhrases, detailPhraseSegments, detailPhraseBoundaries } =
   useHorizontalBrowseDetailPhraseOverlay({
     song: () => props.song,
+    previewGrid: () => (props.deferGridPersist ? null : previewBeatGridMap.value),
     durationSeconds: resolvePreviewDurationSec,
     audioEditClips: () => props.audioEditClips,
     viewport: overlayViewport
@@ -1071,6 +1058,7 @@ const reanchorActiveDrag = (anchorSec: number) => {
 
 defineExpose(
   createHorizontalBrowseRawWaveformDetailExpose({
+    confirmGridShift: gridShiftPhase.confirm,
     setLiveTempoPreviewRate: liveTempoPreviewController.setPlaybackRate,
     setDownbeatLineAtPlayhead,
     shiftGrid,

@@ -782,7 +782,11 @@ const {
   resolveDeckSong,
   setDeckSong,
   syncDeckDefaultCue,
-  setDeckBeatGridToNative: (deck, payload) => nativeTransport.setBeatGrid(deck, payload),
+  setDeckBeatGridToNative: async (deck, payload) => {
+    const snapshot = await nativeTransport.setBeatGrid(deck, payload)
+    resolveDetailRef(deck)?.confirmGridShift?.(payload)
+    return snapshot
+  },
   assignSongToDeck: requestSongForDeck
 })
 

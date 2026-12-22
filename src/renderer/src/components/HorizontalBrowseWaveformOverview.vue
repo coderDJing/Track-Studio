@@ -35,6 +35,7 @@ import {
   resolveWaveformTimelineTickThemeVariant
 } from '@renderer/components/waveformTimelineTicks'
 import { resolveUsableSongStructure } from '@shared/songStructure'
+import { useHorizontalBrowsePhraseTimeline } from '@renderer/composables/horizontalBrowse/horizontalBrowsePhraseTimeline'
 import {
   resolveAudioEditPlanDuration,
   type AudioEditClip,
@@ -126,6 +127,12 @@ const totalSeconds = computed(() => {
     normalizedStructure.value?.durationSec ||
     0
   )
+})
+
+const phraseTimeline = useHorizontalBrowsePhraseTimeline({
+  song: () => props.song ?? null,
+  durationSeconds: () => totalSeconds.value,
+  audioEditClips: () => overviewEditClips.value
 })
 
 const playheadLeft = computed(() => {
@@ -759,6 +766,7 @@ onUnmounted(() => {
     </div>
     <PlayerStructureRail
       class="overview-waveform__structure"
+      :timeline="phraseTimeline"
       :song="props.song ?? null"
       :current-seconds="props.currentSeconds ?? 0"
       :duration-seconds="totalSeconds"

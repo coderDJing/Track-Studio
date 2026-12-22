@@ -265,6 +265,17 @@ export const useHorizontalBrowseRawWaveformDetailLifecycle = (
   watchHorizontalBrowseDetailPlaybackPosition(params.playbackPositionWatch)
 
   watch(
+    () => props.sharedPlaybackClock,
+    (active) => {
+      // 独立滚动的 Worker 需要收到一次带共用时间戳的新请求。
+      const playback = params.playbackToggleWatch
+      if (active && !playback.resolveStableWaveformSource() && !playback.dragging.value) {
+        params.scheduleDraw()
+      }
+    }
+  )
+
+  watch(
     () => [Number(props.seekRevision) || 0, Number(props.seekTargetSeconds) || 0] as const,
     ([revision, targetSeconds]) => {
       if (!revision) return

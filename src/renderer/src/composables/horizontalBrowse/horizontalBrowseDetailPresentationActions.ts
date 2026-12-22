@@ -18,7 +18,7 @@ type HorizontalBrowseDetailPresentationActionsParams = {
   currentSeconds: () => number | undefined
   compactVisualWaveformActive: Ref<boolean>
   previewStartSec: Ref<number>
-  localGridShiftPhaseOffsetSec: Ref<number>
+  clearLocalGridShiftPhaseOffset: () => void
   waveformPlaybackActive: () => boolean
   linkedGridVisualPending: () => boolean
   normalizePreviewTimelineSeconds: (seconds: number) => number
@@ -230,7 +230,7 @@ export const createHorizontalBrowseDetailPresentationActions = (
           : null
       }
     }
-    params.localGridShiftPhaseOffsetSec.value = 0
+    params.clearLocalGridShiftPhaseOffset()
     params.syncGridStateFromSong()
     params.syncVisualGridStateFromPreview()
     applyIncomingPreviewTimeScale(false)

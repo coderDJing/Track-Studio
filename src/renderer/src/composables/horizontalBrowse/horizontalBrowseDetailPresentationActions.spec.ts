@@ -15,7 +15,7 @@ describe('双轨时间标尺与 Sync 事务', () => {
       currentSeconds: () => 60,
       compactVisualWaveformActive: ref(true),
       previewStartSec,
-      localGridShiftPhaseOffsetSec: ref(0),
+      clearLocalGridShiftPhaseOffset: vi.fn(),
       waveformPlaybackActive: () => true,
       linkedGridVisualPending: () => true,
       normalizePreviewTimelineSeconds: (seconds) => seconds,

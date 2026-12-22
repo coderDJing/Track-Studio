@@ -1,4 +1,5 @@
 import type { ComputedRef, InjectionKey } from 'vue'
+import type { HorizontalBrowseTransportBeatGridInput } from '@shared/horizontalBrowseTransport'
 import type { HorizontalBrowseGridShiftOptions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseGridToolbar'
 import type { RekordboxBeatGridEntry, SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import type {
@@ -24,6 +25,7 @@ export type SharedDetailZoomState = {
 export type DeckCuePanelMode = 'memory' | 'hot-cue'
 
 export type HorizontalBrowseDeckDetailLaneExpose = {
+  confirmGridShift?: (grid: HorizontalBrowseTransportBeatGridInput) => void
   setDownbeatLineAtPlayhead?: () => void
   shiftGridLargeLeft?: (options?: HorizontalBrowseGridShiftOptions) => void
   shiftGridSmallLeft?: (options?: HorizontalBrowseGridShiftOptions) => void

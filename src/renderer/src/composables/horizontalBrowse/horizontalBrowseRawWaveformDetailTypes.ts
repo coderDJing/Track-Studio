@@ -1,6 +1,7 @@
 import type { HorizontalBrowseGridShiftOptions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseGridToolbar'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
 import type { AudioEditClip } from '@shared/audioEditTimeline'
+import type { HorizontalBrowseTransportBeatGridInput } from '@shared/horizontalBrowseTransport'
 import type { RekordboxBeatGridEntry, SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 import type { HorizontalBrowseGridToolbarState } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseGridToolbar'
 import type { HorizontalBrowseScrubPreviewPayload } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseWaveformScrubPreview'
@@ -99,6 +100,7 @@ export type HorizontalBrowseRawWaveformDetailEmit = {
 }
 
 export type HorizontalBrowseRawWaveformDetailExpose = {
+  confirmGridShift: (grid: HorizontalBrowseTransportBeatGridInput) => void
   setDownbeatLineAtPlayhead: () => void
   shiftGridSmallLeft: (options?: HorizontalBrowseGridShiftOptions) => void
   shiftGridLargeLeft: (options?: HorizontalBrowseGridShiftOptions) => void
