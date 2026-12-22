@@ -71,7 +71,7 @@ import {
   countCuratedLibraryAudioFiles,
   scanCuratedLibraryForSync,
   type CuratedLocalFile,
-  type CuratedLocalNode
+  type CuratedLocalScan
 } from './scan'
 import { findCuratedLibraryNode, sameCloudParentUuid } from './paths'
 import {
@@ -374,7 +374,7 @@ const rememberPushConflicts = (
 }
 
 const buildPushOps = (
-  local: Awaited<ReturnType<typeof scanCuratedLibraryForSync>>,
+  local: CuratedLocalScan,
   snapshot: Awaited<ReturnType<typeof pullCuratedSnapshot>>,
   retainCloudIds: { files: Set<string>; nodes: Set<string> },
   lastSnapshot: CuratedLibrarySyncSnapshot | null
@@ -398,7 +398,7 @@ const buildPushOps = (
   }
   const pendingDeleted = listPendingDeletedCuratedNodeIds()
   for (const node of local.nodes) {
-    if (pendingDeleted.has(node.uuid)) continue
+    if (pendingDeleted.has(node.uuid) || retainCloudIds.nodes.has(node.uuid)) continue
     // 墓碑赢：扫描会把 updatedAtMs 写成 now，不能靠时间戳判断「本机更新」。
     if (diff.tombstoneNodes.has(node.uuid) && !diff.cloudNodes.has(node.uuid)) {
       continue
@@ -431,7 +431,7 @@ const buildPushOps = (
     }
   }
   for (const file of local.files) {
-    if (pendingDeleted.has(file.parentUuid)) continue
+    if (pendingDeleted.has(file.parentUuid) || retainCloudIds.files.has(file.fileId)) continue
     if (diff.tombstoneFiles.has(file.fileId) && !diff.cloudFiles.has(file.fileId)) continue
     const cloud = diff.cloudFiles.get(file.fileId)
     const lastFile = lastFileById.get(file.fileId)
@@ -463,15 +463,13 @@ const buildPushOps = (
     }
   }
   for (const [fileId] of diff.cloudFiles) {
-    if (!diff.localFileIds.has(fileId) && !retainCloudIds?.files.has(fileId)) {
+    if (!diff.localFileIds.has(fileId) && !retainCloudIds.files.has(fileId)) {
       ops.push({ type: 'deleteFile', fileId, updatedAtMs: now })
     }
   }
   for (const [uuid] of diff.cloudNodes) {
-    if (
-      pendingDeleted.has(uuid) ||
-      (!diff.localNodeIds.has(uuid) && !retainCloudIds?.nodes.has(uuid))
-    ) {
+    if (retainCloudIds.nodes.has(uuid)) continue
+    if (pendingDeleted.has(uuid) || !diff.localNodeIds.has(uuid)) {
       ops.push({ type: 'deleteNode', uuid, updatedAtMs: now })
     }
   }
@@ -694,7 +692,7 @@ const runIncremental = async (): Promise<CuratedLibrarySyncStartResult> => {
     setActivity('applying')
     const applyCloudAuthoritativeSnapshot = async (
       winning: CuratedLibrarySyncSnapshot,
-      currentLocal: { files: CuratedLocalFile[]; nodes: CuratedLocalNode[] }
+      currentLocal: CuratedLocalScan
     ): Promise<CuratedLibrarySyncStartResult> => {
       const applied = await applyRemoteSnapshot(
         winning,

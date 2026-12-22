@@ -3,12 +3,13 @@ import fs from 'fs-extra'
 import store from '../store'
 import { collectFilesWithExtensions } from '../nodeTaskUtils'
 import { findLibraryNodeByPath, findSongListRootByPath, loadLibraryNodes } from '../libraryTreeDb'
-import { normalizeOrder } from '../libraryTreeDbHelpers'
+import { normalizeAudioExtensions, normalizeOrder } from '../libraryTreeDbHelpers'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import type { SongCacheEntry } from '../libraryCacheDb'
 import { getRecycleBinRecordByFileId } from '../recycleBinDb'
 import { normalizePlaylistTrackNumber } from '../services/playlistTrackNumbers'
 import { normalizeAddedAtMs } from '../../shared/songAddedAt'
+import { hasHiddenLibraryPathSegment } from '../../shared/libraryNodeName'
 import { hashFileSha256 } from './hashFile'
 import {
   createCuratedSyncFileId,
@@ -38,18 +39,10 @@ export type CuratedLocalNode = {
   updatedAtMs: number
 }
 
-const getAudioExts = (): string[] => {
-  const list = store.settingConfig?.audioExt
-  if (!Array.isArray(list)) return []
-  return list
-    .map((item) => {
-      const ext = String(item || '')
-        .trim()
-        .toLowerCase()
-      if (!ext) return ''
-      return ext.startsWith('.') ? ext : `.${ext}`
-    })
-    .filter(Boolean)
+export type CuratedLocalScan = {
+  files: CuratedLocalFile[]
+  nodes: CuratedLocalNode[]
+  hiddenFileIds: Set<string>
 }
 
 const resolveParentUuid = async (
@@ -70,37 +63,45 @@ const resolveParentUuid = async (
   return curatedUuid
 }
 
+export const collectCuratedAudioFiles = async (root: string): Promise<string[]> => {
+  const audioExts = [...normalizeAudioExtensions(store.settingConfig?.audioExt)]
+  if (audioExts.length === 0) return []
+  return collectFilesWithExtensions(root, audioExts, { excludeEntry: hasHiddenLibraryPathSegment })
+}
+
 /** 只数精选库音频文件，不哈希。第一次对齐弹窗只需要数量。 */
 export const countCuratedLibraryAudioFiles = async (): Promise<number> => {
   const curatedRoot = getCuratedLibraryAbsRoot()
   const curatedNode = findCuratedLibraryNode()
   if (!curatedRoot || !curatedNode) return 0
-  const audioExts = getAudioExts()
-  if (audioExts.length === 0) return 0
-  const absFiles = await collectFilesWithExtensions(curatedRoot, audioExts)
+  const absFiles = await collectCuratedAudioFiles(curatedRoot)
   return absFiles.length
 }
 
 export const scanCuratedLibraryForSync = async (options?: {
   onFileProgress?: (done: number, total: number) => void
-}): Promise<{
-  files: CuratedLocalFile[]
-  nodes: CuratedLocalNode[]
-}> => {
+}): Promise<CuratedLocalScan> => {
   const curatedRoot = getCuratedLibraryAbsRoot()
   const libraryRoot = getLibraryAbsRoot()
   const curatedNode = findCuratedLibraryNode()
+  const hiddenFileIds = new Set<string>()
   if (!curatedRoot || !libraryRoot || !curatedNode) {
-    return { files: [], nodes: [] }
+    return { files: [], nodes: [], hiddenFileIds }
   }
-  const audioExts = getAudioExts()
-  const absFiles =
-    audioExts.length > 0 ? await collectFilesWithExtensions(curatedRoot, audioExts) : []
+  const absFiles = await collectCuratedAudioFiles(curatedRoot)
   const existingByPath = new Map<string, CuratedSyncFileRow>()
   const existingById = new Map<string, CuratedSyncFileRow>()
   const pathKey = (value: string): string =>
     process.platform === 'win32' ? value.toLocaleLowerCase() : value
   for (const row of listCuratedSyncFiles()) {
+    // 旧版记录的隐藏文件不参与同内容匹配，也不能因这次跳过就标记为丢失。
+    if (
+      hasHiddenLibraryPathSegment(row.relativePath) ||
+      hasHiddenLibraryPathSegment(row.fileName)
+    ) {
+      hiddenFileIds.add(row.fileId)
+      continue
+    }
     existingById.set(row.fileId, row)
     if (row.location === 'curated' && row.relativePath) {
       existingByPath.set(pathKey(row.relativePath), row)
@@ -270,7 +271,7 @@ export const scanCuratedLibraryForSync = async (options?: {
   const stack = [...(children.get(curatedNode.uuid) || [])]
   while (stack.length > 0) {
     const node = stack.shift()
-    if (!node) continue
+    if (!node || hasHiddenLibraryPathSegment(node.dirName)) continue
     if (node.nodeType === 'dir' || node.nodeType === 'songList') {
       nodes.push({
         uuid: node.uuid,
@@ -285,5 +286,5 @@ export const scanCuratedLibraryForSync = async (options?: {
     stack.push(...kids)
   }
 
-  return { files, nodes }
+  return { files, nodes, hiddenFileIds }
 }

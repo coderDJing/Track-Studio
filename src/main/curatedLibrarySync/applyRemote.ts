@@ -12,7 +12,7 @@ import {
   updateLibraryNodeName,
   updateLibraryNodeOrder
 } from '../libraryTreeDb'
-import { normalizeOrder, writeUuidMarker } from '../libraryTreeDbHelpers'
+import { normalizeAudioExtensions, normalizeOrder, writeUuidMarker } from '../libraryTreeDbHelpers'
 import { getRecycleBinRecordByFileId, type RecycleBinRecord } from '../recycleBinDb'
 import { moveFileToRecycleBin, restoreRecycleBinFile } from '../recycleBinService'
 import { stampPlaylistSongsAddedAt } from '../services/playlistAddedAt'
@@ -54,12 +54,19 @@ import type {
   CuratedLibrarySyncCloudNode,
   CuratedLibrarySyncSnapshot
 } from '../../shared/curatedLibrarySync'
-import type { CuratedLocalFile, CuratedLocalNode } from './scan'
+import {
+  collectCuratedAudioFiles,
+  type CuratedLocalFile,
+  type CuratedLocalNode,
+  type CuratedLocalScan
+} from './scan'
 import { asOptionalPositiveInt, localNodePendingSinceLast } from './pendingLocal'
 import { adoptAliveHashMatch, liveMatchedFileApplyState } from './applyRemotePendingFile'
 import { countCloudFilesNeedingDownload, matchLocalFileForCloud } from './applyRemoteDownloadPlan'
 import { applyRemoteTrackNumbers } from './applyRemoteTrackNumbers'
 import { readCacheFieldsBatch } from './cacheFields'
+import { hasHiddenLibraryPathSegment } from '../../shared/libraryNodeName'
+import { hiddenCuratedIds, visibleCuratedSnapshot } from './hiddenEntries'
 
 export type DeferredRemoteOp = {
   type: 'deleteFile' | 'moveFile' | 'deleteNode'
@@ -431,7 +438,7 @@ export const shouldSkipRestoringCloudFile = (
     identity?.location === 'curated' && identity.relativePath
       ? curatedRelativeToAbs(identity.relativePath)
       : null
-  let onDisk = false
+  let onDisk: boolean
   try {
     onDisk = !!abs && fs.pathExistsSync(abs)
   } catch {
@@ -464,33 +471,25 @@ export const shouldSkipRecreatingLocallyMissingCloudNode = (
 
 export const collectUnappliedCloudIds = (
   snapshot: CuratedLibrarySyncSnapshot,
-  local: { files: CuratedLocalFile[]; nodes: CuratedLocalNode[] },
+  local: CuratedLocalScan,
   options: ApplyRemoteOptions
 ): { files: Set<string>; nodes: Set<string> } => {
   const localFileIds = new Set(local.files.map((file) => file.fileId))
   const localNodeIds = new Set(local.nodes.map((node) => node.uuid))
-  return {
-    files: new Set(
-      snapshot.files
-        .filter((file) => {
-          if (localFileIds.has(file.fileId)) return false
-          if (shouldSkipRestoringCloudFile(file, options)) return false
-          // 上一轮已经落到本机、现在扫描不到：用户删了，不要当成落地失败而保留云端
-          if (options.knownFileIds?.has(file.fileId)) return false
-          return true
-        })
-        .map((file) => file.fileId)
-    ),
-    nodes: new Set(
-      snapshot.nodes
-        .filter(
-          (node) =>
-            !localNodeIds.has(node.uuid) &&
-            !shouldSkipRecreatingLocallyMissingCloudNode(node.uuid, localNodeIds, options)
-        )
-        .map((node) => node.uuid)
-    )
+  // 本地扫描排除的旧隐藏项不代表用户删除，不能据此向云端发墓碑。
+  const retain = hiddenCuratedIds(snapshot, local.hiddenFileIds)
+  for (const file of snapshot.files) {
+    if (retain.files.has(file.fileId) || localFileIds.has(file.fileId)) continue
+    if (shouldSkipRestoringCloudFile(file, options)) continue
+    if (options.knownFileIds?.has(file.fileId)) continue
+    retain.files.add(file.fileId)
   }
+  for (const node of snapshot.nodes) {
+    if (retain.nodes.has(node.uuid) || localNodeIds.has(node.uuid)) continue
+    if (shouldSkipRecreatingLocallyMissingCloudNode(node.uuid, localNodeIds, options)) continue
+    retain.nodes.add(node.uuid)
+  }
+  return retain
 }
 
 const sortNodesParentsFirst = (nodes: CuratedLibrarySyncCloudNode[]) => {
@@ -539,20 +538,7 @@ const applyFileTombstones = async (
   return deferred
 }
 
-const audioExtSet = (): Set<string> => {
-  const list = store.settingConfig?.audioExt
-  const result = new Set<string>()
-  if (!Array.isArray(list)) return result
-  for (const raw of list) {
-    const ext = String(raw || '')
-      .trim()
-      .toLowerCase()
-    if (!ext) continue
-    result.add(ext.startsWith('.') ? ext : `.${ext}`)
-  }
-  return result
-}
-
+// 扫描排除的隐藏音频仍属于用户，递归删除目录前也必须检查它们。
 const dirHasAudioFiles = async (dirPath: string, audioExts: Set<string>): Promise<boolean> => {
   const items = await fs.readdir(dirPath, { withFileTypes: true }).catch(() => [])
   for (const item of items) {
@@ -566,20 +552,6 @@ const dirHasAudioFiles = async (dirPath: string, audioExts: Set<string>): Promis
   return false
 }
 
-const listAudioFiles = async (dirPath: string, audioExts: Set<string>): Promise<string[]> => {
-  const items = await fs.readdir(dirPath, { withFileTypes: true }).catch(() => [])
-  const files: string[] = []
-  for (const item of items) {
-    const full = path.join(dirPath, item.name)
-    if (item.isFile()) {
-      if (audioExts.has(path.extname(item.name).toLowerCase())) files.push(full)
-    } else if (item.isDirectory()) {
-      files.push(...(await listAudioFiles(full, audioExts)))
-    }
-  }
-  return files
-}
-
 const applyNodeTombstones = async (
   snapshot: CuratedLibrarySyncSnapshot,
   curatedRoot: string,
@@ -587,7 +559,7 @@ const applyNodeTombstones = async (
 ): Promise<DeferredRemoteOp[]> => {
   const deferred: DeferredRemoteOp[] = []
   const cloudNodeIds = new Set(snapshot.nodes.map((node) => node.uuid))
-  const audioExts = audioExtSet()
+  const audioExts = normalizeAudioExtensions(store.settingConfig?.audioExt)
   const tombstoned = snapshot.tombstones
     .filter((item) => item.kind === 'node' && !cloudNodeIds.has(item.id))
     .map((item) => item.id)
@@ -599,6 +571,7 @@ const applyNodeTombstones = async (
     .sort((left, right) => right.depth - left.depth)
   for (const item of withDepth) {
     assertNotCancelled(ctx.signal)
+    if (item.abs && hasHiddenLibraryPathSegment(path.relative(curatedRoot, item.abs))) continue
     if (!item.abs || !isPathInside(item.abs, curatedRoot) || !(await fs.pathExists(item.abs))) {
       const nodes = loadLibraryNodes() || []
       if (nodes.some((node) => node.uuid === item.uuid)) removeLibraryNode(item.uuid)
@@ -616,8 +589,8 @@ const applyNodeTombstones = async (
 }
 
 export const applyRemoteSnapshot = async (
-  snapshot: CuratedLibrarySyncSnapshot,
-  local: { files: CuratedLocalFile[]; nodes: CuratedLocalNode[] },
+  cloud: CuratedLibrarySyncSnapshot,
+  local: CuratedLocalScan,
   options: ApplyRemoteOptions,
   ctx: ApplyRemoteContext
 ): Promise<{ deferred: DeferredRemoteOp[]; diskFull: boolean }> => {
@@ -626,6 +599,7 @@ export const applyRemoteSnapshot = async (
   const curatedRoot = getCuratedLibraryAbsRoot()
   const libraryRoot = getLibraryAbsRoot()
   if (!curated || !curatedRoot || !libraryRoot) return { deferred, diskFull: false }
+  const snapshot = visibleCuratedSnapshot(cloud, local.hiddenFileIds)
   const scope: CloudParentScope = {
     curatedUuid: curated.uuid,
     snapshotNodeIds: new Set(snapshot.nodes.map((node) => node.uuid))
@@ -668,7 +642,7 @@ export const applyRemoteSnapshot = async (
       await ctx.onNodesReady?.()
     })
 
-    const cloudFileIds = new Set(snapshot.files.map((file) => file.fileId))
+    const cloudFileIds = new Set(cloud.files.map((file) => file.fileId))
     const localById = new Map(local.files.map((file) => [file.fileId, file]))
     const localByHash = new Map<string, CuratedLocalFile[]>()
     for (const file of local.files) {
@@ -907,14 +881,14 @@ export const applyRemoteSnapshot = async (
           }
           await deleteLocalFile(localFile.absPath, ctx)
         }
-        const cloudNodeIds = new Set(snapshot.nodes.map((node) => node.uuid))
+        const cloudNodeIds = new Set(cloud.nodes.map((node) => node.uuid))
         const localNodes = [...local.nodes].reverse()
-        const audioExts = audioExtSet()
+        const audioExts = normalizeAudioExtensions(store.settingConfig?.audioExt)
         for (const node of localNodes) {
           if (cloudNodeIds.has(node.uuid)) continue
           const abs = getNodeAbsPath(node.uuid)
           if (!abs || !isPathInside(abs, curatedRoot)) continue
-          const leftovers = await listAudioFiles(abs, audioExts)
+          const leftovers = await collectCuratedAudioFiles(abs)
           let leftoverBusy = false
           for (const leftover of leftovers) {
             if (isBusyPath(leftover, ctx)) {
@@ -962,7 +936,9 @@ export const retryDeferredRemoteOps = async (
   snapshot: CuratedLibrarySyncSnapshot,
   ctx: ApplyRemoteContext
 ): Promise<DeferredRemoteOp[]> => {
+  if (ops.length === 0) return []
   const remaining: DeferredRemoteOp[] = []
+  const hidden = hiddenCuratedIds(snapshot)
   const cloudFiles = new Map(snapshot.files.map((file) => [file.fileId, file]))
   const cloudNodes = new Set(snapshot.nodes.map((node) => node.uuid))
   const tombstonedFiles = new Set(
@@ -1013,7 +989,7 @@ export const retryDeferredRemoteOps = async (
     }
     const fileId = String(op.fileId || '').trim()
     const cloud = cloudFiles.get(fileId)
-    if (!cloud) continue
+    if (!cloud || hidden.files.has(fileId)) continue
     const identity = getCuratedSyncFileById(fileId)
     const abs = identity?.relativePath ? curatedRelativeToAbs(identity.relativePath) : null
     if (!abs || !(await fs.pathExists(abs))) continue
@@ -1063,7 +1039,7 @@ export const buildCloudEntitiesFromLocal = (local: {
 }
 
 export const diffLocalAgainstSnapshot = (
-  local: { files: CuratedLocalFile[]; nodes: CuratedLocalNode[] },
+  local: CuratedLocalScan,
   snapshot: CuratedLibrarySyncSnapshot
 ) => {
   const cloudFiles = new Map(snapshot.files.map((file) => [file.fileId, file]))

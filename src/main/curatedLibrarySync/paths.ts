@@ -4,6 +4,7 @@ import { getCoreFsDirName } from '../coreLibraries'
 import { getLibraryDb } from '../libraryDb'
 import { loadLibraryNodes, type LibraryNodeRow } from '../libraryTreeDb'
 import type { CuratedLibrarySyncLocation } from '../../shared/curatedLibrarySync'
+import { hasHiddenLibraryPathSegment } from '../../shared/libraryNodeName'
 import { resolveCloudParentToLocalUuid } from './parentUuid'
 
 export {
@@ -80,7 +81,8 @@ export const curatedRelativeToAbs = (relativePath: string): string | null => {
   const root = getCuratedLibraryAbsRoot()
   if (!root) return null
   const posix = toPosixRelative(relativePath)
-  if (!posix) return null
+  // 墓碑、延迟移动等仍可能通过旧的文件 ID 找到已排除的本地路径。
+  if (!posix || hasHiddenLibraryPathSegment(posix)) return null
   const abs = path.resolve(root, ...posix.split('/'))
   if (!isPathInside(abs, root)) return null
   return abs

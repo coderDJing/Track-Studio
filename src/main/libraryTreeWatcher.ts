@@ -2,6 +2,7 @@ import fs = require('fs-extra')
 import path = require('path')
 import { setTimeout as delay } from 'node:timers/promises'
 import type { BrowserWindow, WebContents } from 'electron'
+import { hasHiddenLibraryPathSegment } from '../shared/libraryNodeName'
 import store from './store'
 import { log } from './log'
 import { ensureEnglishCoreLibraries, getCoreFsDirName, getLibrary } from './utils'
@@ -267,10 +268,7 @@ export function notifyLibraryFsChanged(absPath?: string): void {
  * 所以它们的变化不可能改变库树。监听器如果照样触发对账，一次 40MB 下载或一段流式
  * 试听就会变成每 400ms 一次全库目录核对。
  */
-export const isIgnoredWatchPath = (relativePath: string): boolean => {
-  const segments = String(relativePath || '').split(/[\\/]+/)
-  return segments.some((segment) => segment.startsWith('.'))
-}
+export const isIgnoredWatchPath = hasHiddenLibraryPathSegment
 
 export function startLibraryTreeWatcher(window: BrowserWindow | null): void {
   watchWindow = window

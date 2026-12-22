@@ -16,6 +16,7 @@ const MAX_DIRECTORY_SCAN_DEPTH = 64
 export type DirectoryScanOptions = {
   failOnReadError?: boolean
   onSkippedDirectory?: () => void
+  excludeEntry?: (name: string) => boolean
 }
 
 /**
@@ -72,6 +73,8 @@ export const collectFilesWithExtensions = async (
       release()
     }
 
+    const exclude = options.excludeEntry
+    if (exclude) entries = entries.filter((entry) => !exclude(entry.name))
     const subDirFiles = new Map<number, string[]>()
     const pending: Array<Promise<void>> = []
     for (const [index, entry] of entries.entries()) {
@@ -104,6 +107,7 @@ export const collectFilesWithExtensions = async (
   try {
     const stats = await fs.stat(dir)
     if (stats.isFile()) {
+      if (options.excludeEntry?.(path.basename(dir))) return []
       return allowedExts.has(path.extname(dir).toLowerCase()) ? [dir] : []
     }
   } catch (error) {
