@@ -1,6 +1,6 @@
 // Run: pnpm exec vitest run src/renderer/src/components/HorizontalBrowseDeckInfoCard.spec.ts
 import { createPinia, setActivePinia } from 'pinia'
-import { h } from 'vue'
+import { h, shallowRef } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { flush, HostNode, nodes, renderer } from '../../../../tests/vueHost'
 import { buildLiteSongInfo } from '../../../main/services/songInfoLite'
@@ -8,11 +8,109 @@ import { useHorizontalBrowseDeckSongs } from '@renderer/composables/horizontalBr
 import { useHorizontalBrowseDeckSongSync } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSongSync'
 import emitter from '@renderer/utils/mitt'
 import { TRACK_ATTRIBUTES_UPDATED_EVENT } from '@renderer/utils/trackAttributesEdit'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import { startPlayerSongDrag, endPlayerSongDrag } from '@renderer/utils/songCart/playerSongDrag'
 import HorizontalBrowseDeckInfoCard from './HorizontalBrowseDeckInfoCard.vue'
 
 vi.mock('./bubbleBox.vue', () => ({ default: { render: () => null } }))
+vi.mock('@renderer/utils/songCart/playerSongDrag', () => ({
+  startPlayerSongDrag: vi.fn(),
+  endPlayerSongDrag: vi.fn(),
+  endPlayerSongDragForOrigin: vi.fn()
+}))
 afterEach(() => {
+  vi.clearAllMocks()
   vi.unstubAllGlobals()
+})
+
+it.each(['top', 'bottom'] as const)('封面只在单击时弹出，拖拽保留 %s 轨来源', async (deck) => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  vi.stubGlobal('HTMLElement', HostNode)
+  vi.stubGlobal('window', {
+    electron: { ipcRenderer: { invoke: vi.fn() } },
+    removeEventListener: vi.fn()
+  })
+  const song = shallowRef<ReturnType<typeof buildLiteSongInfo> | null>(
+    buildLiteSongInfo('D:/Music/track.wav')
+  )
+  const decks = useRuntimeStore().horizontalBrowseDecks
+  decks.topSongListUUID = 'top-list'
+  decks.bottomSongListUUID = 'bottom-list'
+  const eject = vi.fn()
+  const root = new HostNode('root')
+  const app = renderer.createApp({
+    render: () =>
+      h(HorizontalBrowseDeckInfoCard, {
+        deck,
+        song: song.value,
+        beatSyncEnabled: false,
+        beatSyncPending: false,
+        masterActive: false,
+        masterPending: false,
+        masterFailed: false,
+        keyHighlighted: false,
+        onEjectSong: eject
+      })
+  })
+  app.use(pinia).mount(root)
+  try {
+    const cover = () => nodes(root).find((node) => node.props.class === 'deck-info-card__cover')!
+    const fire = (name: string, detail = 1) => {
+      const handler = cover().props[name]
+      if (typeof handler !== 'function') throw new Error('Missing cover event ' + name)
+      handler({
+        currentTarget: cover(),
+        button: 0,
+        isPrimary: true,
+        detail,
+        stopPropagation: vi.fn()
+      })
+    }
+    expect(cover().type).toBe('button')
+    expect(cover().props.draggable).toBe(true)
+    fire('onPointerdown')
+    expect(eject).not.toHaveBeenCalled()
+    fire('onClick')
+    expect(eject).toHaveBeenCalledTimes(1)
+    expect(startPlayerSongDrag).not.toHaveBeenCalled()
+
+    fire('onPointerdown')
+    fire('onDragstart')
+    expect(startPlayerSongDrag).toHaveBeenCalledWith(
+      expect.objectContaining({
+        originDeck: deck,
+        sourceSongListUUID: deck + '-list',
+        song: song.value,
+        sourceElement: cover()
+      })
+    )
+    fire('onDragend')
+    expect(endPlayerSongDrag).toHaveBeenCalledOnce()
+    fire('onClick')
+    fire('onPointerdown')
+    fire('onPointercancel')
+    fire('onClick')
+    expect(eject).toHaveBeenCalledTimes(1)
+
+    fire('onPointerdown')
+    fire('onClick')
+    fire('onClick', 0)
+    expect(eject).toHaveBeenCalledTimes(3)
+    fire('onPointerdown')
+    song.value = buildLiteSongInfo('D:/Music/other.wav')
+    await flush()
+    fire('onClick')
+    expect(eject).toHaveBeenCalledTimes(3)
+    song.value = null
+    await flush()
+    expect(cover().type).toBe('div')
+    expect(cover().props.draggable).toBe(false)
+    fire('onClick', 0)
+    expect(eject).toHaveBeenCalledTimes(3)
+  } finally {
+    app.unmount()
+  }
 })
 
 it('从轨道设置或清除星级后，同曲两轨都显示已保存的评分', async () => {

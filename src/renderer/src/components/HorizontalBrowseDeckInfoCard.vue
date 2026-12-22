@@ -203,9 +203,25 @@ const remainingSeconds = computed(() => Math.max(0, totalSeconds.value - elapsed
 const elapsedText = computed(() => formatSeconds(elapsedSeconds.value))
 const remainingText = computed(() => `-${formatSeconds(remainingSeconds.value)}`)
 
+// Native dragstart owns the movement threshold. Even a cancelled drag consumes this press.
+let pressedCoverSong: ISongInfo | null = null
+const handleCoverPointerDown = (event: PointerEvent) => {
+  pressedCoverSong = event.button === 0 && event.isPrimary ? props.song : null
+}
+const cancelCoverClick = () => {
+  pressedCoverSong = null
+}
+const handleCoverClick = (event: MouseEvent) => {
+  const clickedSong = pressedCoverSong
+  cancelCoverClick()
+  // Keyboard and assistive-technology activation has no preceding pointer press.
+  if (props.song && (event.detail === 0 || clickedSong === props.song)) emit('eject-song')
+}
+
 watch(
   () => props.song?.filePath ?? '',
   (nextPath) => {
+    cancelCoverClick()
     if (!nextPath) endPlayerSongDragForOrigin(props.deck ?? 'top')
     void loadCover()
   },
@@ -213,6 +229,7 @@ watch(
 )
 
 const handleDeckSongDragStart = (event: DragEvent) => {
+  cancelCoverClick()
   if (!props.song) {
     event.preventDefault()
     return
@@ -259,30 +276,27 @@ onUnmounted(() => {
 <template>
   <div class="deck-info-card" :class="{ 'deck-info-card--header-action': $slots['header-action'] }">
     <div class="deck-info-card__cover-anchor">
-      <div
+      <bubbleBoxTrigger
+        :tag="props.song ? 'button' : 'div'"
+        :type="props.song ? 'button' : undefined"
         class="deck-info-card__cover"
-        :class="{ 'is-draggable': Boolean(props.song) }"
+        :title="props.song ? t('horizontalBrowse.coverActionHint') : ''"
+        :aria-label="props.song ? t('common.eject') : undefined"
         :draggable="Boolean(props.song)"
+        @pointerdown.stop="handleCoverPointerDown"
+        @pointercancel="cancelCoverClick"
         @dragstart.stop="handleDeckSongDragStart"
         @dragend.stop="handleDeckSongDragEnd"
+        @click.stop="handleCoverClick"
       >
         <img v-if="coverUrl" :src="coverUrl" alt="" draggable="false" />
-        <div v-else class="deck-info-card__cover-placeholder"></div>
-      </div>
-      <bubbleBoxTrigger
-        v-if="props.song"
-        tag="button"
-        type="button"
-        class="deck-info-card__eject-btn"
-        :title="t('common.eject')"
-        :aria-label="t('common.eject')"
-        @pointerdown.stop
-        @click.stop="emit('eject-song')"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M8 2.5 13 9H3z" fill="currentColor" />
-          <rect x="3" y="10.75" width="10" height="2.25" rx="0.8" fill="currentColor" />
-        </svg>
+        <span v-else class="deck-info-card__cover-placeholder"></span>
+        <span v-if="props.song" class="deck-info-card__eject-overlay" aria-hidden="true">
+          <svg viewBox="0 0 16 16" focusable="false">
+            <path d="M8 2.5 13 9H3z" fill="currentColor" />
+            <rect x="3" y="10.75" width="10" height="2.25" rx="0.8" fill="currentColor" />
+          </svg>
+        </span>
       </bubbleBoxTrigger>
     </div>
 
@@ -488,8 +502,13 @@ onUnmounted(() => {
 }
 
 .deck-info-card__cover {
-  width: 34px;
-  height: 34px;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  appearance: none;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 3px;
   overflow: hidden;
@@ -497,7 +516,7 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.deck-info-card__cover.is-draggable,
+.deck-info-card__cover[draggable='true'],
 .deck-info-card__identity.is-draggable {
   cursor: grab;
 
@@ -511,62 +530,38 @@ onUnmounted(() => {
   display: block;
   width: 100%;
   height: 100%;
+  pointer-events: none;
 }
 
 .deck-info-card__cover-placeholder {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.01));
 }
 
-.deck-info-card__eject-btn {
+.deck-info-card__eject-overlay {
   position: absolute;
-  top: -5px;
-  right: -5px;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 1px solid var(--border-strong, var(--border));
-  border-radius: 999px;
-  background: var(--bg-elev);
-  color: var(--text);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg-chrome) 78%, transparent);
+  color: var(--text-bright);
   opacity: 0;
-  transform: scale(0.92);
   pointer-events: none;
-  cursor: pointer;
-  box-sizing: border-box;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
-  transition:
-    opacity 0.14s ease,
-    transform 0.14s ease,
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+  transition: opacity 0.14s ease;
 }
 
-.deck-info-card:hover .deck-info-card__eject-btn,
-.deck-info-card__cover-anchor:hover .deck-info-card__eject-btn,
-.deck-info-card__cover-anchor:focus-within .deck-info-card__eject-btn {
+.deck-info-card__cover:hover .deck-info-card__eject-overlay,
+.deck-info-card__cover:focus-visible .deck-info-card__eject-overlay {
   opacity: 1;
-  transform: scale(1);
-  pointer-events: auto;
 }
 
-.deck-info-card__eject-btn:hover {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #ffffff;
-}
-
-.deck-info-card__eject-btn:focus-visible {
+.deck-info-card__cover:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
-.deck-info-card__eject-btn svg {
-  width: 9px;
-  height: 9px;
+.deck-info-card__eject-overlay svg {
+  width: 16px;
+  height: 16px;
   display: block;
 }
 

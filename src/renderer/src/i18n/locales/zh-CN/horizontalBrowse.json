@@ -1,5 +1,6 @@
 {
   "horizontalBrowse": {
+    "coverActionHint": "单击弹出曲目，按住可拖拽",
     "loadTopDeckHint": "双击歌单中的曲目，或将曲目拖到此处，载入上轨",
     "loadBottomDeckHint": "按住 Shift 双击歌单中的曲目，或将曲目拖到此处，载入下轨",
     "pitch": "移调",

@@ -1,5 +1,6 @@
 {
   "horizontalBrowse": {
+    "coverActionHint": "Click to eject or drag the track from here",
     "loadTopDeckHint": "Double-click a track in the playlist or drag it here to load the top deck.",
     "loadBottomDeckHint": "Shift-double-click a track in the playlist or drag it here to load the bottom deck.",
     "pitch": "Transpose",
