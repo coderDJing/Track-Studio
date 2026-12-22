@@ -159,8 +159,11 @@ export function registerCacheHandlers() {
     }
   }
 
-  const resolvePayloadListRoot = async (listRootRaw: string, filePath: string) =>
-    parsePayloadListRoot(listRootRaw) || (await findSongListRoot(path.dirname(filePath))) || ''
+  const resolvePayloadListRoot = async (listRootRaw: string, filePath: string) => {
+    const requestedRoot = parsePayloadListRoot(listRootRaw)
+    if (isUnderPath(requestedRoot, filePath)) return requestedRoot
+    return (await findSongListRoot(path.dirname(filePath))) || ''
+  }
 
   const queueSurfaceAnalysis = (filePath: string, priority: 'low' | 'medium') => {
     if (isLibraryMergeMutationLocked()) return

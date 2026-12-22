@@ -4,10 +4,16 @@ import type { ISongInfo } from 'src/types/globals'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import emitter from '@renderer/utils/mitt'
 
+type PreviewSource = { sourcePane?: string; sourceSongListUUID?: string }
+
 export function useWaveformPreviewPlayhead(
   visibleRows: Ref<{ song: ISongInfo }[]>,
-  redraw: (path: string) => void
+  redraw: (path: string) => void,
+  source: { sourcePaneKey: Ref<string>; sourceSongListUUID: Ref<string> }
 ) {
+  const ownsPreview = (payload: PreviewSource) =>
+    (payload.sourcePane || '') === source.sourcePaneKey.value &&
+    (payload.sourceSongListUUID || '') === source.sourceSongListUUID.value
   const sourcePath = ref('')
   const qqPath = ref('')
   const previewPercent = ref(0)
@@ -40,20 +46,29 @@ export function useWaveformPreviewPlayhead(
     previewPercent.value = percent
     drawProgress()
   }
-  function onState(payload: { active?: boolean; filePath?: string; song?: ISongInfo | null }) {
-    if (payload.active && payload.filePath) setSource(payload.filePath, payload.song)
-    else if (!payload.filePath || sameRendererFilePath(sourcePath.value, payload.filePath)) {
+  function onState(
+    payload: PreviewSource & { active?: boolean; filePath?: string; song?: ISongInfo | null }
+  ) {
+    // 切换预览只发新来源的 active，旧窗格即使文件路径相同也要撤掉播放指针。
+    if (payload.active) {
+      if (payload.filePath && ownsPreview(payload)) setSource(payload.filePath, payload.song)
+      else setSource('')
+    } else if (
+      ownsPreview(payload) &&
+      (!payload.filePath || sameRendererFilePath(sourcePath.value, payload.filePath))
+    ) {
       setSource('')
     }
     if (displayPath.value !== paintedPath) drawProgress()
   }
-  function onProgress(payload: { filePath?: string; percent?: number }) {
-    if (!payload.filePath) return
+  function onProgress(payload: PreviewSource & { filePath?: string; percent?: number }) {
+    if (!payload.filePath || !ownsPreview(payload)) return
     setSource(payload.filePath)
     const percent = payload.percent ?? 0
     previewPercent.value = Number.isFinite(percent) ? Math.min(1, Math.max(0, percent)) : 0
     drawProgress()
   }
+  watch([source.sourcePaneKey, source.sourceSongListUUID], () => setSource(''), { flush: 'sync' })
   watch(
     displayPath,
     (current) => {

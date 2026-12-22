@@ -580,13 +580,13 @@ pub fn horizontal_browse_transport_drain_decode_diagnostics(
   drain_decode_diagnostics()
 }
 
-#[napi]
+#[napi(ts_return_type = "Promise<Float32Array>")]
 pub async fn render_audio_edit_pitch(
   pcm: napi::bindgen_prelude::Float32Array,
   sample_rate: u32,
   channels: u32,
   semitones: i32,
-) -> napi::Result<napi::bindgen_prelude::Float32Array> {
+) -> napi::Result<crate::audio_array::AudioArray<f32>> {
   let result = napi::tokio::task::spawn_blocking(move || {
     horizontal_browse_transport_r3_stretch::render_pitch(
       pcm.as_ref(),
@@ -597,7 +597,7 @@ pub async fn render_audio_edit_pitch(
   })
   .await
   .map_err(|e| napi::Error::from_reason(e.to_string()))??;
-  Ok(result.into())
+  Ok(crate::audio_array::AudioArray(result))
 }
 
 #[napi]

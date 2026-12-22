@@ -1,6 +1,7 @@
 import { ref, nextTick, markRaw, onUnmounted, watch } from 'vue'
 import type { ShallowRef } from 'vue'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import type { LibraryRenamePatch } from '@renderer/utils/libraryDirectoryRename'
 import { mapMixtapeProjectRows } from '@renderer/composables/mixtape/mixtapeSnapshotSongMapper'
 import type { ISongInfo } from '../../../../../../types/globals'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
@@ -727,7 +728,13 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
     }
   )
 
+  const onDirectoryRenamed = (patch: LibraryRenamePatch) => {
+    const next = patch.songs(originalSongInfoArr.value)
+    if (next !== originalSongInfoArr.value) originalSongInfoArr.value = markRaw(next)
+  }
+  emitter.on('library/directory-renamed', onDirectoryRenamed)
   onUnmounted(() => {
+    emitter.off('library/directory-renamed', onDirectoryRenamed)
     disposeViewRefreshListener?.()
     disposeBpmRefreshListener?.()
     emitter.off('playlistContentChanged', refreshChangedVirtualPlaylist)

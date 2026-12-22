@@ -717,6 +717,7 @@ const handlePreviewMoveRequest = (
   payload?: Record<string, unknown> & { song?: ISongInfo | null }
 ) => {
   if (String(payload?.sourceLibraryName || '').trim() !== 'PioneerDeviceLibrary') return
+  if (payload?.sourcePane !== props.pane) return
   if (String(payload?.sourceSongListUUID || '').trim() !== currentPlaybackListKey.value) return
   const targetLibraryName = payload?.targetLibraryName as PioneerTransferTarget | undefined
   const song = payload?.song
@@ -958,6 +959,7 @@ onUnmounted(() => {
         :harmonic-reference-key="harmonicReferenceKeyForRows"
         :total-width="totalWidth"
         source-library-name="PioneerDeviceLibrary"
+        :source-pane-key="props.pane"
         :source-song-list-u-u-i-d="
           currentPlaybackListKey ||
           `${selectedExternalKind || selectedSourceKind || 'usb'}:${selectedPlaylistId}`

@@ -4,6 +4,10 @@ import { createPioneerDetailRawWaveform } from '@renderer/composables/horizontal
 import { drawCompactVisualWaveform } from './compactVisualWaveformRenderer'
 import { resolveWaveformBandPalette } from './waveformBandPalette'
 import {
+  drawSongListCompactVisualWaveform,
+  drawSongListPioneerPreviewWaveform
+} from '@renderer/workers/songListWaveformPreview.shared'
+import {
   paintListPreview,
   paintStoredDetail,
   paintStoredOverview
@@ -70,6 +74,47 @@ describe('FRKB 列表 RGB 预览', () => {
     colorBlue: blue
   } as const
 
+  const putImageData = vi.fn<(image: ImageData) => void>()
+  class TestCanvas {
+    getContext() {
+      return { canvas: this, createImageData: pixels, putImageData }
+    }
+  }
+  it.each(['dark', 'light'] as const)('列表与 U 盘只在播放指针左侧覆盖主题色（%s）', (theme) => {
+    vi.stubGlobal('OffscreenCanvas', TestCanvas)
+    try {
+      const progressColor = theme === 'dark' ? '#0084ee' : '#0066cc'
+      const ctx = {
+        getTransform: () => ({ a: 2 }),
+        save: vi.fn(),
+        restore: vi.fn(),
+        drawImage: vi.fn(),
+        fillRect: vi.fn()
+      } as unknown as CanvasRenderingContext2D
+      const usb = preview('rgb', [{ frontHeight: 100, frontColorR: 255 }])
+      for (const playedPercent of [0, 0.25, 1]) {
+        vi.mocked(ctx.fillRect).mockClear()
+        drawSongListCompactVisualWaveform(ctx, 200, 24, data, {
+          isHalf: true,
+          listPreview: true,
+          themeVariant: theme,
+          progressColor,
+          playedPercent
+        })
+        drawSongListPioneerPreviewWaveform(ctx, 200, 24, usb, playedPercent, progressColor, theme)
+        expect(vi.mocked(ctx.fillRect).mock.calls).toEqual(
+          playedPercent ? Array(2).fill([0, 0, 200 * playedPercent, 24]) : []
+        )
+        if (playedPercent) {
+          expect(ctx.fillStyle).toBe(progressColor)
+          expect(ctx.globalAlpha).toBe(0.32)
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each(['dark', 'light'] as const)('同峰值仍能区分强弱，峰顶渐隐且静音留白（%s）', (theme) => {
     const image = pixels(4, 16)
     paintListPreview(image, data, true, theme)
@@ -133,15 +178,8 @@ describe('FRKB 列表 RGB 预览', () => {
   })
 
   it('整曲概览的渐变和列密度不随像素比变化，放大后恢复逐像素绘制', () => {
-    const putImageData = vi.fn<(image: ImageData) => void>()
-    vi.stubGlobal(
-      'OffscreenCanvas',
-      class {
-        getContext() {
-          return { canvas: this, createImageData: pixels, putImageData }
-        }
-      }
-    )
+    putImageData.mockClear()
+    vi.stubGlobal('OffscreenCanvas', TestCanvas)
     try {
       const draw = (ratio: number, rangeDurationSec: number) => {
         const ctx = {

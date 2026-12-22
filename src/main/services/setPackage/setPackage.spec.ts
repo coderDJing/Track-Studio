@@ -46,6 +46,7 @@ import {
   loadSetOrderBlocks
 } from '../../setListDb'
 import {
+  loadSetPlaylistSongs,
   registerSetListHandlers,
   removeSetItemsByPlaylistWithCustodyCleanup
 } from '../../ipc/setListHandlers'
@@ -256,6 +257,43 @@ afterEach(async () => {
   closeLibraryDb()
   store.databaseDir = previousDatabaseDir
   await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })))
+})
+
+it('keeps the physical waveform cache root when copying a track between SET playlists', async () => {
+  const root = await makeTempDir('frkb-set-waveform-')
+  const album = path.join(root, 'library', 'CuratedLibrary', 'House')
+  const filePath = path.join(album, 'track.mp3')
+  await writeAudio(filePath, 1)
+  await openLibrary(root, 'source-set', 'Selection')
+  const nodes = loadLibraryNodes(root)!
+  const house = nodes.find((node) => node.dirName === 'House')!
+  const setLibrary = nodes.find((node) => node.dirName === 'SetLibrary')!
+  insertLibraryNode(
+    { uuid: 'target-set', parentUuid: setLibrary.uuid, dirName: 'Show', nodeType: 'setList' },
+    root
+  )
+  const stat = await fs.stat(filePath)
+  await LibraryCacheDb.upsertSongCacheEntry(album, filePath, {
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    info: buildSong(filePath, '', 'Track', 128)
+  })
+  const surfaces = buildWaveformSurfaceCacheDataFromUnifiedDisplay(createPackageWaveformFixture(1))!
+  await LibraryCacheDb.upsertWaveformSurfaceCacheEntry(album, filePath, stat, surfaces)
+  appendSetItems('source-set', [{ filePath, originPlaylistUuid: house.uuid }])
+  appendSetItems('target-set', [{ filePath, originPlaylistUuid: 'source-set' }])
+  for (const id of ['source-set', 'target-set']) {
+    const [track] = (await loadSetPlaylistSongs(id)).scanData
+    expect(track.waveformPreviewListRoot).toBe(album)
+    expect(
+      await LibraryCacheDb.loadWaveformListPreviewCacheData(
+        track.waveformPreviewListRoot!,
+        track.filePath,
+        stat
+      )
+    ).toMatchObject({ surfaceKind: 'listPreview' })
+  }
+  expect(listSetItemsByPlaylist('target-set')[0].originPlaylistUuid).toBe('source-set')
 })
 
 describe('SET package export/import', () => {

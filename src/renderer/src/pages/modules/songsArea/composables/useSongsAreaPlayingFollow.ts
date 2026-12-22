@@ -1,4 +1,6 @@
-import { computed, ref, watch, type ComputedRef } from 'vue'
+import { computed, onScopeDispose, watch, type ComputedRef } from 'vue'
+import type { LibraryRenamePatch } from '@renderer/utils/libraryDirectoryRename'
+import emitter from '@renderer/utils/mitt'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 import type { ISongInfo } from '../../../../../../types/globals'
 import { useHarmonicReferenceKey } from '@renderer/composables/useHarmonicReferenceKey'
@@ -66,32 +68,32 @@ export function useSongsAreaPlayingFollow(params: {
     )
   })
 
-  const lastAutoScrollKey = ref('')
-  const autoScrollPresence = computed(() => (currentPlayingIndex.value >= 0 ? '1' : '0'))
-  const autoScrollIndexToken = computed(() =>
-    currentPlayingIndex.value >= 0 ? String(currentPlayingIndex.value) : 'missing'
-  )
-  const autoScrollKey = computed(() => {
-    const listUUID = songsAreaState.songListUUID || ''
-    return `${listUUID}|${currentPlayingRowKey.value}|${autoScrollPresence.value}|${autoScrollIndexToken.value}`
-  })
-  const autoScrollTriggerKey = computed(() => {
-    if (!runtime.setting.autoScrollToCurrentSong) return ''
-    return autoScrollKey.value
-  })
+  let lastScroll: { list: string; row: string; index: number } | undefined
+  const onRename = (patch: LibraryRenamePatch) => {
+    if (lastScroll) lastScroll.row = patch.path(lastScroll.row)
+  }
+  emitter.on('library/directory-renamed', onRename)
+  onScopeDispose(() => emitter.off('library/directory-renamed', onRename))
 
   watch(
-    () => autoScrollTriggerKey.value,
-    (key) => {
-      if (!key) {
-        lastAutoScrollKey.value = ''
+    () =>
+      runtime.setting.autoScrollToCurrentSong
+        ? ([
+            songsAreaState.songListUUID,
+            currentPlayingRowKey.value,
+            currentPlayingIndex.value
+          ] as const)
+        : null,
+    (target) => {
+      if (!target) {
+        lastScroll = undefined
         return
       }
-      if (currentPlayingIndex.value < 0) return
-      if (key === lastAutoScrollKey.value) return
-      if (runtime.playingData.playingSongListUUID !== songsAreaState.songListUUID) return
-      lastAutoScrollKey.value = key
-      scrollToIndexIfNeeded(currentPlayingIndex.value)
+      const [list, row, index] = target
+      if (index < 0 || runtime.playingData.playingSongListUUID !== list) return
+      if (lastScroll?.list === list && lastScroll.row === row && lastScroll.index === index) return
+      lastScroll = { list, row, index }
+      scrollToIndexIfNeeded(index)
     },
     { flush: 'post' }
   )

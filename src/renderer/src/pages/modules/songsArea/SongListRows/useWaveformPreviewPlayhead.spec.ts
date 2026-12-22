@@ -30,7 +30,12 @@ it.each([
   const scope = effectScope()
   const rows = shallowRef([{ song: song(start) }])
   const redraw = vi.fn()
-  const state = scope.run(() => useWaveformPreviewPlayhead(rows, redraw))!
+  const state = scope.run(() =>
+    useWaveformPreviewPlayhead(rows, redraw, {
+      sourcePaneKey: shallowRef(''),
+      sourceSongListUUID: shallowRef('')
+    })
+  )!
   try {
     emitter.emit('waveform-preview:state', { filePath: start, song: song(start), active: true })
     emitter.emit('waveform-preview:progress', { filePath: start, percent: 0.37 })
@@ -47,3 +52,50 @@ it.each([
     scope.stop()
   }
 })
+
+it.each(['set-a', 'set-b'])(
+  'only paints the source pane when the other pane shows %s',
+  async (list) => {
+    const scope = effectScope()
+    const rows = shallowRef([{ song: song(disk) }])
+    const left = { sourcePane: 'left', sourceSongListUUID: 'set-a', filePath: disk }
+    const right = { sourcePane: 'right', sourceSongListUUID: list, filePath: disk }
+    const leftDraw = vi.fn()
+    const rightDraw = vi.fn()
+    const rightList = shallowRef(list)
+    const a = scope.run(() =>
+      useWaveformPreviewPlayhead(rows, leftDraw, {
+        sourcePaneKey: shallowRef('left'),
+        sourceSongListUUID: shallowRef('set-a')
+      })
+    )!
+    const b = scope.run(() =>
+      useWaveformPreviewPlayhead(rows, rightDraw, {
+        sourcePaneKey: shallowRef('right'),
+        sourceSongListUUID: rightList
+      })
+    )!
+    try {
+      a.beginPreview(song(disk), 0.15)
+      emitter.emit('waveform-preview:state', { ...left, active: true })
+      emitter.emit('waveform-preview:progress', { ...left, percent: 0.3 })
+      expect(a.getWaveformPreviewPlayheadStyle(disk)).toEqual({ left: '30%' })
+      expect(rightDraw).not.toHaveBeenCalled()
+      expect(b.isWaveformPreviewActive(disk)).toBe(false)
+      leftDraw.mockClear()
+      b.beginPreview(song(disk), 0.5)
+      emitter.emit('waveform-preview:state', { ...right, active: true })
+      emitter.emit('waveform-preview:progress', { ...right, percent: 0.6 })
+      emitter.emit('waveform-preview:state', { ...left, active: false })
+      expect(a.isWaveformPreviewActive(disk)).toBe(false)
+      expect(leftDraw).toHaveBeenCalledExactlyOnceWith(disk)
+      expect(b.getWaveformPreviewPlayheadStyle(disk)).toEqual({ left: '60%' })
+      rightList.value = 'another-list'
+      await nextTick()
+      emitter.emit('waveform-preview:progress', { ...right, percent: 0.7 })
+      expect(b.isWaveformPreviewActive(disk)).toBe(false)
+    } finally {
+      scope.stop()
+    }
+  }
+)

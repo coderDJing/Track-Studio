@@ -68,6 +68,7 @@ const renderWaveform = (payload: RenderPayload) => {
   if (!data) {
     drawSongListTimelineTicks(ctx, width, height, {
       durationSec: payload.durationSec,
+      progressColor: payload.progressColor,
       playedPercent,
       themeVariant: payload.themeVariant
     })
@@ -116,6 +117,7 @@ const renderWaveform = (payload: RenderPayload) => {
 
   drawSongListMixxxWaveform(ctx, width, height, payload.filePath, data.data, {
     isHalf: payload.isHalf,
+    progressColor: payload.progressColor,
     playedPercent,
     themeVariant: payload.themeVariant,
     rgbMetricsCache

@@ -20,7 +20,6 @@ type MixxxColumnMetrics = {
   amplitudeLeft: number
   amplitudeRight: number
   color: { r: number; g: number; b: number }
-  progressColor: { r: number; g: number; b: number }
 }
 
 export type SongListWaveformRgbMetricsCacheEntry = {
@@ -31,10 +30,24 @@ export type SongListWaveformRgbMetricsCacheEntry = {
 }
 
 const MIXXX_MAX_RGB_ENERGY = Math.sqrt(255 * 255 * 3)
-const MIXXX_PROGRESS_GAIN = 0.6 / 0.95
-
-const toColorChannel = (value: number) => Math.max(0, Math.min(255, Math.round(value)))
 const clamp01 = (value: number) => (Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0)
+
+const drawPlayedOverlay = (
+  ctx: SongListWaveformCanvasContext,
+  width: number,
+  height: number,
+  playedPercent: number,
+  progressColor: string
+) => {
+  const played = clamp01(playedPercent)
+  if (!played) return
+  ctx.save()
+  ctx.globalCompositeOperation = 'source-atop'
+  ctx.globalAlpha = 0.32
+  ctx.fillStyle = progressColor
+  ctx.fillRect(0, 0, width * played, height)
+  ctx.restore()
+}
 
 export const drawSongListTimelineTicks = (
   ctx: SongListWaveformCanvasContext,
@@ -43,12 +56,14 @@ export const drawSongListTimelineTicks = (
   options: {
     durationSec: number
     playedPercent: number
+    progressColor: string
     themeVariant: WaveformTimelineTickThemeVariant
   }
 ) => {
   drawWaveformTimelineTicks(ctx, width, height, options.durationSec, options.themeVariant, {
     playedPercent: options.playedPercent
   })
+  drawPlayedOverlay(ctx, width, height, options.playedPercent, options.progressColor)
 }
 
 const computeSongListMixxxColumnMetrics = (
@@ -140,18 +155,12 @@ const computeSongListMixxxColumnMetrics = (
       maxLow || maxMid || maxHigh
         ? mixWaveformBandColor(palette, maxLow, maxMid, maxHigh, maxBandPeak / 255)
         : { r: 0, g: 0, b: 0 }
-    const progressColor = {
-      r: toColorChannel(color.r * MIXXX_PROGRESS_GAIN),
-      g: toColorChannel(color.g * MIXXX_PROGRESS_GAIN),
-      b: toColorChannel(color.b * MIXXX_PROGRESS_GAIN)
-    }
     const amplitudeLeft = Math.min(1, Math.sqrt(maxAllLeft) / MIXXX_MAX_RGB_ENERGY)
     const amplitudeRight = Math.min(1, Math.sqrt(maxAllRight) / MIXXX_MAX_RGB_ENERGY)
     columns[x] = {
       amplitudeLeft,
       amplitudeRight,
-      color,
-      progressColor
+      color
     }
   }
   rgbMetricsCache.set(filePath, {
@@ -174,14 +183,7 @@ export const drawSongListPioneerPreviewWaveform = (
 ) => {
   const verticalPadding = Math.min(4, Math.max(0, Math.floor((height - 1) / 2)))
   drawStoredOverview(ctx, width, height, waveformData, themeVariant, verticalPadding)
-  const clampedPlayed = clamp01(playedPercent)
-  if (clampedPlayed <= 0) return
-  ctx.save()
-  ctx.globalCompositeOperation = 'source-atop'
-  ctx.globalAlpha = 0.32
-  ctx.fillStyle = progressColor
-  ctx.fillRect(0, 0, width * clampedPlayed, height)
-  ctx.restore()
+  drawPlayedOverlay(ctx, width, height, playedPercent, progressColor)
 }
 
 export const drawSongListSeratoOverview = (
@@ -195,14 +197,7 @@ export const drawSongListSeratoOverview = (
 ) => {
   if (!drawSeratoOverview(ctx, width, height, waveformData, options)) return
 
-  const clampedPlayed = clamp01(playedPercent)
-  if (clampedPlayed <= 0) return
-  ctx.save()
-  ctx.globalCompositeOperation = 'source-atop'
-  ctx.globalAlpha = 0.3
-  ctx.fillStyle = progressColor
-  ctx.fillRect(0, 0, width * clampedPlayed, height)
-  ctx.restore()
+  drawPlayedOverlay(ctx, width, height, playedPercent, progressColor)
 }
 
 const drawSongListRgbWaveform = (
@@ -212,7 +207,6 @@ const drawSongListRgbWaveform = (
   filePath: string,
   waveformData: MixxxWaveformData,
   isHalf: boolean,
-  playedPercent: number,
   rgbMetricsCache: Map<string, SongListWaveformRgbMetricsCacheEntry>,
   themeVariant: WaveformTimelineTickThemeVariant
 ) => {
@@ -226,13 +220,9 @@ const drawSongListRgbWaveform = (
   if (!columns.length) return
   const centerY = height / 2
   const maxAmplitude = isHalf ? height : centerY
-  const playedColumns = Math.min(
-    columns.length,
-    Math.max(0, Math.floor(columns.length * playedPercent))
-  )
   for (let x = 0; x < columns.length; x++) {
     const column = columns[x]
-    const { r, g, b } = x < playedColumns ? column.progressColor : column.color
+    const { r, g, b } = column.color
     if (!r && !g && !b) continue
     const amplitudeTop = Math.max(1, column.amplitudeLeft * maxAmplitude)
     const amplitudeBottom = Math.max(1, column.amplitudeRight * maxAmplitude)
@@ -281,15 +271,7 @@ export const drawSongListCompactVisualWaveform = (
       themeVariant: options.themeVariant
     })
   }
-  const clampedPlayed = clamp01(options.playedPercent)
-  if (clampedPlayed > 0 && clampedPlayed < 1) {
-    ctx.save()
-    ctx.globalCompositeOperation = 'source-atop'
-    ctx.globalAlpha = 0.22
-    ctx.fillStyle = '#000000'
-    ctx.fillRect(width * clampedPlayed, 0, width * (1 - clampedPlayed), height)
-    ctx.restore()
-  }
+  drawPlayedOverlay(ctx, width, height, options.playedPercent, options.progressColor)
 }
 
 export const drawSongListMixxxWaveform = (
@@ -301,6 +283,7 @@ export const drawSongListMixxxWaveform = (
   options: {
     isHalf: boolean
     playedPercent: number
+    progressColor: string
     themeVariant: WaveformTimelineTickThemeVariant
     rgbMetricsCache: Map<string, SongListWaveformRgbMetricsCacheEntry>
   }
@@ -312,8 +295,8 @@ export const drawSongListMixxxWaveform = (
     filePath,
     waveformData,
     options.isHalf,
-    options.playedPercent,
     options.rgbMetricsCache,
     options.themeVariant
   )
+  drawPlayedOverlay(ctx, width, height, options.playedPercent, options.progressColor)
 }

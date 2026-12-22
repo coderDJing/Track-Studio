@@ -184,23 +184,9 @@ export function useLibraryItemEditing({
       finishRenameInput(shouldRestoreFocus)
       return
     }
-    const renamedUuid = dirData.uuid
-    const wasCurrentSongList = renamedUuid === runtime.songsArea.songListUUID
-    const wasPlayingSongList = renamedUuid === runtime.playingData.playingSongListUUID
     dirData.dirName = validation.normalizedName
     finishRenameInput(shouldRestoreFocus)
-    const success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
-    if (!success) return
-    if (wasPlayingSongList) {
-      runtime.playingData.playingSongListUUID = ''
-      runtime.playingData.playingSongListData = []
-      runtime.playingData.playingSong = null
-    }
-    if (wasCurrentSongList) {
-      runtime.songsArea.songListUUID = ''
-      await nextTick()
-      runtime.songsArea.songListUUID = renamedUuid
-    }
+    await libraryUtils.diffLibraryTreeExecuteFileOperation()
   }
 
   const renameInputKeyDownEnter = () => {

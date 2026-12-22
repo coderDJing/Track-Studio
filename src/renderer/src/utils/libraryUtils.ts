@@ -2,6 +2,8 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import confirm from '@renderer/components/confirmDialog'
 import { IDir } from 'src/types/globals'
 import { calculateFileSystemOperations } from './diffLibraryTree'
+import type { FileSystemOperationDetail } from '@shared/fileSystemOperation'
+import { applyLibraryDirectoryRename } from './libraryDirectoryRename'
 import { toLibraryDisplayName, t } from './translate'
 import { localizeNeteaseTreeTitles } from './neteaseSongs'
 import { isNeteaseVirtualUuid } from '@shared/netease'
@@ -79,6 +81,17 @@ const saveLibraryTree = async (runtime: RuntimeStore, liveTree: IDir, submitted:
     .invoke('operateFileSystemChange', operations)
     .catch((error: unknown) => ({ success: false, error }))
   if (runtime.libraryTree !== liveTree) return false
+  // 即使同一批次后续操作失败，也只按主进程已经完成的重命名更新路径。
+  const details: FileSystemOperationDetail[] = Array.isArray(result.details) ? result.details : []
+  for (const detail of details) {
+    if (detail.status !== 'renamed' || !detail.renamedDirectory) continue
+    const op = operations.find((item) => item.uuid === detail.uuid && item.type === 'rename')
+    applyLibraryDirectoryRename(
+      runtime,
+      detail.renamedDirectory,
+      op?.newPath ? { oldPath: op.path, newPath: op.newPath } : undefined
+    )
+  }
 
   // 3. 处理返回结果并更新 UI
   if (result.success && result.details) {

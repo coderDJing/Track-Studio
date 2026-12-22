@@ -298,13 +298,6 @@ function normalizeUniqueText(values: Array<string | null | undefined>): string[]
   return result
 }
 
-function isPathUnderDirectory(targetPath: string, parentDir: string): boolean {
-  const targetKey = normalizeSetFilePathKey(path.resolve(targetPath))
-  const parentKey = normalizeSetFilePathKey(path.resolve(parentDir))
-  if (!targetKey || !parentKey) return false
-  return targetKey === parentKey || targetKey.startsWith(parentKey + path.sep.toLowerCase())
-}
-
 function isCurrentCacheEntry(
   entry: { size: number; mtimeMs: number } | null | undefined,
   stats: { size: number; mtimeMs: number } | null
@@ -363,18 +356,9 @@ async function enrichSetSongFromSourceAnalysis(
   const originRoot = item.originPlaylistUuid
     ? playlistRootByUuid.get(item.originPlaylistUuid) || ''
     : ''
-  const custodyRoot = getSetCustodyDirAbs()
-  const sourceListRoot = (await findSongListRoot(path.dirname(song.filePath))) || ''
-  const waveformPreviewListRoot = isPathUnderDirectory(song.filePath, custodyRoot)
-    ? custodyRoot
-    : originRoot || sourceListRoot
-  if (waveformPreviewListRoot) {
-    next = {
-      ...next,
-      waveformPreviewListRoot
-    }
-  }
-  const roots = normalizeUniqueText([waveformPreviewListRoot, originRoot, sourceListRoot])
+  const sourceListRoot = await findSongListRoot(path.dirname(song.filePath))
+  next = { ...next, waveformPreviewListRoot: sourceListRoot || undefined }
+  const roots = normalizeUniqueText([sourceListRoot, originRoot])
   const fileCandidates = normalizeUniqueText([song.filePath, item.filePath])
   let foundCurrentCache = false
   for (const root of roots) {
@@ -766,10 +750,8 @@ export async function loadSetPlaylistSongs(
     const cacheCandidates = await loadSetSongCacheCandidates(existing.map((file) => file.absPath))
     const playlistRootByUuid = buildPlaylistRootByUuidMap()
     const waveformRootByDir = new Map<string, Promise<string>>()
-    const waveformRootFor = (filePath: string, originRoot: string) => {
-      const custodyRoot = getSetCustodyDirAbs()
-      if (isPathUnderDirectory(filePath, custodyRoot)) return Promise.resolve(custodyRoot)
-      if (originRoot) return Promise.resolve(originRoot)
+    // 来源可能是另一张 SET，或移动前的歌单。波形归属始终由文件实际位置决定。
+    const waveformRootFor = (filePath: string) => {
       const dirKey = normalizeSetFilePathKey(path.dirname(filePath))
       const pending = waveformRootByDir.get(dirKey)
       if (pending) return pending
@@ -795,7 +777,7 @@ export async function loadSetPlaylistSongs(
         }
         continue
       }
-      const waveformRoot = await waveformRootFor(file.absPath, originRoot)
+      const waveformRoot = await waveformRootFor(file.absPath)
       const sourceInfo = combineCurrentSetSongCache(
         picked,
         candidates,

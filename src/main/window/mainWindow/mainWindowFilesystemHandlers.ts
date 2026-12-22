@@ -25,7 +25,7 @@ import {
   cleanupOrphanedMixtapeVaultFiles
 } from '../../services/mixtapeWaveformMaintenance'
 import { deletePlaylistViewSnapshotsUnderRoot, renameCacheRoot } from '../../libraryCacheDb'
-import type { FileSystemOperation } from '@shared/fileSystemOperation'
+import type { FileSystemOperation, FileSystemOperationDetail } from '@shared/fileSystemOperation'
 import {
   findLibraryNodeByPath,
   insertLibraryNode,
@@ -301,7 +301,7 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
 
   ipcMain.handle('operateFileSystemChange', async (_e, operateArray: FileSystemOperation[]) => {
     assertLibraryMergeMutationAllowed()
-    const results: Array<{ uuid: string; status: string }> = []
+    const results: FileSystemOperationDetail[] = []
     let releaseLibraryTreeWatcherBulk: (() => void) | null = null
     for (const item of operateArray) {
       if (item.type !== 'create' && item.type !== 'rename') continue
@@ -495,7 +495,12 @@ export function registerMainWindowFilesystemHandlers(getWindow: () => BrowserWin
               newFullPath
             })
             notifyCuratedDirectoryPathChanged(oldFullPath, newFullPath)
-            operationStatus = 'renamed'
+            results.push({
+              uuid: item.uuid,
+              status: 'renamed',
+              renamedDirectory: { oldPath: oldFullPath, newPath: newFullPath }
+            })
+            continue
           } else {
             operationStatus = 'rename_failed_source_not_found'
           }

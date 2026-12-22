@@ -1,4 +1,5 @@
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
+import type { LibraryRenamePatch } from '@renderer/utils/libraryDirectoryRename'
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import type { SongsAreaPaneKey } from '@renderer/stores/runtime'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -109,6 +110,8 @@ export function useWaveformPreviewPlayer() {
   const previewActive = ref(false)
   const previewMode = ref<PreviewPlaybackMode>('html')
   const previewFilePath = ref('')
+  // 播放中的解码回调仍按打开时的路径校验，界面和快捷键跟随目录改名。
+  let displayFilePath = ''
   const previewSong = ref<ISongInfo | null>(null)
   const previewSourceLibraryName = ref('')
   const previewSourceSongListUUID = ref('')
@@ -217,7 +220,7 @@ export function useWaveformPreviewPlayer() {
 
   const emitPreviewProgress = (currentTime?: number) => {
     if (!previewActive.value) return
-    const filePath = previewFilePath.value
+    const filePath = displayFilePath
     if (!filePath) return
 
     let duration = 0
@@ -244,7 +247,9 @@ export function useWaveformPreviewPlayer() {
     const percent = duration > 0 ? clamp01(timeValue / duration) : 0
     emitter.emit('waveform-preview:progress', {
       filePath,
-      percent
+      percent,
+      sourcePane: previewSourcePane.value,
+      sourceSongListUUID: previewSourceSongListUUID.value
     })
   }
 
@@ -338,7 +343,8 @@ export function useWaveformPreviewPlayer() {
     if (!previewActive.value || stopping) return
     stopping = true
     cancelPendingPreviewPrepare()
-    const filePath = previewFilePath.value
+    const filePath = displayFilePath
+    displayFilePath = ''
     previewActive.value = false
     previewMode.value = 'html'
     previewFilePath.value = ''
@@ -693,6 +699,7 @@ export function useWaveformPreviewPlayer() {
     previewActive.value = true
     previewMode.value = 'html'
     previewFilePath.value = filePath
+    displayFilePath = filePath
     previewSong.value = payload?.song ? { ...payload.song } : null
     previewSourceLibraryName.value = String(payload?.sourceLibraryName || '').trim()
     previewSourceSongListUUID.value = String(payload?.sourceSongListUUID || '').trim()
@@ -753,8 +760,18 @@ export function useWaveformPreviewPlayer() {
     })
   }
   const onDeviceChange = () => routeActivePreview(true)
+  const onDirectoryRenamed = (patch: LibraryRenamePatch) => {
+    if (!previewActive.value) return
+    const next = patch.renamedPath(displayFilePath)
+    if (!next) return
+    displayFilePath = next
+    if (previewSong.value) previewSong.value = patch.song(previewSong.value)
+    emitPreviewState(true, next)
+    emitPreviewProgress()
+  }
 
   onMounted(() => {
+    emitter.on('library/directory-renamed', onDirectoryRenamed)
     emitter.on('waveform-preview:play', handlePreviewPlay)
     emitter.on('waveform-preview:stop', handlePreviewStop)
     emitter.on(MAIN_WINDOW_VOLUME_CHANGED_EVENT, handleMainWindowVolumeChanged)
@@ -794,6 +811,7 @@ export function useWaveformPreviewPlayer() {
   )
 
   onUnmounted(() => {
+    emitter.off('library/directory-renamed', onDirectoryRenamed)
     emitter.off('waveform-preview:play', handlePreviewPlay)
     emitter.off('waveform-preview:stop', handlePreviewStop)
     emitter.off(MAIN_WINDOW_VOLUME_CHANGED_EVENT, handleMainWindowVolumeChanged)

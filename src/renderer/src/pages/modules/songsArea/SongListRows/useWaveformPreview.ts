@@ -45,6 +45,7 @@ import { toWaveformPreviewWorkerData, type WaveformCacheEntry } from './waveform
 import { useWaveformPreviewPlayhead } from './useWaveformPreviewPlayhead'
 import { parseDurationToSeconds } from './waveformPreviewDuration'
 import { neteaseSongMatchesPath } from '@shared/netease'
+import type { LibraryRenamePatch } from '@renderer/utils/libraryDirectoryRename'
 type VisibleSongItem = { song: ISongInfo; idx: number }
 const PIONEER_WAVEFORM_EAGER_COUNT = 8
 const clamp01 = (value: number) => (Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0)
@@ -104,7 +105,10 @@ export function useWaveformPreview(params: {
   const pendingDrawFilePaths = new RendererFilePathSet()
   let lastPixelRatio = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
   const { previewPercent, beginPreview, isWaveformPreviewActive, getWaveformPreviewPlayheadStyle } =
-    useWaveformPreviewPlayhead(visibleSongsWithIndex, (filePath) => drawWaveform(filePath))
+    useWaveformPreviewPlayhead(visibleSongsWithIndex, (filePath) => drawWaveform(filePath), {
+      sourcePaneKey,
+      sourceSongListUUID
+    })
   let cachedThemeColors: { progressColor: string; backgroundColor: string } | null = null
   const resolveThemeColors = (canvas: HTMLCanvasElement) => {
     if (cachedThemeColors) return cachedThemeColors
@@ -476,6 +480,7 @@ export function useWaveformPreview(params: {
       if (!data) {
         drawSongListTimelineTicks(ctx, width, height, {
           durationSec: resolveTimelineDurationSec(filePath),
+          progressColor,
           playedPercent,
           themeVariant: resolveWaveformTimelineTickThemeVariant(runtime.setting?.themeMode)
         })
@@ -512,6 +517,7 @@ export function useWaveformPreview(params: {
       }
       drawSongListMixxxWaveform(ctx, width, height, filePath, data.data, {
         isHalf: useHalfWaveform(),
+        progressColor,
         playedPercent,
         themeVariant: resolveWaveformTimelineTickThemeVariant(runtime.setting?.themeMode),
         rgbMetricsCache
@@ -1010,6 +1016,23 @@ export function useWaveformPreview(params: {
     },
     { flush: 'post' }
   )
+  const onDirectoryRenamed = (patch: LibraryRenamePatch) => {
+    for (const [filePath, data] of [...dataMap]) {
+      const nextPath = patch.path(filePath)
+      if (normalizePath(nextPath) === normalizePath(filePath)) continue
+      dataMap.delete(filePath)
+      rgbMetricsCache.delete(filePath)
+      placeholderStateMap.delete(normalizePath(filePath))
+      placeholderReasonMap.delete(normalizePath(filePath))
+      waveformPreviewRetry?.clear(filePath)
+      syncWaveformDataToWorker(filePath, null)
+      if (!data) continue
+      if (manualPreviewPaths.delete(filePath)) manualPreviewPaths.add(nextPath)
+      storeWaveformData(nextPath, data)
+      setWaveformPlaceholderReady(nextPath)
+    }
+  }
+  emitter.on('library/directory-renamed', onDirectoryRenamed)
   const unsubscribeWaveformUpdated = subscribeWaveformUpdated(handleWaveformUpdated)
   const unsubscribePioneerPreviewWaveformItem = subscribePioneerPreviewWaveformItem(
     handlePioneerPreviewWaveformItem
@@ -1033,6 +1056,7 @@ export function useWaveformPreview(params: {
       waveformWorker = null
     }
     waveformCanvasRegistry.clear()
+    emitter.off('library/directory-renamed', onDirectoryRenamed)
     unsubscribeWaveformUpdated()
     unsubscribePioneerPreviewWaveformItem()
     unsubscribePioneerPreviewWaveformDone()

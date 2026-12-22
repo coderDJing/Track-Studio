@@ -15,3 +15,14 @@ export interface FileSystemOperation {
   uuid: string
   nodeType?: string
 }
+
+export interface LibraryDirectoryRename {
+  oldPath: string
+  newPath: string
+}
+
+export interface FileSystemOperationDetail {
+  uuid: string
+  status: string
+  renamedDirectory?: LibraryDirectoryRename
+}

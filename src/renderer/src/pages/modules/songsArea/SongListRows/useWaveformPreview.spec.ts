@@ -330,7 +330,11 @@ describe('list waveform redraw work follows changed surfaces', () => {
     await flushLoad()
     expect(renderedPaths()).toEqual([pathFor(1)])
     worker.postMessage.mockClear()
-    emitter.emit('waveform-preview:progress', { filePath: pathFor(2), percent: 0.4 })
+    emitter.emit('waveform-preview:progress', {
+      filePath: pathFor(2),
+      percent: 0.4,
+      sourceSongListUUID: 'playlist'
+    })
     expect(renderedPaths()).toEqual([pathFor(2)])
     expect(renders()[0].payload.playedPercent).toBe(0.4)
   })
@@ -343,12 +347,20 @@ describe('list waveform redraw work follows changed surfaces', () => {
         payload && typeof payload === 'object' && 'filePath' in payload
           ? String((payload as { filePath?: unknown }).filePath || '')
           : ''
-      emitter.emit('waveform-preview:state', { filePath, active: true })
+      emitter.emit('waveform-preview:state', {
+        filePath,
+        active: true,
+        sourceSongListUUID: 'playlist'
+      })
     }
     emitter.on('waveform-preview:play', relayPlayToState)
     try {
       mounted.preview.requestWaveformPreview(songFor(0), 0)
-      emitter.emit('waveform-preview:progress', { filePath: pathFor(0), percent: 0.4 })
+      emitter.emit('waveform-preview:progress', {
+        filePath: pathFor(0),
+        percent: 0.4,
+        sourceSongListUUID: 'playlist'
+      })
       worker.postMessage.mockClear()
       mounted.preview.requestWaveformPreview(songFor(1), 0.15)
       expect(

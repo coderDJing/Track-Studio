@@ -461,12 +461,6 @@ const renameDivValue = ref('')
 const myRenameInput = useTemplateRef('myRenameInput')
 const renameInputHintShow = ref(false)
 const renameInputHintText = ref('')
-const collectSubtreeUuids = (node: IDir, out: Set<string>) => {
-  if (node.uuid) out.add(node.uuid)
-  for (const child of node.children || []) {
-    collectSubtreeUuids(child, out)
-  }
-}
 
 const syncRenameValidation = () => {
   const result = validateNodeName(renameDivValue.value, { ignoreUuid: props.uuid })
@@ -501,38 +495,13 @@ const renameInputBlurHandle = async () => {
     return
   }
 
-  const affectedUuids = new Set<string>()
-  collectSubtreeUuids(dirData, affectedUuids)
   dirData.dirName = validation.normalizedName
   finishRenameInput(shouldRestoreFocus)
 
-  let success = false
   try {
-    success = await libraryUtils.diffLibraryTreeExecuteFileOperation()
+    await libraryUtils.diffLibraryTreeExecuteFileOperation()
   } catch (error) {
     console.error('Failed to rename playlist or folder', error)
-  }
-  if (!success) return
-  if (affectedUuids.has(runtime.playingData.playingSongListUUID)) {
-    runtime.playingData.playingSongListUUID = ''
-    runtime.playingData.playingSongListData = []
-    runtime.playingData.playingSong = null
-  }
-  const panesToReload: Array<{ pane: 'single' | 'left' | 'right'; uuid: string }> = []
-  for (const pane of ['single', 'left', 'right'] as const) {
-    const paneUuid = runtime.songsAreaPanels.panes[pane].songListUUID
-    if (affectedUuids.has(paneUuid)) {
-      panesToReload.push({ pane, uuid: paneUuid })
-      runtime.songsAreaPanels.panes[pane].songListUUID = ''
-    }
-  }
-  if (panesToReload.length > 0) {
-    await nextTick()
-    for (const { pane, uuid } of panesToReload) {
-      if (!runtime.songsAreaPanels.panes[pane].songListUUID) {
-        runtime.songsAreaPanels.panes[pane].songListUUID = uuid
-      }
-    }
   }
 }
 const renameInputKeyDownEnter = () => {

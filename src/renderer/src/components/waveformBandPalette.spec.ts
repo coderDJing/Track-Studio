@@ -251,11 +251,13 @@ describe('波形预览来源及主题', () => {
       bands: { all: band(255), low: band(0), mid: band(255), high: band(0) }
     }
     const ctx = previewContext()
+    Object.assign(ctx, { save: vi.fn(), restore: vi.fn() })
     const rgbMetricsCache = new Map<string, SongListWaveformRgbMetricsCacheEntry>()
     const draw = (themeVariant: 'dark' | 'light', playedPercent = 0) => {
       drawSongListMixxxWaveform(ctx, 1, 20, 'song', data, {
         isHalf: true,
         playedPercent,
+        progressColor: '#0078d4',
         rgbMetricsCache,
         themeVariant
       })
@@ -263,6 +265,8 @@ describe('波形预览来源及主题', () => {
     }
     expect(draw('dark')).toBe('rgb(95, 231, 155)')
     expect(draw('light')).toBe('rgb(19, 135, 80)')
-    expect(draw('light', 1)).toBe('rgb(12, 85, 51)')
+    draw('light', 1)
+    expect(ctx.fillRect).toHaveBeenLastCalledWith(0, 0, 1, 20)
+    expect(ctx.globalAlpha).toBe(0.32)
   })
 })

@@ -45,6 +45,7 @@ use ring::digest::{Context, SHA256};
 extern crate napi_derive;
 
 mod analysis_utils;
+mod audio_array;
 mod chromaprint_native;
 mod ffmpeg_decode;
 mod file_path_comparison;

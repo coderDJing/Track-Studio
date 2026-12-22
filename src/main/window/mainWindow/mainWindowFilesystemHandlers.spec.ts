@@ -288,7 +288,8 @@ describe('deleting SET library nodes', () => {
 it('deleting a parent recovers the last Mixtape vault paths and preserves cross-playlist references', async () => {
   const folder = 'library/MixtapeLibrary/folder'
   await fs.mkdir(path.join(root, folder, 'mix'), { recursive: true })
-  const parent = loadLibraryNodes()?.find((node) => node.dirName === 'MixtapeLibrary')!
+  const parent = loadLibraryNodes()?.find((node) => node.dirName === 'MixtapeLibrary')
+  if (!parent) throw new Error('Missing MixtapeLibrary test fixture')
   insertLibraryNode({ uuid: 'folder', parentUuid: parent.uuid, dirName: 'folder', nodeType: 'dir' })
   insertLibraryNode({ uuid: 'mix', parentUuid: 'folder', dirName: 'mix', nodeType: 'mixtapeList' })
   const unused = await writeSong('MixtapeLibrary/.mixtape_vault/unused.mp3')
@@ -526,7 +527,19 @@ it('keeps the playlist identity on a case-only rename', async () => {
     newName: 'Lowercase',
     nodeType: 'setList'
   })
-  expect(result).toMatchObject({ success: true })
+  expect(result).toMatchObject({
+    success: true,
+    details: [
+      {
+        status: 'renamed',
+        uuid: 'lowercase',
+        renamedDirectory: {
+          oldPath: path.join(root, source),
+          newPath: path.join(root, path.dirname(source), 'Lowercase')
+        }
+      }
+    ]
+  })
   expect(await fs.readdir(path.dirname(path.join(root, source)))).toContain('Lowercase')
   expect(loadLibraryNodes()?.find((node) => node.uuid === 'lowercase')?.dirName).toBe('Lowercase')
 })

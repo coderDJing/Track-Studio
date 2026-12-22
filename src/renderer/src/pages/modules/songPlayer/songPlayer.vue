@@ -620,9 +620,9 @@ const { toggleMiniPlayer } = useMainPlayerMiniPlayer({
 })
 
 watch(
-  () => runtime.playingData.playingSong?.filePath,
-  () => {
-    playerCurrentSeconds.value = 0
+  () => runtime.playingData.playingSong,
+  (song, previous) => {
+    if (!sameRendererFilePath(song?.filePath, previous?.filePath)) playerCurrentSeconds.value = 0
   }
 )
 const playerState = {

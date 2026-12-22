@@ -7,6 +7,7 @@ import {
   type CoverDisplayWorkerResult
 } from './coverDisplayWorkerClient'
 import { resolveCoverPathIdentity } from './coverPathIdentity'
+import type { LibraryRenamePatch } from '@renderer/utils/libraryDirectoryRename'
 import { qqCoverPath } from '@shared/qqMusic'
 
 type CoverSong = Pick<
@@ -461,6 +462,15 @@ export function useCoverThumbnails({
     }
   }
 
+  function onDirectoryRenamed(patch: LibraryRenamePatch) {
+    for (const [key, url] of [...coverUrlCache]) {
+      const nextKey = resolveCoverCacheKey(patch.path(key))
+      if (nextKey === key) continue
+      coverUrlCache.delete(key)
+      cacheCoverUrl(nextKey, url, generation)
+    }
+  }
+
   function handleSongMetadataUpdated(payload: { filePath?: string; oldFilePath?: string }) {
     if (disposed) return
     const newPath = payload?.filePath
@@ -564,12 +574,14 @@ export function useCoverThumbnails({
   onMounted(() => {
     if (isEnabled()) primePrefetchWindow()
     emitter.on('songMetadataUpdated', handleSongMetadataUpdated)
+    emitter.on('library/directory-renamed', onDirectoryRenamed)
   })
 
   onUnmounted(() => {
     cancelMainSession(generation)
     disposed = true
     emitter.off('songMetadataUpdated', handleSongMetadataUpdated)
+    emitter.off('library/directory-renamed', onDirectoryRenamed)
     stopRangeWatch()
     stopSessionWatch()
     for (const url of coverUrlCache.values()) revokeCoverUrl(url)
