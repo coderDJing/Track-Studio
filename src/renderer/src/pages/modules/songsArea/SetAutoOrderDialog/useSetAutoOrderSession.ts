@@ -2,6 +2,8 @@ import { nextTick, shallowRef, type ComputedRef, type Ref, type ShallowRef } fro
 import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
+import { runSetCueImport } from '@renderer/utils/setCueSelection'
+import type { SetBridgeOptions } from '@shared/setAutoOrderBridge'
 import type { HarmonyMode } from '@shared/mixtapeHarmony'
 import {
   DEFAULT_SET_AUTO_ORDER_PRIORITY,
@@ -29,6 +31,7 @@ export function useSetAutoOrderSession(options: {
   dialogVisible: Readonly<Ref<boolean>>
   closeWithAnimation: (done: () => void) => void
   onClose: () => void
+  onResetBridge: () => void
   onLocate: (rowKey: string) => void
   panel: Readonly<Ref<HTMLElement | null>>
   viewport: Readonly<Ref<HTMLElement | null>>
@@ -117,6 +120,7 @@ export function useSetAutoOrderSession(options: {
 
   const invoke = (
     request:
+      | Omit<Extract<SetAutoOrderRequest, { action: 'bridge' }>, 'playlistUuid'>
       | Omit<Extract<SetAutoOrderRequest, { action: 'preview' }>, 'playlistUuid'>
       | Omit<Extract<SetAutoOrderRequest, { action: 'cancel-preview' }>, 'playlistUuid'>
       | Omit<Extract<SetAutoOrderRequest, { action: 'set-blocks' }>, 'playlistUuid'>
@@ -219,6 +223,7 @@ export function useSetAutoOrderSession(options: {
   }
 
   async function loadPreview(message = '') {
+    options.onResetBridge()
     const seq = ++previewRequestSeq
     let viewToRestore = captureView()
     const isReload = Boolean(viewToRestore)
@@ -292,6 +297,33 @@ export function useSetAutoOrderSession(options: {
     }
   }
 
+  async function requestBridge(baseIds: string[], bridge: SetBridgeOptions) {
+    if (loading.value || busy.value) return
+    const seq = ++previewRequestSeq
+    loading.value = true
+    notice.value = ''
+    try {
+      const result = await invoke({
+        action: 'bridge',
+        baseIds: [...baseIds],
+        blocks: blocks.value.map(({ id, itemIds }) => ({ id, itemIds: [...itemIds] })),
+        bridge
+      })
+      if (disposed || seq !== previewRequestSeq) return
+      if (result.status === 'bridged') return result
+      if (result.status === 'conflict') {
+        await loadPreview(t('playlist.setAutoOrderPreviewConflict'))
+      } else if (result.status !== 'canceled') {
+        notice.value = t('playlist.setBridge.failed')
+      }
+    } catch (error) {
+      console.error('[setList] bridge search failed', error)
+      if (!disposed) notice.value = t('playlist.setBridge.failed')
+    } finally {
+      if (!disposed && seq === previewRequestSeq) loading.value = false
+    }
+  }
+
   function finish(view?: SetAutoOrderView, locateKey?: string) {
     if (busy.value || !dialogVisible.value) return
     busy.value = true
@@ -362,8 +394,13 @@ export function useSetAutoOrderSession(options: {
     notice.value = ''
     let closing = false
     try {
-      const result = await invoke({ ...request, view })
-      if (disposed) return
+      const result =
+        request.action === 'apply'
+          ? await runSetCueImport<Exclude<SetAutoOrderResult, { status: 'choose-cues' }>>(
+              (cueAnswer) => invoke({ ...request, view, cueAnswer })
+            )
+          : await invoke({ ...request, view })
+      if (disposed || !result) return
       if (result.status === 'ordered' || result.status === 'restored') {
         if (result.status === 'ordered') {
           undoByPlaylist.set(undoKey, result.undo)
@@ -480,6 +517,7 @@ export function useSetAutoOrderSession(options: {
 
   return {
     undo,
+    requestBridge,
     currentOrderOptions,
     recalculateLocalPlans,
     loadPreview,

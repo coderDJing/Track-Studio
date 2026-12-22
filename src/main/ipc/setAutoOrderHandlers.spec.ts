@@ -1,6 +1,6 @@
 // Run: pnpm exec vitest run src/main/ipc/setAutoOrderHandlers.spec.ts
 import Database from 'better-sqlite3'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,6 +33,11 @@ vi.mock('../libraryTreeDb', () => ({
 vi.mock('../log', () => ({ log: { error: vi.fn() } }))
 vi.mock('../services/libraryMerge/runtime', () => ({ assertLibraryMergeMutationAllowed: vi.fn() }))
 vi.mock('../store', () => ({ default: { databaseDir: 'test-store' } }))
+const catalog = vi.hoisted(() => ({
+  getManagedSongLists: vi.fn(),
+  readManagedSongList: vi.fn()
+}))
+vi.mock('../services/globalSongSearch', () => ({ default: catalog }))
 vi.mock('../libraryDb', () => ({
   getLibraryDb: () => db,
   isSqliteRow: (row: unknown) => !!row && typeof row === 'object'
@@ -97,6 +102,138 @@ beforeEach(() => {
 })
 
 afterEach(() => db.close())
+
+describe('must-play bridge preview and apply', () => {
+  let root: string
+  let filePath: string
+  const request = (
+    source: 'set' | 'curated'
+  ): Extract<SetAutoOrderRequest, { action: 'bridge' }> => ({
+    playlistUuid: 'set',
+    action: 'bridge',
+    baseIds: order(),
+    blocks: [],
+    bridge: {
+      source,
+      anchorIds: ['opening'],
+      mode: 'steady',
+      priority: 'balanced',
+      harmonyMode: 'auto',
+      keepFirst: true,
+      keepLast: false,
+      limit: 2,
+      preserveOrder: true
+    }
+  })
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), 'set-bridge-'))
+    filePath = join(root, 'track.mp3')
+    writeFileSync(filePath, 'bridge')
+    const track = {
+      ...makeSongs()[0],
+      filePath,
+      fileName: 'track.mp3',
+      title: 'Curated',
+      setItemId: undefined
+    }
+    catalog.getManagedSongLists.mockReturnValue([
+      { uuid: 'filter', libraryName: 'FilterLibrary' },
+      {
+        uuid: 'curated',
+        libraryName: 'CuratedLibrary',
+        relPath: 'library/curated/list',
+        absPath: root
+      }
+    ])
+    catalog.readManagedSongList.mockReset().mockResolvedValue([track, track, makeSongs()[0]])
+    await run({ playlistUuid: 'set', action: 'preview' })
+  })
+  afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  async function bridgeApplyRequest(): Promise<Extract<SetAutoOrderRequest, { action: 'apply' }>> {
+    const result = await run(request('curated'))
+    if (result.status !== 'bridged') throw new Error('expected a bridge preview')
+    expect(catalog.readManagedSongList).toHaveBeenCalledTimes(1)
+    expect(result.additions).toHaveLength(1)
+    expect(result.additions[0]).not.toHaveProperty('filePath')
+    expect(order()).toEqual(['opening', 'peak', 'warm'])
+    return {
+      playlistUuid: 'set',
+      action: 'apply',
+      mode: 'steady',
+      order: { previousIds: order(), orderedIds: result.plan.orderedIds }
+    }
+  }
+
+  it('never scans curated lists in SET mode, and filters duplicate files and foreign IDs', async () => {
+    const result = await run(request('set'))
+    if (result.status !== 'bridged') throw new Error('expected a bridge preview')
+    expect(result.additions).toEqual([])
+    expect(result.plan.slots).toEqual([{ id: 'peak', alternatives: [] }])
+    expect(catalog.readManagedSongList).not.toHaveBeenCalled()
+    expect(await run({ ...request('set'), baseIds: ['opening', 'peak', 'unknown'] })).toEqual({
+      status: 'failed'
+    })
+  })
+
+  it('writes only proposed references, resolves fresh IDs and undoes exactly the issued additions', async () => {
+    const apply = await bridgeApplyRequest()
+    const forged = { ...apply, order: { previousIds: order(), orderedIds: [...order(), 'fake'] } }
+    expect(await run(forged)).toEqual({ status: 'conflict' })
+    const result = await run(apply)
+    if (result.status !== 'ordered') throw new Error('expected bridge write')
+    expect(order()).toEqual(result.undo.orderedIds)
+    expect(order()[1]).not.toBe(apply.order.orderedIds[1])
+    expect(listSetItemsByPlaylist('set')[1]).toMatchObject({
+      filePath,
+      originPlaylistUuid: 'curated'
+    })
+    const undo = { playlistUuid: 'set', action: 'undo', undo: result.undo } as const
+    expect(await run({ ...undo, undo: { ...result.undo, previousIds: order().slice(1) } })).toEqual(
+      { status: 'conflict' }
+    )
+    expect(await run(undo)).toEqual({ status: 'restored' })
+    expect(order()).toEqual(['opening', 'peak', 'warm'])
+    expect(statSync(filePath).size).toBe(6)
+  })
+
+  it('does not write if the source changed after preview', async () => {
+    const apply = await bridgeApplyRequest()
+    writeFileSync(filePath, 'replaced file')
+    expect(await run(apply)).toEqual({ status: 'conflict' })
+    expect(order()).toEqual(['opening', 'peak', 'warm'])
+  })
+
+  it('checks source cues before writing and protects subsequent cue edits on undo', async () => {
+    const apply = await bridgeApplyRequest()
+    const [track] = await catalog.readManagedSongList()
+    catalog.readManagedSongList.mockResolvedValue([{ ...track, memoryCues: [{ sec: 2 }] }])
+    const choice = await run(apply)
+    if (choice.status !== 'choose-cues') throw new Error('missing Cue selection')
+    expect(order()).toEqual(['opening', 'peak', 'warm'])
+    const result = await run({ ...apply, cueAnswer: { revision: choice.revision, inherit: [0] } })
+    if (result.status !== 'ordered') throw new Error('expected successful bridge import')
+    expect(
+      JSON.parse(listSetItemsByPlaylist('set')[1].analysisJson!).setCues.memoryCues[0].sec
+    ).toBe(2)
+    db.prepare('UPDATE set_items SET analysis_json = NULL WHERE id = ?').run(
+      result.undo.orderedIds[1]
+    )
+    expect(await run({ playlistUuid: 'set', action: 'undo', undo: result.undo })).toEqual({
+      status: 'conflict'
+    })
+    expect(order()).toEqual(result.undo.orderedIds)
+  })
+
+  it('rolls back new items and ordering together on a database error', async () => {
+    const apply = await bridgeApplyRequest()
+    db.exec(
+      "CREATE TRIGGER fail_bridge BEFORE UPDATE ON set_items BEGIN SELECT RAISE(ABORT,'write failed'); END"
+    )
+    expect(await run(apply)).toEqual({ status: 'failed' })
+    expect(order()).toEqual(['opening', 'peak', 'warm'])
+  })
+})
 
 describe('SET auto-order IPC', () => {
   it('commits the preview position and applied order together', async () => {

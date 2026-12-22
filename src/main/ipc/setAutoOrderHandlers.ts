@@ -15,6 +15,22 @@ import {
   type SetAutoOrderSong
 } from '../../shared/setAutoOrder'
 import { normalizeSetOrderBlocks, type SetOrderBlock } from '../../shared/setOrderBlocks'
+import {
+  buildSetBridge,
+  type SetBridgeInput,
+  type SetBridgePlan
+} from '../../shared/setAutoOrderBridge'
+import {
+  bindSources,
+  curatedCandidates,
+  prepareBridgeItems,
+  setCandidates,
+  undoBridge,
+  writeBridge,
+  type BridgeReceipt,
+  type BridgeSources
+} from '../services/setAutoOrderBridge'
+import { mainFilePathKey } from '../filePathComparison'
 import { summarizeSongBeatGridV2Bpm } from '../../shared/songBeatGridMapV2'
 import { hasUsableSongEnergyAnalysis } from '../../shared/songEnergy'
 import { normalizeFilePathForComparison } from '../../shared/filePathComparison'
@@ -134,13 +150,22 @@ function calculatePlans(
 ): Promise<SetAutoOrderPlans | null> {
   terminateActiveWorker(sender)
   if (songs.length <= 9) return Promise.resolve(buildSetAutoOrderPlans(songs, blocks, options))
+  return runWorker<SetAutoOrderPlans>(sender, { songs, blocks, options })
+}
+
+function runWorker<T extends SetAutoOrderPlans | SetBridgePlan>(
+  sender: Electron.WebContents,
+  workerData:
+    | SetBridgeInput
+    | { songs: SetAutoOrderSong[]; blocks: SetOrderBlock[]; options: SetAutoOrderOptions }
+): Promise<T | null> {
   if (!destroyedSenders.has(sender) && typeof sender.once === 'function') {
     destroyedSenders.add(sender)
     sender.once('destroyed', () => terminateActiveWorker(sender))
   }
   return new Promise((resolve, reject) => {
     const worker = new Worker(resolveMainWorkerPath(__dirname, 'setAutoOrderWorker.js'), {
-      workerData: { songs, blocks, options }
+      workerData
     })
     let settled = false
     const clearIfCurrent = () => {
@@ -153,7 +178,7 @@ function calculatePlans(
       resolve(null)
     }
     activeWorkers.set(sender, { worker, cancel })
-    worker.once('message', (plans: SetAutoOrderPlans) => {
+    worker.once('message', (plans: T) => {
       clearIfCurrent()
       if (settled) return
       settled = true
@@ -177,6 +202,8 @@ function calculatePlans(
 export function registerSetAutoOrderHandlers(
   loadSetSongs: (uuid: string, persistSnapshot: false) => Promise<{ scanData: ISongInfo[] }>
 ) {
+  // Only main can authorize undo that removes newly appended references.
+  const receipts = new WeakMap<Electron.WebContents, Map<string, BridgeReceipt>>()
   // Retain one authoritative preview. On apply the exact load must still match it.
   const previews = new WeakMap<
     Electron.WebContents,
@@ -186,6 +213,9 @@ export function registerSetAutoOrderHandlers(
       inputs?: string
       planCacheKey?: string
       plans?: SetAutoOrderPlans
+      sources?: BridgeSources
+      bridgePlan?: SetBridgePlan
+      bridgeRequest?: object
     }
   >()
   ipcMain.handle(
@@ -194,6 +224,7 @@ export function registerSetAutoOrderHandlers(
       if (!payload || typeof payload.playlistUuid !== 'string') return { status: 'failed' }
       if (payload.action === 'cancel-preview') {
         terminateActiveWorker(_event.sender)
+        previews.delete(_event.sender)
         return { status: 'canceled' }
       }
       const { playlistUuid } = payload
@@ -265,17 +296,29 @@ export function registerSetAutoOrderHandlers(
         if ('view' in payload && payload.view !== undefined && !isSetAutoOrderView(payload.view))
           return { status: 'failed' }
         const previousIds = before.map((item) => item.id)
+        const receipt = receipts.get(_event.sender)?.get(playlistUuid)
+        const restoreAdded =
+          payload.action === 'undo' &&
+          receipt &&
+          Array.isArray(payload.undo?.previousIds) &&
+          Array.isArray(payload.undo?.orderedIds) &&
+          isSameOrder(receipt.undo.previousIds, payload.undo.previousIds) &&
+          isSameOrder(receipt.undo.orderedIds, payload.undo.orderedIds)
         if (payload.action === 'undo') {
           const { undo } = payload
           if (
             !Array.isArray(undo?.orderedIds) ||
             !Array.isArray(undo?.previousIds) ||
-            !isSameMembers(previousIds, undo.previousIds) ||
+            (!restoreAdded && !isSameMembers(previousIds, undo.previousIds)) ||
             !isSameOrder(previousIds, undo.orderedIds)
           ) {
             return { status: 'conflict' }
           }
-        } else if (payload.action !== 'preview' && payload.action !== 'apply')
+        } else if (
+          payload.action !== 'preview' &&
+          payload.action !== 'apply' &&
+          payload.action !== 'bridge'
+        )
           return { status: 'failed' }
         if (
           payload.action === 'apply' &&
@@ -314,6 +357,12 @@ export function registerSetAutoOrderHandlers(
         }
         if (payload.action === 'undo') {
           assertLibraryMergeMutationAllowed()
+          if (restoreAdded && receipt) {
+            if (!undoBridge(playlistUuid, receipt, payload.view)) return { status: 'conflict' }
+            receipts.get(_event.sender)?.delete(playlistUuid)
+            previews.delete(_event.sender)
+            return { status: 'restored' }
+          }
           return {
             status: reorderSetPlaylistItems(
               playlistUuid,
@@ -325,7 +374,7 @@ export function registerSetAutoOrderHandlers(
               : 'failed'
           }
         }
-        const blocks = loadSetOrderBlocks(playlistUuid)
+        const blocks = loadSetOrderBlocks(playlistUuid, { persistNormalized: false })
         const inputs = JSON.stringify([databaseDir, playlistUuid, fileKeys, songs, blocks])
         if (payload.action === 'preview') {
           const savedView = loadSetAutoOrderView(playlistUuid)
@@ -369,12 +418,78 @@ export function registerSetAutoOrderHandlers(
           previews.get(_event.sender) !== previousPreview
         )
           return { status: 'conflict' }
+        if (payload.action === 'bridge') {
+          const { bridge, baseIds } = payload
+          if (
+            !bridge ||
+            !Array.isArray(baseIds) ||
+            !isSameMembers(previousIds, baseIds) ||
+            !isValidBlockPayload(payload.blocks) ||
+            !Array.isArray(bridge.anchorIds) ||
+            !bridge.anchorIds.length ||
+            new Set(bridge.anchorIds).size !== bridge.anchorIds.length ||
+            bridge.anchorIds.some((id) => !baseIds.includes(id)) ||
+            !['set', 'curated'].includes(bridge.source) ||
+            ![1, 2, 3].includes(bridge.limit) ||
+            typeof bridge.preserveOrder !== 'boolean' ||
+            !SET_AUTO_ORDER_MODES.includes(bridge.mode) ||
+            !isSetAutoOrderPriority(bridge.priority) ||
+            !isSetAutoOrderHarmonyOption(bridge.harmonyMode) ||
+            typeof bridge.keepFirst !== 'boolean' ||
+            typeof bridge.keepLast !== 'boolean'
+          )
+            return { status: 'failed' }
+          const request = {}
+          previousPreview.bridgeRequest = request
+          previousPreview.sources = undefined
+          previousPreview.bridgePlan = undefined
+          terminateActiveWorker(_event.sender)
+          const canceled = () =>
+            previews.get(_event.sender) !== previousPreview ||
+            previousPreview.bridgeRequest !== request ||
+            store.databaseDir !== databaseDir ||
+            _event.sender.isDestroyed?.()
+          const paths = new Map(scanData.map((s) => [s.setItemId!, mainFilePathKey(s.filePath)]))
+          const byId = new Map(songs.map((s) => [s.setItemId, s]))
+          const ordered = baseIds.map((id) => byId.get(id)!)
+          const draft = normalizeSetOrderBlocks(baseIds, payload.blocks)
+          const sources: BridgeSources | null =
+            bridge.source === 'curated'
+              ? await curatedCandidates(new Set(paths.values()), toPreviewTrack, canceled)
+              : new Map()
+          if (!sources || canceled()) return { status: 'canceled' }
+          const excluded = [...bridge.anchorIds, ...draft.flatMap((g) => g.itemIds)]
+          if (bridge.keepFirst) excluded.push(baseIds[0])
+          if (bridge.keepLast) excluded.push(baseIds.at(-1)!)
+          const candidates =
+            bridge.source === 'curated'
+              ? [...sources.values()].map((s) => s.track)
+              : setCandidates(ordered, paths, excluded)
+          const job: SetBridgeInput = { songs: ordered, candidates, blocks: draft, options: bridge }
+          const plan =
+            songs.length + candidates.length <= 18
+              ? buildSetBridge(job)
+              : await runWorker<SetBridgePlan>(_event.sender, job)
+          if (!plan || canceled()) return { status: 'canceled' }
+          const chosen: BridgeSources | null =
+            bridge.source === 'curated' ? await bindSources(plan, sources) : new Map()
+          if (canceled()) return { status: 'canceled' }
+          if (!chosen || !isSet()) return { status: 'conflict' }
+          previousPreview.sources = chosen
+          previousPreview.bridgePlan = plan
+          return { status: 'bridged', plan, additions: [...chosen.values()].map((s) => s.track) }
+        }
         if (!SET_AUTO_ORDER_MODES.includes(payload.mode)) return { status: 'failed' }
         const orderedIds = payload.order.orderedIds
+        const sources = previousPreview.sources
+        const additions = orderedIds.flatMap((id) => {
+          const source = sources?.get(id)
+          return source ? [source] : []
+        })
         if (
           !Array.isArray(orderedIds) ||
           orderedIds.some((id) => typeof id !== 'string') ||
-          !isSameMembers(previousIds, orderedIds)
+          !isSameMembers([...previousIds, ...additions.map((s) => s.track.setItemId)], orderedIds)
         ) {
           return { status: 'conflict' }
         }
@@ -405,6 +520,43 @@ export function registerSetAutoOrderHandlers(
           return { status: 'unchanged' }
         }
         assertLibraryMergeMutationAllowed()
+        if (additions.length) {
+          const plan = previousPreview.bridgePlan
+          if (
+            !plan ||
+            additions.length !== plan.slots.length ||
+            plan.slots.some(
+              (slot, index) =>
+                ![slot.id, ...slot.alternatives].includes(additions[index].track.setItemId)
+            )
+          )
+            return { status: 'conflict' }
+          const prepared = await prepareBridgeItems(additions, toPreviewTrack, payload.cueAnswer)
+          if (prepared.status !== 'ready') return prepared
+          if (
+            !isSet() ||
+            previews.get(_event.sender) !== previousPreview ||
+            sources !== previousPreview.sources ||
+            JSON.stringify(loadSetOrderBlocks(playlistUuid, { persistNormalized: false })) !==
+              JSON.stringify(blocks) ||
+            JSON.stringify(listSetItemsByPlaylist(playlistUuid)) !== JSON.stringify(before)
+          )
+            return { status: 'conflict' }
+          assertLibraryMergeMutationAllowed()
+          const result = writeBridge(
+            playlistUuid,
+            prepared.items,
+            payload.order,
+            blocks,
+            nextBlocks ?? blocks,
+            payload.view
+          )
+          const saved = receipts.get(_event.sender) ?? new Map<string, BridgeReceipt>()
+          saved.set(playlistUuid, result)
+          receipts.set(_event.sender, saved)
+          previews.delete(_event.sender)
+          return { status: 'ordered', undo: result.undo }
+        }
         if (!isSameOrder(previousIds, orderedIds)) {
           if (!reorderSetPlaylistItems(playlistUuid, orderedIds, previousIds, payload.view))
             return { status: 'failed' }
@@ -412,6 +564,7 @@ export function registerSetAutoOrderHandlers(
           storeSetAutoOrderView(playlistUuid, payload.view)
         }
         if (nextBlocks) storeSetOrderBlocks(playlistUuid, nextBlocks)
+        receipts.get(_event.sender)?.delete(playlistUuid)
         return { status: 'ordered', undo: { previousIds, orderedIds } }
       } catch (error) {
         log.error('[setList] auto-order failed', error)

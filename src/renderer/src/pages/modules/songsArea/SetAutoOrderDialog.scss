@@ -86,6 +86,36 @@ table {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.set-auto-order-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 30px;
+}
+
+.set-auto-order-tools :deep(button) {
+  white-space: nowrap;
+}
+
+.set-auto-order-tools :deep(button:focus-visible) {
+  outline: 1px solid var(--accent);
+}
+
+.set-bridge-anchor,
+.set-bridge-via {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
+}
+
+.set-bridge-anchor {
+  color: color-mix(in srgb, var(--warning-text) 52%, var(--text));
+}
+
+.is-bridging tbody tr:not(.set-order-spacer) {
+  cursor: default;
+}
 .set-auto-order-selection-hint {
   color: var(--text);
 }

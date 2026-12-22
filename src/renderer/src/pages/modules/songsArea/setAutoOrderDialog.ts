@@ -50,6 +50,7 @@ export function openSetAutoOrderDialog(
   const vnode = createVNode(SetAutoOrderDialog, {
     playlistUuid,
     playlistName,
+    initialSelection: [...runtime.songsAreaPanels.panes[pane].selectedSongFilePath],
     onLocate,
     onClose: close
   })

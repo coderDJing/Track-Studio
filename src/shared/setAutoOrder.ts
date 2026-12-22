@@ -1,4 +1,6 @@
 import type { HarmonyMode } from './mixtapeHarmony'
+import type { SetCueAnswer, SetCuePreview } from './setCueSelection'
+import type { SetBridgeOptions, SetBridgePlan } from './setAutoOrderBridge'
 import {
   FUZZY_HARMONIC,
   KEY_COUNT,
@@ -86,6 +88,13 @@ export function isSetAutoOrderView(view: unknown): view is SetAutoOrderView {
 
 export type SetAutoOrderRequest =
   | {
+      action: 'bridge'
+      playlistUuid: string
+      baseIds: string[]
+      blocks: SetOrderBlock[]
+      bridge: SetBridgeOptions
+    }
+  | {
       playlistUuid: string
       action: 'preview'
       options?: SetAutoOrderOptions
@@ -102,12 +111,15 @@ export type SetAutoOrderRequest =
       keepFirst?: boolean
       keepLast?: boolean
       order: SetAutoOrderUndo
+      cueAnswer?: SetCueAnswer
       blocks?: SetOrderBlock[]
       view?: SetAutoOrderView
     }
   | { playlistUuid: string; action: 'undo'; undo: SetAutoOrderUndo; view?: SetAutoOrderView }
 
 export type SetAutoOrderResult =
+  | SetCuePreview
+  | { status: 'bridged'; plan: SetBridgePlan; additions: SetAutoOrderSong[] }
   | {
       status: 'preview'
       tracks: SetAutoOrderSong[]
@@ -161,7 +173,7 @@ export type SetAutoOrderPlans = {
 
 type Track = OrderParsedTrack
 
-const resolvePriorityWeights = (priority: SetAutoOrderPriority = 'balanced') => {
+export const resolvePriorityWeights = (priority: SetAutoOrderPriority = 'balanced') => {
   if (priority === 'harmonic') {
     return { keyPriority: 0.8, energyWeight: 0.35, slotScale: 0.82 }
   }
@@ -171,7 +183,7 @@ const resolvePriorityWeights = (priority: SetAutoOrderPriority = 'balanced') => 
   return { keyPriority: 0.5, energyWeight: 0.5, slotScale: 1 }
 }
 
-const resolveSetArcFractionRatio = (fraction: number, mode: SetAutoOrderMode): number => {
+export const resolveSetArcFractionRatio = (fraction: number, mode: SetAutoOrderMode): number => {
   const u = Math.max(0, Math.min(1, fraction))
   if (mode === 'lower') return 1 - u
   if (mode === 'peak') {

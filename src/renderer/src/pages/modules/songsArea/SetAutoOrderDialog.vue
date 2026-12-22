@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch
+} from 'vue'
 import hotkeys from 'hotkeys-js'
 import { useFixedVirtualList } from '@renderer/components/customFileSelector/useFixedVirtualList'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -16,10 +25,13 @@ import {
   type SetAutoOrderMode,
   type SetAutoOrderPlans,
   type SetAutoOrderPriority,
+  type SetAutoOrderResult,
   type SetAutoOrderSong
 } from '@shared/setAutoOrder'
 import { setOrderBlockActionForOrderedIds, type SetOrderBlock } from '@shared/setOrderBlocks'
 import SetAutoOrderControls from './SetAutoOrderDialog/SetAutoOrderControls.vue'
+import SetBridgeControls from './SetAutoOrderDialog/SetBridgeControls.vue'
+import { replaceSetBridgeTrack, type SetBridgeOptions } from '@shared/setAutoOrderBridge'
 import {
   stepSetPreviewOrder,
   stepSetPreviewSelection
@@ -30,6 +42,7 @@ import { useSetAutoOrderSession } from './SetAutoOrderDialog/useSetAutoOrderSess
 const props = defineProps<{
   playlistUuid: string
   playlistName: string
+  initialSelection?: string[]
 }>()
 const emit = defineEmits<{ close: []; locate: [rowKey: string] }>()
 const runtime = useConfirmDialogPresence()
@@ -41,7 +54,7 @@ const keepLast = ref(false)
 const harmonyMode = ref<SetAutoOrderHarmonyOption>('auto')
 const tracks = shallowRef<SetAutoOrderSong[]>([])
 const blocks = shallowRef<SetOrderBlock[]>([])
-const selectedIds = ref<string[]>([])
+const selectedIds = ref<string[]>(props.initialSelection ?? [])
 const selectionAnchor = ref(-1)
 const selectionFocus = ref(-1)
 const previewOrderIds = ref<string[] | null>(null)
@@ -57,16 +70,71 @@ const previewError = ref<'retry' | 'restart' | null>(null)
 const panel = useTemplateRef<HTMLElement>('panel')
 const { dialogVisible, closeWithAnimation } = useDialogTransition()
 
-const orderedPreviewIds = computed(
+const bridgeOpen = ref(false)
+const source = ref<SetBridgeOptions['source']>('set')
+const limit = ref<SetBridgeOptions['limit']>(2)
+const preserve = ref(true)
+const bridge = shallowRef<Extract<SetAutoOrderResult, { status: 'bridged' }>>()
+const bridgeOrder = shallowRef<string[]>()
+const bridgeSlots = computed(() => {
+  const slots = new Map<string, string[]>()
+  const plan = bridge.value?.plan
+  const order = bridgeOrder.value
+  if (!plan || !order) return slots
+  const positions = new Map(plan.orderedIds.map((id, i) => [id, i]))
+  for (const slot of plan.slots) {
+    const choices = [slot.id, ...slot.alternatives]
+    const index = positions.get(slot.id)
+    if (index !== undefined) slots.set(order[index], choices)
+  }
+  return slots
+})
+function resetBridgeResult() {
+  bridge.value = undefined
+  bridgeOrder.value = undefined
+  notice.value = ''
+}
+function resetBridge() {
+  bridgeOpen.value = false
+  resetBridgeResult()
+}
+function openBridge() {
+  notice.value = ''
+  bridgeOpen.value = true
+}
+watch([source, limit, preserve], resetBridgeResult)
+const baseOrder = computed(
   () => previewOrderIds.value ?? plans.value?.modes[mode.value]?.orderedIds ?? []
 )
+const orderedPreviewIds = computed(() => bridgeOrder.value ?? baseOrder.value)
+const addedCount = computed(() => (source.value === 'curated' ? bridgeSlots.value.size : 0))
+const bridgeNotice = computed(() => {
+  const plan = bridge.value?.plan
+  if (!plan)
+    return t(
+      selectedIds.value.length === 1
+        ? 'playlist.setBridge.singleHint'
+        : `playlist.setBridge.${source.value}Hint`
+    )
+  if (plan.issue) return t(`playlist.setBridge.${plan.issue}`)
+  const count = plan.slots.length
+  const summary = count
+    ? t(addedCount.value ? 'playlist.setBridge.adding' : 'playlist.setBridge.moving', { count })
+    : ''
+  if (plan.unresolved)
+    return [summary, t('playlist.setBridge.unresolved', { count: plan.unresolved })]
+      .filter(Boolean)
+      .join(' · ')
+  return summary || t('playlist.setBridge.direct')
+})
 const preview = computed(() => {
   const plan = plans.value?.modes[mode.value]
   const orderedIds = orderedPreviewIds.value
   if (!plan || !orderedIds.length) return []
-  const manual = previewOrderIds.value !== null
+  const manual = previewOrderIds.value !== null || !!bridge.value
   const hints = manual ? new Set<string>() : new Set(plan.tempoHintBefore)
   const byId = new Map(tracks.value.map((song, index) => [song.setItemId, { song, index }]))
+  for (const song of bridge.value?.additions ?? []) byId.set(song.setItemId, { song, index: -1 })
   return orderedIds
     .flatMap((id) => {
       const row = byId.get(id)
@@ -97,7 +165,8 @@ const blockAction = computed(() =>
 const blockGuide = computed(() => {
   if (blockAction.value === 'unlock') return t('playlist.setAutoOrderUnlockHint')
   if (blockAction.value === 'lock') return t('playlist.setAutoOrderBlockHint')
-  if (selectedIds.value.length >= 2) return t('playlist.setAutoOrderBlockNeedRun')
+  if (selectedIds.value.length >= 2)
+    return t('playlist.setBridge.selection', { count: selectedIds.value.length })
   return t('playlist.setAutoOrderDragLockGuide')
 })
 const selectionHint = computed(() => {
@@ -105,7 +174,8 @@ const selectionHint = computed(() => {
     return t('playlist.setAutoOrderSelectedLockHint', { count: selectedIds.value.length })
   }
   if (blockAction.value === 'unlock') return t('playlist.setAutoOrderSelectedUnlockHint')
-  if (selectedIds.value.length >= 2) return t('playlist.setAutoOrderBlockNeedRun')
+  if (selectedIds.value.length >= 2)
+    return t('playlist.setBridge.selection', { count: selectedIds.value.length })
   if (selectedIds.value.length === 1) {
     return t('playlist.setAutoOrderSelectedCount', { count: 1 })
   }
@@ -162,17 +232,21 @@ const bottomSpacer = computed(
 )
 
 const changed = computed(
-  () => blocksDirty.value || preview.value.some(({ index }, position) => index !== position)
+  () =>
+    (!bridgeOpen.value || (!!bridge.value && !bridge.value.plan.issue)) &&
+    (blocksDirty.value || preview.value.some(({ index }, position) => index !== position))
 )
 const hasUnsavedManualEdits = computed(() => blocksDirty.value || previewOrderIds.value !== null)
 const applyDisabledHint = computed(() => {
   if (loading.value || busy.value) return t('common.loading')
+  if (bridgeOpen.value && (!bridge.value || bridge.value.plan.issue)) return bridgeNotice.value
   if (!changed.value) return t('playlist.setAutoOrderUnchanged')
   return ''
 })
 const previewNotice = computed(() => {
   if (previewError.value || loading.value) return ''
   if (notice.value || !preview.value.length) return notice.value
+  if (bridgeOpen.value) return bridgeNotice.value
   const count = plans.value?.comparableEnergyCount ?? 0
   if (!count) return t('playlist.setAutoOrderNoEnergy')
   if (count < tracks.value.length / 2 || (count === 2 && tracks.value.length > 2)) {
@@ -199,6 +273,7 @@ const {
   undo,
   recalculateLocalPlans,
   loadPreview,
+  requestBridge,
   close,
   locate,
   apply,
@@ -216,6 +291,7 @@ const {
   dialogVisible,
   closeWithAnimation,
   onClose: () => emit('close'),
+  onResetBridge: resetBridge,
   onLocate: (rowKey) => emit('locate', rowKey),
   panel,
   viewport,
@@ -316,6 +392,38 @@ function scrollPositionIntoView(position: number) {
   syncViewportMetrics()
 }
 
+async function generateBridge() {
+  if (busy.value || loading.value || !selectedIds.value.length) return
+  resetBridgeResult()
+  const result = await requestBridge(baseOrder.value, {
+    source: source.value,
+    limit: limit.value,
+    preserveOrder: preserve.value,
+    anchorIds: [...selectedIds.value],
+    mode: mode.value,
+    priority: priority.value,
+    harmonyMode: harmonyMode.value,
+    keepFirst: keepFirst.value,
+    keepLast: keepLast.value
+  })
+  if (!result) return
+  bridgeOrder.value = result.plan.orderedIds
+  bridge.value = result
+  await nextTick()
+  const first = preview.value.findIndex(
+    ({ song }) =>
+      selectedIds.value.includes(song.setItemId) || bridgeSlots.value.has(song.setItemId)
+  )
+  if (first >= 0) scrollPositionIntoView(first)
+}
+
+function replaceBridge(id: string) {
+  const choices = bridgeSlots.value.get(id)
+  if (!choices?.length || !bridgeOrder.value) return
+  const next = choices[(choices.indexOf(id) + 1) % choices.length]
+  bridgeOrder.value = replaceSetBridgeTrack(bridgeOrder.value, id, next, choices[0])
+}
+
 function onPanelKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     handleEscape(event)
@@ -339,7 +447,10 @@ function onPanelKeydown(event: KeyboardEvent) {
     restore()
     return
   }
-  if (event.target instanceof Element && event.target.closest('button, input, select, textarea'))
+  if (
+    bridgeOpen.value ||
+    (event.target instanceof Element && event.target.closest('button, input, select, textarea'))
+  )
     return
   const ids = currentPreviewIds()
   if (!ids.length) return
@@ -462,25 +573,51 @@ onUnmounted(() => {
           :keep-first="keepFirst"
           :keep-last="keepLast"
           :harmony-mode="harmonyMode"
-          :disabled="busy || loading"
+          :disabled="busy || loading || bridgeOpen"
           @choose-mode="chooseMode"
           @choose-priority="choosePriority"
           @choose-keep-first="chooseKeepFirst"
           @choose-keep-last="chooseKeepLast"
           @choose-harmony-mode="chooseHarmonyMode"
         />
-        <p
-          class="set-auto-order-guide"
-          :class="{ 'set-auto-order-selection-hint': Boolean(selectionHint) }"
-          :role="selectionHint ? 'status' : 'note'"
-        >
-          {{ selectionHint || t('playlist.setAutoOrderDragLockGuide') }}
-        </p>
+        <SetBridgeControls
+          v-if="bridgeOpen"
+          v-model:source="source"
+          v-model:limit="limit"
+          v-model:preserve="preserve"
+          :count="selectedIds.length"
+          :disabled="busy || loading"
+          @search="generateBridge"
+          @back="resetBridge"
+        />
+        <div v-else class="set-auto-order-tools">
+          <bubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="button button--compact"
+            :title="t('playlist.setBridge.hint')"
+            :disabled="busy || loading || !selectedIds.length || !!previewError"
+            @click="openBridge"
+          >
+            {{ t('playlist.setBridge.title') }}
+          </bubbleBoxTrigger>
+          <p
+            class="set-auto-order-guide"
+            :class="{ 'set-auto-order-selection-hint': Boolean(selectionHint) }"
+            :role="selectionHint ? 'status' : 'note'"
+          >
+            {{ selectionHint || t('playlist.setAutoOrderDragLockGuide') }}
+          </p>
+        </div>
 
         <div
           :ref="bindViewport"
           class="set-auto-order-preview"
-          :class="{ 'is-recalculating': loading && preview.length > 0 && !previewError }"
+          :class="{
+            'is-bridging': bridgeOpen,
+            'is-recalculating': loading && preview.length > 0 && !previewError
+          }"
         >
           <p v-if="previewError || !preview.length" class="set-auto-order-empty" role="status">
             {{
@@ -525,7 +662,12 @@ onUnmounted(() => {
                     t('columns.drivingScore')
                   }}</bubbleBoxTrigger>
                 </th>
-                <th scope="col" :aria-label="t('playlist.setAutoOrderLockBlock')"></th>
+                <th
+                  scope="col"
+                  :aria-label="
+                    t(bridgeOpen ? 'playlist.setBridge.replace' : 'playlist.setAutoOrderLockBlock')
+                  "
+                ></th>
                 <th scope="col" :aria-label="t('search.globalSongLocateNow')"></th>
               </tr>
             </thead>
@@ -562,7 +704,7 @@ onUnmounted(() => {
                   v-else
                   :data-set-item-id="song.setItemId"
                   :data-row-key="'track:' + song.setItemId"
-                  draggable="true"
+                  :draggable="!bridgeOpen"
                   :aria-selected="selected"
                   :style="{ transform: resolveRowTransform(rowIndex) }"
                   :class="{
@@ -573,15 +715,21 @@ onUnmounted(() => {
                     'is-selected': selected,
                     'is-ghost-slot': isGhostSlotRow('track:' + song.setItemId)
                   }"
-                  @click="selectPreviewRow($event, position)"
-                  @dblclick="locate(song, $event)"
-                  @contextmenu.prevent="onPreviewContextMenu($event, position)"
-                  @dragstart="onRowDragStart($event, position)"
+                  @click="!bridgeOpen && selectPreviewRow($event, position)"
+                  @dblclick="!bridgeOpen && locate(song, $event)"
+                  @contextmenu.prevent="!bridgeOpen && onPreviewContextMenu($event, position)"
+                  @dragstart="!bridgeOpen && onRowDragStart($event, position)"
                   @dragend="onRowDragEnd"
                 >
                   <td :class="{ 'is-moved': index !== position }">{{ position + 1 }}</td>
                   <td>
                     <div class="set-auto-order-track">
+                      <span v-if="bridgeOpen && selected" class="set-bridge-anchor">
+                        {{ t('playlist.setBridge.anchor') }}
+                      </span>
+                      <span v-else-if="bridgeSlots.has(song.setItemId)" class="set-bridge-via">
+                        {{ t(index < 0 ? 'playlist.setBridge.new' : 'playlist.setBridge.via') }}
+                      </span>
                       <bubbleBoxTrigger
                         class="ellipsis"
                         :title="song.title || ''"
@@ -623,7 +771,37 @@ onUnmounted(() => {
                   <td>{{ auxiliaryScore(song, 'highEnergyCoverageScore') }}</td>
                   <td>{{ auxiliaryScore(song, 'drivingScore') }}</td>
                   <td>
+                    <template v-if="bridgeOpen">
+                      <bubbleBoxTrigger
+                        v-if="(bridgeSlots.get(song.setItemId)?.length ?? 0) > 1"
+                        tag="button"
+                        wrapper-tag="span"
+                        type="button"
+                        class="set-auto-order-lock-btn"
+                        :disabled="busy || loading"
+                        :title="t('playlist.setBridge.replace')"
+                        :aria-label="t('playlist.setBridge.replace')"
+                        @click.stop="replaceBridge(song.setItemId)"
+                      >
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M3 8h17l-5-5M21 16H4l5 5"
+                            stroke-linejoin="round"
+                            stroke-linecap="round"
+                          />
+                        </svg>
+                      </bubbleBoxTrigger>
+                    </template>
                     <bubbleBoxTrigger
+                      v-else
                       tag="button"
                       type="button"
                       wrapper-tag="span"
@@ -664,6 +842,7 @@ onUnmounted(() => {
                   </td>
                   <td>
                     <button
+                      v-if="index >= 0"
                       type="button"
                       class="button button--compact set-auto-order-locate"
                       :disabled="busy || loading"
@@ -691,7 +870,13 @@ onUnmounted(() => {
             class="set-auto-order-note"
             role="status"
           >
-            {{ t('common.loading') }}
+            {{
+              t(
+                bridgeOpen && source === 'curated'
+                  ? 'playlist.setBridge.scanning'
+                  : 'common.loading'
+              )
+            }}
           </p>
           <p v-else-if="previewNotice" class="set-auto-order-note" role="status">
             {{ previewNotice }}
@@ -734,7 +919,11 @@ onUnmounted(() => {
             :disabled="loading || busy || !changed"
             @click="apply"
           >
-            {{ t('playlist.setAutoOrderApply') }}
+            {{
+              addedCount
+                ? t('playlist.setBridge.apply', { count: addedCount })
+                : t('playlist.setAutoOrderApply')
+            }}
           </button>
         </bubbleBoxTrigger>
         <button type="button" class="button" :disabled="busy" @click="close">
