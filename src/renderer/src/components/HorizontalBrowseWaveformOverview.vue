@@ -43,7 +43,9 @@ import {
 import { remapAudioEditOverviewWaveform } from '@renderer/composables/horizontalBrowse/audioEditCompactWaveform'
 
 const props = defineProps<{
-  song: ISongInfo | null
+  song?: ISongInfo | null
+  /** Static overview with the supplied markers, independent of deck playback. */
+  preview?: Partial<ISongInfo>
   currentSeconds?: number
   durationSeconds?: number
   cueSeconds?: number
@@ -79,6 +81,7 @@ type OverviewWaveform =
   | { kind: 'compactVisual'; data: WaveformListPreviewData }
 
 const loadedWaveform = shallowRef<OverviewWaveform | null>(null)
+const source = computed(() => props.preview ?? props.song)
 const scrubbing = ref(false)
 
 let resizeObserver: ResizeObserver | null = null
@@ -119,7 +122,7 @@ const totalSeconds = computed(() => {
     editDuration ||
     resolvePositiveSeconds(displayWaveformData.value?.duration) ||
     resolvePositiveSeconds(props.durationSeconds) ||
-    songDurationSecondsOrZero(props.song?.duration) ||
+    songDurationSecondsOrZero(source.value?.duration) ||
     normalizedStructure.value?.durationSec ||
     0
   )
@@ -392,7 +395,7 @@ const clearCanvas = () => {
 }
 
 const drawTimelineTicks = (ctx: CanvasRenderingContext2D, width: number, height: number) => {
-  if (!props.song || totalSeconds.value <= 0) {
+  if (!source.value || totalSeconds.value <= 0) {
     clearCanvas()
     return
   }
@@ -403,7 +406,7 @@ const drawTimelineTicks = (ctx: CanvasRenderingContext2D, width: number, height:
     totalSeconds.value,
     resolveWaveformTimelineTickThemeVariant(runtime.setting?.themeMode),
     {
-      playedPercent: totalSeconds.value > 0 ? Number(props.currentSeconds) / totalSeconds.value : 0
+      playedPercent: (Number(props.currentSeconds) || 0) / totalSeconds.value
     }
   )
 }
@@ -468,24 +471,26 @@ const drawWaveform = () => {
   drawTimelineTicks(ctx, width, height)
 }
 
-const overviewFilePath = computed(() => String(props.song?.filePath || '').trim())
-const externalKind = computed(() => props.song?.externalLibraryKind)
+const overviewFilePath = computed(() => String(source.value?.filePath || '').trim())
+const previewListRoot = computed(() => props.preview?.waveformPreviewListRoot || undefined)
+const externalKind = computed(() => source.value?.externalLibraryKind)
 const externalRootPath = computed(() => {
   const libraryKind = externalKind.value
   if (!libraryKind) return ''
+  if (props.preview) return props.preview.externalWaveformRootPath?.trim() || ''
   const activeLibrary = runtime.externalDjLibrary
   const selectedPath =
     activeLibrary.selectedKind === libraryKind ? activeLibrary.selectedSourcePath : ''
   return String(props.song?.externalWaveformRootPath || selectedPath || '').trim()
 })
-const rekordboxOverviewSource = computed(() =>
-  externalKind.value
-    ? null
-    : resolveSongExternalWaveformSource(props.song, {
-        rootPath: runtime.pioneerDeviceLibrary.selectedSourceRootPath,
-        sourceKind: runtime.pioneerDeviceLibrary.selectedSourceKind || undefined
-      })
-)
+const rekordboxOverviewSource = computed(() => {
+  if (externalKind.value) return null
+  if (props.preview) return resolveSongExternalWaveformSource(props.preview)
+  return resolveSongExternalWaveformSource(props.song, {
+    rootPath: runtime.pioneerDeviceLibrary.selectedSourceRootPath,
+    sourceKind: runtime.pioneerDeviceLibrary.selectedSourceKind || undefined
+  })
+})
 
 const readOverviewWaveform = async (isCurrent: () => boolean): Promise<OverviewWaveform | null> => {
   const filePath = overviewFilePath.value
@@ -495,9 +500,11 @@ const readOverviewWaveform = async (isCurrent: () => boolean): Promise<OverviewW
   if (!filePath) return null
 
   const external = Boolean(libraryKind || rekordbox)
-  const overview = await loadWaveformGlobalOverviewData(filePath, undefined, external).catch(
-    () => null
-  )
+  const overview = await loadWaveformGlobalOverviewData(
+    filePath,
+    previewListRoot.value,
+    external
+  ).catch(() => null)
   if (!isCurrent()) return null
   if (overview) return { kind: 'globalOverview', data: overview }
 
@@ -535,6 +542,7 @@ const loadWaveform = async (refresh = false) => {
 watch(
   [
     overviewFilePath,
+    previewListRoot,
     externalKind,
     externalRootPath,
     () => rekordboxOverviewSource.value?.sourceKind,
@@ -630,7 +638,30 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <div v-if="preview" class="overview-waveform is-preview" aria-hidden="true">
+    <div ref="trackRef" class="overview-waveform__track">
+      <canvas ref="canvasRef" class="overview-waveform__canvas"></canvas>
+      <HotCueMarkersLayer
+        :hot-cues="preview.hotCues"
+        :visible-duration-sec="totalSeconds"
+        show-loop-range
+        anchor="top"
+        size="compact"
+      />
+      <MemoryCueMarkersLayer
+        :memory-cues="preview.memoryCues"
+        :visible-duration-sec="totalSeconds"
+        show-loop-range
+        anchor="bottom"
+        size="compact"
+      />
+      <span v-if="!loadedWaveform && !totalSeconds" class="preview-empty">
+        {{ t('tracks.waveformPreviewUnavailable') }}
+      </span>
+    </div>
+  </div>
   <div
+    v-else
     class="overview-waveform"
     :class="{
       'is-scrubbing': scrubbing,
@@ -728,7 +759,7 @@ onUnmounted(() => {
     </div>
     <PlayerStructureRail
       class="overview-waveform__structure"
-      :song="props.song"
+      :song="props.song ?? null"
       :current-seconds="props.currentSeconds ?? 0"
       :duration-seconds="totalSeconds"
       :audio-edit-clips="overviewEditClips"
@@ -762,6 +793,55 @@ onUnmounted(() => {
   height: auto;
   min-width: 0;
   min-height: 0;
+}
+
+.overview-waveform.is-preview {
+  padding: 1px 9px 7px;
+  background: var(--waveform-bg);
+  isolation: isolate;
+  cursor: inherit;
+  touch-action: auto;
+
+  :deep(.memorycue-marker) {
+    bottom: -6px;
+    pointer-events: auto;
+    filter: drop-shadow(0 0 1px var(--waveform-bg));
+  }
+  :deep(.memorycue-marker::after) {
+    content: '';
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    width: 1px;
+    height: 6px;
+    background: var(--memorycue-marker-color);
+  }
+  :deep(.hotcue-marker.is-compact .hotcue-marker__label) {
+    font-size: 9px;
+  }
+  :deep(.hotcue-marker::before) {
+    content: '';
+    position: absolute;
+    inset: 12px auto 0 0;
+    width: 1px;
+    background: var(--hotcue-marker-color);
+    opacity: 0.8;
+  }
+  :deep(.hotcue-marker__loop.is-compact),
+  :deep(.memorycue-marker__loop.is-compact) {
+    min-width: 2px;
+    height: auto;
+    top: 12px;
+    bottom: 0;
+  }
+}
+.preview-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--text-weak);
 }
 
 .overview-waveform.is-interactive .overview-waveform__track {

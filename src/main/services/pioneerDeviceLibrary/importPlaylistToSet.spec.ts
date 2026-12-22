@@ -69,7 +69,9 @@ it('appends the exact entry order and repeated tracks with hydrated Cue and loop
   const hotCues = [{ slot: 1, sec: 4, loopEndSec: 6, comment: 'Intro loop', color: '#115599' }]
   const memoryCues = [{ sec: 8, comment: 'Mix in' }]
   vi.mocked(attachPioneerPlaylistRuntime).mockImplementation(async (_root, tracks) =>
-    tracks.map((song) => (song.trackId === 91 ? { ...song, hotCues, memoryCues } : song))
+    tracks.map((song) =>
+      song.trackId === 91 ? { ...song, hotCues, memoryCues, analyzePath: 'ANLZ0000.DAT' } : song
+    )
   )
   vi.mocked(appendSetCustodyItems).mockImplementation(
     async (payload, update, verifyCopiedSource) => {
@@ -98,6 +100,12 @@ it('appends the exact entry order and repeated tracks with hydrated Cue and loop
   expect(preview.status).toBe('choose-cues')
   if (preview.status !== 'choose-cues') throw new Error('Missing Cue selection')
   expect(preview.rows.map((row) => row.index)).toEqual([0, 2])
+  expect(preview.rows[1].preview).toMatchObject({
+    externalSourceKind: 'usb',
+    externalWaveformRootPath: request.rootPath,
+    externalAnalyzePath: 'ANLZ0000.DAT',
+    duration: '03:00'
+  })
   expect(appendSetCustodyItems).not.toHaveBeenCalled()
   await expect(
     importPioneerUsbPlaylistToSet(

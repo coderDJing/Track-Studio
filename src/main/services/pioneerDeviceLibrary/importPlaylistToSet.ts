@@ -1,4 +1,4 @@
-import { prepareSetCueImport } from '../setCueImport'
+import { prepareUsbSetCueImport } from '../setCueImport'
 import path from 'node:path'
 import type {
   PioneerUsbPlaylistImportRequest,
@@ -67,7 +67,7 @@ export async function importPioneerUsbPlaylistToSet(
   const originPathSnapshot = prepared.playlistName
     ? `${rootPath} / ${prepared.playlistName}`
     : rootPath
-  const selection = prepareSetCueImport(prepared.songs, request.cueAnswer)
+  const selection = prepareUsbSetCueImport(prepared.songs, rootPath, request.cueAnswer)
   if (selection.status === 'choose-cues') return selection
   const inserted = await appendSetCustodyItems(
     {

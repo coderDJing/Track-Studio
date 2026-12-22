@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { IPioneerPlaylistTrack } from '../../types/globals'
 import {
   applySetCueChoice,
   markedSetRows,
@@ -30,4 +31,21 @@ export function prepareSetCueImport<T extends SetCueSource & { filePath: string 
     status: 'ready',
     songs: applySetCueChoice(songs, selected)
   }
+}
+
+// Whole USB playlists and histories arrive before the renderer projects their waveform fields.
+export function prepareUsbSetCueImport(
+  songs: IPioneerPlaylistTrack[],
+  rootPath: string,
+  answer?: SetCueAnswer
+) {
+  const result = prepareSetCueImport(songs, answer)
+  if (result.status === 'choose-cues') {
+    for (const { index, preview } of result.rows) {
+      preview.externalSourceKind = 'usb'
+      preview.externalWaveformRootPath = rootPath
+      preview.externalAnalyzePath = songs[index].analyzePath
+    }
+  }
+  return result
 }

@@ -30,7 +30,7 @@ export const isRekordboxExternalPlaybackSource = (
 }
 
 export const resolveSongExternalWaveformSource = (
-  song: ISongInfo | null | undefined,
+  song: Partial<ISongInfo> | null | undefined,
   fallback?: {
     sourceKind?: RekordboxSourceKind | ''
     rootPath?: string | null | undefined

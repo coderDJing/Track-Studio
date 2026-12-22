@@ -4,6 +4,7 @@ import { renderToString } from '@vue/server-renderer'
 import type { ISongInfo } from 'src/types/globals'
 import HorizontalBrowseDeckOverviewSection from './HorizontalBrowseDeckOverviewSection.vue'
 import HorizontalBrowseWaveformOverview from './HorizontalBrowseWaveformOverview.vue'
+import { loadWaveformGlobalOverviewData } from '@renderer/composables/horizontalBrowse/horizontalBrowseCompactVisualWaveform'
 import { createDefaultDeckToolbarState } from '../composables/horizontalBrowse/horizontalBrowseModeShellTypes'
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -56,6 +57,37 @@ const sampleSong: ISongInfo = {
   bitrate: undefined,
   container: undefined
 }
+
+describe('SET marker preview', () => {
+  it('shows markers on separate edges and preserves the loop span without playback controls', async () => {
+    const html = await renderToString(
+      createSSRApp({
+        render: () =>
+          h(HorizontalBrowseWaveformOverview, {
+            preview: {
+              filePath: sampleSong.filePath,
+              waveformPreviewListRoot: 'D:/Music',
+              duration: '04:00',
+              hotCues: [{ slot: 0, sec: 60, isLoop: true, loopEndSec: 72 }],
+              memoryCues: [{ sec: 60 }]
+            }
+          })
+      })
+    )
+    expect(loadWaveformGlobalOverviewData).toHaveBeenCalledWith(
+      sampleSong.filePath,
+      'D:/Music',
+      false
+    )
+    expect(html).toContain('<canvas')
+    expect(html).toContain('hotcue-marker--top')
+    expect(html).toContain('memorycue-marker--bottom')
+    expect(html).toContain('left:25%;width:5%')
+    expect(html).not.toContain('role="slider"')
+    expect(html).not.toContain('overview-waveform__playhead')
+    expect(html).not.toContain('overview-waveform__structure')
+  })
+})
 
 describe('HorizontalBrowseWaveformOverview temporary cue marker', () => {
   it.each(['theme-light', 'theme-dark'])(

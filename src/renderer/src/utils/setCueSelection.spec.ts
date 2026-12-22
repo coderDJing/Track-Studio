@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import showDialog from '../components/setCueDialog'
 import { chooseSetCueSongs, runSetCueImport } from './setCueSelection'
 import { prepareSetCueImport } from '../../../main/services/setCueImport'
+import { markedSetRows } from '../../../shared/setCueSelection'
 import { patchSongListByPath } from '../pages/modules/songsArea/composables/songListPatchHelpers'
 import type { ISongInfo } from '../../../types/globals'
 
@@ -16,6 +17,29 @@ const track = {
   key: '3A',
   memoryCues: [{ sec: 2, isLoop: true, loopEndSec: 6 }]
 }
+it('uses source-specific preview markers even when two entries share one waveform', () => {
+  const source = { ...track, duration: '03:00', cover: { data: new Uint8Array(10) } }
+  const result = prepareSetCueImport([
+    source,
+    { ...source, memoryCues: [], hotCues: [{ slot: 1, sec: 40 }] }
+  ])
+  if (result.status !== 'choose-cues') throw new Error('Missing preview')
+  expect(result.rows.map((row) => row.preview)).toMatchObject([
+    { filePath: track.filePath, duration: '03:00', hotCues: [], memoryCues: track.memoryCues },
+    { filePath: track.filePath, duration: '03:00', hotCues: [{ slot: 1, sec: 40 }], memoryCues: [] }
+  ])
+  expect(result.rows[0].preview).not.toHaveProperty('cover')
+})
+it('only reads waveforms from available files and keeps markers for offline songs', () => {
+  const online = { ...track, filePath: 'frkb-preview://?netease=42' }
+  const rows = markedSetRows([
+    online,
+    { ...online, neteaseLocalPath: track.filePath },
+    { ...track, fileMissing: true }
+  ])
+  expect(rows.map((row) => row.preview.filePath)).toEqual(['', track.filePath, ''])
+  expect(rows[0].preview.memoryCues).toMatchObject(track.memoryCues)
+})
 it('only clears performance markers on blank add and skips unmarked tracks', async () => {
   const plain = { filePath: track.filePath, title: 'Test' }
   expect(await chooseSetCueSongs([plain])).toEqual([plain])
