@@ -432,26 +432,21 @@ impl HorizontalBrowseTransportEngine {
     let phase = leader_distance.rem_euclid(1.0);
     let low_distance = min_distance.min(max_distance);
     let high_distance = min_distance.max(max_distance);
-    let min_index = (low_distance - phase).ceil();
-    let max_index = (high_distance - phase).floor();
+    // Equivalent phases can differ by a few ulps after subtracting whole beats.
+    // Keep a match at either boundary and clamp the final position in seconds.
+    const PHASE_EPSILON_BEATS: f64 = 1e-9;
+    let min_index = (low_distance - phase - PHASE_EPSILON_BEATS).ceil();
+    let max_index = (high_distance - phase + PHASE_EPSILON_BEATS).floor();
     if !min_index.is_finite() || !max_index.is_finite() || min_index > max_index {
       return Some(anchor_sec.clamp(min_sec, max_sec));
     }
     let anchor_index = ((anchor_distance - phase).round()).clamp(min_index, max_index);
     let target_distance = anchor_index + phase;
     let aligned_sec = self.sync_sec_at_beat_distance(target_deck, target_distance, anchor_sec)?;
+    if aligned_sec.abs() < 1e-9 {
+      return Some(0.0);
+    }
     Some(aligned_sec.clamp(min_sec, max_sec))
-  }
-
-  fn alignment_min_sec_for_anchor(anchor_sec: f64, target_grid: BeatGridSnapshot) -> f64 {
-    if !anchor_sec.is_finite() || anchor_sec >= 0.0 {
-      return 0.0;
-    }
-    if target_grid.beat_sec.is_finite() && target_grid.beat_sec > 0.0 {
-      anchor_sec - target_grid.beat_sec
-    } else {
-      anchor_sec
-    }
   }
 
   pub(super) fn relax_sync_lock_after_grid_change(&mut self, updated_deck: DeckId) {
@@ -567,7 +562,7 @@ impl HorizontalBrowseTransportEngine {
             target_current_sec,
             leader,
             leader_current_sec,
-            0.0,
+            self.alignment_min_sec_for_anchor(deck, target_current_sec, target_grid),
             target_duration_sec,
           ) else {
             continue;
@@ -672,6 +667,7 @@ impl HorizontalBrowseTransportEngine {
         .downbeat_beat_offset
         .filter(|value| value.is_finite())
         .and_then(HorizontalBrowseTransportEngine::normalize_downbeat_beat_offset);
+      target.grid_starts_before_zero = Self::grid_starts_before_zero(payload.beat_grid_clips.as_deref());
       target.dynamic_beat_grid = HorizontalBrowseTransportEngine::normalize_dynamic_beat_grid(
         payload.beat_grid_clips,
         payload.duration_sec,
@@ -1012,7 +1008,7 @@ impl HorizontalBrowseTransportEngine {
       let leader_current_sec = Self::estimate_current_sec(self.deck(leader), now_ms);
       let target_current_sec = Self::estimate_current_sec(self.deck(deck), now_ms);
       let target_duration_sec = self.deck(deck).duration_sec.max(0.0);
-      let min_sec = Self::alignment_min_sec_for_anchor(target_current_sec, target_grid);
+      let min_sec = self.alignment_min_sec_for_anchor(deck, target_current_sec, target_grid);
       let target_playback_rate = (leader_effective_bpm / target_grid.bpm).clamp(0.25, 4.0);
       let target_sec = self
         .nearest_valid_sec_matching_sync_phase(
@@ -1067,7 +1063,7 @@ impl HorizontalBrowseTransportEngine {
           .filter(|value| value.is_finite())
           .unwrap_or_else(|| Self::estimate_current_sec(self.deck(deck), now_ms));
         let target_duration_sec = self.deck(deck).duration_sec.max(0.0);
-        let min_sec = Self::alignment_min_sec_for_anchor(anchor_sec, target_grid);
+        let min_sec = self.alignment_min_sec_for_anchor(deck, anchor_sec, target_grid);
         self.nearest_valid_sec_matching_sync_phase(
           deck,
           anchor_sec,

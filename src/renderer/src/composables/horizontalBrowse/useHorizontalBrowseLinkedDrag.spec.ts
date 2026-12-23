@@ -3,6 +3,7 @@ import { useHorizontalBrowseDeckTransportInteractions } from './useHorizontalBro
 import { pauseOtherAppPlayback } from '@renderer/utils/exclusivePlayback'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ISongInfo } from 'src/types/globals'
+import { createSongBeatGridMapV2FromFixedGrid } from '@shared/songBeatGridMapV2'
 import {
   createEmptyHorizontalBrowseTransportSnapshot,
   type HorizontalBrowseDeckKey
@@ -91,6 +92,43 @@ const gate = () => {
 }
 
 describe('播放、跳转与后续操作交错', () => {
+  it('同步跳转到起点前的拍点时保留负时间，零秒音频就绪后恢复播放', async () => {
+    const h = createHarness()
+    try {
+      h.params.resolveDualTransportSyncEnabled = () => false
+      h.params.resolveDeckSong = (deck) =>
+        ({
+          filePath: deck + '.wav',
+          beatGridMap: createSongBeatGridMapV2FromFixedGrid({
+            bpm: 120,
+            firstBeatMs: deck === 'top' ? 0 : -200,
+            downbeatBeatOffset: 0
+          })
+        }) as ISongInfo
+      const native = h.params.nativeTransport
+      vi.mocked(native.alignToLeader).mockImplementationOnce(async () => {
+        Object.assign(h.snapshot.bottom, {
+          currentSec: -0.2,
+          renderCurrentSec: -0.2,
+          playheadLoaded: false,
+          playingAudible: false,
+          loadedSegmentStartSec: 0,
+          loadedSegmentEndSec: 10
+        })
+      })
+      h.controller.handleDeckPlayheadSeek('bottom', 0)
+      await flushCommands()
+      expect(native.alignToLeader).toHaveBeenCalledExactlyOnceWith('bottom', 0)
+      expect(h.params.notifyDeckSeekIntent).toHaveBeenCalledWith('bottom', -0.2)
+      expect(vi.mocked(native.setPlaying).mock.calls).toEqual([
+        ['bottom', false],
+        ['bottom', true]
+      ])
+    } finally {
+      h.stop()
+    }
+  })
+
   it('两轨先后就绪时保留原起播意图，按主从顺序各播放一次', async () => {
     const h = createHarness(false)
     try {

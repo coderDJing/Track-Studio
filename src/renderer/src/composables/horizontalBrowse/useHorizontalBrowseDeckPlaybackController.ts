@@ -13,7 +13,10 @@ import {
   type DeckWaveformDragState,
   type DeckWaveformScrubPreviewPayload
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseDeckPlaybackState'
-import { createHorizontalBrowseSyncedSeekPreparation } from '@renderer/composables/horizontalBrowse/horizontalBrowseSyncedSeekPreparation'
+import {
+  createHorizontalBrowseSyncedSeekPreparation,
+  isSyncedSeekPlayheadReady
+} from '@renderer/composables/horizontalBrowse/horizontalBrowseSyncedSeekPreparation'
 import { resolveHorizontalBrowseBeatSyncDecks } from '@renderer/composables/horizontalBrowse/horizontalBrowseBeatSyncDecks'
 import { startHorizontalBrowseBeatSyncRawWaveformDragRelease } from '@renderer/composables/horizontalBrowse/horizontalBrowseBeatSyncRawWaveformDragRelease'
 import { shouldNotifyHorizontalBrowseAlignedDragReleaseSeek } from '@renderer/composables/horizontalBrowse/horizontalBrowseDragReleaseSeekIntent'
@@ -217,7 +220,7 @@ export const useHorizontalBrowseDeckPlaybackController = (
   ) => {
     const startedAt = performance.now()
     let lastSnapshot = params.resolveTransportDeckSnapshot(deck)
-    const isPlayheadReady = () => lastSnapshot.playheadLoaded
+    const isPlayheadReady = () => isSyncedSeekPlayheadReady(lastSnapshot)
     if (isPlayheadReady()) return true
     while (performance.now() - startedAt < timeoutMs) {
       if (!isSyncedSeekTokenCurrent(deck, token, source)) {
@@ -242,7 +245,7 @@ export const useHorizontalBrowseDeckPlaybackController = (
     requestedSec: number
   ) => {
     const startedAt = performance.now()
-    let anchorSec = Math.max(0, Number(requestedSec) || 0)
+    let anchorSec = Number(requestedSec) || 0
 
     for (
       let alignmentAttempt = 1;
@@ -258,7 +261,7 @@ export const useHorizontalBrowseDeckPlaybackController = (
       params.syncDeckRenderState({ force: 'all' })
 
       let prepareState = resolveSyncedSeekPreparationState(deck)
-      let alignedSec = Math.max(0, Number(prepareState.snapshot.currentSec) || 0)
+      let alignedSec = Number(prepareState.snapshot.currentSec) || 0
       params.notifyDeckSeekIntent(deck, alignedSec)
 
       if (!isSyncedSeekTokenCurrent(deck, token, source)) {
@@ -266,6 +269,8 @@ export const useHorizontalBrowseDeckPlaybackController = (
       }
 
       if (!prepareState.playheadReady) {
+        if (alignedSec < 0) await prepareDeckPlayheadIfNeeded(deck)
+        if (!isSyncedSeekTokenCurrent(deck, token, source)) return null
         const remainingTimeoutMs = SYNCED_SEEK_PREPARE_TIMEOUT_MS - (performance.now() - startedAt)
         if (remainingTimeoutMs <= 0) break
 
@@ -283,7 +288,7 @@ export const useHorizontalBrowseDeckPlaybackController = (
         if (!isSyncedSeekTokenCurrent(deck, token, source)) return null
         params.syncDeckRenderState({ force: 'all' })
         prepareState = resolveSyncedSeekPreparationState(deck)
-        alignedSec = Math.max(0, Number(prepareState.snapshot.currentSec) || 0)
+        alignedSec = Number(prepareState.snapshot.currentSec) || 0
         params.notifyDeckSeekIntent(deck, alignedSec)
       }
 

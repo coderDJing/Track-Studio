@@ -18,6 +18,14 @@ type HorizontalBrowseSyncedSeekPreparationParams = {
 
 const SYNCED_SEEK_PHASE_EPSILON_BEATS = 0.04
 
+export const isSyncedSeekPlayheadReady = (snapshot: HorizontalBrowseTransportDeckSnapshot) =>
+  snapshot.playheadLoaded ||
+  // A negative playhead is silent. Only the audio at zero needs to be buffered.
+  (snapshot.currentSec < 0 &&
+    snapshot.loaded &&
+    snapshot.loadedSegmentStartSec <= 0 &&
+    snapshot.loadedSegmentEndSec > 0)
+
 const resolveOtherDeck = (deck: DeckKey): DeckKey => (deck === 'top' ? 'bottom' : 'top')
 const normalizePhase = (value: number, modulo: number) => ((value % modulo) + modulo) % modulo
 
@@ -39,8 +47,8 @@ export const createHorizontalBrowseSyncedSeekPreparation = (
     const bpm = beatGridProjection ? Number(params.resolveDeckGridBpm(deck)) || 0 : 0
     const firstBeatSec = Math.max(0, Number(beatGridProjection?.firstBeatMs) || 0) / 1000
     const beatSec = bpm > 0 ? 60 / bpm : 0
-    const currentSec = Math.max(0, Number(snapshot.currentSec) || 0)
-    const renderCurrentSec = Math.max(0, Number(snapshot.renderCurrentSec) || 0)
+    const currentSec = Number(snapshot.currentSec) || 0
+    const renderCurrentSec = Number(snapshot.renderCurrentSec) || 0
     const beatDistance = beatSec > 0 ? (currentSec - firstBeatSec) / beatSec : 0
     const renderBeatDistance = beatSec > 0 ? (renderCurrentSec - firstBeatSec) / beatSec : 0
     const downbeatBeatOffset = beatGridProjection?.downbeatBeatOffset ?? 0
@@ -70,7 +78,7 @@ export const createHorizontalBrowseSyncedSeekPreparation = (
     const snapshot = params.resolveTransportDeckSnapshot(deck)
     const phaseDelta = resolveSyncedSeekPhaseDelta(deck)
     const phaseReady = phaseDelta === null || phaseDelta <= SYNCED_SEEK_PHASE_EPSILON_BEATS
-    const playheadReady = snapshot.playheadLoaded
+    const playheadReady = isSyncedSeekPlayheadReady(snapshot)
     return {
       snapshot,
       phaseDelta,

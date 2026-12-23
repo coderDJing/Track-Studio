@@ -1,6 +1,36 @@
 use super::*;
 
 impl HorizontalBrowseTransportEngine {
+  // A single clip is projected to its first visible beat. Keep the original anchor's
+  // sign before normalization discards that clip, including on live grid edits.
+  pub(super) fn grid_starts_before_zero(
+    clips: Option<&[HorizontalBrowseTransportBeatGridClipInput]>,
+  ) -> bool {
+    clips.and_then(|clips| clips.first()).is_some_and(|clip| {
+      clip.start_sec == 0.0 && clip.anchor_sec.is_finite() && clip.anchor_sec < 0.0
+    })
+  }
+
+  pub(super) fn alignment_min_sec_for_anchor(
+    &self,
+    deck: DeckId,
+    anchor_sec: f64,
+    grid: BeatGridSnapshot,
+  ) -> f64 {
+    if !anchor_sec.is_finite() || !grid.beat_sec.is_finite() || grid.beat_sec <= 0.0 {
+      return 0.0;
+    }
+    if anchor_sec < 0.0 {
+      return anchor_sec - grid.beat_sec;
+    }
+    let target = self.deck(deck);
+    if target.grid_starts_before_zero && !target.loop_active {
+      // The nearest match can be up to half a beat into the silent lead-in.
+      return -0.5 * grid.beat_sec;
+    }
+    0.0
+  }
+
   fn grid_value_changed(current: Option<f64>, next: f64) -> bool {
     current
       .map(|value| (value - next).abs() > 0.000001)
@@ -37,6 +67,8 @@ impl HorizontalBrowseTransportEngine {
     let next_downbeat_beat_offset = downbeat_beat_offset
       .filter(|value| value.is_finite())
       .and_then(Self::normalize_downbeat_beat_offset);
+    let beat_grid_clips_supplied = beat_grid_clips.is_some();
+    let starts_before_zero = Self::grid_starts_before_zero(beat_grid_clips.as_deref());
     let next_dynamic_beat_grid =
       Self::normalize_dynamic_beat_grid(beat_grid_clips, self.deck(deck).duration_sec);
     let next_rekordbox_beat_grid_entries =
@@ -47,6 +79,10 @@ impl HorizontalBrowseTransportEngine {
       let target = self.deck_mut(deck);
       grid_changed |= Self::set_grid_value(&mut target.bpm, next_bpm);
       grid_changed |= Self::set_grid_value(&mut target.first_beat_ms, next_first_beat_ms);
+      if beat_grid_clips_supplied || next_first_beat_ms.is_some() {
+        grid_changed |= target.grid_starts_before_zero != starts_before_zero;
+        target.grid_starts_before_zero = starts_before_zero;
+      }
       grid_changed |=
         Self::set_grid_value(&mut target.downbeat_beat_offset, next_downbeat_beat_offset);
       if target.dynamic_beat_grid != next_dynamic_beat_grid {
@@ -136,9 +172,10 @@ impl HorizontalBrowseTransportEngine {
     if !self.is_sync_ready(updated_deck, now_ms) || !self.is_sync_ready(reference_deck, now_ms) {
       return false;
     }
-    if self.original_beat_grid(reference_deck).is_none()
-      || self.original_beat_grid(updated_deck).is_none()
-    {
+    let Some(target_grid) = self.beat_grid(updated_deck) else {
+      return false;
+    };
+    if self.original_beat_grid(reference_deck).is_none() {
       return false;
     }
     let reference_current_sec = Self::estimate_current_sec(self.deck(reference_deck), now_ms);
@@ -154,7 +191,7 @@ impl HorizontalBrowseTransportEngine {
       updated_current_sec,
       reference_deck,
       reference_current_sec,
-      0.0,
+      self.alignment_min_sec_for_anchor(updated_deck, updated_current_sec, target_grid),
       max_sec,
     ) else {
       return false;

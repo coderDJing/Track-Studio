@@ -1,5 +1,85 @@
 use super::*;
 
+fn setup_start_alignment(leader_sec: f64, negative_anchor: bool) -> HorizontalBrowseTransportEngine {
+  let mut engine = HorizontalBrowseTransportEngine::default();
+  engine.last_now_ms = 1000.0;
+  for deck in [DeckId::Top, DeckId::Bottom] {
+    let target = engine.deck_mut(deck);
+    target.file_path = Some(format!("{deck:?}.wav"));
+    target.duration_sec = 15.0;
+    target.bpm = Some(120.0);
+    target.first_beat_ms = Some(0.0);
+    target.current_sec = if deck == DeckId::Top { leader_sec } else { 0.0 };
+    target.last_observed_at_ms = 1000.0;
+    install_loaded_test_pcm(target, 15);
+  }
+  // Both anchors project to the same first visible line, but only one starts before zero.
+  let offset = if negative_anchor { 3.0 } else { 0.0 };
+  engine.set_beat_grid(
+    DeckId::Bottom,
+    Some(120.0),
+    Some(300.0),
+    Some(offset),
+    Some(vec![HorizontalBrowseTransportBeatGridClipInput {
+      start_sec: 0.0,
+      anchor_sec: if negative_anchor { -0.2 } else { 0.3 },
+      bpm: 120.0,
+      downbeat_beat_offset: 0.0,
+    }]),
+    None,
+    None,
+  );
+  engine.set_leader(Some(DeckId::Top));
+  engine
+}
+
+#[test]
+fn sync_and_link_choose_the_nearest_lead_in_beat_across_zero() {
+  for linked in [false, true] {
+    for anchor in [-0.001, 0.0, 0.001] {
+      let mut engine = setup_start_alignment(10.0, true);
+      engine.bottom.current_sec = anchor;
+      if linked {
+        engine.set_sync_enabled(DeckId::Top, true);
+        engine.set_sync_enabled(DeckId::Bottom, true);
+        engine.align_to_leader(DeckId::Bottom, Some(anchor), false);
+      } else {
+        engine.beatsync(DeckId::Bottom);
+      }
+      assert!((engine.bottom.current_sec + 0.2).abs() < 1e-9);
+      engine.set_playing(DeckId::Bottom, 1000.0, true);
+      assert!((engine.bottom.current_sec + 0.2).abs() < 1e-9);
+      assert_eq!(engine.snapshot(1000.0).bottom.sync_lock, "full");
+    }
+  }
+}
+
+#[test]
+fn sync_does_not_advance_an_already_aligned_zero_by_one_beat() {
+  for negative_anchor in [false, true] {
+    for leader_sec in [0.2, 1.2, 10.2] {
+      let mut engine = setup_start_alignment(leader_sec, negative_anchor);
+      engine.beatsync(DeckId::Bottom);
+      assert_eq!(engine.bottom.current_sec, 0.0);
+      engine.align_to_leader(DeckId::Bottom, Some(0.0), false);
+      assert_eq!(engine.bottom.current_sec, 0.0);
+    }
+  }
+}
+
+#[test]
+fn sync_preserves_a_real_phase_difference_and_the_positive_grid_boundary() {
+  for (negative_anchor, leader_sec, expected) in [
+    (false, 10.0, 0.3),
+    (true, 10.199, -0.001),
+    (true, 10.201, 0.001),
+  ] {
+    let mut engine = setup_start_alignment(leader_sec, negative_anchor);
+    engine.beatsync(DeckId::Bottom);
+    assert!((engine.bottom.current_sec - expected).abs() < 1e-9);
+  }
+}
+
 #[test]
 fn align_to_leader_with_multiplier_aligns_rendered_grid() {
   let mut engine = HorizontalBrowseTransportEngine::default();
