@@ -9,6 +9,7 @@ const createHarness = (linkedRelease = true) => {
   const linkedReleaseActive = ref(linkedRelease)
   const hasSong = ref(true)
   const playing = ref(false)
+  const dragPlayback = ref<boolean | null>(null)
   const previewStartSec = ref(5)
   const callOrder: string[] = []
   const beginDragReleaseHandoff = vi.fn(() => callOrder.push('handoff'))
@@ -70,6 +71,7 @@ const createHarness = (linkedRelease = true) => {
       linkedReleaseActive: () => linkedReleaseActive.value,
       resolvePlaybackActive: () => playing.value,
       resolveDragResumeOnRelease: () => playing.value,
+      resolveDragPlayback: () => dragPlayback.value,
       maybeContinueWaveformSource: vi.fn(),
       drawWaveformNow,
       scheduleDraw: vi.fn(),
@@ -98,6 +100,7 @@ const createHarness = (linkedRelease = true) => {
     scrubStop,
     emitDragSessionEnd,
     playing,
+    dragPlayback,
     windowListeners
   }
 }
@@ -197,6 +200,33 @@ describe('createHorizontalBrowseWaveformPointerInteraction', () => {
     expect(harness.scrubReanchor).toHaveBeenCalledExactlyOnceWith(-3.12)
     expect(harness.updateDragCanvasPresentation).toHaveBeenCalledOnce()
     harness.scope.stop()
+  })
+
+  it.each([true, false])('曲头拖动时切换播放意图，松手按照最新选择定位（原播放=%s）', (playing) => {
+    const h = createHarness()
+    try {
+      h.playing.value = playing
+      h.previewStartSec.value = -5
+      h.api.handlePointerDown({
+        button: 0,
+        pointerId: 1,
+        clientX: 100,
+        pointerType: 'mouse',
+        preventDefault: vi.fn()
+      } as unknown as PointerEvent)
+      h.playing.value = false
+      h.dragPlayback.value = !playing
+      h.windowListeners.get('pointerup')?.({
+        pointerId: 1,
+        clientX: 310,
+        pointerType: 'mouse'
+      } as unknown as PointerEvent)
+      const anchorSec = playing ? 0 : -3
+      expect(h.beginDragReleaseHandoff).toHaveBeenCalledExactlyOnceWith(anchorSec)
+      expect(h.emitDragSessionEnd).toHaveBeenCalledExactlyOnceWith({ anchorSec, committed: true })
+    } finally {
+      h.scope.stop()
+    }
   })
 
   it('暂停态单轨拖到负时间松手时回弹并归零到歌曲开头 0 秒', () => {

@@ -171,6 +171,98 @@ describe('播放、跳转与后续操作交错', () => {
     }
   })
 
+  it.each([
+    { playing: true, presses: 1, sync: false, resume: false },
+    { playing: true, presses: 1, sync: true, resume: false },
+    { playing: false, presses: 1, sync: false, resume: true },
+    { playing: false, presses: 1, sync: true, resume: true },
+    { playing: true, presses: 2, sync: true, resume: true },
+    { playing: false, presses: 2, sync: false, resume: false }
+  ])(
+    '单轨拖动中播放=$playing、SYNC=$sync，按 $presses 次只切换松手后的播放状态',
+    async ({ playing, presses, sync, resume }) => {
+      const h = createHarness(playing)
+      const native = h.params.nativeTransport
+      h.params.resolveDualTransportSyncEnabled = () => false
+      h.snapshot.bottom.syncEnabled = sync
+      h.snapshot.top.playing = true
+      h.snapshot.top.playingAudible = true
+      try {
+        h.controller.handleDeckRawWaveformDragStart('bottom')
+        h.snapshot.bottom.playing = h.snapshot.bottom.playingAudible = false
+        for (let i = 0; i < presses; i++) h.controller.handleDeckPlayPauseToggle('bottom')
+        await flushCommands()
+        expect(h.controller.resolveDeckDragPlayback('bottom')).toBe(resume)
+        expect(h.controller.resolveDeckDragPlayback('top')).toBeNull()
+        expect(native.setPlaying).toHaveBeenCalledTimes(playing ? 1 : 0)
+        expect(native.alignToLeader).not.toHaveBeenCalled()
+        expect(native.beatsync).not.toHaveBeenCalled()
+        h.controller.handleDeckRawWaveformScrubPreview('bottom', { anchorSec: 6, playbackRate: 1 })
+        expect(native.setScrubPreview).toHaveBeenCalledWith('bottom', true, 6, 1)
+        h.controller.handleDeckRawWaveformDragEnd('bottom', { anchorSec: 6.137, committed: true })
+        await flushCommands()
+        expect(h.controller.resolveDeckDragPlayback('bottom')).toBeNull()
+        if (resume && sync) {
+          expect(native.alignToLeader).toHaveBeenCalledExactlyOnceWith('bottom', 6.137, false)
+        } else {
+          expect(native.seek).toHaveBeenCalledExactlyOnceWith('bottom', 6.137)
+          expect(native.alignToLeader).not.toHaveBeenCalled()
+        }
+        expect(vi.mocked(native.setPlaying).mock.calls).toEqual([
+          ...(playing ? [['bottom', false]] : []),
+          ...(resume ? [['bottom', true]] : [])
+        ])
+      } finally {
+        h.stop()
+      }
+    }
+  )
+
+  it.each([true, false])(
+    '联结拖动时从另一轨切换播放，两轨松手后一起切换（原播放=%s）',
+    async (playing) => {
+      const h = createHarness(playing)
+      const wait = gate()
+      const commit = vi.mocked(h.params.commitDeckStatesToNative)
+      if (playing) commit.mockReturnValueOnce(wait.task)
+      try {
+        h.controller.handleDeckRawWaveformDragStart('bottom')
+        h.controller.handleDeckPlayPauseToggle('top')
+        expect(h.controller.resolveDeckDragPlayback('top')).toBe(!playing)
+        expect(h.controller.resolveDeckDragPlayback('bottom')).toBe(!playing)
+        await flushCommands()
+        expect(commit).toHaveBeenCalledTimes(playing ? 1 : 0)
+        h.controller.handleDeckRawWaveformDragEnd('bottom', { anchorSec: 5, committed: true })
+        wait.release()
+        await flushCommands()
+        const finalState = commit.mock.calls.at(-1)?.[0]
+        expect(finalState?.top?.playing).toBe(!playing)
+        expect(finalState?.bottom?.playing).toBe(!playing)
+        expect(finalState?.bottom?.currentSec).toBeCloseTo(5)
+        expect(h.params.nativeTransport.setPlaying).not.toHaveBeenCalled()
+      } finally {
+        wait.release()
+        h.stop()
+      }
+    }
+  )
+
+  it('未联结时拖动下轨不影响上轨的正常播放控制', async () => {
+    const h = createHarness()
+    h.params.resolveDualTransportSyncEnabled = () => false
+    try {
+      h.controller.handleDeckRawWaveformDragStart('bottom')
+      h.controller.handleDeckPlayPauseToggle('top')
+      expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledWith('top', false)
+      expect(h.controller.resolveDeckDragPlayback('bottom')).toBe(true)
+      h.controller.handleDeckRawWaveformDragEnd('bottom', { anchorSec: 5, committed: true })
+      await flushCommands()
+      expect(h.params.nativeTransport.setPlaying).toHaveBeenLastCalledWith('bottom', true)
+    } finally {
+      h.stop()
+    }
+  })
+
   it('联结拖动中收到全局暂停，松手提交目标但不再恢复播放', async () => {
     const h = createHarness()
     try {

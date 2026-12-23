@@ -51,6 +51,7 @@ type PointerInteractionOptions = {
   linkedReleaseActive?: () => boolean
   resolvePlaybackActive: () => boolean
   resolveDragResumeOnRelease?: () => boolean
+  resolveDragPlayback?: () => boolean | null | undefined
   maybeContinueWaveformSource: (anchorSec?: number) => void
   drawWaveformNow: (options?: { preferPreviewStart?: boolean; viewportOnly?: boolean }) => void
   scheduleDraw: (drawOptions?: { preferPreviewStart?: boolean; viewportOnly?: boolean }) => void
@@ -191,7 +192,7 @@ export const createHorizontalBrowseWaveformPointerInteraction = (
     const committed = commitPlayhead && options.hasSong()
     const shouldBounceNegativeReleaseToStart =
       committed &&
-      !dragResumeOnRelease &&
+      !(options.resolveDragPlayback?.() ?? dragResumeOnRelease) &&
       options.linkedDragActive?.() !== true &&
       rawFinalAnchorSec < 0
     if (shouldBounceNegativeReleaseToStart) {

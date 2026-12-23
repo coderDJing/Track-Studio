@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, provide, reactive, ref, watch } from 'vue'
+import { dragPlaybackKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseDeckPlaybackState'
 import type { ISongInfo } from 'src/types/globals'
 import HorizontalBrowseDeckControlRow from '@renderer/components/HorizontalBrowseDeckControlRow.vue'
 import HorizontalBrowseEditDeckControls from '@renderer/components/HorizontalBrowseEditDeckControls.vue'
@@ -221,9 +222,12 @@ const topDeckCueActive = computed(
 const bottomDeckCueActive = computed(
   () => resolveDeckCuePreviewRuntimeState('bottom').active || deckPendingCuePreviewOnLoad.bottom
 )
-const topDeckPlayButtonActive = computed(() => topDeckUiPlaying.value && !topDeckCueActive.value)
+const topDeckPlayButtonActive = computed(
+  () => (resolveDeckDragPlayback('top') ?? topDeckUiPlaying.value) && !topDeckCueActive.value
+)
 const bottomDeckPlayButtonActive = computed(
-  () => bottomDeckUiPlaying.value && !bottomDeckCueActive.value
+  () =>
+    (resolveDeckDragPlayback('bottom') ?? bottomDeckUiPlaying.value) && !bottomDeckCueActive.value
 )
 const topDeckUiDecoding = computed(() => resolveDeckDecoding('top'))
 const bottomDeckUiDecoding = computed(() => resolveDeckDecoding('bottom'))
@@ -439,6 +443,7 @@ const {
   deckPendingCuePreviewOnLoad,
   suppressDeckCueClick,
   isDeckWaveformDragging,
+  resolveDeckDragPlayback,
   resolveDeckWaveformDragAnchorSec,
   resolveActiveWaveformDragSession,
   cancelPendingWaveformDragReleases,
@@ -500,6 +505,7 @@ const {
   ensureDualTransportSync: activateDualTransportSync,
   deactivateDualTransportSync
 })
+provide(dragPlaybackKey, resolveDeckDragPlayback)
 const {
   handleDeckRawWaveformDragStart: startNativeRawWaveformDrag,
   handleDeckRawWaveformScrubPreview: previewNativeRawWaveformDrag,

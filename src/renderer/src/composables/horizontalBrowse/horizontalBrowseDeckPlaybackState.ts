@@ -1,4 +1,8 @@
+import type { InjectionKey } from 'vue'
 import type { HorizontalBrowseDeckKey } from '@shared/horizontalBrowseTransport'
+
+export const dragPlaybackKey: InjectionKey<(deck: HorizontalBrowseDeckKey) => boolean | null> =
+  Symbol('horizontalBrowseDragPlayback')
 
 export type DeckWaveformDragEndPayload = {
   anchorSec: number
@@ -13,7 +17,7 @@ export type DeckWaveformScrubPreviewPayload = {
 export type DeckWaveformDragState = {
   active: boolean
   sourceDeck: HorizontalBrowseDeckKey | null
-  wasPlaying: boolean
+  resumeOnRelease: boolean
   token: number
   pausePromise: Promise<void> | null
   startAnchorSec: number
@@ -39,7 +43,7 @@ export type DeckScrubPreviewRequest = {
 export const createDefaultDeckWaveformDragState = (): DeckWaveformDragState => ({
   active: false,
   sourceDeck: null,
-  wasPlaying: false,
+  resumeOnRelease: false,
   token: 0,
   pausePromise: null,
   startAnchorSec: 0,

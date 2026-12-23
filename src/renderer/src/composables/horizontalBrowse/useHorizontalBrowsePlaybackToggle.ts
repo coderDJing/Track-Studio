@@ -12,12 +12,14 @@ import {
   resolveOtherHorizontalBrowseLinkedDeck
 } from './horizontalBrowseLinkedDeckOrder'
 import { pauseHorizontalBrowseLinkedPlayback } from './horizontalBrowseWaveformDragStart'
+import type { DeckWaveformDragState } from './horizontalBrowseDeckPlaybackState'
 import type { UseHorizontalBrowseDeckPlaybackControllerParams } from './useHorizontalBrowseDeckPlaybackControllerTypes'
 
 const PENDING_PLAY_VISIBLE_DELAY_MS = 250
 
 type ToggleOptions = {
   params: UseHorizontalBrowseDeckPlaybackControllerParams
+  dragStates: Record<DeckKey, DeckWaveformDragState>
   isLinked: () => boolean
   isDeckPlayheadReady: (deck: DeckKey) => boolean
   prepareDeckPlayheadIfNeeded: (deck: DeckKey) => Promise<void>
@@ -34,6 +36,7 @@ type PlayRequest = {
 
 export const useHorizontalBrowsePlaybackToggle = ({
   params,
+  dragStates,
   isLinked,
   isDeckPlayheadReady,
   prepareDeckPlayheadIfNeeded,
@@ -280,6 +283,14 @@ export const useHorizontalBrowsePlaybackToggle = ({
     const linked = isLinked()
     const decks = linked ? [source, resolveOtherHorizontalBrowseLinkedDeck(source)] : [source]
     for (const deck of decks) params.touchDeckInteraction(deck)
+    // Dragging temporarily pauses native playback. Change only the release intent,
+    // even if the pause command is still in flight or the other linked deck was targeted.
+    const dragging = decks.filter((deck) => dragStates[deck].active)
+    if (dragging.length) {
+      const resume = !dragging.some((deck) => dragStates[deck].resumeOnRelease)
+      for (const deck of dragging) dragStates[deck].resumeOnRelease = resume
+      return
+    }
     if (
       params.resolveDeckPlaying(source) &&
       !pausing[source] &&

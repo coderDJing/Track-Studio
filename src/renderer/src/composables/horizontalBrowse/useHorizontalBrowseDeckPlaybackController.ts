@@ -166,7 +166,7 @@ export const useHorizontalBrowseDeckPlaybackController = (
     deckPendingSeekRequest[deck] = null
     deckSeekResumeOnComplete[deck] = false
     const drag = deckWaveformDragState[deck]
-    if (stopDragResume) drag.wasPlaying = false
+    if (stopDragResume) drag.resumeOnRelease = false
     if (!drag.active) drag.token += 1
   }
 
@@ -180,6 +180,7 @@ export const useHorizontalBrowseDeckPlaybackController = (
     cancelPendingPlay
   } = useHorizontalBrowsePlaybackToggle({
     params,
+    dragStates: deckWaveformDragState,
     isLinked: isDualTransportSyncActive,
     isDeckPlayheadReady,
     prepareDeckPlayheadIfNeeded,
@@ -448,13 +449,13 @@ export const useHorizontalBrowseDeckPlaybackController = (
     const dragState = deckWaveformDragState[deck]
     const result = {
       wasActive: dragState.active,
-      shouldResume: dragState.wasPlaying,
+      shouldResume: dragState.resumeOnRelease,
       pausePromise: dragState.pausePromise,
       token: dragState.token + 1
     }
     dragState.active = false
     dragState.sourceDeck = null
-    dragState.wasPlaying = false
+    dragState.resumeOnRelease = false
     dragState.pausePromise = null
     dragState.startAnchorSec = 0
     dragState.anchorSec = targetSec
@@ -533,12 +534,12 @@ export const useHorizontalBrowseDeckPlaybackController = (
       return
     }
     const dragState = deckWaveformDragState[deck]
-    const shouldResume = dragState.wasPlaying
+    const shouldResume = dragState.resumeOnRelease
     const pausePromise = dragState.pausePromise
     const startAnchorSec = dragState.startAnchorSec
     dragState.active = false
     dragState.sourceDeck = null
-    dragState.wasPlaying = false
+    dragState.resumeOnRelease = false
     dragState.pausePromise = null
     dragState.startAnchorSec = 0
     dragState.token += 1
@@ -907,6 +908,8 @@ export const useHorizontalBrowseDeckPlaybackController = (
     cancelDeckPlaybackWork,
     resolveDeckActionToken,
     isDeckWaveformDragging: (deck: DeckKey) => deckWaveformDragState[deck].active,
+    resolveDeckDragPlayback: (deck: DeckKey) =>
+      deckWaveformDragState[deck].active ? deckWaveformDragState[deck].resumeOnRelease : null,
     resolveDeckWaveformDragAnchorSec,
     resolveActiveWaveformDragSession,
     cancelPendingWaveformDragReleases,

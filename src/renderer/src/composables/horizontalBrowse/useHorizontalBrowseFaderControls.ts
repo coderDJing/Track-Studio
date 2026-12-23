@@ -353,7 +353,6 @@ export const useHorizontalBrowseFaderControls = (
       if (!isCurrentActivation(activationToken)) return false
       const observedAtMs = performance.now()
       const leaderWasPlaying = params.resolveDeckPlaying(leader)
-      const shouldResume = activeDrag.wasPlaying || leaderWasPlaying
       const latestDrag = resolveWaveformDragBridge()?.resolveActiveDragSession()
       const draggedAnchorSec =
         latestDrag && latestDrag.sourceDeck === draggedDeck
@@ -394,6 +393,13 @@ export const useHorizontalBrowseFaderControls = (
           draggedAnchorSec
         )
       } as Record<DeckKey, number>
+      // The user can toggle playback while the linked positions are being aligned.
+      const pendingDrag = resolveWaveformDragBridge()?.resolveActiveDragSession()
+      const shouldResume =
+        leaderWasPlaying ||
+        (pendingDrag?.sourceDeck === draggedDeck
+          ? pendingDrag.resumeOnRelease
+          : activeDrag.resumeOnRelease)
       dualTransportSyncEnabled.value = true
       const promotedToLinkedDrag =
         resolveWaveformDragBridge()?.completeLinkedDragActivation({

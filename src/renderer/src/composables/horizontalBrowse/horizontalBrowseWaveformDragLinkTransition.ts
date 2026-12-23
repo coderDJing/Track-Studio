@@ -12,7 +12,7 @@ type DeckKey = HorizontalBrowseDeckKey
 export type HorizontalBrowseActiveWaveformDragSession = {
   sourceDeck: DeckKey
   anchorSec: number
-  wasPlaying: boolean
+  resumeOnRelease: boolean
   pausePromise: Promise<void> | null
 }
 
@@ -69,7 +69,8 @@ export const createHorizontalBrowseWaveformDragLinkTransition = (
     return {
       sourceDeck,
       anchorSec: sourceState.anchorSec,
-      wasPlaying: sourceState.wasPlaying || (otherState.active && otherState.wasPlaying),
+      resumeOnRelease:
+        sourceState.resumeOnRelease || (otherState.active && otherState.resumeOnRelease),
       pausePromise: sourceState.pausePromise ?? (otherState.active ? otherState.pausePromise : null)
     }
   }
@@ -101,7 +102,7 @@ export const createHorizontalBrowseWaveformDragLinkTransition = (
       const snapshot = params.resolveTransportDeckSnapshot(deck)
       state.active = true
       state.sourceDeck = sourceDeck
-      state.wasPlaying = shouldResume
+      state.resumeOnRelease = shouldResume
       state.pausePromise = null
       state.startAnchorSec = targetAnchorSec
       state.anchorSec = targetAnchorSec

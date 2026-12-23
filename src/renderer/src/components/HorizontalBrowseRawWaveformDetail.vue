@@ -2,6 +2,7 @@
 import CueShiftWaveformFlag from './CueShiftWaveformFlag.vue'
 import HorizontalBrowseDetailPhraseRail from './HorizontalBrowseDetailPhraseRail.vue'
 import { cueShiftKey } from '@renderer/composables/horizontalBrowse/useCueShift'
+import { dragPlaybackKey } from '@renderer/composables/horizontalBrowse/horizontalBrowseDeckPlaybackState'
 import { computed, ref, watch, inject } from 'vue'
 import { t } from '@renderer/utils/translate'
 import {
@@ -76,6 +77,7 @@ import type { SongBeatGridMapV2 } from '@shared/songBeatGridMapV2'
 
 const HORIZONTAL_BROWSE_TIMELINE_TAIL_TOLERANCE_SEC = 0.75
 const cueShift = inject(cueShiftKey, null)
+const dragPlayback = inject(dragPlaybackKey, null)
 const props = defineProps<HorizontalBrowseRawWaveformDetailProps>()
 const emit = defineEmits<HorizontalBrowseRawWaveformDetailEmit>()
 const runtime = useRuntimeStore()
@@ -865,6 +867,7 @@ const {
       : true,
   resolvePlaybackActive: () => waveformPlaybackActive.value,
   resolveDragResumeOnRelease: () => Boolean(props.playing || waveformPlaybackActive.value),
+  resolveDragPlayback: () => dragPlayback?.(resolveDetailDeck()),
   maybeContinueWaveformSource,
   drawWaveformNow,
   scheduleDraw,
