@@ -27,7 +27,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Validate release tag matches package version
+      - name: Validate release tag, package version and stable release notes
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
@@ -41,7 +41,7 @@ jobs:
             echo "::error::Release tag '$TAG_NAME' must exactly match package.json version '$package_version'."
             exit 1
           fi
-          echo "Validated release tag: $TAG_NAME"
+          node .github/scripts/check-release-notes.mjs "$TAG_NAME"
 
   typecheck:
     needs: [validate_release_tag]

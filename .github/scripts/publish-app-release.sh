@@ -21,10 +21,13 @@ for asset in "${assets[@]}"; do
   fi
 done
 
-create_notes_args=(--generate-notes)
+create_notes_args=()
 edit_notes_args=()
 notes_file=".github/release-notes/${TAG_NAME}.md"
-if [ -f "$notes_file" ]; then
+node .github/scripts/check-release-notes.mjs "$TAG_NAME"
+if [ "$PRERELEASE" = "true" ] && [ ! -f "$notes_file" ]; then
+  create_notes_args=(--generate-notes)
+else
   create_notes_args=(--notes-file "$notes_file")
   edit_notes_args=(--notes-file "$notes_file")
 fi
