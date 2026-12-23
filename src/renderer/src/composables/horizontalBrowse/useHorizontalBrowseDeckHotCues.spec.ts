@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ISongHotCue, ISongInfo } from 'src/types/globals'
 import { useHorizontalBrowseDeckHotCues } from './useHorizontalBrowseDeckHotCues'
+import { useHorizontalBrowseDeckQuantize } from './useHorizontalBrowseDeckQuantize'
+import { resolveHorizontalBrowseCuePointSec } from './horizontalBrowseDetailMath'
 
 describe('useHorizontalBrowseDeckHotCues optimistic UI and background persistence', () => {
   const invoke = vi.fn()
@@ -21,7 +23,7 @@ describe('useHorizontalBrowseDeckHotCues optimistic UI and background persistenc
     vi.unstubAllGlobals()
   })
 
-  const createFixture = (setItemId?: string) => {
+  const createFixture = (setItemId?: string, resolveMarker?: () => number) => {
     let topSong: ISongInfo | null = {
       filePath: 'D:\\Library\\track.mp3',
       setItemId,
@@ -49,7 +51,7 @@ describe('useHorizontalBrowseDeckHotCues optimistic UI and background persistenc
     const hotCues = useHorizontalBrowseDeckHotCues({
       resolveDeckSong: (deck) => (deck === 'top' ? topSong : bottomSong),
       setDeckSong,
-      resolveDeckMarkerPlacementSec: () => placementSec,
+      resolveDeckMarkerPlacementSec: resolveMarker ?? (() => placementSec),
       resolveDeckPlaying: () => true,
       resolveDeckDurationSeconds: () => 240,
       resolveTransportDeckSnapshot: () =>
@@ -72,6 +74,40 @@ describe('useHorizontalBrowseDeckHotCues optimistic UI and background persistenc
       }
     }
   }
+
+  it.each([true, false])(
+    '拖动中连续设置 Hot Cue 按每次按键时的位置写入，量化=%s',
+    async (quantized) => {
+      let pointer = 8.12
+      const q = useHorizontalBrowseDeckQuantize({
+        resolveDeckPlaying: () => false,
+        resolveDeckCurrentSeconds: () => 2,
+        resolveDeckRenderCurrentSeconds: () => 2,
+        resolveDeckActiveDragAnchorSec: () => pointer,
+        resolveDeckDurationSeconds: () => 240,
+        resolveDeckGridBpm: () => 120,
+        resolveDeckSong: () => getSong(),
+        resolveCuePointSec: resolveHorizontalBrowseCuePointSec
+      })
+      if (!quantized) q.toggleDeckQuantize('top')
+      const { hotCues, getSong } = createFixture(undefined, () =>
+        q.resolveDeckMarkerPlacementSec('top')!
+      )
+      const expected = quantized ? [8, 12.5] : [8.12, 12.4]
+      const saved = expected.map((sec, slot) => ({ slot, sec }))
+      invoke
+        .mockResolvedValueOnce({ hotCues: saved.slice(0, 1) })
+        .mockResolvedValueOnce({ hotCues: saved })
+      const first = hotCues.handleDeckHotCuePress('top', 0)
+      pointer = 12.4
+      const second = hotCues.handleDeckHotCuePress('top', 1)
+      pointer = 16
+      expect(getSong()?.hotCues?.map((cue) => cue.sec)).toEqual(expected)
+      await Promise.all([first, second])
+      expect(invoke.mock.calls.map(([, payload]) => payload.sec)).toEqual(expected)
+      expect(getSong()?.hotCues?.map((cue) => cue.sec)).toEqual(expected)
+    }
+  )
 
   it('keeps optimistic and confirmed Hot Cues on the selected SET occurrence', async () => {
     const { hotCues, setDeckSong, getSong } = createFixture('chosen')

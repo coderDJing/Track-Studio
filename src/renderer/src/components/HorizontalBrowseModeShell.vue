@@ -270,8 +270,11 @@ const {
   resolveCuePointSec: resolveHorizontalBrowseCuePointSec
 })
 const editQuantizeEnabled = computed(() => deckQuantizeEnabled.top)
-const resolveDeckMarkerPlacementSeconds = (deck: DeckKey) =>
-  Math.max(0, Number(resolveDeckMarkerPlacementSec(deck)) || 0)
+const resolveDeckMarkerPlacementSeconds = (deck: DeckKey) => {
+  // 联结时另一轨没有鼠标事件，使用该轨按播放速度换算后的拖动位置。
+  const anchor = resolveDeckWaveformDragAnchorSec(deck)
+  return Math.max(0, Number(resolveDeckMarkerPlacementSec(deck, anchor)) || 0)
+}
 const resolveDeckToolbarBpmInputValue = (deck: DeckKey) =>
   resolveHorizontalBrowseDeckToolbarBpmInputValue({
     deck,

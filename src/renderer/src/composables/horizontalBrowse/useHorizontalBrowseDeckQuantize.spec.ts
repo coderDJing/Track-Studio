@@ -21,7 +21,7 @@ const createSong = (overrides: Partial<ISongInfo> = {}): ISongInfo => ({
 })
 
 describe('useHorizontalBrowseDeckQuantize', () => {
-  it('拖动中按 C 使用指针此刻的位置，松手后仍用传入的定位锚点', () => {
+  it('拖动中 Cue 和 Hot Cue 优先使用可见位置，联结的另一轨使用自己的定位锚点', () => {
     let pointer: number | null = 3.251
     const song = createSong({
       beatGridMap:
@@ -35,7 +35,8 @@ describe('useHorizontalBrowseDeckQuantize', () => {
       resolveDeckPlaying: () => false,
       resolveDeckCurrentSeconds: () => 2,
       resolveDeckRenderCurrentSeconds: () => 2,
-      resolveDeckActiveDragAnchorSec: () => pointer,
+      resolveDeckActiveDragAnchorSec: (deck: 'top' | 'bottom') =>
+        deck === 'bottom' ? pointer : null,
       resolveDeckDurationSeconds: () => 180,
       resolveDeckGridBpm: () => 120,
       resolveDeckSong: () => song,
@@ -43,11 +44,15 @@ describe('useHorizontalBrowseDeckQuantize', () => {
     }
     const q = useHorizontalBrowseDeckQuantize(params)
     expect(q.resolveDeckCuePlacementSec('bottom', 3.249)).toBe(3.5)
+    expect(q.resolveDeckMarkerPlacementSec('bottom', 3.249)).toBe(3.5)
+    expect(q.resolveDeckMarkerPlacementSec('top', 10.624)).toBe(10.5)
     pointer = null
     expect(q.resolveDeckCuePlacementSec('bottom', 3.249)).toBe(3)
+    expect(q.resolveDeckMarkerPlacementSec('bottom')).toBe(2)
     q.toggleDeckQuantize('bottom')
     pointer = 0
     expect(q.resolveDeckCuePlacementSec('bottom', 3.249)).toBe(0)
+    expect(q.resolveDeckMarkerPlacementSec('bottom', 3.249)).toBe(0)
   })
 
   it.each([{ entries: undefined }, { entries: [{ timeMs: 731, bpm: 120, beatNumber: 2 }] }])(

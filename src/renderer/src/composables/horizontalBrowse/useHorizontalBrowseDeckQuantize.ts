@@ -31,6 +31,9 @@ export const useHorizontalBrowseDeckQuantize = (params: UseHorizontalBrowseDeckQ
   })
 
   const resolveDeckAnchorSeconds = (deck: DeckKey, anchorOverrideSec?: number | null) => {
+    // 单轨试听按帧合并，Cue 和 Hot Cue 都要优先读取按键瞬间的大波形位置。
+    const dragSec = params.resolveDeckActiveDragAnchorSec?.(deck)
+    if (dragSec != null && Number.isFinite(dragSec)) return dragSec
     if (anchorOverrideSec != null) {
       const overrideSec = Number(anchorOverrideSec)
       if (Number.isFinite(overrideSec)) return overrideSec
@@ -71,13 +74,11 @@ export const useHorizontalBrowseDeckQuantize = (params: UseHorizontalBrowseDeckQ
   }
 
   const resolveDeckCuePlacementSec = (deck: DeckKey, anchorOverrideSec?: number | null) => {
-    // 单轨 scrub 按 RAF 合并，鼠标已移动但还没发出下一次试听请求时，直接读可见锚点。
-    const anchor = params.resolveDeckActiveDragAnchorSec?.(deck) ?? anchorOverrideSec
     if (!deckQuantizeEnabled[deck]) {
-      return resolveDeckUnquantizedSec(deck, anchor)
+      return resolveDeckUnquantizedSec(deck, anchorOverrideSec)
     }
     const gridSong = resolveDeckGridSong(deck)
-    const anchorSec = Number(resolveDeckAnchorSeconds(deck, anchor)) || 0
+    const anchorSec = Number(resolveDeckAnchorSeconds(deck, anchorOverrideSec)) || 0
     const durationSec = params.resolveDeckDurationSeconds(deck)
     return params.resolveCuePointSec(gridSong, anchorSec, durationSec)
   }
