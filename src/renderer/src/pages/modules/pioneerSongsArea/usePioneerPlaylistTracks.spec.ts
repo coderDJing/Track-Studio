@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref, shallowRef } from 'vue'
+import { engineDatabaseError } from '@shared/engineDatabaseError'
 import {
   clearRekordboxSourceCache,
   getCachedRekordboxPlaylistTracks,
@@ -11,7 +12,9 @@ vi.mock('@renderer/stores/runtime', () => ({ useRuntimeStore: () => ({}) }))
 vi.mock('@renderer/utils/mitt', () => ({ default: { emit: vi.fn() } }))
 const alert = vi.hoisted(() => vi.fn())
 vi.mock('@renderer/components/confirmDialog', () => ({ default: alert }))
-vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
+vi.mock('@renderer/utils/translate', () => ({
+  t: (key: string, values?: { version: string }) => (values ? `${key} ${values.version}` : key)
+}))
 
 import { usePioneerPlaylistTracks } from './usePioneerPlaylistTracks'
 import { REKORDBOX_COLLECTION_PLAYLIST_ID } from '@shared/djLibraryCollection'
@@ -33,6 +36,7 @@ const track = (title: string): IPioneerPlaylistTrack =>
 
 describe('DJ playlist track revision cache', () => {
   afterEach(() => {
+    alert.mockClear()
     clearRekordboxSourceCache(sourceCacheKey)
     clearRekordboxSourceCache('rekordbox-collection-test')
     vi.restoreAllMocks()
@@ -73,6 +77,37 @@ describe('DJ playlist track revision cache', () => {
     expect(alert).toHaveBeenCalledOnce()
     expect(originalTracks.value).toBe(rows)
     expect(selectedRowKeys.value).toEqual([rows[0].rowKey])
+  })
+
+  it('keeps the database version when translating an Engine DJ smartlist error', async () => {
+    const error = engineDatabaseError('ENGINE_SMARTLIST_RULES_UNSUPPORTED', 'm.db', '3.0.3')
+    const invoke = vi.fn(async (channel: string) => {
+      if (channel === 'external-library:source-revision') return { revision: 'initial' }
+      throw new Error(`Error invoking remote method '${channel}': ${error.message}`)
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+    const { loadPlaylistTracks } = usePioneerPlaylistTracks({
+      selectedSourceCacheKey: computed(() => 'external-library::engineDj::smart-test'),
+      selectedPlaylistId: computed(() => 2),
+      selectedSourceKind: computed(() => ''),
+      selectedExternalKind: computed(() => 'engineDj'),
+      selectedSourceRootPath: computed(() => 'E:/Engine Library/Database2/m.db'),
+      selectedLibraryType: computed(() => ''),
+      originalTracks: shallowRef<IPioneerPlaylistTrack[]>([]),
+      visibleSongs: ref<ISongInfo[]>([]),
+      loading: ref(false),
+      selectedRowKeys: ref<string[]>([]),
+      applyFiltersAndSorting: vi.fn(),
+      isCurrentPlaylistLoadTarget: () => true,
+      emitPioneerSongsAreaLog: vi.fn()
+    })
+    await loadPlaylistTracks()
+    expect(alert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: ['library.engineDjUnsupportedSmartlist', 'library.engineDjDatabaseVersion 3.0.3']
+      })
+    )
   })
 
   it('opens a large Rekordbox collection without hydrating every grid or probing audio', async () => {

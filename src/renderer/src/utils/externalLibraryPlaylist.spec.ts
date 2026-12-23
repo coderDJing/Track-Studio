@@ -13,7 +13,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@renderer/stores/runtime', () => ({
   useRuntimeStore: () => ({ externalDjLibrary: { selectedKind: '', selectedSourcePath: '' } })
 }))
-vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
+vi.mock('@renderer/utils/translate', () => ({
+  t: (key: string, values?: { version?: string }) =>
+    values?.version ? `${key} ${values.version}` : key
+}))
 vi.mock('@renderer/components/confirmDialog', () => ({ default: mocks.confirm }))
 vi.mock('@renderer/components/externalLibraryTargetDialog', () => ({ default: mocks.target }))
 vi.mock('@renderer/utils/rekordboxTrackStorage', () => ({
@@ -76,6 +79,29 @@ beforeEach(() => {
   })
 })
 afterEach(() => vi.unstubAllGlobals())
+
+it('stops an Engine PRIME export before choosing a target or preparing audio', async () => {
+  const prepareTracks = vi.fn()
+  mocks.invoke.mockResolvedValueOnce([
+    { kind: 'engineDj', available: false, sourcePath: '', legacyEngineVersion: '1.18.0' }
+  ])
+  await expect(
+    openExternalLibraryPlaylistForSelectedTracks({
+      ...params,
+      kind: 'engineDj',
+      prepareTracks,
+      syncMixCues: true
+    })
+  ).resolves.toBeNull()
+  expect(mocks.confirm).toHaveBeenCalledWith(
+    expect.objectContaining({
+      content: ['library.engineDjDatabaseVersion 1.18.0', 'library.enginePrimeLegacyHint']
+    })
+  )
+  expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('external-library:probe')
+  expect(mocks.target).not.toHaveBeenCalled()
+  expect(prepareTracks).not.toHaveBeenCalled()
+})
 
 it('uses a single exporter across entry points until the current write finishes', async () => {
   let select!: (value: 'cancel') => void

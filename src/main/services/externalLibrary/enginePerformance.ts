@@ -95,17 +95,32 @@ export function decodeEnginePerformance(row?: Record<string, SQLOutputValue>) {
   return { sampleRate: rate, cues }
 }
 
+// Native 44-byte and 68-byte records share the same audio time base. A cue
+// edit must preserve the original key, loudness, peaks and any extension bytes.
+export function engineTrackTiming(value: SQLOutputValue) {
+  if (value === null || (value instanceof Uint8Array && !value.length)) return undefined
+  const bytes = unpack(value)
+  if (!bytes || bytes.length < 44) throw new Error('Engine DJ 曲目分析记录不完整')
+  const rate = bytes.readDoubleBE()
+  const samples = Number(bytes.readBigInt64BE(8))
+  if (!(rate > 0 && rate <= 768000 && Number.isSafeInteger(samples) && samples > 0))
+    throw new Error('Engine DJ 曲目分析的采样率或时长无效')
+  return { rate, samples }
+}
+
 export function encodeEngineCues(
   meta: ExternalTrackMetadata,
   rate: number,
   samples: number,
   key: number,
-  major: number
+  trackDataSize: 44 | 68 | undefined
 ) {
-  const track = Buffer.alloc(major === 3 ? 68 : 44)
-  track.writeDoubleBE(rate)
-  track.writeBigInt64BE(BigInt(samples), 8)
-  track.writeInt32BE(key, 16)
+  const track = trackDataSize && Buffer.alloc(trackDataSize)
+  if (track) {
+    track.writeDoubleBE(rate)
+    track.writeBigInt64BE(BigInt(samples), 8)
+    track.writeInt32BE(key, 16)
+  }
   const hot = meta.hotCues || [],
     memory = meta.memoryCues || []
   const loops = [...hot.filter((c) => c.isLoop), ...memory.filter((c) => c.isLoop)]
@@ -170,7 +185,7 @@ export function encodeEngineCues(
   )
     throw new Error('Engine DJ 标记时间无效。')
   return {
-    trackData: pack(track),
+    trackData: track ? pack(track) : null,
     quickCues: buildBank(false),
     loops: buildBank(true),
     mappedMemoryCueCount: extraMemory.length

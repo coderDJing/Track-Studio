@@ -8,6 +8,7 @@ export const isExternalLibraryKind = (value: unknown): value is ExternalLibraryK
 export type ExternalLibrarySourceProbe = {
   kind: ExternalLibraryKind
   available: boolean
+  legacyEngineVersion?: string
   sourceKey: string
   sourcePath: string
   displayName: string

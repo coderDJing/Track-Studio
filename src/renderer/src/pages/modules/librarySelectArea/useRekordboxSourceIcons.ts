@@ -15,6 +15,7 @@ import {
   shouldRefreshRekordboxSourceTree
 } from '@renderer/utils/rekordboxLibraryCache'
 import { t } from '@renderer/utils/translate'
+import { showLegacyEngineLibrary } from '@renderer/utils/legacyEngineLibrary'
 import emitter from '@renderer/utils/mitt'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
 import { importCuratedArtistsFromPioneerSource } from '@renderer/composables/rekordboxDesktop/useImportCuratedArtists'
@@ -63,6 +64,7 @@ type RekordboxSourceTreeLoadResult = {
 }
 
 export type PioneerDriveIcon = HoverableIcon & {
+  legacyEngineVersion?: string
   syncState?: import('@shared/pioneerUsbSync').UsbSyncState
   key: string
   usbUuid?: string
@@ -494,6 +496,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
 
   const clickPioneerDriveIcon = async (item: PioneerDriveIcon) => {
     if (!item.path || isEjectingPioneerDriveIcon(item)) return
+    if (item.legacyEngineVersion) return showLegacyEngineLibrary(item.legacyEngineVersion)
     if (item.syncState === 'interrupted') return openUsbSync(item, refreshPioneerDriveIcons)
     options.onLibraryActivated?.()
     clearExternalDjSelection()

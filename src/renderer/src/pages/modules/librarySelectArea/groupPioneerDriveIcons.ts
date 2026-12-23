@@ -10,6 +10,7 @@ type PioneerDriveEntry = {
   path: string
   volumeName: string
   engineLibraryUuid?: string
+  legacyEngineVersion?: string
   isPioneerDeviceLibrary: boolean
   syncDetail?: string
   syncState?: PioneerDriveIcon['syncState']
@@ -21,7 +22,10 @@ type PioneerDriveEntry = {
 export function buildPioneerDriveIcons(result: unknown, iconAsset: string): PioneerDriveIcon[] {
   const drives = Array.isArray(result) ? (result as PioneerDriveEntry[]) : []
   return drives
-    .filter((drive) => drive?.isPioneerDeviceLibrary || drive?.engineLibraryUuid)
+    .filter(
+      (drive) =>
+        drive?.isPioneerDeviceLibrary || drive?.engineLibraryUuid || drive?.legacyEngineVersion
+    )
     .flatMap((drive) => {
       const usbUuid = drive.frkbUsbIdPersisted ? drive.frkbUsbUuid : undefined
       const title =
@@ -30,12 +34,16 @@ export function buildPioneerDriveIcons(result: unknown, iconAsset: string): Pion
         ? drive.supportedLibraryTypes
         : []
       const types: UsbBrowseLibraryType[] = [...libraryTypes]
-      if (drive.engineLibraryUuid) types.push('engineLibrary')
+      if (drive.engineLibraryUuid || drive.legacyEngineVersion) types.push('engineLibrary')
       return types.map((libraryType) => {
         const engine = libraryType === 'engineLibrary'
+        const legacyEngineVersion =
+          engine && !drive.engineLibraryUuid ? drive.legacyEngineVersion : undefined
         const asset = engine ? engineDjUsbIcon : iconAsset
         const label = engine
-          ? 'Engine DJ'
+          ? legacyEngineVersion
+            ? t('library.enginePrimeLegacy')
+            : 'Engine DJ'
           : 'rekordbox ' +
             t(
               libraryType === 'oneLibrary'
@@ -48,6 +56,9 @@ export function buildPioneerDriveIcons(result: unknown, iconAsset: string): Pion
         const tooltip = [
           title,
           unified ? 'rekordbox' : label,
+          ...(legacyEngineVersion
+            ? [t('library.engineDjDatabaseVersion', { version: legacyEngineVersion })]
+            : []),
           ...(syncState &&
           ['pending', 'conflict', 'repair', 'protected', 'interrupted'].includes(syncState)
             ? [
@@ -58,8 +69,9 @@ export function buildPioneerDriveIcons(result: unknown, iconAsset: string): Pion
         ].join(' · ')
         return {
           syncState,
+          legacyEngineVersion,
           key: engine
-            ? `engine-drive:${drive.path}:${drive.engineLibraryUuid}`
+            ? `engine-drive:${drive.path}:${drive.engineLibraryUuid ?? 'legacy'}`
             : `pioneer-drive:${drive.id || drive.path}:${libraryType}${usbUuid ? `:${usbUuid}:${drive.path}` : ''}`,
           usbUuid: engine ? drive.engineLibraryUuid : usbUuid,
           name: tooltip,

@@ -10,7 +10,17 @@ import type {
   PioneerUsbSongEditRequest,
   PioneerUsbSongEditResult
 } from '../../../shared/pioneerUsbEditing'
-import { engineDatabasePath, inside, readLibrary } from './database'
+import {
+  engineDatabasePath,
+  inside,
+  legacyEngineDatabasePath,
+  readEngineIdentity,
+  readLibrary
+} from './database'
+import { probeEngineLibrary } from './detection'
+import { assertEngineWriteSchema } from './writeSchema'
+import { engineDatabaseError } from '../../../shared/engineDatabaseError'
+import { assertEngineIdentity, assertEngineUnchanged, readEngineInfo } from './schema'
 import { ordered, resolveAudio } from './library'
 import { editPerformance, replacePerformanceCues } from './performance'
 import { hashPioneerHistoryEntries } from '../pioneerDeviceLibrary/usbHistoryWrite'
@@ -99,17 +109,20 @@ export async function stageEngineWrite(
   const op = request.operation
   if (op.kind === 'edit-tree' || op.kind === 'manage-library')
     throw new Error('Engine DJ 不支持此操作')
-  const target = engineDatabasePath(root, op.kind === 'delete-history' ? 'hm.db' : 'm.db')
+  const name = op.kind === 'delete-history' ? 'hm.db' : 'm.db'
+  const target = engineDatabasePath(root, name)
   const hash = await remember(target)
-  if (!hash) throw new Error('未找到 Engine DJ 设备曲库')
   const main = engineDatabasePath(root)
-  if ((await remember(main)) === null) throw new Error('缺少 Engine DJ 主曲库')
-  if (
-    request.usbUuid &&
-    readLibrary(root, (db) => db.prepare('SELECT uuid FROM Information').get()?.uuid) !==
-      request.usbUuid
-  )
-    throw new Error('Engine DJ 设备已更换，请重新选择')
+  if (!hash || (target !== main && (await remember(main)) === null)) {
+    const { legacyEngineVersion } = await probeEngineLibrary(root)
+    if (legacyEngineVersion)
+      throw engineDatabaseError(
+        'Engine PRIME 1.x 旧版曲库无法写入，请先迁移曲库',
+        'm.db',
+        legacyEngineVersion
+      )
+    throw new Error(!hash ? '未找到 Engine DJ 设备曲库' : '缺少 Engine DJ 主曲库')
+  }
   for (const suffix of ['-wal', '-shm', '-journal']) {
     if (
       (await remember(target + suffix)) &&
@@ -129,33 +142,20 @@ export async function stageEngineWrite(
     deletedTrackCount: 0,
     preservedSharedFileCount: 0
   }
+  let version = '未知'
   try {
     db.exec(
       'PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; BEGIN IMMEDIATE'
     )
-    const version = db
-      .prepare('SELECT schemaVersionMajor,schemaVersionMinor,schemaVersionPatch FROM Information')
-      .get()
-    const schemaVersion = [
-      version?.schemaVersionMajor,
-      version?.schemaVersionMinor,
-      version?.schemaVersionPatch
-    ].join('.')
-    if (
-      ![
-        '2.18.0',
-        '2.20.1',
-        '2.20.2',
-        '2.20.3',
-        '2.21.0',
-        '2.21.1',
-        '2.21.2',
-        '3.0.0',
-        '3.0.1',
-        '3.0.2'
-      ].includes(schemaVersion)
-    )
-      throw new Error('此 Engine DJ 曲库版本暂不支持写入')
+    const info = readEngineInfo(db)
+    version = info.version
+    const uuid = assertEngineIdentity(info, true)
+    // History has its own UUID and schema. The device identity still belongs to m.db.
+    if (request.usbUuid && (target === main ? uuid : readEngineIdentity(root)) !== request.usbUuid)
+      throw new Error('Engine DJ 设备已更换，请重新选择')
+    if (op.kind === 'set-track-attributes' || song?.request.edit.kind === 'set-track-attributes')
+      throw new Error('Engine DJ U 盘暂不支持直接修改曲目评分或颜色标签')
+    assertEngineWriteSchema(db, op, song?.request.edit)
     if (song) {
       const { source, filePath, edit } = song.request
       const row = db.prepare('SELECT path FROM Track WHERE id=?').get(source.trackId)
@@ -194,6 +194,11 @@ export async function stageEngineWrite(
       db.prepare("UPDATE Historylist SET isDeleted=1,editTime=strftime('%s','now') WHERE id=?").run(
         op.historyId
       )
+      if (
+        db.prepare('SELECT isDeleted FROM Historylist WHERE id=?').get(op.historyId)?.isDeleted !==
+        1
+      )
+        throw new Error('演出历史删除状态读回不一致')
       summary.deletedHistory = { name: op.expectedName, trackCount: entries.length }
     } else {
       if (
@@ -208,6 +213,14 @@ export async function stageEngineWrite(
             throw new Error('此歌单包含子歌单，请先整理子歌单')
           const entries = members(db, op.playlistId)
           db.prepare('DELETE FROM Playlist WHERE id=?').run(op.playlistId)
+          // Engine maintains list links and membership via triggers and cascading deletes.
+          if (
+            db
+              .prepare('SELECT 1 FROM Playlist WHERE id=? OR nextListId=? LIMIT 1')
+              .get(op.playlistId, op.playlistId) ||
+            db.prepare('SELECT 1 FROM PlaylistEntity WHERE listId=? LIMIT 1').get(op.playlistId)
+          )
+            throw new Error('删除歌单后仍存在关联记录')
           if (op.deleteExclusiveTracks) {
             const retained = new Set(
               db
@@ -221,7 +234,6 @@ export async function stageEngineWrite(
           }
         }
         const files = new Set<string>()
-        const uuid = String(db.prepare('SELECT uuid FROM Information').get()?.uuid || '')
         for (const id of new Set(ids)) {
           const track = db
             .prepare('SELECT path,originTrackId,originDatabaseUuid FROM Track WHERE id=?')
@@ -244,9 +256,23 @@ export async function stageEngineWrite(
           db.prepare(
             'DELETE FROM PlaylistEntity WHERE (trackId=? AND databaseUuid=(SELECT uuid FROM Information)) OR (trackId=? AND databaseUuid=?)'
           ).run(id, track.originTrackId, track.originDatabaseUuid)
-          db.prepare('DELETE FROM Track WHERE id=?').run(id)
+          if (db.prepare('DELETE FROM Track WHERE id=?').run(id).changes !== 1)
+            throw new Error('曲目删除未生效')
           summary.deletedTrackCount++
         }
+        // nextEntityId is maintained by a trigger, not a SQLite foreign key.
+        if (
+          ids.length &&
+          db
+            .prepare(
+              `SELECT 1 FROM PlaylistEntity e
+            WHERE e.nextEntityId <> 0 AND NOT EXISTS (
+              SELECT 1 FROM PlaylistEntity n WHERE n.id=e.nextEntityId AND n.listId=e.listId
+            ) LIMIT 1`
+            )
+            .get()
+        )
+          throw new Error('删除曲目后歌单顺序记录不完整')
         if (files.size) {
           const shared = new Set(
             db
@@ -256,11 +282,13 @@ export async function stageEngineWrite(
           )
           // Other Engine databases and co-located rekordbox libraries can independently own audio.
           const pioneer = ['export.pdb', 'exportLibrary.db']
-          const mixed = (
-            await Promise.all(
-              pioneer.map((n) => remember(path.join(root, 'PIONEER', 'rekordbox', n)))
-            )
-          ).some(Boolean)
+          const mixed =
+            !!(await remember(legacyEngineDatabasePath(root))) ||
+            (
+              await Promise.all(
+                pioneer.map((n) => remember(path.join(root, 'PIONEER', 'rekordbox', n)))
+              )
+            ).some(Boolean)
           for (const name of ['hm.db', 'sm.db', 'stm.db'] as const) {
             const other = engineDatabasePath(root, name)
             if (!(await remember(other))) continue
@@ -287,17 +315,18 @@ export async function stageEngineWrite(
           }
           summary.deletedTrackFilePaths = [...files]
         }
-      } else if (op.kind === 'set-track-attributes') {
-        throw new Error('Engine DJ U 盘暂不支持直接修改曲目评分或颜色标签')
       } else updateMembers(db, op.playlistId, op.trackIds, op.kind)
     }
     summary.deletedFiles = deletions.map((file) => path.relative(root, file))
+    assertEngineUnchanged(db, info)
     if (
       db.prepare('PRAGMA foreign_key_check').get() ||
       db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok'
     )
       throw new Error('Engine DJ 曲库完整性校验失败')
     db.exec('COMMIT')
+  } catch (error) {
+    throw engineDatabaseError(error, name, version)
   } finally {
     db.close()
   }

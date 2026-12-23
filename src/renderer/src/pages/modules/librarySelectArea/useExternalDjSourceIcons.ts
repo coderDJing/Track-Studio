@@ -12,6 +12,7 @@ import {
   type ExternalLibrarySourceProbe
 } from '@shared/externalLibrary'
 import { t } from '@renderer/utils/translate'
+import { showLegacyEngineLibrary } from '@renderer/utils/legacyEngineLibrary'
 import emitter from '@renderer/utils/mitt'
 import type { IPioneerPlaylistTreeNode } from '../../../../../types/globals'
 
@@ -29,6 +30,7 @@ export type ExternalDjSourceIcon = HoverableIcon & {
   kind: ExternalLibraryKind
   sourcePath: string
   tooltip: string
+  legacyEngineVersion?: string
 }
 
 type Options = {
@@ -111,15 +113,24 @@ export function useExternalDjSourceIcons(options: Options) {
       )) as ExternalLibrarySourceProbe[]
       const nextIcons = (Array.isArray(probes) ? probes : [])
         .filter(
-          (probe) => isExternalLibraryKind(probe?.kind) && probe.available && probe.sourcePath
+          (probe) =>
+            isExternalLibraryKind(probe?.kind) &&
+            ((probe.available && probe.sourcePath) ||
+              (probe.kind === 'engineDj' && probe.legacyEngineVersion))
         )
         .map((probe) => {
           const iconSrc = options[`${probe.kind}IconAsset`]
-          const label = t(`library.${probe.kind}Library`)
-          const tooltip = `${label}\n${probe.sourcePath}`
+          const { legacyEngineVersion } = probe
+          const label = legacyEngineVersion
+            ? t('library.enginePrimeLegacy')
+            : t(`library.${probe.kind}Library`)
+          const tooltip = legacyEngineVersion
+            ? `${label}\n${t('library.engineDjDatabaseVersion', { version: legacyEngineVersion })}`
+            : `${label}\n${probe.sourcePath}`
           return {
             key: probe.sourceKey,
             kind: probe.kind,
+            legacyEngineVersion,
             sourcePath: probe.sourcePath,
             name: label,
             tooltip,
@@ -200,6 +211,10 @@ export function useExternalDjSourceIcons(options: Options) {
     clickOptions: { interactive?: boolean } = {}
   ) => {
     const interactive = clickOptions.interactive !== false
+    if (item.legacyEngineVersion) {
+      if (interactive) await showLegacyEngineLibrary(item.legacyEngineVersion)
+      return
+    }
     if (!interactive && options.isOverlayActive?.()) return
     const alreadyCurrent = isCurrentSource(item)
     if (!interactive && !alreadyCurrent) return

@@ -3,7 +3,7 @@ import type { UsbInspectionProgress } from '../../shared/pioneerUsbSync'
 import { inspectUsbSync } from '../services/pioneerDeviceLibrary/usbSyncDisk'
 import { parentPort } from 'node:worker_threads'
 
-import { readEngineIdentity } from '../services/engineDj/database'
+import { readEngineIdentity, readLegacyEngineVersion } from '../services/engineDj/database'
 import { readEngineTracks, readEngineTree } from '../services/engineDj/library'
 
 import { engineRuntime, enginePreview } from '../services/engineDj/runtime'
@@ -13,7 +13,11 @@ type WorkerRequest =
   | { jobId: number; type: 'engine-preview'; root: string; paths: string[] }
   | {
       jobId: number
-      type: 'read-engine-tree' | 'read-engine-identity' | 'inspect-usb-sync'
+      type:
+        | 'read-engine-tree'
+        | 'read-engine-identity'
+        | 'read-engine-legacy-version'
+        | 'inspect-usb-sync'
       root: string
       includeDetails?: boolean
       cancelFlag?: Int32Array
@@ -127,11 +131,14 @@ parentPort?.on('message', async (request: WorkerRequest) => {
       respond({ jobId: request.jobId, type: request.type, result })
       return
     }
-    if (request.type === 'read-engine-identity') {
+    if (request.type === 'read-engine-identity' || request.type === 'read-engine-legacy-version') {
       respond({
         jobId: request.jobId,
         type: request.type,
-        result: readEngineIdentity(request.root)
+        result:
+          request.type === 'read-engine-identity'
+            ? readEngineIdentity(request.root)
+            : readLegacyEngineVersion(request.root)
       })
       return
     }

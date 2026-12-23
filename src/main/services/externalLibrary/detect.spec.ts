@@ -3,6 +3,7 @@ import { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { probeExternalLibraries } from './detect'
+import * as engineDatabase from '../engineDj/database'
 import { readTraktorConfiguredRoots } from './traktorConfig'
 import { isSeratoV4Library } from './seratoV4'
 
@@ -55,6 +56,25 @@ describe('external library source probe', () => {
       available: true,
       sourcePath: file
     })
+  })
+
+  it('does not advertise an old desktop library as a write destination', async () => {
+    const music = path.resolve('test-source-probe/music')
+    vi.mocked(fs.access).mockImplementation(async (target) => {
+      if (target !== engineDatabase.legacyEngineDatabasePath(music))
+        throw Object.assign(new Error('absent'), { code: 'ENOENT' })
+    })
+    const read = vi.spyOn(engineDatabase, 'readLegacyEngineVersion').mockReturnValue('1.18.0')
+    try {
+      expect((await probeExternalLibraries()).find((p) => p.kind === 'engineDj')).toMatchObject({
+        available: false,
+        legacyEngineVersion: '1.18.0',
+        sourcePath: ''
+      })
+      expect(read).toHaveBeenCalledWith(music)
+    } finally {
+      read.mockRestore()
+    }
   })
 
   it('uses Traktor RootDirectory from the app configuration', async () => {

@@ -18,6 +18,7 @@ export type PioneerRemovableDriveInfo = {
   syncDetail?: string
   syncState?: import('../../../shared/pioneerUsbSync').UsbSyncState
   engineLibraryUuid?: string
+  legacyEngineVersion?: string
   id: string
   name: string
   path: string

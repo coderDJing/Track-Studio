@@ -56,6 +56,7 @@ type PioneerWorkerJob =
       type:
         | 'inspect-usb-sync'
         | 'read-engine-identity'
+        | 'read-engine-legacy-version'
         | 'read-engine-tree'
         | 'read-engine-tracks'
         | 'engine-runtime'
@@ -197,6 +198,10 @@ class PioneerDeviceWorkerPool {
   }
   readEngineIdentity(root: string) {
     return this.runJob<string>('read-engine-identity', { root })
+  }
+
+  readLegacyEngineVersion(root: string) {
+    return this.runJob<string | undefined>('read-engine-legacy-version', { root })
   }
 
   readEngineTree(root: string) {

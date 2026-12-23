@@ -9,7 +9,8 @@ import {
   mapEngineDjRatingToTrackRating,
   toOptionalTrackRating
 } from '../../../shared/trackAttributes'
-import { ENGINE_KEYS, performanceTable, readPerformance } from './performance'
+import { ENGINE_KEYS, readPerformance } from './performance'
+import { performanceTable } from './schema'
 
 const ALL_TRACKS = Number.MAX_SAFE_INTEGER
 const TRACK_COLUMNS =

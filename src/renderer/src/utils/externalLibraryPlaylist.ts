@@ -21,6 +21,7 @@ import {
   setCachedRekordboxSourceTree
 } from '@renderer/utils/rekordboxLibraryCache'
 import { t } from '@renderer/utils/translate'
+import { showLegacyEngineLibrary } from './legacyEngineLibrary'
 import type { ExternalLibraryMutationResponse, ExternalLibraryKind } from '@shared/externalLibrary'
 import type { ExternalTrackMetadata } from '@shared/externalLibrary'
 import type { ExternalLibraryImportRequest } from '@shared/externalLibrary'
@@ -157,10 +158,17 @@ async function writeExternalLibraryPlaylist(
     runtime.externalDjLibrary.selectedKind === kind
       ? String(runtime.externalDjLibrary.selectedSourcePath || '').trim()
       : ''
-  if (!sourcePath) {
+  if (!sourcePath || kind === 'engineDj') {
     const probes = (await window.electron.ipcRenderer.invoke(
       'external-library:probe'
     )) as ExternalLibrarySourceProbe[]
+    if (kind === 'engineDj') {
+      const engine = probes.find((item) => item.kind === 'engineDj')
+      if (engine?.legacyEngineVersion) {
+        await showLegacyEngineLibrary(engine.legacyEngineVersion)
+        return null
+      }
+    }
     sourcePath = String(
       probes.find((item) => item.kind === kind && item.available)?.sourcePath || ''
     ).trim()

@@ -8,6 +8,8 @@ import {
 } from './enginePerformance'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
+import { deflateSync } from 'node:zlib'
+import { unpack } from '../engineDj/performance'
 import { mkdtemp, mkdir, rm, writeFile, readdir } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -34,8 +36,8 @@ async function fixture() {
   await mkdir(path.join(root, 'Database2'), { recursive: true })
   const sourcePath = path.join(root, 'Database2', 'm.db')
   const db = new DatabaseSync(sourcePath)
-  db.exec(`CREATE TABLE Information(uuid TEXT,schemaVersionMajor INTEGER);
-    INSERT INTO Information VALUES('desktop',3);
+  db.exec(`CREATE TABLE Information(uuid TEXT,schemaVersionMajor INTEGER,schemaVersionMinor INTEGER,schemaVersionPatch INTEGER);
+    INSERT INTO Information VALUES('desktop',3,0,2);
     CREATE TABLE AlbumArt(id INTEGER PRIMARY KEY,hash BLOB);
     CREATE TABLE Track(id INTEGER PRIMARY KEY,path TEXT UNIQUE,filename,title,artist,album,genre,label,comment,key,bpm,bpmAnalyzed,length,bitrate,year,dateAdded,fileType,isAvailable,albumArtId,fileBytes,dateCreated,isAnalyzed,isMetadataImported,originDatabaseUuid,originTrackId);
     CREATE TABLE PerformanceData(trackId INTEGER PRIMARY KEY,trackData,beatData,quickCues,loops);
@@ -288,6 +290,21 @@ describe('Engine DJ desktop', () => {
     expect(engineSmartlistMembers(db, '', 'one')).toEqual(['1'])
     db.exec('UPDATE Track SET bpmAnalyzed=125 WHERE id=2')
     expect(engineSmartlistMembers(db, '', 'one')).toEqual(['1', '2'])
+    const update = db.prepare("UPDATE Smartlist SET rules=? WHERE listUuid='one'")
+    for (const v of ['2.21.1', '2.21.2', '3.0.0', '3.0.1', '3.0.2', '3.0.3']) {
+      update.run(
+        JSON.stringify({ rv: 2, match: 'all', rules: rules.map((rule) => ({ ...rule, v })) })
+      )
+      expect(engineSmartlistMembers(db, '', 'one')).toEqual(['1', '2'])
+    }
+    for (const invalid of [{ col: 'unknownColumn' }, { con: 'unknownOp' }, { v: '3.x' }]) {
+      const rule = { ...rules[0], v: '3.0.3', ...invalid }
+      update.run(JSON.stringify({ rv: 2, match: 'all', rules: [rule] }))
+      expect(() => engineSmartlistMembers(db, '', 'one')).toThrow(
+        'ENGINE_SMARTLIST_RULES_UNSUPPORTED'
+      )
+    }
+    update.run(JSON.stringify({ rv: 2, match: 'all', rules }))
     insert.run('invalid', 'Future', JSON.stringify({ rv: 8, match: 'all', rules }))
     expect(() => engineSmartlistMembers(db, '', 'invalid')).toThrow()
     insert.run(
@@ -312,7 +329,7 @@ describe('Engine DJ desktop', () => {
     const { sourcePath, dir, storageDir, create, mutate } = await fixture()
     const db = new DatabaseSync(sourcePath)
     db.exec(
-      'UPDATE Information SET schemaVersionMajor=2; DROP TRIGGER performance; DROP TABLE PerformanceData; ALTER TABLE Track ADD COLUMN beatData BLOB; ALTER TABLE Track ADD COLUMN trackData BLOB; ALTER TABLE Track ADD COLUMN quickCues BLOB; ALTER TABLE Track ADD COLUMN loops BLOB'
+      'UPDATE Information SET schemaVersionMajor=2,schemaVersionMinor=21; DROP TRIGGER performance; DROP TABLE PerformanceData; ALTER TABLE Track ADD COLUMN beatData BLOB; ALTER TABLE Track ADD COLUMN trackData BLOB; ALTER TABLE Track ADD COLUMN quickCues BLOB; ALTER TABLE Track ADD COLUMN loops BLOB'
     )
     db.close()
     const externalId = await create('Set')
@@ -479,4 +496,126 @@ it('updates performance mix cues on an existing Engine track when syncMixCues is
       expect.objectContaining({ kind: 'hotCue', slot: 6, positionMs: 1500, name: 'MIX-OUT' })
     ])
   )
+})
+
+it.each([
+  [0, 44],
+  [1, 44],
+  [2, 44],
+  [3, 68],
+  [4, 68]
+])('chooses a compatible trackData size for an empty 3.0.%i library', async (patch, size) => {
+  const { sourcePath, dir, storageDir, create, mutate } = await fixture()
+  const db = new DatabaseSync(sourcePath)
+  db.prepare('UPDATE Information SET schemaVersionPatch=?').run(patch)
+  db.close()
+  const externalId = await create('First')
+  const file = await audio(dir, 'Sample.wav')
+  await mutate({
+    operation: 'write-tracks',
+    storageDir,
+    externalId,
+    trackPaths: [file],
+    trackMetadata: [{ storedPath: file, hotCues: [{ slot: 1, sec: 0.4 }] }]
+  })
+  const saved = new DatabaseSync(sourcePath, { readOnly: true })
+  try {
+    expect(
+      unpack(saved.prepare('SELECT trackData FROM PerformanceData').get()?.trackData)
+    ).toHaveLength(size)
+  } finally {
+    saved.close()
+  }
+})
+
+it.each([44, 68])(
+  'preserves a %i-byte native record and saved loops during a Mixtape cue sync',
+  async (length) => {
+    const { sourcePath, dir, storageDir, create, mutate } = await fixture()
+    const externalId = await create('Mix')
+    const file = await audio(dir, 'Original.wav')
+    const other = await audio(dir, 'New.wav')
+    await mutate({
+      operation: 'write-tracks',
+      storageDir,
+      externalId,
+      trackPaths: [file],
+      trackMetadata: [
+        { storedPath: file, memoryCues: [{ sec: 0.25, isLoop: true, loopEndSec: 0.5 }] }
+      ]
+    })
+
+    const native = Buffer.alloc(length, 0x2a)
+    native.writeDoubleBE(8000)
+    native.writeBigInt64BE(8000n, 8)
+    native.writeInt32BE(1, 16)
+    const header = Buffer.alloc(4)
+    header.writeUInt32BE(length)
+    const original = Buffer.concat([header, deflateSync(native)])
+    const db = new DatabaseSync(sourcePath)
+    db.prepare('UPDATE PerformanceData SET trackData=? WHERE trackId=1').run(original)
+    const loops = db.prepare('SELECT loops FROM PerformanceData WHERE trackId=1').get()?.loops
+    db.close()
+    await mutate({
+      operation: 'write-tracks',
+      storageDir,
+      externalId,
+      trackPaths: [file, other],
+      syncMixCues: true,
+      trackMetadata: [file, other].map((storedPath) => ({
+        storedPath,
+        hotCues: [{ slot: 5, sec: 0.5, label: 'MIX-IN' }]
+      }))
+    })
+    const check = new DatabaseSync(sourcePath, { readOnly: true })
+    try {
+      const rows = check
+        .prepare('SELECT trackData,loops FROM PerformanceData ORDER BY trackId')
+        .all()
+      expect(rows[0].trackData).toEqual(new Uint8Array(original))
+      expect(rows[0].loops).toEqual(loops)
+      expect(unpack(rows[1].trackData)).toHaveLength(length)
+    } finally {
+      check.close()
+    }
+    const { tracks } = await readEngineDesktop(sourcePath)
+    expect(hydrateEngineTracks(sourcePath, tracks)[0].cues).toContainEqual(
+      expect.objectContaining({ kind: 'hotCue', slot: 5, positionMs: 500, name: 'MIX-IN' })
+    )
+  }
+)
+
+it('rolls back audio and reports the database version when a native performance row is missing', async () => {
+  const { sourcePath, dir, storageDir, create, mutate } = await fixture()
+  const externalId = await create('Mix')
+  const file = await audio(dir, 'Missing.wav')
+  const db = new DatabaseSync(sourcePath)
+  db.exec('UPDATE Information SET schemaVersionPatch=3; DROP TRIGGER performance')
+  db.close()
+  await expect(
+    mutate({
+      operation: 'write-tracks',
+      storageDir,
+      externalId,
+      trackPaths: [file],
+      trackMetadata: [{ storedPath: file, hotCues: [{ slot: 1, sec: 0.5 }] }]
+    })
+  ).rejects.toThrow(/分析记录.*3\.0\.3.*m\.db/)
+  expect((await readEngineDesktop(sourcePath)).tracks).toHaveLength(0)
+  expect(await readdir(storageDir)).toEqual([])
+})
+
+it('accepts compatible new versions and rejects incompatible tables with the full version', async () => {
+  const { sourcePath, create } = await fixture()
+  const db = new DatabaseSync(sourcePath)
+  db.exec('UPDATE Information SET schemaVersionMajor=4,schemaVersionMinor=1,schemaVersionPatch=7')
+  db.close()
+  await create('Compatible')
+  const incomplete = new DatabaseSync(sourcePath)
+  incomplete.exec('ALTER TABLE Playlist DROP COLUMN lastEditTime')
+  incomplete.close()
+  await expect(create('Blocked')).rejects.toThrow(/Playlist.*lastEditTime.*4\.1\.7.*m\.db/)
+  expect((await readEngineDesktop(sourcePath)).playlists.map((item) => item.name)).toEqual([
+    'Compatible'
+  ])
 })

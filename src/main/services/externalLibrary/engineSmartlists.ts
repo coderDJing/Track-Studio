@@ -62,8 +62,8 @@ export function engineSmartlistMembers(db: DatabaseSync, root: string, uuid: str
   const clauses = doc.rules.map((rule: Record<string, unknown>) => {
     if (!rule || typeof rule.v !== 'string' || !/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(rule.v))
       throw invalid()
-    const [major, minor, patch] = rule.v.split('.').map(Number)
-    if (major > 2 || (major === 2 && (minor > 21 || (minor === 21 && patch > 0)))) throw invalid()
+    // The document revision and the operator/column allowlists determine compatibility.
+    // A newer rule.v alone does not change the meaning of a supported expression.
     const col = String(rule.col),
       con = String(rule.con),
       value = rule.param

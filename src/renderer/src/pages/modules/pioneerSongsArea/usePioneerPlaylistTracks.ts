@@ -18,6 +18,7 @@ import {
 } from '@shared/songListItemCompare'
 import { isPlayHistoryNodeId } from '@shared/playHistory'
 import type { ExternalLibraryKind } from '@shared/externalLibrary'
+import { engineVersionFromError } from '@shared/engineDatabaseError'
 import {
   isSameDjFrkbOverlay,
   mergeDjFrkbOverlayIntoSong,
@@ -567,9 +568,12 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
           ? 'library.oneLibraryDatabaseCorrupt'
           : null
       if (readError) {
+        const content = [t(readError)]
+        const version = engineVersionFromError(message)
+        if (version) content.push(t('library.engineDjDatabaseVersion', { version }))
         await confirm({
           title: t('common.error'),
-          content: [t(readError)],
+          content,
           confirmShow: false
         })
         if (requestToken !== playlistTracksRequestToken) return

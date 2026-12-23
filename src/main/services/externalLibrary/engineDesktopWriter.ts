@@ -26,7 +26,13 @@ import {
   orderedEngineRows,
   withEngineDb
 } from './engineDesktop'
-import { encodeEngineCues, encodeEngineBeatGrid, encodeEngineOverview } from './enginePerformance'
+import {
+  encodeEngineCues,
+  encodeEngineBeatGrid,
+  encodeEngineOverview,
+  engineTrackTiming
+} from './enginePerformance'
+import { requireEngineTable, type EngineInfo } from '../engineDj/schema'
 import { mainFilePathKey } from '../../filePathComparison'
 
 type Request = ExternalPlaylistMutationRequest & {
@@ -139,48 +145,85 @@ async function prepareAudio(
   }
 }
 type Audio = Awaited<ReturnType<typeof prepareAudio>>
-function syncTrackPerformance(db: DatabaseSync, trackId: number, file: string, audio: Audio) {
-  let mappedMemoryCueCount = 0
-  if (
-    audio.overview ||
-    audio.meta?.beatGridMap ||
-    audio.meta?.hotCues?.length ||
-    audio.meta?.memoryCues?.length
-  ) {
-    if (!audio.rate) throw new Error('无法读取采样率，无法保存 Engine DJ 标记。')
-    const major = Number(
-      db.prepare('SELECT schemaVersionMajor FROM Information').get()?.schemaVersionMajor
-    )
-    const data = encodeEngineCues(
-      audio.meta || { storedPath: file },
-      audio.rate,
-      audio.samples,
-      audio.key,
-      major
-    )
-    const { table, key } = enginePerformanceTable(db)
-    mappedMemoryCueCount = data.mappedMemoryCueCount
+
+function performanceLayout(db: DatabaseSync, info: EngineInfo) {
+  const { table, key } = enginePerformanceTable(db)
+  requireEngineTable(db, table, ['trackData', 'quickCues', 'loops'], key)
+  // Engine 5.0 and 5.3 both use 3.0.2. Look at the qCompress header once
+  // per batch, and only when creating new analysis data. Cue-only edits keep
+  // each track's own data and don't depend on the format of other tracks.
+  let size: 44 | 68 | undefined
+  const newTrackSize = (): 44 | 68 => {
+    if (table === 'Track') return 44
+    if (size) return size
+    const header = db
+      .prepare(
+        `SELECT substr(trackData,1,4) AS header FROM PerformanceData
+         WHERE length(trackData)>4 ORDER BY trackId DESC LIMIT 1`
+      )
+      .get()?.header
+    if (header instanceof Uint8Array) {
+      const length = Buffer.from(header).readUInt32BE()
+      if (length !== 44 && length !== 68)
+        throw new Error(`无法识别 Engine DJ 曲目分析格式（${length} 字节）`)
+      size = length
+    } else {
+      // Empty libraries through 3.0.2 can be opened by older 44-byte readers.
+      size = info.major === 3 && info.minor === 0 && Number(info.patch) <= 2 ? 44 : 68
+    }
+    return size
+  }
+  return { table, key, newTrackSize }
+}
+
+function syncTrackPerformance(
+  db: DatabaseSync,
+  layout: ReturnType<typeof performanceLayout>,
+  trackId: number,
+  file: string,
+  audio: Audio
+) {
+  const { table, key, newTrackSize } = layout
+  const row = db.prepare(`SELECT trackData FROM ${table} WHERE ${key}=?`).get(trackId)
+  if (!row) throw new Error('找不到 Engine DJ 曲目分析记录')
+  const previous = engineTrackTiming(row.trackData)
+  const { rate, samples } = previous ?? audio
+  if (!rate) throw new Error('无法读取采样率，无法保存 Engine DJ 标记。')
+  const data = encodeEngineCues(
+    audio.meta || { storedPath: file },
+    rate,
+    samples,
+    audio.key,
+    previous ? undefined : newTrackSize()
+  )
+  if (data.trackData) {
     db.prepare(`UPDATE ${table} SET trackData=?,quickCues=?,loops=? WHERE ${key}=?`).run(
       data.trackData,
       data.quickCues,
       data.loops,
       trackId
     )
-    if (audio.meta?.beatGridMap) {
-      const blob = encodeEngineBeatGrid(audio.meta.beatGridMap, audio.rate, audio.samples)
-      db.prepare(`UPDATE ${table} SET beatData=? WHERE ${key}=?`).run(blob, trackId)
-      db.prepare('UPDATE Track SET bpmAnalyzed=? WHERE id=?').run(
-        audio.meta.beatGridMap.clips[0].bpm,
-        trackId
-      )
-    }
-    if (audio.overview)
-      db.prepare(`UPDATE ${table} SET overviewWaveFormData=? WHERE ${key}=?`).run(
-        encodeEngineOverview(audio.overview, audio.samples),
-        trackId
-      )
+  } else {
+    const cues = [...(audio.meta?.hotCues || []), ...(audio.meta?.memoryCues || [])]
+    if (cues.some((cue) => !cue.isLoop))
+      db.prepare(`UPDATE ${table} SET quickCues=? WHERE ${key}=?`).run(data.quickCues, trackId)
+    if (cues.some((cue) => cue.isLoop))
+      db.prepare(`UPDATE ${table} SET loops=? WHERE ${key}=?`).run(data.loops, trackId)
   }
-  return mappedMemoryCueCount
+  if (audio.meta?.beatGridMap) {
+    const blob = encodeEngineBeatGrid(audio.meta.beatGridMap, rate, samples)
+    db.prepare(`UPDATE ${table} SET beatData=? WHERE ${key}=?`).run(blob, trackId)
+    db.prepare('UPDATE Track SET bpmAnalyzed=? WHERE id=?').run(
+      audio.meta.beatGridMap.clips[0].bpm,
+      trackId
+    )
+  }
+  if (audio.overview)
+    db.prepare(`UPDATE ${table} SET overviewWaveFormData=? WHERE ${key}=?`).run(
+      encodeEngineOverview(audio.overview, samples),
+      trackId
+    )
+  return data.mappedMemoryCueCount
 }
 
 function insertTrack(db: DatabaseSync, root: string, file: string, audio: Audio) {
@@ -204,19 +247,23 @@ function insertTrack(db: DatabaseSync, root: string, file: string, audio: Audio)
       audio.size,
       path.extname(file).slice(1).toLowerCase()
     )
-  const trackId = Number(lastInsertRowid)
-  const mappedMemoryCueCount = syncTrackPerformance(db, trackId, file, audio)
-  return { id: trackId, mappedMemoryCueCount }
+  return Number(lastInsertRowid)
 }
 
-function mutateEntries(db: DatabaseSync, request: Request, prepared: Map<string, Audio>): Summary {
+function mutateEntries(
+  db: DatabaseSync,
+  info: EngineInfo,
+  request: Request,
+  prepared: Map<string, Audio>
+): Summary {
   const listId = Number(request.externalId)
   if (!db.prepare('SELECT id FROM Playlist WHERE id=?').get(listId))
     throw new Error('歌单已变化，请刷新后重试。')
   const entries = orderedEngineRows(engineEntities(db, listId))
   const summary: Summary = { externalId: String(listId) }
   if (request.operation === 'write-tracks') {
-    const uuid = String(db.prepare('SELECT uuid FROM Information').get()?.uuid)
+    const uuid = String(info.uuid)
+    let layout: ReturnType<typeof performanceLayout> | undefined
     const root = engineRoot(request.sourcePath)
     const byPath = new Map<string, number>()
     for (const row of db.prepare('SELECT id,path FROM Track WHERE path IS NOT NULL').iterate()) {
@@ -252,21 +299,22 @@ function mutateEntries(db: DatabaseSync, request: Request, prepared: Map<string,
       let id = byPath.get(key)
       if (request.sourcePlaylistId !== undefined && (!id || (allowed && !allowed.has(id))))
         throw new Error('来源歌单的曲目已变化。')
+      const audio = !id || request.syncMixCues ? prepared.get(key) : undefined
       if (!id) {
-        const audio = prepared.get(key)
         if (!audio) throw new Error('找不到待导入音频。')
-        const inserted = insertTrack(db, root, file, audio)
-        id = inserted.id
-        if (inserted.mappedMemoryCueCount)
-          summary.mappedMemoryCueCount =
-            (summary.mappedMemoryCueCount || 0) + inserted.mappedMemoryCueCount
+        id = insertTrack(db, root, file, audio)
         byPath.set(key, id)
-      } else if (request.syncMixCues) {
-        const audio = prepared.get(key)
-        if (audio) {
-          const mapped = syncTrackPerformance(db, id, file, audio)
-          if (mapped) summary.mappedMemoryCueCount = (summary.mappedMemoryCueCount || 0) + mapped
-        }
+      }
+      if (
+        audio &&
+        (audio.overview ||
+          audio.meta?.beatGridMap ||
+          audio.meta?.hotCues?.length ||
+          audio.meta?.memoryCues?.length)
+      ) {
+        layout ??= performanceLayout(db, info)
+        const mapped = syncTrackPerformance(db, layout, id, file, audio)
+        if (mapped) summary.mappedMemoryCueCount = (summary.mappedMemoryCueCount || 0) + mapped
       }
       if (existing.has(id)) {
         skipped++
@@ -362,8 +410,8 @@ export async function mutateEngineDesktop(
           )
       }
       await assertEngineClosed()
-      summary = withEngineDb(request.sourcePath, true, (db) =>
-        mutateEntries(db, { ...request, trackPaths: files }, prepared)
+      summary = withEngineDb(request.sourcePath, true, (db, info) =>
+        mutateEntries(db, info, { ...request, trackPaths: files }, prepared)
       )
     } catch (error) {
       const remaining = await releaseStagedAudio([...copiesBySource.values()])
@@ -379,9 +427,9 @@ export async function mutateEngineDesktop(
     if (request.returnStoredPaths) summary.storedPaths = files
     return summary
   }
-  return withEngineDb(request.sourcePath, true, (db) =>
+  return withEngineDb(request.sourcePath, true, (db, info) =>
     ['write-tracks', 'reorder-tracks', 'remove-tracks'].includes(request.operation)
-      ? mutateEntries(db, request, new Map())
+      ? mutateEntries(db, info, request, new Map())
       : mutateTree(db, request)
   )
 }

@@ -1,4 +1,5 @@
 import { deflateSync, inflateSync } from 'node:zlib'
+import { performanceTable } from './schema'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type {
   IPioneerPlaylistTrack,
@@ -175,14 +176,6 @@ function grid(bytes: Buffer) {
   return { rate, samples, entries, banks }
 }
 
-export function performanceTable(db: DatabaseSync) {
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='PerformanceData'").get())
-    return 'PerformanceData'
-  if (db.prepare("SELECT 1 FROM pragma_table_info('Track') WHERE name='beatData'").get())
-    return 'Track'
-  return undefined
-}
-
 function performanceRow(db: DatabaseSync, table: 'Track' | 'PerformanceData', id: number) {
   const activeColumn = db
     .prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?')
@@ -260,7 +253,6 @@ export function readPerformance(
 // Change only the addressed slot or the adjusted grid. Main Cue, unused banks,
 // partially set loops and firmware extension bytes survive a round trip.
 export function editPerformance(db: DatabaseSync, id: number, edit: PioneerUsbSongEdit) {
-  const table = performanceTable(db)
   if (edit.kind === 'set-energy-comment') {
     const trackRow = db.prepare('SELECT comment FROM Track WHERE id=?').get(id)
     if (!trackRow) throw new Error('找不到目标曲目')
@@ -276,8 +268,9 @@ export function editPerformance(db: DatabaseSync, id: number, edit: PioneerUsbSo
     if (!verifyRow || verifyRow.comment !== nextComment) {
       throw new Error('Engine DJ 曲目备注读回不一致')
     }
-    return table ? readPerformance(db, table, id) : {}
+    return {}
   }
+  const table = performanceTable(db)
   if (!table) throw new Error('此曲库没有 Engine DJ 分析数据')
   const row = performanceRow(db, table, id)
   if (!row) throw new Error('找不到曲目分析')

@@ -3,6 +3,7 @@ import type { useRuntimeStore } from '@renderer/stores/runtime'
 import confirm from '@renderer/components/confirmDialog'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import { t } from '@renderer/utils/translate'
+import { showLegacyEngineLibrary } from '@renderer/utils/legacyEngineLibrary'
 import emitter from '@renderer/utils/mitt'
 import {
   collectRekordboxSimilarTracksSeeds,
@@ -227,6 +228,7 @@ export function useRekordboxSourceMenuActions(params: UseRekordboxSourceMenuActi
     const icon = desktopLibraryIcon.value
     if (!external && !icon?.rootPath) return
     event.preventDefault()
+    if (external?.legacyEngineVersion) return showLegacyEngineLibrary(external.legacyEngineVersion)
     const sourceBusy = external
       ? isImportingExternalLibraryIcon(external)
       : isImportingDesktopLibraryIcon.value

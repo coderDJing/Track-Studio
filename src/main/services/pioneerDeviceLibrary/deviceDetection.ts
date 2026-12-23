@@ -13,7 +13,7 @@ import type {
   PioneerLibraryKind,
   PioneerRemovableDriveInfo
 } from './types'
-import { engineDatabasePath } from '../engineDj/database'
+import { probeEngineLibrary } from '../engineDj/detection'
 import { getPioneerDeviceWorkerPool } from './workerPool'
 import { ensurePioneerUsbIdentity } from './usbIdentity'
 import { probeWindowsUsbWriteRoot } from './windowsUsbWriteProbe'
@@ -748,7 +748,10 @@ export async function listPioneerRemovableDrives(
       try {
         const pioneer = await probePioneerDeviceLibraryRoot(baseRow.path)
         let engineLibraryUuid: string | undefined
-        if (await fs.pathExists(engineDatabasePath(baseRow.path))) {
+        const engine = await probeEngineLibrary(baseRow.path, (root) =>
+          getPioneerDeviceWorkerPool().readLegacyEngineVersion(root)
+        )
+        if (engine.available) {
           try {
             engineLibraryUuid = await getPioneerDeviceWorkerPool().readEngineIdentity(baseRow.path)
           } catch (error) {
@@ -774,6 +777,7 @@ export async function listPioneerRemovableDrives(
           syncState,
           syncDetail: sync?.detail,
           engineLibraryUuid,
+          legacyEngineVersion: engine.legacyEngineVersion,
           frkbUsbUuid: identity?.uuid || undefined,
           frkbUsbIdFilePath: identity?.filePath || undefined,
           frkbUsbIdPersisted: identity?.persisted,

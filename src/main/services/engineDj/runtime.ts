@@ -1,7 +1,8 @@
 import { mainFilePathKey } from '../../filePathComparison'
 import type { IPioneerPlaylistTrack, IPioneerPreviewWaveformData } from '../../../types/globals'
 import { readLibrary } from './database'
-import { performanceTable, readPerformance, unpack } from './performance'
+import { readPerformance, unpack } from './performance'
+import { performanceTable } from './schema'
 import { resolveAudio } from './library'
 
 function parseReference(value: string) {

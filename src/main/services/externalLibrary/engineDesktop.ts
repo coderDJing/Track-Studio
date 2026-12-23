@@ -1,5 +1,14 @@
 import { addEngineSmartlists } from './engineSmartlists'
 import { DatabaseSync } from 'node:sqlite'
+import { engineDatabaseError } from '../../../shared/engineDatabaseError'
+import {
+  assertEngineIdentity,
+  assertEngineUnchanged,
+  performanceTable,
+  readEngineInfo,
+  requireEngineTable,
+  type EngineInfo
+} from '../engineDj/schema'
 import { statSync } from 'node:fs'
 import path from 'node:path'
 import type {
@@ -41,28 +50,39 @@ export const engineKeys = [
   'Dm'
 ]
 export const engineRoot = (database: string) => path.dirname(path.dirname(database))
-export function openEngineTransaction(source: string, write: boolean) {
+
+export function withEngineDb<T>(
+  source: string,
+  write: boolean,
+  task: (db: DatabaseSync, info: EngineInfo) => T
+): T {
   if (!statSync(source).isFile()) throw new Error('找不到 Engine DJ 数据库。')
   const db = new DatabaseSync(source, { readOnly: !write })
+  let version = '未知'
   try {
-    db.exec('PRAGMA busy_timeout=1500; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON')
+    db.exec(
+      'PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=1500; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON'
+    )
     db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN')
-    const info = db.prepare('SELECT uuid,schemaVersionMajor FROM Information').get()
-    if (!info?.uuid || ![2, 3].includes(Number(info.schemaVersionMajor)))
-      throw new Error('不支持此 Engine DJ 曲库版本。')
-    return db
-  } catch (error) {
-    db.close()
-    throw error
-  }
-}
-
-export function withEngineDb<T>(source: string, write: boolean, task: (db: DatabaseSync) => T): T {
-  const db = openEngineTransaction(source, write)
-  try {
-    const result = task(db)
+    const info = readEngineInfo(db)
+    version = info.version
+    assertEngineIdentity(info, write)
+    if (write) {
+      requireEngineTable(db, 'Playlist', ['title', 'parentListId', 'nextListId', 'lastEditTime'])
+      requireEngineTable(db, 'PlaylistEntity', [
+        'listId',
+        'databaseUuid',
+        'trackId',
+        'nextEntityId'
+      ])
+      requireEngineTable(db, 'Track', ['path', 'originDatabaseUuid', 'originTrackId'])
+    }
+    const result = task(db, info)
+    if (write) assertEngineUnchanged(db, info)
     db.exec('COMMIT')
     return result
+  } catch (error) {
+    throw engineDatabaseError(error, path.basename(source), version)
   } finally {
     db.close()
   }
@@ -173,11 +193,9 @@ export const readEngineDesktop = async (source: string): Promise<ExternalLibrary
   })
 
 export function enginePerformanceTable(db: DatabaseSync) {
-  return db
-    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='PerformanceData'")
-    .get()
-    ? { table: 'PerformanceData', key: 'trackId' }
-    : { table: 'Track', key: 'id' }
+  const table = performanceTable(db)
+  if (!table) throw new Error('找不到 Engine DJ 分析数据表')
+  return { table, key: table === 'Track' ? 'id' : 'trackId' }
 }
 
 export function hydrateEngineTracks(source: string, tracks: ExternalLibraryTrack[]) {

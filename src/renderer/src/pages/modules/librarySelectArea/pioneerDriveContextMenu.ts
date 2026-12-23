@@ -28,6 +28,13 @@ export function showPioneerDriveContextMenu(
   drive: PioneerDriveIcon
 ) {
   const readingReason = 'pioneer.sourceReadingBusyReason'
+  const ejectItem = buildSourceBusyMenuItem(
+    'library.ejectUsbDrive',
+    sourceBusy,
+    'pioneer.sourceEjectBusyReason'
+  )
+  if (drive.legacyEngineVersion)
+    return rightClickMenu({ menuArr: [[ejectItem]], clickEvent: event })
   const syncItem = {
     ...buildSourceBusyMenuItem('pioneerUsb.manage', sourceBusy, readingReason),
     labelKey: usbSyncTitleKey(drive.syncState)
@@ -40,13 +47,7 @@ export function showPioneerDriveContextMenu(
       [buildSourceBusyMenuItem('similarTracks.menu', sourceBusy, readingReason)],
       [buildSourceBusyMenuItem('fingerprints.scanLibraryToFingerprint', sourceBusy, readingReason)],
       [buildSourceBusyMenuItem('pioneerUsb.clearFrkbAnalysis', sourceBusy, readingReason)],
-      [
-        buildSourceBusyMenuItem(
-          'library.ejectUsbDrive',
-          sourceBusy,
-          'pioneer.sourceEjectBusyReason'
-        )
-      ]
+      [ejectItem]
     ],
     clickEvent: event
   })

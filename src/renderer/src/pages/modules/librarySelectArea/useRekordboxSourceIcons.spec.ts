@@ -8,6 +8,7 @@ import {
   setCachedRekordboxSourceTree
 } from '@renderer/utils/rekordboxLibraryCache'
 import { useRekordboxSourceIcons } from './useRekordboxSourceIcons'
+import { useExternalDjSourceIcons } from './useExternalDjSourceIcons'
 import { isRepairableRekordboxRuntimeError } from './rekordboxRuntimeDownload'
 import {
   applyOptionalComponentDownloadState,
@@ -28,7 +29,10 @@ vi.mock('vue', async (original) => ({
 }))
 vi.mock('@renderer/components/confirmDialog', () => ({ default: confirm }))
 vi.mock('@renderer/components/rightClickMenu', () => ({ default: menu }))
-vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
+vi.mock('@renderer/utils/translate', () => ({
+  t: (key: string, values?: { version?: string }) =>
+    values?.version ? `${key} ${values.version}` : key
+}))
 vi.mock('@renderer/utils/mitt', () => ({ default: { emit: vi.fn() } }))
 vi.mock('@renderer/utils/similarTracksActions', () => ({
   collectRekordboxSimilarTracksSeeds: vi.fn(),
@@ -184,6 +188,98 @@ it('opens the Engine library separately on both mixed and Engine-only drives', a
     'denon'
   )
   expect(runtime.pioneerDeviceLibrary.selectedLibraryType).toBe('engineLibrary')
+})
+
+it('explains legacy USB libraries without switching panes or exposing library actions', async () => {
+  invoke.mockImplementation(async (channel: string) => {
+    if (channel === 'rekordbox-desktop-library:probe') return { available: false }
+    if (channel === 'pioneer-device-library:list-removable-drives')
+      return [
+        {
+          path: 'E:/',
+          legacyEngineVersion: '1.18.0',
+          isPioneerDeviceLibrary: true,
+          supportedLibraryTypes: ['deviceLibrary']
+        },
+        { path: 'F:/', legacyEngineVersion: '1.9.1' }
+      ]
+    throw new Error(channel)
+  })
+  const { state, runtime, activated, select, device, one: legacy, other } = await fixture()
+  expect(device.legacyEngineVersion).toBeUndefined()
+  expect(device.tooltip).toContain('rekordbox')
+  expect(legacy.tooltip).toContain('1.18.0')
+  expect(other.tooltip).toContain('1.9.1')
+  select(device)
+  invoke.mockClear()
+  await state.clickPioneerDriveIcon(legacy)
+  expect(confirm).toHaveBeenCalledWith(
+    expect.objectContaining({
+      content: ['library.engineDjDatabaseVersion 1.18.0', 'library.enginePrimeLegacyHint']
+    })
+  )
+  expect(runtime.pioneerDeviceLibrary.selectedSourceKey).toBe(device.key)
+  expect(activated).not.toHaveBeenCalled()
+  menu.mockResolvedValueOnce('cancel')
+  await state.handlePioneerDriveContextmenu(
+    { preventDefault: vi.fn() } as unknown as MouseEvent,
+    other
+  )
+  expect(menu.mock.lastCall?.[0].menuArr.flat()).toEqual([{ menuName: 'library.ejectUsbDrive' }])
+  expect(invoke).not.toHaveBeenCalled()
+})
+
+it('keeps desktop legacy detection informational until migration', async () => {
+  const { state, runtime, activated } = await fixture()
+  const scope = effectScope()
+  scopes.push(scope)
+  const external = scope.run(() =>
+    useExternalDjSourceIcons({
+      runtime,
+      engineDjIconAsset: 'engine.svg',
+      seratoIconAsset: 'serato.svg',
+      traktorIconAsset: 'traktor.svg',
+      updateSelectedIcon: vi.fn(),
+      emitLibrarySelectedChange: vi.fn(),
+      onLibraryActivated: activated
+    })
+  )!
+  invoke.mockClear()
+  invoke.mockResolvedValueOnce([
+    {
+      kind: 'engineDj',
+      sourceKey: 'engineDj',
+      available: false,
+      sourcePath: '',
+      legacyEngineVersion: '1.13.1'
+    }
+  ])
+  await external.refreshSourceIcons()
+  const item = external.sourceIcons.value[0]
+  expect(item.tooltip).toContain('1.13.1')
+  await external.clickSourceIcon(item, { interactive: false })
+  expect(confirm).not.toHaveBeenCalled()
+  await external.clickSourceIcon(item)
+  await state.handleDesktopLibraryContextmenu(
+    { preventDefault: vi.fn() } as unknown as MouseEvent,
+    item
+  )
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(activated).not.toHaveBeenCalled()
+  expect(menu).not.toHaveBeenCalled()
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('external-library:probe')
+  invoke.mockResolvedValueOnce([
+    {
+      kind: 'engineDj',
+      sourceKey: 'engineDj:new',
+      available: true,
+      sourcePath: 'E:/Engine Library/Database2/m.db'
+    }
+  ])
+  await external.refreshSourceIcons()
+  expect(external.sourceIcons.value).toHaveLength(1)
+  expect(external.sourceIcons.value[0].legacyEngineVersion).toBeUndefined()
+  expect(external.sourceIcons.value[0].key).toBe('engineDj:new')
 })
 
 describe('rekordbox desktop runtime download entry', () => {

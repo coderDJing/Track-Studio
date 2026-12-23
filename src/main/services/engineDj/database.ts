@@ -3,11 +3,14 @@ import { copyFileSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
+import { readEngineInfo } from './schema'
 
 export const engineDatabasePath = (
   root: string,
   name: 'm.db' | 'hm.db' | 'sm.db' | 'stm.db' = 'm.db'
 ) => path.join(root, 'Engine Library', 'Database2', name)
+
+export const legacyEngineDatabasePath = (root: string) => path.join(root, 'Engine Library', 'm.db')
 
 export function inside(root: string, file: string) {
   const relative = path.relative(root, file)
@@ -24,17 +27,27 @@ function revision(file: string) {
   return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') : ''
 }
 
-// A normal read-only SQLite connection may still create WAL shared memory on a USB drive.
-// Read clean exports in place. Recover outstanding journal pages only in a private copy.
 export function readLibrary<T>(
   root: string,
   read: (db: DatabaseSync) => T,
   name: 'm.db' | 'hm.db' | 'sm.db' | 'stm.db' = 'm.db'
 ): T {
+  return readDatabaseFile(root, engineDatabasePath(root, name), read)
+}
+
+export function readLegacyEngineVersion(root: string) {
+  const info = readDatabaseFile(root, legacyEngineDatabasePath(root), readEngineInfo)
+  return info.major === 1 ? info.version : undefined
+}
+
+// A normal read-only SQLite connection may still create WAL shared memory on a USB drive.
+// Read clean exports in place. Recover outstanding journal pages only in a private copy.
+function readDatabaseFile<T>(root: string, sourcePath: string, read: (db: DatabaseSync) => T): T {
   if (!path.isAbsolute(root)) throw new Error('Engine DJ 设备路径无效')
   const canonicalRoot = realpathSync(root)
-  const file = realpathSync(engineDatabasePath(root, name))
+  const file = realpathSync(sourcePath)
   if (!inside(canonicalRoot, file)) throw new Error('Engine DJ 数据库超出设备范围')
+  if (!statSync(file).isFile()) throw new Error('Engine DJ 数据库文件无效')
   const journals = [file + '-wal', file + '-journal']
   const files = [file, ...journals]
   const before = files.map(revision)
