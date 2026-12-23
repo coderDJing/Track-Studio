@@ -647,6 +647,65 @@ describe('linked drag and pause handoff', () => {
     }
   })
 
+  it.each([
+    { leader: 'bottom', otherPlaying: true, anchorSec: 10.137, targetSec: 10.137 },
+    { leader: 'top', otherPlaying: true, anchorSec: 10.137, targetSec: 10.137 },
+    { leader: 'bottom', otherPlaying: false, anchorSec: 9.873, targetSec: 9.873 },
+    { leader: 'top', otherPlaying: false, anchorSec: -2.8, targetSec: 0 },
+    { leader: 'bottom', otherPlaying: true, anchorSec: -0.01, targetSec: 0 }
+  ])(
+    '未联结的暂停轨保持 SYNC 并精确落在 $targetSec 秒（Master=$leader，下轨播放=$otherPlaying）',
+    async ({ leader, otherPlaying, anchorSec, targetSec }) => {
+      const h = createHarness(false)
+      h.params.resolveDualTransportSyncEnabled = () => false
+      h.snapshot.top.leader = leader === 'top'
+      h.snapshot.bottom.leader = leader === 'bottom'
+      h.snapshot.bottom.playing = otherPlaying
+      h.snapshot.bottom.playingAudible = otherPlaying
+      h.params.beginLinkedGridVisualTransaction = vi.fn()
+      h.params.commitLinkedGridVisualTransaction = vi.fn(() => true)
+      const native = h.params.nativeTransport
+      vi.mocked(native.seek).mockImplementation(async (deck, seconds) => {
+        h.snapshot[deck].currentSec = seconds
+        h.snapshot[deck].renderCurrentSec = seconds
+      })
+      try {
+        h.controller.handleDeckRawWaveformDragStart('top')
+        h.controller.handleDeckRawWaveformDragEnd('top', { anchorSec, committed: true })
+        await flushCommands()
+        expect(h.params.notifyDeckSeekIntent).toHaveBeenCalledExactlyOnceWith('top', targetSec)
+        expect(native.seek).toHaveBeenCalledExactlyOnceWith('top', targetSec)
+        expect(native.alignToLeader).not.toHaveBeenCalled()
+        expect(native.setLeader).not.toHaveBeenCalled()
+        expect(native.setSyncEnabled).not.toHaveBeenCalled()
+        expect(native.setPlaying).not.toHaveBeenCalled()
+        expect(h.params.beginLinkedGridVisualTransaction).not.toHaveBeenCalled()
+        expect(h.params.syncDeckRenderState).toHaveBeenCalledExactlyOnceWith({ force: 'top' })
+      } finally {
+        h.stop()
+      }
+    }
+  )
+
+  it('未联结的播放轨拖动后仍按 SYNC 对拍并恢复播放', async () => {
+    const h = createHarness()
+    h.params.resolveDualTransportSyncEnabled = () => false
+    h.params.beginLinkedGridVisualTransaction = vi.fn()
+    h.params.commitLinkedGridVisualTransaction = vi.fn(() => true)
+    try {
+      h.controller.handleDeckRawWaveformDragStart('bottom')
+      h.controller.handleDeckRawWaveformDragEnd('bottom', { anchorSec: 6.137, committed: true })
+      await flushCommands()
+      const native = h.params.nativeTransport
+      expect(native.alignToLeader).toHaveBeenCalledExactlyOnceWith('bottom', 6.137, false)
+      expect(native.seek).not.toHaveBeenCalled()
+      expect(h.params.commitLinkedGridVisualTransaction).toHaveBeenCalledOnce()
+      expect(native.setPlaying).toHaveBeenLastCalledWith('bottom', true)
+    } finally {
+      h.stop()
+    }
+  })
+
   it('unlinked paused drag into negative time clamps seek target back to 0s on release', async () => {
     const h = createHarness(false)
     h.params.resolveDualTransportSyncEnabled = () => false

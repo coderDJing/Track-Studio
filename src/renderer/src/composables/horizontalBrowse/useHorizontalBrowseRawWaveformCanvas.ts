@@ -363,10 +363,12 @@ export const useHorizontalBrowseRawWaveformCanvas = (
       !placeholderPresentationReady &&
       (surfaceVisibility.isPreservingSurface() ||
         (payload.stableWaveformSource === true && displayReady.value))
+    // 保留旧波形时也保留它的段落视口，直到新帧能够一起切换。
+    if (preservePreviousSurfaceOnNotReady) return
     if (payload.ready) {
       lastRenderedRangeStartSec = payload.rangeStartSec
       lastRenderedRangeDurationSec = payload.rangeDurationSec
-    } else if (!preservePreviousSurfaceOnNotReady) {
+    } else {
       lastRenderedRangeStartSec = null
       lastRenderedRangeDurationSec = null
     }
@@ -380,7 +382,6 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     if (payload.ready && renderTargetIndex !== null) {
       options.onPreparingPreviewTimeScale?.(queuedPreviewTimeScale, renderTargetIndex === 1 ? 1 : 0)
     }
-    if (preservePreviousSurfaceOnNotReady) return
     if (renderTargetIndex !== null && (payload.ready || placeholderPresentationReady)) {
       const tiled = payload.renderedTileSlotIndexes !== undefined
       if (payload.stableWaveformSource === true) {
@@ -476,6 +477,7 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     const height = resolvePixelSnappedCssSize(wrapHeight, pixelRatio)
     const dragRender = payload.dragPresentation === true
     const sourcePlaybackActive = options.playing.value && !options.dragging.value && !dragRender
+    const pausedRelease = dragReleaseState.pending && !sourcePlaybackActive
     const stableWaveformSource = dragRender || resolveStableWaveformSource()
     const stableOverscanCssPx = stableWaveformSource
       ? resolveHorizontalBrowseStableOverscanCssPx(width, pixelRatio)
@@ -618,7 +620,7 @@ export const useHorizontalBrowseRawWaveformCanvas = (
       lastQueuedPlaybackRawSlot = null
       lastQueuedMissingPlaybackRawSyncRevision = -1
       if (!stableWaveformSource) liveCanvasBridge.stopPlayback()
-      if (!stableWaveformSource) clearLiveCanvasPresentationOffset()
+      if (!stableWaveformSource && !pausedRelease) clearLiveCanvasPresentationOffset()
     }
     lastQueuedPlaybackSyncRevision = playbackSyncRevision
     if (playbackActive && !rawSlot && !displayReady.value) {
@@ -691,10 +693,11 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     }
     const renderSourceIndex = liveCanvasBuffers.activeIndex()
     queuedReleasePlaybackFrame = sourcePlaybackActive && dragReleaseState.pending
-    // macOS 播放时从瓦片切到 Worker 整帧，先在隐藏缓冲区准备波形和网格。
+    // 暂停松手或从瓦片切到整帧时，在隐藏缓冲区准备新帧，保留屏幕上波形的几何和位移。
     const renderTargetIndex =
       stableWaveformSource ||
       liveCanvasBuffers.isActiveTiled() ||
+      pausedRelease ||
       (linkedReleaseActivation === 'linked' && queuedReleasePlaybackFrame)
         ? liveCanvasBuffers.inactiveIndex()
         : renderSourceIndex

@@ -30,7 +30,11 @@ export const createHorizontalBrowseRawWaveformDragPresentation = (
     pending = null
   }
 
-  const stop = () => {
+  const stop = (releaseStartSec: number | null = null) => {
+    // 越过曲头松手时目标会从负时间变为 0。只有当前帧能覆盖目标才一起移动波形和段落。
+    if (frame && releaseStartSec !== null && coversViewport(frame, releaseStartSec)) {
+      options.present(resolveOffset(frame, releaseStartSec), releaseStartSec)
+    }
     const wasPending = pending !== null
     active = false
     invalidateFrames()

@@ -124,6 +124,30 @@ fn ejecting_the_only_loaded_master_leaves_no_master() {
 }
 
 #[test]
+fn seeking_a_paused_manual_master_does_not_move_the_playing_follower() {
+  for master in [DeckId::Top, DeckId::Bottom] {
+    let follower = master.other();
+    let mut engine = loaded_engine();
+    engine.top.bpm = Some(120.0);
+    engine.bottom.bpm = Some(120.0);
+    engine.deck_mut(follower).playing = true;
+    engine.set_leader(Some(master));
+    engine.set_sync_enabled(master, true);
+    engine.set_sync_enabled(follower, true);
+
+    for seconds in [1.137, 0.0] {
+      engine.seek(master, 1000.0, seconds);
+      assert_eq!(engine.leader, Some(master));
+      assert_eq!(engine.deck(master).current_sec, seconds);
+      assert!(!engine.deck(master).playing);
+      assert_eq!(engine.deck(follower).current_sec, 1.0);
+      assert!(engine.deck(follower).playing);
+      assert_eq!(engine.deck_snapshot(follower, 1000.0).sync_lock, "full");
+    }
+  }
+}
+
+#[test]
 fn an_initially_stopped_manual_master_can_play_then_hand_over_when_paused() {
   let mut engine = loaded_engine();
   engine.bottom.playing = true;

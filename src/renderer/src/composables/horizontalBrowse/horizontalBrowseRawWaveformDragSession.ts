@@ -108,12 +108,8 @@ export const createHorizontalBrowseRawWaveformDragSession = (params: {
     params.setLinkedReleaseActivation(
       linkedRelease ? 'linked' : options.linkedGridActive?.() === true ? 'stable' : null
     )
-    const visibleDurationSec = Math.max(0.001, Number(params.resolveVisibleDurationSec()) || 0)
-    if (dragPresentation.stop()) params.bumpRenderToken()
+    if (dragPresentation.stop(safeViewportStartSec)) params.bumpRenderToken()
     dragReleaseState.resetForDragEnd(safeViewportStartSec)
-    if (safeViewportStartSec !== null) {
-      params.applyDisplayViewport(safeViewportStartSec, visibleDurationSec)
-    }
     if (
       safeViewportStartSec !== null &&
       params.resolveStableWaveformSource() &&

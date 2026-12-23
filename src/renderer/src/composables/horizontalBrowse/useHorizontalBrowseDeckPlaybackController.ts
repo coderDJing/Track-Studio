@@ -565,7 +565,8 @@ export const useHorizontalBrowseDeckPlaybackController = (
       return
     }
 
-    const initialActiveSyncDecks = resolveActiveBeatSyncDecks(deck)
+    // 未联结时，暂停轨按松手位置精确定位（包括曲头 0 秒），等下一次起播再对拍。
+    const initialActiveSyncDecks = shouldResume ? resolveActiveBeatSyncDecks(deck) : null
     const beatSyncDragRelease = startHorizontalBrowseBeatSyncRawWaveformDragRelease({
       deck,
       targetSec,
@@ -630,7 +631,7 @@ export const useHorizontalBrowseDeckPlaybackController = (
           return
         }
       }
-      const activeSyncDecks = resolveActiveBeatSyncDecks(deck)
+      const activeSyncDecks = shouldResume && resolveActiveBeatSyncDecks(deck)
       params.syncDeckRenderState({ force: activeSyncDecks ? 'all' : deck })
     })().catch(() => {})
   }

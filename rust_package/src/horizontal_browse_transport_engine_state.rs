@@ -879,7 +879,8 @@ impl HorizontalBrowseTransportEngine {
       horizontal_browse_transport_audio::reset_band_filter_state(target);
     }
     self.reset_and_prime_master_tempo_state(deck);
-    self.refresh();
+    // A paused deck can be the manual Master. Seeking it must not move a playing follower.
+    self.refresh_sync_state(self.deck(deck).playing);
   }
 
   pub(super) fn set_scrub_preview(

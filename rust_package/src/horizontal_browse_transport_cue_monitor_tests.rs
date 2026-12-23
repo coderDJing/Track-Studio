@@ -2,6 +2,7 @@ use std::fs;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::horizontal_browse_transport_recording::RecordingController;
 use super::*;
 
 fn install_constant_deck(engine: &mut HorizontalBrowseTransportEngine, deck: DeckId, value: f32) {
@@ -146,7 +147,7 @@ fn reconnecting_with_another_device_rate_keeps_recorded_duration_and_two_channel
         engine.recording.capture_frame(rate, 0.25, -0.5);
       }
     }
-    let status = engine.recording.stop();
+    let status = RecordingController::finish_stopped_state(engine.recording.take_stop_state());
     let bytes = fs::read(&path).unwrap();
     let _ = fs::remove_file(&path);
     assert_eq!(status.sample_rate, initial);
@@ -172,7 +173,7 @@ fn cue_monitor_is_excluded_from_recording_mix() {
   let path_string = path.to_string_lossy().into_owned();
   engine.recording.start(path_string).unwrap();
   let output = engine.mix_output_frame();
-  let status = engine.recording.stop();
+  let status = RecordingController::finish_stopped_state(engine.recording.take_stop_state());
   assert!(status.recorded);
 
   let recorded = read_first_recorded_frame(&path);
