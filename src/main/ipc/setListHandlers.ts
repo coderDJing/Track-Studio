@@ -17,6 +17,7 @@ import {
   readManagedAudioReferences
 } from '../services/managedAudioReferences'
 import { getSetCustodyDirAbs, resolveSetItemAbsPath } from '../services/setCustody'
+import { removeSetItemsInBackground } from '../services/setItemRemoval'
 import { recycleSetSources, requestedSetRecycleIds } from '../services/setSourceRecycle'
 import type { RecycleSourceGuard } from '../services/djSourceRecycleGuard'
 import { moveFileWithoutOverwrite } from '../services/moveFileWithoutOverwrite'
@@ -435,13 +436,28 @@ export async function recycleOrphanedSetCustodyFiles(items: SetItemRecord[]): Pr
     items.map((item) => item.filePath).filter((filePath) => isSetCustodyFilePath(filePath))
   )
   if (!candidatePaths.length) return
-  const isPhysicalDirectory = await createLibraryDirectoryCheck(store.databaseDir)
   const protects = readManagedAudioReferences()
+  await recycleCustodyFiles(
+    candidatePaths,
+    store.databaseDir,
+    async (file) =>
+      (await protects(file)) || findSetItemsByFilePath(file, { requireComplete: true }).length > 0
+  )
+}
+
+async function recycleCustodyFiles(
+  candidatePaths: string[],
+  root: string,
+  protects: (file: string) => Promise<boolean>
+) {
+  const isPhysicalDirectory = await createLibraryDirectoryCheck(root)
   for (const filePath of candidatePaths) {
     try {
-      if ((await protects(filePath)) || findSetItemsByFilePath(filePath).length > 0) continue
+      if (root !== store.databaseDir) return
       if (!(await isPhysicalDirectory(path.dirname(filePath)))) continue
       if (!(await fs.lstat(filePath)).isFile()) continue
+      if (await protects(filePath)) continue
+      if (root !== store.databaseDir || !isSetCustodyFilePath(filePath)) return
       const result = await moveFileToRecycleBin(filePath, {
         originalPlaylistPath: null,
         sourceType: 'set_custody_orphan'
@@ -458,11 +474,6 @@ export async function recycleOrphanedSetCustodyFiles(items: SetItemRecord[]): Pr
       log.error('[setList] recycle orphan custody file failed', { filePath, error })
     }
   }
-}
-
-async function removeSetItemWithCustodyCleanup(id: string): Promise<boolean> {
-  const removed = await removeSetItemsByIdsWithCustodyCleanup([id])
-  return removed > 0
 }
 
 export async function removeSetItemsByIdsWithCustodyCleanup(ids: string[]): Promise<number> {
@@ -951,7 +962,7 @@ export function registerSetListHandlers() {
   ipcMain.handle('setList:remove-item', async (_e, id: string) => {
     try {
       assertLibraryMergeMutationAllowed()
-      return await removeSetItemWithCustodyCleanup(id)
+      return (await removeSetItemsInBackground([id], isSetCustodyFilePath, recycleCustodyFiles)) > 0
     } catch (error) {
       log.error('[setList] remove-item failed', error)
       return false
@@ -961,7 +972,7 @@ export function registerSetListHandlers() {
   ipcMain.handle('setList:remove-items', async (_e, ids: string[]) => {
     try {
       assertLibraryMergeMutationAllowed()
-      return await removeSetItemsByIdsWithCustodyCleanup(ids)
+      return await removeSetItemsInBackground(ids, isSetCustodyFilePath, recycleCustodyFiles)
     } catch (error) {
       log.error('[setList] remove-items failed', error)
       return 0

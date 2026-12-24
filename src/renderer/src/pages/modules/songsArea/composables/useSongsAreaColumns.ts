@@ -25,6 +25,7 @@ import { getSongListFieldRawValue } from '@renderer/utils/songListFieldDisplay'
 import { filterSongsByPlaylistSearch } from '@renderer/utils/playlistSongSearch'
 import { getSavedFilterTrackKey, type SavedSongFilter } from '@renderer/stores/savedSongFilters'
 import { usePlaylistColumnSettings } from './usePlaylistColumnSettings'
+import { visibleSetItems } from './setItemRemoval'
 import { getNeteaseDownloadStatusRank } from '@renderer/utils/neteaseDownloadStatus'
 
 const zhCnNumericCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
@@ -143,7 +144,8 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
   }
 
   // --- 根据列筛选过滤并按当前排序排序 ---
-  const applyVisibleSongs = (songs: ISongInfo[]) => {
+  const applyVisibleSongs = (rows: ISongInfo[]) => {
+    const songs = visibleSetItems(songsAreaState.songListUUID, rows)
     const current = songsAreaState.songInfoArr
     if (
       current.length === songs.length &&

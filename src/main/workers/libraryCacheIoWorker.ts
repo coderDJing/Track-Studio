@@ -2,6 +2,8 @@ import { parentPort } from 'node:worker_threads'
 import { forwardCacheErrors } from '../caughtError'
 import { withLibraryCacheWorkerConnection } from '../libraryDb'
 import store from '../store'
+import { findSetItemsByFilePath, removeSetItemsReturningPaths } from '../setListDb'
+import { readManagedAudioReferences } from '../services/managedAudioReferences'
 import { updateSongCacheEntry } from '../services/songCacheMaintenance'
 import type { CacheIoWorkerRequest, CacheIoWorkerResponse } from '../services/libraryCacheIoWorker'
 import { SetPackageError } from '../services/setPackage/manifest'
@@ -12,6 +14,18 @@ import { collectTransferableArrayBuffers } from './transferableBuffers'
 
 async function runTask(request: CacheIoWorkerRequest) {
   switch (request.operation) {
+    case 'remove-set-items':
+      return removeSetItemsReturningPaths(request.params)
+    case 'has-set-reference':
+      return findSetItemsByFilePath(request.params, { requireComplete: true }).length > 0
+    case 'find-orphaned-set-files': {
+      const protects = readManagedAudioReferences()
+      const orphaned: string[] = []
+      for (const file of request.params) {
+        if (!(await protects(file))) orphaned.push(file)
+      }
+      return orphaned
+    }
     case 'transfer-core':
       return transferTrackCoreCache(request.params)
     case 'transfer-track':

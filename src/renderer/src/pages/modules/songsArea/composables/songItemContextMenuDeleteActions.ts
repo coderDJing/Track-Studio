@@ -14,6 +14,7 @@ import {
   permanentlyDelSongsViaSend,
   type DeleteSummary
 } from '@renderer/utils/recycleBinActions'
+import { removeSelectedSetItems } from './setItemRemoval'
 import { showDeleteSummaryIfNeeded } from './songItemContextMenuSummaries'
 import { detectSongsAreaScrollCarrier } from './scrollCarrier'
 import {
@@ -179,28 +180,10 @@ const handleDeleteAllAbove = async (
     const itemIds = songsToRemoveInfoBasedOnSnapshot
       .map((item) => item.setItemId)
       .filter((id): id is string => typeof id === 'string' && id.length > 0)
-    if (!itemIds.length) return null
-    await window.electron.ipcRenderer.invoke('setList:remove-items', itemIds)
-    const stillSameList = songsAreaState.songListUUID === sourceSongListUUID
-    if (stillSameList) {
-      songsAreaState.selectedSongFilePath.length = 0
-    }
-    if (
-      runtime.playingData.playingSongListUUID === sourceSongListUUID &&
-      runtime.playingData.playingSong?.setItemId &&
-      itemIds.includes(runtime.playingData.playingSong.setItemId)
-    ) {
-      runtime.playingData.playingSongListUUID = ''
-      runtime.playingData.playingSongListData = []
-      runtime.playingData.playingSong = null
-    }
-    emitter.emit('playlistContentChanged', { uuids: [sourceSongListUUID] })
-    emitter.emit('songsRemoved', {
-      listUUID: sourceSongListUUID,
-      itemIds
-    })
-    if (stillSameList) scrollSongsAreaToTop(ctx)
-    return { action: 'songsRemoved', itemIds }
+    const removed = await removeSelectedSetItems(songsAreaState, runtime, itemIds)
+    if (!removed.length) return null
+    if (songsAreaState.songListUUID === sourceSongListUUID) scrollSongsAreaToTop(ctx)
+    return { action: 'songsRemoved', itemIds: removed }
   }
   const delPaths = songsToRemoveInfoBasedOnSnapshot.map((s) => s.filePath)
 
@@ -413,21 +396,13 @@ const handleDeleteSelected = async (
   if (ctx.isSetView()) {
     const selectedSongs =
       ctx.savedFilterLibrary === 'SetLibrary' ? ctx.resolveSelectedSongs(currentSelectedKeys) : []
-    const itemIds = ctx.resolveSelectedSetItemIds(currentSelectedKeys)
+    const itemIds = await removeSelectedSetItems(
+      songsAreaState,
+      runtime,
+      ctx.resolveSelectedSetItemIds(currentSelectedKeys),
+      ctx.savedFilterLibrary === 'SetLibrary'
+    )
     if (!itemIds.length) return null
-    await window.electron.ipcRenderer.invoke('setList:remove-items', itemIds)
-    if (songsAreaState.songListUUID === sourceSongListUUID) {
-      songsAreaState.selectedSongFilePath.length = 0
-    }
-    if (
-      runtime.playingData.playingSongListUUID === sourceSongListUUID &&
-      runtime.playingData.playingSong?.setItemId &&
-      itemIds.includes(runtime.playingData.playingSong.setItemId)
-    ) {
-      runtime.playingData.playingSongListUUID = ''
-      runtime.playingData.playingSongListData = []
-      runtime.playingData.playingSong = null
-    }
     if (ctx.savedFilterLibrary === 'SetLibrary') {
       const groups = groupSavedFilterSongsBySourceUuid(selectedSongs)
       const affectedUuids = collectSavedFilterSourceUuids(selectedSongs)
@@ -435,10 +410,6 @@ const handleDeleteSelected = async (
         emitter.emit('playlistContentChanged', { uuids: affectedUuids })
         emitter.emit('setList/itemsChanged', { uuids: affectedUuids })
       }
-      emitter.emit('songsRemoved', {
-        listUUID: sourceSongListUUID,
-        itemIds: [...itemIds]
-      })
       for (const group of groups) {
         const groupItemIds = group.songs
           .map((song) => song.setItemId)
@@ -450,14 +421,8 @@ const handleDeleteSelected = async (
           })
         }
       }
-      return { action: 'songsRemoved', itemIds: [...itemIds] }
     }
-    emitter.emit('playlistContentChanged', { uuids: [sourceSongListUUID] })
-    emitter.emit('songsRemoved', {
-      listUUID: sourceSongListUUID,
-      itemIds: [...itemIds]
-    })
-    return { action: 'songsRemoved', itemIds: [...itemIds] }
+    return { action: 'songsRemoved', itemIds }
   }
 
   const selectedSongsForSavedFilter = ctx.savedFilterLibrary

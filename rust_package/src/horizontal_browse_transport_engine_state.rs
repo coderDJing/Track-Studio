@@ -550,11 +550,15 @@ impl HorizontalBrowseTransportEngine {
           }
         }
 
+        // During silent lead-in, follow frames Master rendered since beatsync.
+        // Before the first output callback, wall time alone must not move the cue.
         if allow_phase_alignment
           && self.sync_lock[deck_index] == "full"
           && self.quantize_enabled[deck_index]
           && self.deck(deck).loop_exact_beat_sec.is_none()
-          && self.is_playing_audible_at(deck, now_ms)
+          && !self.audition_suspended
+          && self.deck(deck).playing
+          && (target_current_sec >= 0.0 || self.deck(leader).output_clock_active)
         {
           let target_duration_sec = self.deck(deck).duration_sec.max(0.0);
           let Some(aligned_sec) = self.nearest_valid_sec_matching_sync_phase(

@@ -25,6 +25,7 @@ import { isNeteaseStoreCopyOnlySource } from '@renderer/utils/libraryTransfer'
 import { isQqVirtualTrackPath, isQqPlaylistUuid } from '@shared/qqMusic'
 import { virtualLibraryRoot } from '@renderer/components/libraryItem/virtualLibraryTree'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
+import { removeSelectedSetItems } from './setItemRemoval'
 import { createRepeatSingleClickDeselect } from './repeatSingleClickDeselect'
 import { isWindowsPathPlatform, normalizeFilePathForComparison } from '@shared/filePathComparison'
 
@@ -377,28 +378,9 @@ export function useKeyboardSelection(params: UseKeyboardSelectionParams) {
       return false
     }
     if (isSetViewForState(activeSongsAreaState)) {
-      const itemIds = selectedKeys.filter((key) =>
-        activeSongsAreaState.songInfoArr.some((song) => song.setItemId === key)
-      )
-      if (itemIds.length === 0) return false
-      await window.electron.ipcRenderer.invoke('setList:remove-items', itemIds)
-      if (activeSongsAreaState.songListUUID === sourceSongListUUID) {
-        activeSongsAreaState.selectedSongFilePath.length = 0
-      }
-      if (
-        runtime.playingData.playingSongListUUID === sourceSongListUUID &&
-        runtime.playingData.playingSong?.setItemId &&
-        itemIds.includes(runtime.playingData.playingSong.setItemId)
-      ) {
-        runtime.playingData.playingSongListUUID = ''
-        runtime.playingData.playingSongListData = []
-        runtime.playingData.playingSong = null
-      }
-      emitter.emit('playlistContentChanged', { uuids: [sourceSongListUUID] })
-      emitter.emit('songsRemoved', {
-        listUUID: sourceSongListUUID,
-        itemIds
-      })
+      const available = new Set(activeSongsAreaState.songInfoArr.map((song) => song.setItemId))
+      const itemIds = selectedKeys.filter((key) => available.has(key))
+      void removeSelectedSetItems(activeSongsAreaState, runtime, itemIds)
       return false
     }
 

@@ -343,40 +343,37 @@ export function removeSetItemsByPlaylist(playlistUuid: string): number {
   }
 }
 
-export function removeSetItemsByIds(ids: string[]): number {
-  const normalizedIds = Array.isArray(ids)
-    ? ids
-        .filter((id) => typeof id === 'string')
-        .map((id) => String(id).trim())
-        .filter(Boolean)
-    : []
-  if (normalizedIds.length === 0) return 0
+// 在删除事务里取得真正移除的路径，避免另一次查询读取整份分析数据或误收新引用。
+export function removeSetItemsReturningPaths(ids: string[]): string[] {
+  if (!Array.isArray(ids)) return []
+  const normalizedIds = new Set(ids.filter((id) => typeof id === 'string').map((id) => id.trim()))
+  normalizedIds.delete('')
+  if (!normalizedIds.size) return []
   const db = getLibraryDb()
-  if (!db) return 0
-  try {
-    let removed = 0
-    const selectPlaylist = db.prepare(`SELECT playlist_uuid FROM ${TABLE} WHERE id = ?`)
-    const del = db.prepare(`DELETE FROM ${TABLE} WHERE id = ?`)
-    const affectedPlaylists = new Set<string>()
-    const tx = db.transaction(() => {
-      for (let offset = 0; offset < normalizedIds.length; offset += IN_CLAUSE_CHUNK_SIZE) {
-        const chunk = normalizedIds.slice(offset, offset + IN_CLAUSE_CHUNK_SIZE)
-        for (const id of chunk) {
-          const row = selectPlaylist.get(id) as { playlist_uuid?: string } | undefined
-          const info = del.run(id)
-          const changes = Number(info?.changes || 0)
-          removed += changes
-          if (changes > 0 && row?.playlist_uuid) {
-            affectedPlaylists.add(String(row.playlist_uuid))
-          }
-        }
+  if (!db) throw new Error('SET database is unavailable')
+  const select = db.prepare<{ playlist_uuid: string; file_path: string }>(
+    `SELECT playlist_uuid, file_path FROM ${TABLE} WHERE id = ?`
+  )
+  const del = db.prepare(`DELETE FROM ${TABLE} WHERE id = ?`)
+  return db
+    .transaction(() => {
+      const paths: string[] = []
+      const affectedPlaylists = new Set<string>()
+      for (const id of normalizedIds) {
+        const row = select.get(id)
+        if (!row || !del.run(id).changes) continue
+        paths.push(row.file_path)
+        affectedPlaylists.add(row.playlist_uuid)
       }
-      for (const playlistUuid of affectedPlaylists) {
-        normalizeSetItemOrderInTx(db, playlistUuid)
-      }
+      for (const uuid of affectedPlaylists) normalizeSetItemOrderInTx(db, uuid)
+      return paths
     })
-    tx()
-    return removed
+    .immediate()
+}
+
+export function removeSetItemsByIds(ids: string[]): number {
+  try {
+    return removeSetItemsReturningPaths(ids).length
   } catch (error) {
     log.error('[sqlite] set remove items by ids failed', error)
     return 0
@@ -617,16 +614,14 @@ export function countSetItemsByPlaylists(playlistUuids: string[]): Record<string
 
 function normalizeSetItemOrderInTx(db: SqliteDatabase, playlistUuid: string): void {
   const rows = db
-    .prepare<{
-      id: string
-    }>(
-      `SELECT id FROM ${TABLE} WHERE playlist_uuid = ? ORDER BY sort_order ASC, created_at_ms ASC, id ASC`
+    .prepare<{ id: string; sort_order: number }>(
+      `SELECT id, sort_order FROM ${TABLE} WHERE playlist_uuid = ? ORDER BY sort_order ASC, created_at_ms ASC, id ASC`
     )
     .all(playlistUuid)
   if (!rows || rows.length === 0) return
   const update = db.prepare(`UPDATE ${TABLE} SET sort_order = ? WHERE id = ?`)
   rows.forEach((row, idx) => {
-    update.run(idx + 1, row.id)
+    if (row.sort_order !== idx + 1) update.run(idx + 1, row.id)
   })
 }
 

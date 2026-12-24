@@ -55,6 +55,57 @@ fn sync_and_link_choose_the_nearest_lead_in_beat_across_zero() {
 }
 
 #[test]
+fn sync_start_tracks_frames_rendered_between_beatsync_and_play() {
+  check_sync_start(false);
+  if std::env::var_os("FRKB_R3_STRETCH_LIBRARY").is_some() {
+    check_sync_start(true);
+  }
+}
+
+fn check_sync_start(master_tempo: bool) {
+  for anchor in [-0.1_f64, -0.01, 0.1] {
+    let mut engine = setup_start_alignment(10.0, true);
+    engine.output_sample_rate = 48_000;
+    engine.top.bpm = Some(128.0);
+    engine.top.current_sec = 20.0 * 60.0 / 128.0;
+    engine.top.playback_rate = 130.01 / 128.0;
+    engine.top.playing = true;
+    engine.bottom.bpm = Some(129.0);
+    engine.bottom.first_beat_ms = Some(anchor.rem_euclid(60.0 / 129.0) * 1000.0);
+    for deck in [DeckId::Top, DeckId::Bottom] {
+      let target = engine.deck_mut(deck);
+      target.master_tempo_enabled = master_tempo;
+      target.sample_rate = 48_000;
+      target.pcm_data = Arc::new(vec![0.0; 15 * 48_000]);
+    }
+    engine.set_sync_enabled(DeckId::Top, true);
+    engine.beatsync(DeckId::Bottom);
+    assert!((engine.bottom.current_sec - anchor).abs() < 1e-9);
+
+    // 35 ms elapsed between IPC calls, but Master only rendered 20 ms of audio.
+    let mut buffer = [0.0_f32; 960 * 2];
+    engine.render_output_buffer(&mut buffer, 2);
+    let master_start = engine.top.current_sec;
+    engine.set_playing(DeckId::Bottom, 1035.0, true);
+    assert_eq!(engine.top.current_sec, master_start);
+    assert_eq!(engine.sync_lock, ["full", "full"]);
+    let expected = anchor + 0.020 * 130.01 / 129.0;
+    assert!(
+      (engine.bottom.current_sec - expected).abs() < 1e-9,
+      "anchor {anchor}, expected {expected}, got {}",
+      engine.bottom.current_sec
+    );
+    for _ in 0..10 {
+      engine.render_output_buffer(&mut buffer, 2);
+    }
+    assert!(engine.bottom.current_sec > 0.0);
+    let skew = playback_scaled_grid_offset_sec(&engine, DeckId::Top)
+      - playback_scaled_grid_offset_sec(&engine, DeckId::Bottom);
+    assert!(skew.abs() < 1.0 / 48_000.0, "phase error: {skew} s");
+  }
+}
+
+#[test]
 fn sync_does_not_advance_an_already_aligned_zero_by_one_beat() {
   for negative_anchor in [false, true] {
     for leader_sec in [0.2, 1.2, 10.2] {

@@ -224,6 +224,10 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     scheduleSweepCovers()
   }
 
+  const onSetRemovalRollback = (uuid: string) => {
+    if (uuid === songsAreaState.songListUUID) applyFiltersAndSorting()
+  }
+
   const onSongsOptimisticallyRestored = (payload: {
     listUUID?: string
     items?: Array<{ song: ISongInfo; index: number }>
@@ -998,6 +1002,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     // 不能根据队列中缺少的路径反向删除 originalSongInfoArr 中的歌曲。
     emitter.on('songsArea/optimistic-remove', onSongsOptimisticallyRemoved)
     emitter.on('songsArea/optimistic-restore', onSongsOptimisticallyRestored)
+    emitter.on('songsArea/set-removal-rollback', onSetRemovalRollback)
     emitter.on('songsArea/sync-fields', onSongsFieldsPatched)
     emitter.on('songsRemoved', onSongsRemoved)
     emitter.on('songsMovedByDrag', onSongsMovedByDrag)
@@ -1025,6 +1030,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     cancelImportRefresh()
     emitter.off('songsArea/optimistic-remove', onSongsOptimisticallyRemoved)
     emitter.off('songsArea/optimistic-restore', onSongsOptimisticallyRestored)
+    emitter.off('songsArea/set-removal-rollback', onSetRemovalRollback)
     emitter.off('songsArea/sync-fields', onSongsFieldsPatched)
     emitter.off('songsRemoved', onSongsRemoved)
     emitter.off('songsMovedByDrag', onSongsMovedByDrag)

@@ -10,6 +10,9 @@ import type { ExportTrackWaveformsParams } from './setPackage/waveformTransfer'
 import type { TrackCacheTransferContext, TrackCacheTransferParams } from './trackCacheTransfer'
 
 type CacheIoOperations = {
+  'remove-set-items': { params: string[]; result: string[] }
+  'find-orphaned-set-files': { params: string[]; result: string[] }
+  'has-set-reference': { params: string; result: boolean }
   'render-waveform': {
     params: PersistedWaveformRequest
     result: ReturnType<typeof buildPersistedWaveformView>

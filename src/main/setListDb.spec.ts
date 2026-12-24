@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerFilePathComparison } from './filePathComparison'
 import type { SqliteDatabase } from './libraryDb'
 import { applyLibraryDbSchema } from './libraryDbSchema'
-import { listSetItemsByPlaylist, loadSetOrderBlocks, removeSetItemsByIds } from './setListDb'
+import {
+  listSetItemsByPlaylist,
+  loadSetOrderBlocks,
+  removeSetItemsByIds,
+  removeSetItemsReturningPaths
+} from './setListDb'
 
 vi.mock('./log', () => ({ log: { error: vi.fn() } }))
 vi.mock('./libraryDb', () => ({
@@ -39,6 +44,20 @@ afterEach(() => {
 })
 
 describe('removeSetItemsByIds', () => {
+  it('only returns paths actually removed and skips unchanged sequence numbers', () => {
+    db.exec(`CREATE TRIGGER unchanged BEFORE UPDATE OF sort_order ON set_items
+      WHEN OLD.sort_order = NEW.sort_order BEGIN SELECT RAISE(ABORT, 'redundant write'); END`)
+    expect(removeSetItemsReturningPaths(['b3', ' b3 ', 'missing'])).toEqual(['b3.mp3'])
+    expect(listSetItemsByPlaylist('set-1').at(-1)?.sortOrder).toBe(4)
+  })
+
+  it('rolls back the removal if order normalization fails', () => {
+    db.exec(`CREATE TRIGGER fail BEFORE UPDATE OF sort_order ON set_items
+      BEGIN SELECT RAISE(ABORT, 'order failed'); END`)
+    expect(() => removeSetItemsReturningPaths(['b1'])).toThrow('order failed')
+    expect(listSetItemsByPlaylist('set-1')).toHaveLength(5)
+  })
+
   it('renormalizes sort_order to contiguous 1..N after deleting items from a SET playlist', () => {
     expect(removeSetItemsByIds(['b1', 'b2'])).toBe(2)
 
