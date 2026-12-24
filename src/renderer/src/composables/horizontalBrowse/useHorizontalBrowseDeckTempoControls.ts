@@ -70,6 +70,10 @@ export const useHorizontalBrowseDeckTempoControls = (
     top: createLiveTempoSession(),
     bottom: createLiveTempoSession()
   }
+  const livePreviewBpm = reactive<Record<HorizontalBrowseDeckKey, number | null>>({
+    top: null,
+    bottom: null
+  })
 
   const isDeckMasterTempoEnabled = (deck: HorizontalBrowseDeckKey) => deckMasterTempoEnabled[deck]
 
@@ -86,9 +90,15 @@ export const useHorizontalBrowseDeckTempoControls = (
     return Number.isFinite(songBpm) && songBpm > 0 ? songBpm : 0
   }
 
+  const setVisualPreview = (deck: HorizontalBrowseDeckKey, playbackRate: number | null) => {
+    // 拖动时原生快照保留起始速度，工具栏和波形共用本次预览倍率。
+    livePreviewBpm[deck] = playbackRate == null ? null : resolveDeckBaseGridBpm(deck) * playbackRate
+    params.onLiveVisualPlaybackRate?.(deck, playbackRate)
+  }
+
   const clearDeckLivePreview = (deck: HorizontalBrowseDeckKey) => {
     params.nativeTransport.setLiveClockPlaybackRate(deck, null)
-    params.onLiveVisualPlaybackRate?.(deck, null)
+    setVisualPreview(deck, null)
   }
 
   const clearLiveAudioTimer = (deck: HorizontalBrowseDeckKey) => {
@@ -131,7 +141,7 @@ export const useHorizontalBrowseDeckTempoControls = (
       const playbackRate = previewPlaybackRates[targetDeck]
       if (playbackRate == null) return
       params.nativeTransport.setLiveClockPlaybackRate(targetDeck, playbackRate)
-      params.onLiveVisualPlaybackRate?.(targetDeck, playbackRate)
+      setVisualPreview(targetDeck, playbackRate)
     })
     session.previewDecks = nextPreviewDecks
   }
@@ -166,7 +176,7 @@ export const useHorizontalBrowseDeckTempoControls = (
     if (!plan) return
     const snapshot = params.resolveTransportDeckSnapshot(plan.playbackDeck)
     const currentEffectiveBpm = Number(snapshot.effectiveBpm) || 0
-    // 拖动中展示值停留在起始快照。即使拖回起始值，也要向音频端提交最终速度。
+    // 拖动中快照保留起始速度。即使拖回起始值，也要向音频端提交最终速度。
     if (!finishPreview && !shouldApplyDeckTargetBpm(currentEffectiveBpm, normalizedTargetBpm)) {
       const currentPlaybackRate = Number(snapshot.playbackRate) || 1
       if (Math.abs(currentPlaybackRate - plan.playbackRate) <= RATE_EPSILON) return
@@ -263,9 +273,7 @@ export const useHorizontalBrowseDeckTempoControls = (
         session.playbackDeck = null
         session.lastSentRate = null
         session.lastSentAtMs = 0
-        session.previewDecks.forEach((targetDeck) => {
-          params.onLiveVisualPlaybackRate?.(targetDeck, null)
-        })
+        session.previewDecks.forEach((targetDeck) => setVisualPreview(targetDeck, null))
         session.previewDecks = []
       }
     }
@@ -330,6 +338,7 @@ export const useHorizontalBrowseDeckTempoControls = (
   })
 
   return {
+    livePreviewBpm,
     isDeckMasterTempoEnabled,
     toggleDeckMasterTempo,
     setDeckTargetBpm,

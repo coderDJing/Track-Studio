@@ -43,6 +43,14 @@ impl HorizontalBrowseTransportEngine {
     ((end_sec - anchor_sec - HORIZONTAL_BROWSE_DYNAMIC_GRID_EPSILON_SEC) / beat_sec).floor() as i64
   }
 
+  pub(super) fn extend_last_dynamic_grid_clip(target: &mut DeckState) {
+    if let Some(clip) = target.dynamic_beat_grid.last_mut() {
+      clip.end_sec = target.duration_sec;
+      let last = Self::dynamic_grid_last_beat_index(clip.end_sec, clip.anchor_sec, clip.beat_sec);
+      clip.line_count = (last - clip.first_beat_index + 1).max(0);
+    }
+  }
+
   pub(super) fn normalize_dynamic_beat_grid(
     raw_clips: Option<Vec<HorizontalBrowseTransportBeatGridClipInput>>,
     duration_sec: f64,

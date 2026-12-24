@@ -471,7 +471,6 @@ describe('双轨联结 sync 状态恢复与拖拽中途开启/关闭', () => {
         resolveDeckLoaded: () => true,
         resolveTransportDeckSnapshot: (deck) => snapshot[deck],
         isDeckLoopActive: () => false,
-        syncDeckIntoLoopRangeBeforePlay: async () => {},
         applyDeckStoredCueDefinition: async () => null,
         resolveDualTransportSyncEnabled: () => fader.dualTransportSyncEnabled.value
       })

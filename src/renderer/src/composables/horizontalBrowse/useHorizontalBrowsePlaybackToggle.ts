@@ -165,9 +165,7 @@ export const useHorizontalBrowsePlaybackToggle = ({
   }
 
   const startLinked = async ({ source, decks, isCurrent }: PlayRequest) => {
-    await params.commitDeckStatesToNative()
-    if (!isCurrent()) return
-    if ((await params.ensureDualTransportSync?.(source)) === false || !isCurrent()) return
+    if ((await params.ensureDualTransportSync?.(source)) === false || !isCurrent()) return false
     const { leader, follower } = resolveHorizontalBrowseLinkedDeckPlaybackOrder(source, params)
     const leaderPath = fileKey(leader)
     for (const deck of [leader, follower]) {
@@ -179,7 +177,7 @@ export const useHorizontalBrowsePlaybackToggle = ({
         await params.nativeTransport.setPlaying(leader, false).catch(() => undefined)
         params.syncDeckRenderState({ force: 'all' })
       }
-      return
+      return false
     }
     try {
       await params.nativeTransport.setPlaying(follower, true)
@@ -189,18 +187,16 @@ export const useHorizontalBrowsePlaybackToggle = ({
       }
       throw error
     }
-    if (isCurrent()) params.syncDeckRenderState({ force: 'all' })
+    if (!isCurrent()) return false
+    params.syncDeckRenderState({ force: 'all' })
+    return true
   }
 
   const startSingle = async ({ source: deck, isCurrent }: PlayRequest) => {
-    await params.syncDeckIntoLoopRangeBeforePlay(deck)
-    if (!isCurrent()) return
     let alignedStartSec: number | undefined
     if (params.resolveTransportDeckSnapshot(deck).syncEnabled && !params.isDeckLoopActive(deck)) {
-      await params.commitDeckStatesToNative()
-      if (!isCurrent()) return
       await params.nativeTransport.beatsync(deck)
-      if (!isCurrent()) return
+      if (!isCurrent()) return false
       const snapshot = params.resolveTransportDeckSnapshot(deck)
       const seconds = Number(snapshot.renderCurrentSec ?? snapshot.currentSec)
       if (Number.isFinite(seconds)) alignedStartSec = seconds
@@ -210,7 +206,7 @@ export const useHorizontalBrowsePlaybackToggle = ({
       alignedStartSec ?? params.resolveDeckRenderCurrentSeconds(deck)
     )
     await params.nativeTransport.setPlaying(deck, true)
-    if (!isCurrent()) return
+    if (!isCurrent()) return false
     traceDeckAction(deck, 'play-toggle:done', {
       sincePlayToggleMs: resolveHorizontalBrowseDeckActionElapsedMs(
         deck,
@@ -219,6 +215,7 @@ export const useHorizontalBrowsePlaybackToggle = ({
       )
     })
     params.syncDeckRenderState({ force: deck })
+    return true
   }
 
   const runPlay = async (request: PlayRequest) => {
@@ -240,14 +237,10 @@ export const useHorizontalBrowsePlaybackToggle = ({
         const filePath = String(song?.filePath || '').trim()
         if (!filePath) return
         beginHorizontalBrowseDeckAction(deck, 'play-toggle', filePath)
-        queueHorizontalBrowseDeckAnalysis(deck, song)
-        if (linked) {
-          await params.syncDeckIntoLoopRangeBeforePlay(deck)
-          if (!isCurrent()) return
-        } else {
-          traceDeckAction(deck, 'play-toggle:start')
-        }
+        if (!linked) traceDeckAction(deck, 'play-toggle:start')
       }
+      // 就绪时原生端已持有曲目、网格和播放位置。仅缺音频时提交曲目信息，
+      // 避免每次起播都重新读取两轨的响度缓存。Loop 起点由 set_playing 处理。
       if (!decks.every(isDeckPlayheadReady)) {
         for (const deck of decks) deckPendingPlayOnLoad[deck] = true
         await params.commitDeckStatesToNative()
@@ -256,8 +249,10 @@ export const useHorizontalBrowsePlaybackToggle = ({
           await prepareDeckPlayheadIfNeeded(deck)
           if (!isCurrent()) return
         }
-        await params.nativeTransport.snapshot(performance.now()).catch(() => undefined)
-        if (!isCurrent()) return
+        if (!decks.every(isDeckPlayheadReady)) {
+          await params.nativeTransport.snapshot(performance.now()).catch(() => undefined)
+          if (!isCurrent()) return
+        }
         params.syncDeckRenderState({ force: linked ? 'all' : source })
         if (!decks.every(isDeckPlayheadReady)) {
           // 只有准备流程确实结束、音频仍未就绪时，才把起播交给后续快照。
@@ -266,8 +261,12 @@ export const useHorizontalBrowsePlaybackToggle = ({
         }
       }
       for (const deck of decks) deckPendingPlayOnLoad[deck] = false
-      if (linked) await startLinked(request)
-      else await startSingle(request)
+      const started = await (linked ? startLinked(request) : startSingle(request))
+      // 分析和播放共用主进程，先完成所有目标轨的起播，再提升分析优先级。
+      if (started && isCurrent()) {
+        for (const deck of decks)
+          queueHorizontalBrowseDeckAnalysis(deck, params.resolveDeckSong(deck))
+      }
     } catch (error) {
       if (isCurrent()) {
         console.error('[horizontal-browse] play failed', error)

@@ -68,7 +68,6 @@ const createHarness = (playing = true) => {
     resolveDeckLoaded: () => true,
     resolveTransportDeckSnapshot: (deck) => snapshot[deck],
     isDeckLoopActive: () => false,
-    syncDeckIntoLoopRangeBeforePlay: async () => {},
     applyDeckStoredCueDefinition: async () => null,
     resolveDualTransportSyncEnabled: () => true
   }
@@ -92,6 +91,42 @@ const gate = () => {
 }
 
 describe('播放、跳转与后续操作交错', () => {
+  it.each(['single', 'sync', 'linked'] as const)(
+    '%s 音频就绪时不重交两轨资料，等播放成功再发分析请求',
+    async (mode) => {
+      const h = createHarness(false)
+      const wait = gate()
+      try {
+        h.params.resolveDualTransportSyncEnabled = () => mode === 'linked'
+        h.snapshot.top.syncEnabled = mode !== 'single'
+        const native = h.params.nativeTransport
+        const send = vi.mocked(window.electron.ipcRenderer.send)
+        vi.mocked(native.setPlaying).mockImplementation(async (deck) => {
+          if (mode !== 'linked' || deck === 'bottom') await wait.task
+        })
+        h.controller.handleDeckPlayPauseToggle('top')
+        if (mode === 'single') expect(native.setPlaying).toHaveBeenCalledWith('top', true)
+        if (mode === 'sync') expect(native.beatsync).toHaveBeenCalledWith('top')
+        await flushCommands()
+        expect(h.params.commitDeckStatesToNative).not.toHaveBeenCalled()
+        expect(native.preparePlayhead).not.toHaveBeenCalled()
+        expect(native.snapshot).not.toHaveBeenCalled()
+        expect(native.setPlaying).toHaveBeenCalledTimes(mode === 'linked' ? 2 : 1)
+        expect(send).not.toHaveBeenCalled()
+        wait.release()
+        await flushCommands()
+        expect(send).toHaveBeenCalledTimes(mode === 'linked' ? 2 : 1)
+        expect(send).toHaveBeenCalledWith(
+          'key-analysis:queue-playing',
+          expect.objectContaining({ focusSlot: 'horizontal-browse-top' })
+        )
+      } finally {
+        wait.release()
+        h.stop()
+      }
+    }
+  )
+
   it('同步跳转到起点前的拍点时保留负时间，零秒音频就绪后恢复播放', async () => {
     const h = createHarness()
     try {
@@ -382,6 +417,8 @@ describe('播放、跳转与后续操作交错', () => {
       wait.release()
       await flushCommands()
       expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledTimes(linked ? 2 : 1)
+      expect(h.params.commitDeckStatesToNative).toHaveBeenCalledTimes(1)
+      expect(h.params.nativeTransport.snapshot).not.toHaveBeenCalled()
       expect(h.controller.deckPendingPlayOnLoad.top).toBe(false)
     } finally {
       h.stop()
@@ -394,8 +431,10 @@ describe('播放、跳转与后续操作交错', () => {
       const h = createHarness(false)
       try {
         const wait = gate()
-        h.params.ensureDualTransportSync = async () => true
-        vi.mocked(h.params.commitDeckStatesToNative).mockReturnValueOnce(wait.task)
+        h.params.ensureDualTransportSync = async () => {
+          await wait.task
+          return true
+        }
         h.controller.handleDeckPlayPauseToggle('top')
         await flushCommands()
         if (action === 'pause') h.controller.pauseAllDeckPlayback()
@@ -407,6 +446,7 @@ describe('播放、跳转与后续操作交错', () => {
         await flushCommands()
         expect(h.params.startDeckRenderPlaybackClock).not.toHaveBeenCalled()
         expect(h.params.nativeTransport.setPlaying).not.toHaveBeenCalled()
+        expect(window.electron.ipcRenderer.send).not.toHaveBeenCalled()
       } finally {
         h.stop()
       }

@@ -93,7 +93,6 @@ export const useHorizontalBrowseDeckTransportInteractions = (
     handleDeckLoopStepDown: stepLoopDown,
     handleDeckLoopStepUp: stepLoopUp,
     handleDeckLoopPlaybackTick,
-    syncDeckIntoLoopRangeBeforePlay,
     buildDeckStoredCueDefinition,
     applyDeckStoredCueDefinition
   } = useHorizontalBrowseDeckLoopController({
@@ -157,7 +156,6 @@ export const useHorizontalBrowseDeckTransportInteractions = (
     resolveDeckLoaded: params.resolveDeckLoaded,
     resolveTransportDeckSnapshot: params.resolveTransportDeckSnapshot,
     isDeckLoopActive,
-    syncDeckIntoLoopRangeBeforePlay,
     applyDeckStoredCueDefinition,
     resolveDualTransportSyncEnabled: params.resolveDualTransportSyncEnabled,
     ensureDualTransportSync: params.ensureDualTransportSync,

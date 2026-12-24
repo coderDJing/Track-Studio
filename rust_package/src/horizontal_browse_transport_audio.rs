@@ -13,6 +13,12 @@ const BAND_HIGH_SPLIT_HZ: f64 = 2600.0;
 const BAND_REDUCED_GAIN: f32 = 0.12;
 
 impl HorizontalBrowseTransportEngine {
+  pub(super) fn prepare_deck_start(&mut self, deck: DeckId) {
+    if !has_primed_start(self.deck(deck), self.output_sample_rate) {
+      self.reset_and_prime_master_tempo_state(deck);
+    }
+  }
+
   pub(super) fn set_master_tempo_enabled(&mut self, deck: DeckId, now_ms: f64, enabled: bool) {
     self.mark_state_changed();
     self.last_now_ms = now_ms;
@@ -65,6 +71,7 @@ pub(super) struct DeckMasterTempoState {
   pitch_scale: f64,
   source_frame_cursor: f64,
   playhead_source_frame: f64,
+  buffered_rate: f64,
   output_buffer: Vec<f32>,
   output_offset: usize,
   staging_input: Vec<f32>,
@@ -85,6 +92,7 @@ impl Default for DeckMasterTempoState {
       pitch_scale: 1.0,
       source_frame_cursor: 0.0,
       playhead_source_frame: 0.0,
+      buffered_rate: 0.0,
       output_buffer: Vec::new(),
       output_offset: 0,
       staging_input: Vec::new(),
@@ -518,6 +526,7 @@ fn pull_processed_output(target: &mut DeckState) -> usize {
     MASTER_TEMPO_PULL_FRAMES,
   );
   if received > 0 {
+    target.master_tempo_state.buffered_rate = clamp_rate(target.playback_rate);
     let sample_count = received * channels;
     target
       .master_tempo_state
@@ -555,6 +564,30 @@ fn ensure_output_samples(target: &mut DeckState, output_sample_rate: f64) {
 
     return;
   }
+}
+
+// A pause, seek, or BeatSync may already have prepared the first output block.
+// Check the source position and format again before reusing it at play time.
+fn has_primed_start(target: &DeckState, output_sample_rate: u32) -> bool {
+  let state = &target.master_tempo_state;
+  if !target.master_tempo_enabled
+    || target.pitch_semitones != 0
+    || target.audition_original_key
+    || state.pitched
+    || state.processor.is_none()
+    || state.processor_sample_rate != output_sample_rate
+    || state.channels != resolved_channels(target)
+    || state.buffered_rate != clamp_rate(target.playback_rate)
+    || state.output_offset != 0
+    || state.output_buffer.is_empty()
+    || state.flushed
+  {
+    return false;
+  }
+  let audio_sec =
+    HorizontalBrowseTransportEngine::timeline_sec_to_audio_sec(target, target.current_sec);
+  let source_frame = (audio_sec - target.pcm_start_sec) * target.sample_rate as f64;
+  (state.playhead_source_frame - source_frame).abs() < 0.0001
 }
 
 pub(super) fn prime_master_tempo_state(target: &mut DeckState, output_sample_rate: f64) {
@@ -867,6 +900,41 @@ mod pitch_tests {
       (crossings as f64 - expected).abs() < 2.0,
       "measured {crossings} Hz, expected {expected}"
     );
+  }
+
+  #[test]
+  fn resume_reuses_only_a_matching_primed_master_tempo_block() {
+    if std::env::var_os("FRKB_R3_STRETCH_LIBRARY").is_none() {
+      return;
+    }
+    let mut engine = HorizontalBrowseTransportEngine::default();
+    engine.output_sample_rate = 48000;
+    install_tone(&mut engine.top, "a.wav", 440.0);
+    engine.top.playback_rate = 1.05;
+    engine.set_playing(DeckId::Top, 1000.0, false);
+    assert!(has_primed_start(&engine.top, 48000));
+    assert!(!has_primed_start(&engine.top, 44100));
+    engine.top.current_sec += 0.1;
+    assert!(!has_primed_start(&engine.top, 48000));
+    engine.top.current_sec -= 0.1;
+    engine.top.pitch_semitones = 1;
+    assert!(!has_primed_start(&engine.top, 48000));
+    engine.top.pitch_semitones = 0;
+
+    // A reset refills the whole block. Retain a shorter prefix to detect a second prime.
+    let block = &mut engine.top.master_tempo_state.output_buffer;
+    assert!(block.len() > 4);
+    block.truncate(4);
+    engine.set_playing(DeckId::Top, 1100.0, true);
+    assert_eq!(engine.top.master_tempo_state.output_buffer.len(), 4);
+    engine.sample_deck(DeckId::Top);
+    assert!(!has_primed_start(&engine.top, 48000));
+
+    engine.set_playing(DeckId::Top, 1200.0, false);
+    engine.set_playback_rate(DeckId::Top, 1300.0, 1.15);
+    assert!(!has_primed_start(&engine.top, 48000));
+    engine.set_playing(DeckId::Top, 1400.0, true);
+    assert_eq!(engine.top.master_tempo_state.buffered_rate, 1.15);
   }
 
   #[test]

@@ -309,10 +309,6 @@ export const useHorizontalBrowseDeckLoopController = (
     // loop 回环已迁到播放内核，renderer 不再靠 RAF 盯着时间补 seek。
   }
 
-  const syncDeckIntoLoopRangeBeforePlay = async (_deck: DeckKey) => {
-    // 播放前的 loop 对齐已迁到内核 set_playing。
-  }
-
   const buildDeckStoredCueDefinition = (
     deck: DeckKey,
     forceMain = false
@@ -385,7 +381,6 @@ export const useHorizontalBrowseDeckLoopController = (
     handleDeckLoopStepDown,
     handleDeckLoopStepUp,
     handleDeckLoopPlaybackTick,
-    syncDeckIntoLoopRangeBeforePlay,
     buildDeckStoredCueDefinition,
     applyDeckStoredCueDefinition
   }

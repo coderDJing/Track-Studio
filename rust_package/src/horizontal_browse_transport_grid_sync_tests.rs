@@ -58,6 +58,20 @@ fn dynamic_grid(
 }
 
 #[test]
+fn full_decode_extends_the_last_dynamic_grid_clip_through_the_fractional_tail() {
+  let mut engine = HorizontalBrowseTransportEngine::default();
+  engine.top.file_path = Some("tail.wav".to_string());
+  engine.top.duration_sec = 2.0;
+  engine.top.time_basis_offset_ms = Some(25.0);
+  engine.top.dynamic_beat_grid = dynamic_grid(vec![(0.0, 0.0, 110.0), (1.0, 1.0, 120.0)], 2.0);
+  let pcm = prepare_decoded_audio(None, vec![0.1; 18], 4, 2, 0.0, true);
+  assert!(engine.apply_prepared_decoded_audio(DeckId::Top, "tail.wav", 0, pcm, true));
+  assert_eq!(engine.top.duration_sec, 2.275);
+  assert_eq!(engine.original_beat_grid_at_sec(DeckId::Top, 2.2).unwrap().bpm, 120.0);
+  assert_eq!(engine.top.dynamic_beat_grid[1].line_count, 3);
+}
+
+#[test]
 fn dynamic_grid_rejects_an_invalid_downbeat_phase() {
   let grid = HorizontalBrowseTransportEngine::normalize_dynamic_beat_grid(
     Some(vec![

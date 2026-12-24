@@ -1,6 +1,9 @@
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
+import { createEmptyHorizontalBrowseTransportSnapshot } from '@shared/horizontalBrowseTransport'
 import type { ISongInfo } from 'src/types/globals'
+import { resolveHorizontalBrowseDeckToolbarBpmInputValue } from './horizontalBrowseModeShellPresentationResolvers'
+import { createDefaultDeckToolbarState } from './horizontalBrowseModeShellTypes'
 import { useHorizontalBrowseDeckTempoControls } from './useHorizontalBrowseDeckTempoControls'
 
 vi.mock('vue', async (importOriginal) => {
@@ -67,6 +70,47 @@ const setup = () => {
 }
 
 describe('useHorizontalBrowseDeckTempoControls', () => {
+  it.each(['top', 'bottom'] as const)('拖动 %s 时另一轨的 BPM 在松手前逐次更新', async (deck) => {
+    const { controls, songs, snapshots } = setup()
+    const other = deck === 'top' ? 'bottom' : 'top'
+    const transport = createEmptyHorizontalBrowseTransportSnapshot()
+    transport[other].effectiveBpm = snapshots[other].effectiveBpm
+    const display = computed(() =>
+      resolveHorizontalBrowseDeckToolbarBpmInputValue({
+        deck: other,
+        toolbarState: createDefaultDeckToolbarState(),
+        deckTempoInputDirty: { top: deck === 'top', bottom: deck === 'bottom' },
+        livePreviewBpm: controls.livePreviewBpm[other],
+        editMode: false,
+        resolveDeckSong: (key) => songs[key],
+        resolveDeckGridBpm: (key) => songs[key].bpm || 0,
+        resolveTransportDeckSnapshot: (key) => transport[key]
+      })
+    )
+    expect(display.value).toBe('120.00')
+    controls.scheduleDeckLiveTargetBpm(deck, 130.01)
+    expect(display.value).toBe('130.01')
+    controls.scheduleDeckLiveTargetBpm(deck, 129.99)
+    expect(display.value).toBe('129.99')
+    const commit = controls.commitDeckTargetBpm(deck, 129.99)
+    expect(display.value).toBe('129.99')
+    transport[other].effectiveBpm = 129.99
+    await commit
+    expect(controls.livePreviewBpm[other]).toBeNull()
+    expect(display.value).toBe('129.99')
+  })
+
+  it('取消预览或关闭同步后另一轨不保留拖动值', () => {
+    const { controls, snapshots } = setup()
+    controls.scheduleDeckLiveTargetBpm('top', 130)
+    controls.cancelDeckLiveTargetBpm('top')
+    expect(controls.livePreviewBpm.bottom).toBeNull()
+    snapshots.bottom.syncEnabled = false
+    controls.scheduleDeckLiveTargetBpm('top', 131)
+    expect(controls.livePreviewBpm.bottom).toBeNull()
+    controls.cancelDeckLiveTargetBpm('top')
+  })
+
   it('拖回原始 BPM 松手也要覆盖已发出的中间速度', async () => {
     const { controls, nativeTransport } = setup()
     controls.scheduleDeckLiveTargetBpm('bottom', 132)
@@ -89,6 +133,7 @@ describe('useHorizontalBrowseDeckTempoControls', () => {
     controls.scheduleDeckLiveTargetBpm('bottom', 140)
     release()
     await first
+    expect(controls.livePreviewBpm.top).toBeCloseTo(140)
     expect(onLiveVisualPlaybackRate).toHaveBeenLastCalledWith(
       'bottom',
       expect.closeTo(140 / 136, 8)
@@ -107,6 +152,7 @@ describe('useHorizontalBrowseDeckTempoControls', () => {
       expect(nativeTransport.setPlaybackRateLive).toHaveBeenCalledTimes(1)
       songs.top = createSong('next.mp3', 128)
       await vi.advanceTimersByTimeAsync(100)
+      expect(controls.livePreviewBpm).toEqual({ top: null, bottom: null })
       expect(nativeTransport.setPlaybackRateLive).toHaveBeenCalledTimes(1)
       expect(nativeTransport.setLiveClockPlaybackRate).toHaveBeenCalledWith('bottom', null)
     } finally {

@@ -42,6 +42,7 @@ type DetailPlaybackPositionWatchParams = {
   syncDragPresentationReleaseViewportStart: (seconds: number) => void
   consumeDragPresentationReleaseRequiresFreshFrame: () => boolean
   normalizePreviewTimelineSeconds: (seconds: number) => number
+  resolveEffectiveTimelineEndSec: () => number
   playbackDiscontinuityDetector: PlaybackDiscontinuityDetector
   applyPreviewPlaybackPosition: (
     seconds: number,
@@ -210,8 +211,16 @@ export const watchHorizontalBrowseDetailPlaybackPosition = (
         }
         const stablePlaybackToggleHeld =
           params.compactVisualWaveformActive.value && params.isStablePlaybackToggleRenderHeld()
+        // 播完后不会再收到推进位置的帧，不能把暂停时的画面冻结在曲尾前。
+        const endSec =
+          !playing && stablePlaybackToggleHeld ? params.resolveEffectiveTimelineEndSec() : 0
+        const reachedEnd = endSec > 0 && safeSeconds >= endSec
         const shouldBypassStablePlaybackToggleHold =
-          playbackSyncChanged || playbackPositionJumped || songChanged || linkedGridPlaybackStarted
+          reachedEnd ||
+          playbackSyncChanged ||
+          playbackPositionJumped ||
+          songChanged ||
+          linkedGridPlaybackStarted
         if (
           stablePlaybackToggleHeld &&
           !dragPresentationReleaseCompleted &&
@@ -220,11 +229,7 @@ export const watchHorizontalBrowseDetailPlaybackPosition = (
           return
         }
         const requirePresentable =
-          playbackSyncChanged ||
-          playbackPositionJumped ||
-          songChanged ||
-          linkedGridPlaybackStarted ||
-          dragPresentationReleaseCompleted
+          shouldBypassStablePlaybackToggleHold || dragPresentationReleaseCompleted
         if (
           dragPresentationReleaseCompleted &&
           dragPresentationReleaseRequiresFreshFrame &&

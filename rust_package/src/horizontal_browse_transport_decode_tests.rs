@@ -3,6 +3,24 @@ use std::sync::Arc;
 use super::*;
 
 #[test]
+fn only_complete_pcm_can_extend_a_matching_whole_second_duration() {
+  for (duration, full, expected) in [
+    (2.0, false, 2.0),
+    (2.0, true, 2.25),
+    (2.125, true, 2.125),
+    (1.0, true, 1.0),
+    (3.0, true, 2.25),
+  ] {
+    let mut engine = HorizontalBrowseTransportEngine::default();
+    engine.top.file_path = Some("tail.wav".to_string());
+    engine.top.duration_sec = duration;
+    let pcm = prepare_decoded_audio(None, vec![0.1; 9], 4, 1, 0.0, full);
+    assert!(engine.apply_prepared_decoded_audio(DeckId::Top, "tail.wav", 0, pcm, full));
+    assert_eq!(engine.snapshot(1000.0).top.effective_duration_sec, expected);
+  }
+}
+
+#[test]
 fn full_decode_marks_snapshot_ready_and_invalidates_pending_segment_result() {
   let mut engine = HorizontalBrowseTransportEngine::default();
   {

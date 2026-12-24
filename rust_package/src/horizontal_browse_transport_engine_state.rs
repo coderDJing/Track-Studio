@@ -16,8 +16,8 @@ impl HorizontalBrowseTransportEngine {
       && deck_state.channels > 0
   }
 
-  fn decoded_pcm_end_timeline_sec(deck_state: &DeckState) -> Option<f64> {
-    if deck_state.sample_rate == 0 || deck_state.channels == 0 {
+  fn full_pcm_end_audio_sec(deck_state: &DeckState) -> Option<f64> {
+    if !Self::has_full_track_pcm_state(deck_state) {
       return None;
     }
     let frame_count = deck_state.pcm_data.len() / deck_state.channels as usize;
@@ -26,26 +26,26 @@ impl HorizontalBrowseTransportEngine {
     }
     let audio_end_sec =
       deck_state.pcm_start_sec + frame_count as f64 / deck_state.sample_rate as f64;
-    let timeline_end_sec = Self::audio_sec_to_timeline_sec(deck_state, audio_end_sec);
-    timeline_end_sec.is_finite().then_some(timeline_end_sec)
+    audio_end_sec.is_finite().then_some(audio_end_sec)
+  }
+
+  // Playlist mm:ss can omit a fraction. Only extend a matching whole second,
+  // keeping explicit fractional limits and shorter clips intact.
+  pub(super) fn refine_deck_duration_from_pcm(target: &mut DeckState) {
+    if let Some(audio_end) = Self::full_pcm_end_audio_sec(target) {
+      if target.duration_sec == audio_end.floor() {
+        target.duration_sec = Self::audio_sec_to_timeline_sec(target, audio_end);
+      }
+    }
   }
 
   pub(super) fn effective_track_end_sec(deck_state: &DeckState) -> Option<f64> {
-    let duration_sec = if deck_state.duration_sec.is_finite() && deck_state.duration_sec > 0.0 {
-      Some(deck_state.duration_sec)
-    } else {
-      None
-    };
-    let decoded_end_sec = if Self::has_full_track_pcm_state(deck_state) {
-      Self::decoded_pcm_end_timeline_sec(deck_state)
-    } else {
-      None
-    };
+    let duration_sec = Some(deck_state.duration_sec).filter(|s| s.is_finite() && *s > 0.0);
+    let decoded_end_sec = Self::full_pcm_end_audio_sec(deck_state)
+      .map(|end| Self::audio_sec_to_timeline_sec(deck_state, end));
     match (duration_sec, decoded_end_sec) {
       (Some(duration), Some(decoded_end)) => Some(duration.min(decoded_end)),
-      (Some(duration), None) => Some(duration),
-      (None, Some(decoded_end)) => Some(decoded_end),
-      (None, None) => None,
+      _ => duration_sec.or(decoded_end_sec),
     }
   }
 
@@ -668,16 +668,17 @@ impl HorizontalBrowseTransportEngine {
         .filter(|value| value.is_finite())
         .and_then(HorizontalBrowseTransportEngine::normalize_downbeat_beat_offset);
       target.grid_starts_before_zero = Self::grid_starts_before_zero(payload.beat_grid_clips.as_deref());
+      target.time_basis_offset_ms = payload.time_basis_offset_ms;
+      target.duration_sec = payload.duration_sec;
+      Self::refine_deck_duration_from_pcm(target);
       target.dynamic_beat_grid = HorizontalBrowseTransportEngine::normalize_dynamic_beat_grid(
         payload.beat_grid_clips,
-        payload.duration_sec,
+        target.duration_sec,
       );
       target.rekordbox_beat_grid_entries =
         HorizontalBrowseTransportEngine::normalize_rekordbox_beat_grid_entries(
           payload.rekordbox_beat_grid_entries,
         );
-      target.time_basis_offset_ms = payload.time_basis_offset_ms;
-      target.duration_sec = payload.duration_sec;
       target.current_sec = next_current_sec;
       target.last_observed_at_ms = if preserve_playhead {
         now_ms
@@ -804,7 +805,6 @@ impl HorizontalBrowseTransportEngine {
       target.current_sec = loop_start_sec;
       target.last_observed_at_ms = now_ms;
     }
-    self.reset_and_prime_master_tempo_state(deck);
   }
 
   pub(super) fn set_playing(&mut self, deck: DeckId, now_ms: f64, playing: bool) {
@@ -822,7 +822,11 @@ impl HorizontalBrowseTransportEngine {
         target.scrub_preview.rate = 0.0;
       }
     }
-    self.reset_and_prime_master_tempo_state(deck);
+    if playing {
+      self.prepare_deck_start(deck);
+    } else {
+      self.reset_and_prime_master_tempo_state(deck);
+    }
     self.refresh();
   }
 
@@ -1023,8 +1027,8 @@ impl HorizontalBrowseTransportEngine {
       let target = self.deck_mut(deck);
       target.current_sec = target_sec;
       target.last_observed_at_ms = now_ms;
-      self.deck_mut(deck).playback_rate = target_playback_rate;
-      self.reset_and_prime_master_tempo_state(deck);
+      target.playback_rate = target_playback_rate;
+      self.prepare_deck_start(deck);
     }
     self.refresh_sync_state(false);
   }

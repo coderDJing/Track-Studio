@@ -985,6 +985,7 @@ useHorizontalBrowseRawWaveformDetailLifecycle({
     syncDragPresentationReleaseViewportStart,
     consumeDragPresentationReleaseRequiresFreshFrame,
     normalizePreviewTimelineSeconds,
+    resolveEffectiveTimelineEndSec,
     playbackDiscontinuityDetector,
     applyPreviewPlaybackPosition,
     dragReleaseHandoff,

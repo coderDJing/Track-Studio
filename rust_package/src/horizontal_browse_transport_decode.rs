@@ -182,6 +182,11 @@ impl HorizontalBrowseTransportEngine {
       target.pending_decode_start_sec = None;
       target.pending_decode_max_duration_sec = None;
       target.fully_decoded_file_path = Some(file_path.to_string());
+      let previous_duration = target.duration_sec;
+      Self::refine_deck_duration_from_pcm(target);
+      if target.duration_sec > previous_duration {
+        Self::extend_last_dynamic_grid_clip(target);
+      }
       target.decode_request_id = target.decode_request_id.wrapping_add(1);
     } else {
       target.pending_decode_file_path = None;

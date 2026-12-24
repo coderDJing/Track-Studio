@@ -280,6 +280,7 @@ const resolveDeckToolbarBpmInputValue = (deck: DeckKey) =>
     deck,
     toolbarState: deck === 'top' ? topDeckToolbarState.value : bottomDeckToolbarState.value,
     deckTempoInputDirty,
+    livePreviewBpm: livePreviewBpm[deck],
     editMode: isEditMode.value,
     resolveDeckSong,
     resolveDeckGridBpm,
@@ -353,6 +354,7 @@ const {
   }
 })
 const {
+  livePreviewBpm,
   isDeckMasterTempoEnabled,
   toggleDeckMasterTempo,
   scheduleDeckLiveTargetBpm,

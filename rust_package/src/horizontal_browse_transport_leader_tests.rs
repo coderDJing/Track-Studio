@@ -291,6 +291,41 @@ fn output_buffer_hands_over_finished_master_without_external_refresh() {
 }
 
 #[test]
+fn synced_decks_play_the_fraction_after_the_playlist_second_before_handover() {
+  for master in [DeckId::Top, DeckId::Bottom] {
+    let mut engine = loaded_engine();
+    engine.output_sample_rate = 4;
+    for deck in [DeckId::Top, DeckId::Bottom] {
+      let target = engine.deck_mut(deck);
+      target.playing = true;
+      target.master_tempo_enabled = false;
+      target.last_observed_at_ms = -1.0;
+      target.bpm = Some(120.0);
+    }
+    engine.sync_enabled = [true, true];
+    engine.sync_lock = ["full", "full"];
+    engine.leader = Some(master);
+    engine.top.duration_sec = 2.0;
+    engine.top.current_sec = 1.75;
+    let pcm = prepare_decoded_audio(None, vec![0.1; 9], 4, 1, 0.0, true);
+    assert!(engine.apply_prepared_decoded_audio(DeckId::Top, "Top.wav", 0, pcm, true));
+    engine.render_output_buffer(&mut [0.0_f32; 2], 2);
+    let snapshot = engine.snapshot(1000.0);
+    assert_eq!(snapshot.top.current_sec, 2.0);
+    assert_eq!(snapshot.top.effective_duration_sec, 2.25);
+    assert!(snapshot.top.playing_audible);
+    assert_eq!(engine.leader, Some(master));
+
+    engine.render_output_buffer(&mut [0.0_f32; 2], 2);
+    let snapshot = engine.snapshot(1000.0);
+    assert_eq!(snapshot.top.render_current_sec, 2.25);
+    assert!(!snapshot.top.playing_audible);
+    assert!(snapshot.bottom.playing_audible);
+    assert_eq!(engine.leader, Some(DeckId::Bottom));
+  }
+}
+
+#[test]
 fn output_buffer_keeps_finished_master_when_other_deck_cannot_play() {
   for other_finished in [false, true] {
     let mut engine = loaded_engine();

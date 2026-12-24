@@ -43,6 +43,7 @@ type ResolveDeckToolbarBpmInputValueParams = {
   deck: DeckKey
   toolbarState: HorizontalBrowseGridToolbarState
   deckTempoInputDirty: Record<DeckKey, boolean>
+  livePreviewBpm: number | null
   editMode: boolean
   resolveDeckSong: (deck: DeckKey) => ISongInfo | null
   resolveDeckGridBpm: (deck: DeckKey) => number
@@ -53,6 +54,7 @@ export const resolveHorizontalBrowseDeckToolbarBpmInputValue = ({
   deck,
   toolbarState,
   deckTempoInputDirty,
+  livePreviewBpm,
   editMode,
   resolveDeckSong,
   resolveDeckGridBpm,
@@ -75,7 +77,7 @@ export const resolveHorizontalBrowseDeckToolbarBpmInputValue = ({
     }
     return toolbarState.bpmInputValue
   }
-  const effectiveBpm = Number(resolveTransportDeckSnapshot(deck).effectiveBpm)
+  const effectiveBpm = livePreviewBpm ?? Number(resolveTransportDeckSnapshot(deck).effectiveBpm)
   if (Number.isFinite(effectiveBpm) && effectiveBpm > 0) {
     return formatPreviewBpm(effectiveBpm)
   }

@@ -60,7 +60,6 @@ export type UseHorizontalBrowseDeckPlaybackControllerParams =
     resolveDeckLoaded: (deck: DeckKey) => boolean
     resolveTransportDeckSnapshot: (deck: DeckKey) => HorizontalBrowseTransportDeckSnapshot
     isDeckLoopActive: (deck: DeckKey) => boolean
-    syncDeckIntoLoopRangeBeforePlay: (deck: DeckKey) => Promise<void>
     applyDeckStoredCueDefinition: (
       deck: DeckKey,
       cue: Pick<ISongMemoryCue, 'sec' | 'isLoop' | 'loopEndSec' | 'source'>,
