@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { reportCaughtError, reportFileError, reportWaveformError } from '../caughtError'
 import path = require('node:path')
 import fs = require('fs-extra')
 import * as LibraryCacheDb from '../libraryCacheDb'
@@ -77,7 +79,9 @@ export async function transferTrackCoreCache(
           newFilePath: toPath
         })
       }
-    } catch {}
+    } catch (error) {
+      reportCaughtError('cache-transfer:stem-path', error)
+    }
   }
 
   if (!fromRoot || !toRoot) return null
@@ -93,7 +97,8 @@ export async function transferTrackCoreCache(
     try {
       const fsStat = await fs.stat(toPath)
       toStat = { size: fsStat.size, mtimeMs: fsStat.mtimeMs }
-    } catch {
+    } catch (error) {
+      reportFileError('cache-transfer:stat-target', error)
       return null
     }
   }
@@ -102,11 +107,16 @@ export async function transferTrackCoreCache(
     try {
       const fsStat = await fs.stat(fromPath)
       fromStat = { size: fsStat.size, mtimeMs: fsStat.mtimeMs }
-    } catch {}
+    } catch (error) {
+      reportFileError('cache-transfer:stat-source', error)
+      return null
+    }
   }
   if (!fromStat) fromStat = toStat
 
-  const cacheEntry = await LibraryCacheDb.loadSongCacheEntry(fromRoot, fromPath).catch(() => null)
+  const cacheEntry = await LibraryCacheDb.loadSongCacheEntry(fromRoot, fromPath).catch((error) =>
+    reportFileError('cache-transfer:read-song', error)
+  )
   const cacheSize = cacheEntry ? Number(cacheEntry.size) : NaN
   const cacheMtime = cacheEntry ? Number(cacheEntry.mtimeMs) : NaN
   const sizeMatches = !!cacheEntry && Number.isFinite(cacheSize) && cacheSize === toStat.size
@@ -130,7 +140,7 @@ export async function transferTrackCoreCache(
       }
     }
   } catch (error) {
-    log.error('[cache] 移动曲目时分析结果迁移失败', { fromPath, toPath, error })
+    reportCaughtError('cache-transfer:move-analysis', error)
   }
 
   return { fromStat, toStat, waveformLoadStat, removeSource }
@@ -173,7 +183,9 @@ export async function transferTrackDerivedCaches(
       }
       await LibraryCacheDb.removeMixtapeRawWaveformCacheEntry(toRoot, toPath)
     }
-  } catch {}
+  } catch (error) {
+    reportWaveformError('transfer-display', error)
+  }
   try {
     const listPreview = await diagnostics.measure('read-list-waveform', () =>
       LibraryCacheDb.loadWaveformListPreviewCacheData(fromRoot, fromPath, waveformLoadStat)
@@ -192,7 +204,9 @@ export async function transferTrackDerivedCaches(
         await LibraryCacheDb.removeWaveformSurfaceCacheEntry(fromRoot, fromPath)
       }
     }
-  } catch {}
+  } catch (error) {
+    reportWaveformError('transfer-surfaces', error)
+  }
   if (removeSource) {
     await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(fromRoot, fromPath)
     await LibraryCacheDb.removeWaveformCacheEntry(fromRoot, fromPath)
@@ -211,12 +225,25 @@ export async function transferTrackDerivedCaches(
     if (normalizePath(fromCoverPath) !== normalizePath(toCoverPath)) {
       await fs.ensureDir(toCoversDir)
       await operateHiddenFile(toCoversDir, async () => {})
-      try {
-        if ((await fs.pathExists(fromCoverPath)) && !(await fs.pathExists(toCoverPath))) {
-          await fs.copy(fromCoverPath, toCoverPath)
-          await operateHiddenFile(toCoverPath, async () => {})
+      // 目标文件就绪后才能迁移索引，避免中断留下半份封面。
+      const existing = await fs.stat(toCoverPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })
+      if (!existing) {
+        const temporary = toCoverPath + '.tmp_' + randomUUID()
+        try {
+          await fs.copyFile(fromCoverPath, temporary)
+          await fs.rename(temporary, toCoverPath)
+        } finally {
+          await fs
+            .rm(temporary, { force: true })
+            .catch((error) => reportFileError('cache-transfer:remove-temp', error))
         }
-      } catch {}
+        await operateHiddenFile(toCoverPath, async () => {})
+      } else if (!existing.isFile() || existing.size === 0) {
+        throw new Error('Invalid destination cover')
+      }
     }
     const saved = await LibraryCacheDb.upsertCoverIndexEntry(toRoot, toPath, cover.hash, ext)
     if (saved && removeSource) {
@@ -225,13 +252,13 @@ export async function transferTrackDerivedCaches(
         const remaining = await LibraryCacheDb.countCoverIndexByHash(fromRoot, removed.hash)
         if (remaining === 0) {
           const staleCoverPath = path.join(fromCoversDir, `${removed.hash}${removed.ext || '.jpg'}`)
-          try {
-            if (await fs.pathExists(staleCoverPath)) await fs.remove(staleCoverPath)
-          } catch {}
+          await fs.rm(staleCoverPath, { force: true })
         }
       }
     }
-  } catch {}
+  } catch (error) {
+    reportFileError('cache-transfer:cover', error)
+  }
 }
 
 export async function transferTrackCaches(params: TrackCacheTransferParams): Promise<void> {

@@ -10,10 +10,10 @@ import {
 import { fetchWithSystemProxy } from './fetchWithSystemProxy'
 import { resolveBaseUrl } from './serverDiscovery'
 
-const USAGE_UPLOAD_THRESHOLD_MS = 100 * 60 * 60 * 1000
-const RETRY_THRESHOLD_MS = 60 * 60 * 1000
-const CHECKPOINT_MS = 5 * 60 * 1000
+const COOLDOWN_MS = 10 * 60 * 1000
 const TICK_MS = 5000
+// log.ts 会为堆栈的每一行写入级别。只匹配行首日志头，避免误传正文提到 ERROR 的诊断。
+const ERROR_LINE = /^(?:\d{4}-\d\d-\d\dT\S+ )?\[v[^\]\r\n]+\] \[ERROR\] [^\n]*(?:\n|$)/gm
 
 const ERROR_API = {
   PATH: '/frkbapi/v1/error-report/upload',
@@ -22,16 +22,17 @@ const ERROR_API = {
 
 let timer: NodeJS.Timeout | null = null
 let tickInFlight = false
-let unsavedMs = 0
+let checkedLog: fs.Stats | undefined
 
-// 上传期间还会有新日志。只移除服务端已确认的字节前缀，若文件已轮转则保留现有内容。
+// 只从已确认的快照中移除错误行，保留普通日志和上传期间追加的内容。文件轮转后不改写。
 // 本进程的日志追加是同步的，检查与原子替换之间不能让出事件循环。
-function acknowledgeUpload(file: string, uploaded: Buffer) {
+function acknowledgeUpload(file: string, snapshot: Buffer, retained: string) {
   const current = fs.readFileSync(file)
-  if (!current.subarray(0, uploaded.length).equals(uploaded)) return
+  if (!current.subarray(0, snapshot.length).equals(snapshot)) return
+  const remaining = Buffer.concat([Buffer.from(retained), current.subarray(snapshot.length)])
   const temporary = file + '.' + randomUUID() + '.tmp'
   try {
-    fs.writeFileSync(temporary, current.subarray(uploaded.length), { flag: 'wx', mode: 0o600 })
+    fs.writeFileSync(temporary, remaining, { flag: 'wx', mode: 0o600 })
     fs.renameSync(temporary, file)
   } finally {
     fs.rmSync(temporary, { force: true })
@@ -71,65 +72,57 @@ async function uploadLogText(text: string): Promise<boolean> {
   }
 }
 
-async function uploadPendingLog(): Promise<boolean> {
+async function uploadPendingLog(): Promise<'idle' | 'attempted'> {
   const file = getLogPath()
   let pending: Buffer
+  let stat: fs.Stats
   try {
+    stat = await fs.promises.stat(file)
+    if (
+      !stat.size ||
+      (checkedLog?.size === stat.size &&
+        checkedLog.mtimeMs === stat.mtimeMs &&
+        checkedLog.ino === stat.ino)
+    ) {
+      return 'idle'
+    }
     pending = await fs.promises.readFile(file)
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return true
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return 'idle'
     log.error('[errorReport] 读取日志失败', error)
-    return false
+    return 'attempted'
   }
   const text = pending.toString('utf8')
-  if (!text.trim()) return true
-  if (!(await uploadLogText(text))) return false
+  const errors = text.match(ERROR_LINE)
+  if (!errors) {
+    checkedLog = stat
+    return 'idle'
+  }
+  checkedLog = undefined
+  if (!timer || !store.settingConfig.enableErrorReport) return 'idle'
+  if (!(await uploadLogText(errors.join('')))) return 'attempted'
   try {
-    acknowledgeUpload(file, pending)
+    acknowledgeUpload(file, pending, text.replace(ERROR_LINE, ''))
   } catch (error) {
     log.error('[errorReport] 清理已上传日志失败', error)
   }
-  return true
-}
-
-async function checkpoint() {
-  await persistSettingConfig()
-  unsavedMs = 0
-}
-
-async function advanceClock() {
-  const setting = store.settingConfig
-  if (!timer || !setting.enableErrorReport) return false
-  if (!Number.isFinite(setting.errorReportUsageMsSinceLastSuccess)) {
-    setting.errorReportUsageMsSinceLastSuccess = 0
-  }
-  if (!Number.isFinite(setting.errorReportRetryMsSinceLastFailure)) {
-    setting.errorReportRetryMsSinceLastFailure = -1
-  }
-  setting.errorReportUsageMsSinceLastSuccess += TICK_MS
-  unsavedMs += TICK_MS
-  const retrying = setting.errorReportRetryMsSinceLastFailure >= 0
-  if (retrying) setting.errorReportRetryMsSinceLastFailure += TICK_MS
-  const due = retrying
-    ? setting.errorReportRetryMsSinceLastFailure >= RETRY_THRESHOLD_MS
-    : setting.errorReportUsageMsSinceLastSuccess >= USAGE_UPLOAD_THRESHOLD_MS
-  if (!due && unsavedMs % CHECKPOINT_MS === 0) await checkpoint()
-  return due
+  return 'attempted'
 }
 
 async function onTick() {
-  if (tickInFlight) return
+  const setting = store.settingConfig
+  if (!timer || tickInFlight || !setting.enableErrorReport) return
+  const remaining = setting.errorReportCooldownUntil - Date.now()
+  // 时钟拨回或旧配置异常时不能无限推迟上报。
+  if (remaining > 0 && remaining <= COOLDOWN_MS) return
   tickInFlight = true
   try {
-    if (!(await queueSettingUpdate(advanceClock))) return
-    // 上传期间允许保存设置。完成后从主进程重新取当前配置，避免修改过期对象。
-    const success = await uploadPendingLog()
+    if ((await uploadPendingLog()) === 'idle') return
+    // 成功和失败共用冷却期。上传期间允许保存设置，完成后再取最新配置。
     await queueSettingUpdate(async () => {
       if (!timer || !store.settingConfig.enableErrorReport) return
-      const setting = store.settingConfig
-      if (success) setting.errorReportUsageMsSinceLastSuccess = 0
-      setting.errorReportRetryMsSinceLastFailure = success ? -1 : 0
-      await checkpoint()
+      store.settingConfig.errorReportCooldownUntil = Date.now() + COOLDOWN_MS
+      await persistSettingConfig()
     })
   } catch (error) {
     log.error('[errorReport] 更新上报进度失败', error)
@@ -138,26 +131,20 @@ async function onTick() {
   }
 }
 
-function saveProgressSync() {
-  try {
-    persistSettingConfigSync()
-    unsavedMs = 0
-  } catch (error) {
-    log.error('[errorReport] 保存上报进度失败', error)
-  }
-}
-
-function setup(packagedVersion?: string) {
+function setup(packagedVersion: string) {
   const setting = store.settingConfig
-  if (packagedVersion && packagedVersion !== setting.lastRunAppVersion) {
-    // 每行已记录版本。开启上报时，即使频繁升级 RC 也保留待上传日志及重试进度。
+  if (packagedVersion !== setting.lastRunAppVersion) {
+    // 每行已记录版本。开启上报时，即使频繁升级 RC 也保留待上传日志及冷却期。
     if (!setting.enableErrorReport) {
       clearLogFileSync()
-      setting.errorReportUsageMsSinceLastSuccess = 0
-      setting.errorReportRetryMsSinceLastFailure = -1
+      setting.errorReportCooldownUntil = 0
     }
     setting.lastRunAppVersion = packagedVersion
-    saveProgressSync()
+    try {
+      persistSettingConfigSync()
+    } catch (error) {
+      log.error('[errorReport] 保存上报进度失败', error)
+    }
   }
   if (!timer) timer = setInterval(onTick, TICK_MS)
 }
@@ -166,7 +153,7 @@ function stop() {
   if (!timer) return
   clearInterval(timer)
   timer = null
-  if (unsavedMs > 0) saveProgressSync()
+  checkedLog = undefined
 }
 
 export default { setup, stop }

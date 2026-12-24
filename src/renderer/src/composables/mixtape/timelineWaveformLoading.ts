@@ -1,4 +1,5 @@
 import { sameRendererFilePath, RendererFilePathMap } from '@renderer/utils/filePathComparison'
+import { reportCaughtError } from '@renderer/utils/reportCaughtError'
 
 import { FIXED_MIXTAPE_STEM_MODE } from '@shared/mixtapeStemMode'
 import type {
@@ -165,12 +166,13 @@ export const createTimelineWaveformLoadingModule = (ctx: TimelineWaveformLoading
       waveformInflight.add(filePath)
     }
 
-    let response: StemWaveformBundleResponse | null = null
+    let response: StemWaveformBundleResponse | null
     try {
       response = await window.electron.ipcRenderer.invoke('mixtape-stem-waveform-cache:batch', {
         items: requestItems
       })
-    } catch {
+    } catch (error) {
+      reportCaughtError('mixtape:stem-waveform-batch', error)
       response = null
     }
 
@@ -246,7 +248,7 @@ export const createTimelineWaveformLoadingModule = (ctx: TimelineWaveformLoading
     for (const filePath of requestedPaths) {
       rawWaveformInflight.add(filePath)
     }
-    let response: RawWaveformBatchResponse | null = null
+    let response: RawWaveformBatchResponse | null
     try {
       response = await window.electron.ipcRenderer.invoke('mixtape-waveform-raw:batch', {
         filePaths: requestedPaths,
@@ -254,7 +256,8 @@ export const createTimelineWaveformLoadingModule = (ctx: TimelineWaveformLoading
         targetRate: RAW_WAVEFORM_TARGET_RATE,
         preferSharedDecode: true
       })
-    } catch {
+    } catch (error) {
+      reportCaughtError('mixtape:raw-waveform-batch', error)
       response = null
     }
     const items = Array.isArray(response?.items) ? response!.items : []
@@ -274,7 +277,8 @@ export const createTimelineWaveformLoadingModule = (ctx: TimelineWaveformLoading
         pushRawWaveformToWorker(filePath, decoded)
         clearWaveformTileCacheForFile(filePath)
         updated = true
-      } catch {
+      } catch (error) {
+        reportCaughtError('mixtape:raw-waveform-decode', error)
         rawWaveformDataMap.set(filePath, null)
         rawWaveformPyramidMap.delete(filePath)
         pushRawWaveformToWorker(filePath, null)

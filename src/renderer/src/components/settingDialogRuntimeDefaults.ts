@@ -71,12 +71,6 @@ export const ensureSettingDialogRuntimeDefaults = (runtime: SettingDialogRuntime
   if (runtime.setting.enableErrorReport === undefined) {
     runtime.setting.enableErrorReport = true
   }
-  if (runtime.setting.errorReportUsageMsSinceLastSuccess === undefined) {
-    runtime.setting.errorReportUsageMsSinceLastSuccess = 0
-  }
-  if (runtime.setting.errorReportRetryMsSinceLastFailure === undefined) {
-    runtime.setting.errorReportRetryMsSinceLastFailure = -1
-  }
   if (runtime.setting.persistSongFilters === undefined) {
     runtime.setting.persistSongFilters = false
   }

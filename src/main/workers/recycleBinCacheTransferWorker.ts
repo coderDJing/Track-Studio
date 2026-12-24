@@ -1,4 +1,5 @@
 import { parentPort } from 'node:worker_threads'
+import { forwardCacheErrors } from '../caughtError'
 import store from '../store'
 import {
   transferTrackDerivedCaches,
@@ -18,6 +19,7 @@ type WorkerRequest = {
   entries: TransferEntry[]
 }
 
+if (parentPort) forwardCacheErrors((message) => parentPort?.postMessage(message))
 parentPort?.on('message', async (payload: WorkerRequest) => {
   const results: Array<{ id: number; success: boolean; error?: string }> = []
   try {

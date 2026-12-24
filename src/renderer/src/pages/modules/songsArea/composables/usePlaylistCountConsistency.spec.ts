@@ -73,6 +73,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   for (const dispose of mocks.dispose.splice(0)) dispose()
   for (const scope of scopes.splice(0)) scope.stop()
   emitter.all.clear()
@@ -80,7 +81,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const mount = () => {
+const mount = (loadSavedFilter?: () => Promise<ISongInfo[]>) => {
   const runtime = useRuntimeStore()
   runtime.setting.platform = 'win32'
   runtime.setting.showPlaylistTrackCount = true
@@ -96,6 +97,7 @@ const mount = () => {
       dirDataRef: ref<IDir>({ uuid: UUID, dirName: 'AI歌曲', type: 'songList' })
     }),
     loader: useSongsLoader({
+      loadSavedFilter,
       runtime,
       songsAreaState: runtime.songsArea,
       originalSongInfoArr: original,
@@ -110,6 +112,25 @@ const mount = () => {
 }
 
 describe('playlist snapshot and disk count consistency', () => {
+  it('reports a smart playlist refresh failure and keeps the applied rows', async () => {
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(songs(2))
+      .mockRejectedValueOnce(new Error('scan failed'))
+    const { runtime, loader, original } = mount(load)
+    runtime.songsArea.songListUUID = 'saved-filter:sample'
+    await loader.openSongList()
+    const before = original.value
+    expect(before).toHaveLength(2)
+    await loader.openSongList({ background: true })
+    expect(report).toHaveBeenCalledWith(
+      '[saved-filter:load]',
+      expect.stringContaining('scan failed')
+    )
+    expect(original.value).toBe(before)
+  })
+
   it('does not replace a 1916-track badge with a 1001-row displayed snapshot', async () => {
     libraryTreeTrackCountMap[UUID] = 1916
     mocks.invoke.mockResolvedValue(1916)

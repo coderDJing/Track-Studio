@@ -1,3 +1,4 @@
+import { receiveCacheError } from '../caughtError'
 import { Worker } from 'node:worker_threads'
 import path from 'node:path'
 import { log } from '../log'
@@ -79,6 +80,7 @@ const requestWorker = (
       reject(new Error('recycle bin cache transfer worker timed out'))
     }, WORKER_REQUEST_TIMEOUT_MS)
     const onMessage = (response: WorkerResponse) => {
+      if (receiveCacheError(response)) return
       if (response?.id !== requestId) return
       cleanup()
       if (response.error) {

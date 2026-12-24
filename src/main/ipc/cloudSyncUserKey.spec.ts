@@ -125,14 +125,12 @@ beforeEach(() => {
 it('普通设置保存不会用旧的界面快照覆盖主进程上报进度', async () => {
   const stale = {
     ...mocks.store.settingConfig,
-    errorReportUsageMsSinceLastSuccess: 0,
-    errorReportRetryMsSinceLastFailure: -1,
+    errorReportCooldownUntil: 0,
     lastRunAppVersion: 'old',
     enableErrorReport: false
   }
   const progress = {
-    errorReportUsageMsSinceLastSuccess: 360000,
-    errorReportRetryMsSinceLastFailure: 5000,
+    errorReportCooldownUntil: Date.now() + 600_000,
     lastRunAppVersion: 'current'
   }
   Object.assign(mocks.store.settingConfig, progress)

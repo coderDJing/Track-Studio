@@ -1,5 +1,6 @@
 import { normalizeRekordboxWaveformPreference } from '../../../shared/rekordboxWaveform'
 import { watch, toRaw } from 'vue'
+import { reportCaughtError } from './reportCaughtError'
 import type { ISettingConfig } from 'src/types/globals'
 import {
   LEGACY_UI_SETTING_KEYS,
@@ -24,7 +25,8 @@ const getStorage = (): Storage | null => {
   try {
     if (typeof localStorage === 'undefined') return null
     return localStorage
-  } catch {
+  } catch (error) {
+    reportCaughtError('ui-settings:storage', error)
     return null
   }
 }
@@ -138,35 +140,51 @@ const sanitizeUiSettings = (input: Record<string, unknown>): UiSettings => {
   return output
 }
 
-export const readUiSettings = (): UiSettings => {
-  const storage = getStorage()
-  if (!storage) return {}
-  const raw = storage.getItem(STORAGE_KEY)
+const readStoredSettings = (storage: Storage): UiSettings | null => {
+  let raw: string | null
+  try {
+    raw = storage.getItem(STORAGE_KEY)
+  } catch (error) {
+    reportCaughtError('ui-settings:read', error)
+    return null
+  }
   if (!raw) return {}
   try {
     const parsed = JSON.parse(raw)
-    if (!isPlainObject(parsed)) return {}
+    if (!isPlainObject(parsed)) throw new Error('Invalid UI settings')
     const sanitized = sanitizeUiSettings(parsed)
     if (hasLegacyUiSetting(parsed)) {
       try {
         storage.setItem(STORAGE_KEY, JSON.stringify(sanitized))
-      } catch {}
+      } catch (error) {
+        reportCaughtError('ui-settings:remove-legacy', error)
+      }
     }
     return sanitized
-  } catch {
+  } catch (error) {
+    // JSON.parse 的报错可能包含原始设置片段。
+    reportCaughtError(
+      'ui-settings:read',
+      error instanceof SyntaxError ? new Error('Invalid UI settings JSON') : error
+    )
+    // 无效 JSON 已无法解析，允许下次正常保存修复它。
     return {}
   }
 }
 
-const writeUiSettings = (next: Record<string, unknown>): void => {
+export const readUiSettings = (): UiSettings => {
   const storage = getStorage()
-  if (!storage) return
-  const existing = readUiSettings()
-  const incoming = isPlainObject(next) ? sanitizeUiSettings(next) : {}
-  const merged = { ...existing, ...incoming }
+  return storage ? (readStoredSettings(storage) ?? {}) : {}
+}
+
+const writeUiSettings = (storage: Storage, settings: UiSettings): boolean => {
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(merged))
-  } catch {}
+    storage.setItem(STORAGE_KEY, JSON.stringify(settings))
+    return true
+  } catch (error) {
+    reportCaughtError('ui-settings:write', error)
+    return false
+  }
 }
 
 const pickUiSettings = (setting: Record<string, unknown>): UiSettings => {
@@ -190,7 +208,8 @@ export const applyUiSettings = (setting: Record<string, unknown>, ui: UiSettings
 const toPlainSetting = <T>(value: T): T => {
   try {
     return JSON.parse(JSON.stringify(toRaw(value))) as T
-  } catch {
+  } catch (error) {
+    reportCaughtError('ui-settings:serialize', error)
     return value
   }
 }
@@ -212,17 +231,22 @@ export const initUiSettings = (
     return { cleanedSetting: stripUiSettings(setting), needsCleanup: false }
   }
   const fromConfig = pickUiSettings(setting as unknown as Record<string, unknown>)
-  const stored = readUiSettings()
+  const stored = readStoredSettings(storage)
+  if (!stored) return { cleanedSetting: setting, needsCleanup: false }
   const merged = { ...fromConfig, ...stored }
-  if (Object.keys(merged).length > 0) {
-    writeUiSettings(merged)
-  }
   applyUiSettings(setting as unknown as Record<string, unknown>, merged)
-  const migrated = storage.getItem(MIGRATION_KEY) === '1'
-  if (!migrated) {
-    try {
+  if (Object.keys(merged).length > 0 && !writeUiSettings(storage, merged)) {
+    return { cleanedSetting: setting, needsCleanup: false }
+  }
+  let migrated: boolean
+  try {
+    migrated = storage.getItem(MIGRATION_KEY) === '1'
+    if (!migrated) {
       storage.setItem(MIGRATION_KEY, '1')
-    } catch {}
+    }
+  } catch (error) {
+    reportCaughtError('ui-settings:migrate', error)
+    return { cleanedSetting: setting, needsCleanup: false }
   }
   const cleanedSetting = toPlainSetting(stripUiSettings(setting))
   return { cleanedSetting, needsCleanup: !migrated }
@@ -232,8 +256,15 @@ export const watchUiSettings = (setting: ISettingConfig): void => {
   try {
     watch(
       () => pickUiSettings(setting as unknown as Record<string, unknown>),
-      (next) => writeUiSettings(next as unknown as Record<string, unknown>),
+      (next) => {
+        const storage = getStorage()
+        if (!storage) return
+        const existing = readStoredSettings(storage)
+        if (existing) writeUiSettings(storage, { ...existing, ...next })
+      },
       { deep: true }
     )
-  } catch {}
+  } catch (error) {
+    reportCaughtError('ui-settings:watch', error)
+  }
 }

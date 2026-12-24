@@ -19,12 +19,14 @@ const normalizePathForCompare = (value: string): string => {
   return process.platform === 'win32' ? normalized.toLowerCase() : normalized
 }
 
-const pathExists = async (filePath: string): Promise<boolean> => {
+// 临时访问失败时禁止按丢失文件查找替代路径或清理缓存。
+export const statMixtapeFile = async (filePath: string) => {
   try {
     const stat = await fs.stat(filePath)
-    return stat.isFile()
-  } catch {
-    return false
+    return stat.isFile() ? stat : null
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null
+    throw error
   }
 }
 
@@ -35,7 +37,7 @@ export const resolveMixtapeFilePathWithFallback = async (
   const normalized = typeof filePath === 'string' ? filePath.trim() : ''
   if (!normalized) return null
 
-  if (await pathExists(normalized)) {
+  if (await statMixtapeFile(normalized)) {
     return {
       filePath: normalized,
       recovered: false
@@ -46,7 +48,7 @@ export const resolveMixtapeFilePathWithFallback = async (
   if (!resolved || typeof resolved.resolvedPath !== 'string') return null
   const recoveredPath = resolved.resolvedPath.trim()
   if (!recoveredPath) return null
-  if (!(await pathExists(recoveredPath))) return null
+  if (!(await statMixtapeFile(recoveredPath))) return null
 
   replaceMixtapeFilePath(normalized, recoveredPath)
   const libraryRoot = getLibraryRootAbs()

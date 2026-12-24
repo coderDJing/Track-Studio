@@ -146,8 +146,7 @@ const defaultSettings = {
   traktorTrackStorageDir: '',
   nextCheckUpdateTime: '',
   enableErrorReport: true,
-  errorReportUsageMsSinceLastSuccess: 0,
-  errorReportRetryMsSinceLastFailure: -1,
+  errorReportCooldownUntil: 0,
   fingerprintMode: 'pcm' as 'pcm',
   cloudSyncUserKey: is.dev ? DEV_DEFAULT_CLOUD_SYNC_USER_KEY : '',
   cloudSyncAutoEnabled: DEFAULT_CLOUD_SYNC_AUTO_ENABLED,
@@ -189,7 +188,10 @@ export function loadInitialSettings(): ISettingConfig {
     ...defaultSettings,
     ...(Object.fromEntries(
       Object.entries(loadedSettings as Record<string, unknown>).filter(
-        ([key]) => key !== 'lastFmApiKey'
+        ([key]) =>
+          key !== 'lastFmApiKey' &&
+          key !== 'errorReportUsageMsSinceLastSuccess' &&
+          key !== 'errorReportRetryMsSinceLastFailure'
       )
     ) as StoredSettings)
   }

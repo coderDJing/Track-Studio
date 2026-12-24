@@ -811,8 +811,7 @@ interface ISettingConfig {
   nextTrackSpeedRange?: import('../shared/uiSettings').NextTrackSpeedRange
   // 错误日志上报设置
   enableErrorReport: boolean
-  errorReportUsageMsSinceLastSuccess: number
-  errorReportRetryMsSinceLastFailure: number // -1 表示当前无失败等待窗口
+  errorReportCooldownUntil: number // 主进程维护的下次允许上报时间（Unix 毫秒）
   // 是否在重启后保留“曲目筛选条件”（默认不保留）
   persistSongFilters: boolean
   // 是否启用“精选表演者联动”（记录精选曲目的表演者并在筛选库高亮）

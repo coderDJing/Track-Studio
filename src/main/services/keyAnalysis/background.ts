@@ -11,6 +11,7 @@ import {
   pruneMissingLibraryNodes,
   type LibraryNodeRow
 } from '../../libraryTreeDb'
+import { reportCaughtError, reportFileError } from '../../caughtError'
 import { log } from '../../log'
 import { requestBackgroundTaskExecution } from '../backgroundOrchestrator'
 import { getBackgroundIdleSnapshot } from '../backgroundIdleGate'
@@ -91,7 +92,7 @@ type KeyAnalysisBackgroundDeps = {
   pendingByPath: Map<string, KeyAnalysisJob>
   activeByPath: Map<string, KeyAnalysisJob>
   doneByPath: Map<string, DoneEntry>
-  persistence: KeyAnalysisPersistence
+  persistence: Pick<KeyAnalysisPersistence, 'removeCoverCacheForMissingTrack'>
 }
 
 export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => {
@@ -307,10 +308,11 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
     const rootDir = store.databaseDir
     if (!rootDir) return []
     const libraryRoot = path.join(rootDir, 'library')
-    let libraryEntries: Dirent[] = []
+    let libraryEntries: Dirent[]
     try {
       libraryEntries = await fs.readdir(libraryRoot, { withFileTypes: true })
-    } catch {
+    } catch (error) {
+      reportFileError('background:library-root', error)
       return []
     }
 
@@ -322,10 +324,11 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
         continue
       }
       const libraryDir = path.join(libraryRoot, libraryEntry.name)
-      let songListEntries: Dirent[] = []
+      let songListEntries: Dirent[]
       try {
         songListEntries = await fs.readdir(libraryDir, { withFileTypes: true })
-      } catch {
+      } catch (error) {
+        reportFileError('background:library-folder', error)
         continue
       }
       for (const songListEntry of songListEntries) {
@@ -381,7 +384,9 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
           deps.events.emit('library-tree-cleaned', { removed })
         }
         lastLibraryTreeCleanupAt = now
-      } catch {}
+      } catch (error) {
+        reportFileError('background:prune-nodes', error)
+      }
     }
 
     if (!canContinueBackgroundScan()) return
@@ -390,7 +395,9 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
       try {
         await cleanupOrphanedCovers()
         lastCoverCleanupAt = now
-      } catch {}
+      } catch (error) {
+        reportFileError('background:cleanup-covers', error)
+      }
     }
   }
 
@@ -409,9 +416,11 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
       const listRoot = roots[i]
       try {
         const currentFilePaths = await collectAudioFilesInRoot(listRoot, audioExts)
-        if (!canContinueBackgroundScan()) break
+        if (!currentFilePaths || !canContinueBackgroundScan()) break
         await sweepSongListCovers(listRoot, currentFilePaths)
-      } catch {}
+      } catch (error) {
+        reportFileError('background:scan-covers', error)
+      }
     }
 
     coverCleanupRootIndex = endIndex >= roots.length ? 0 : endIndex
@@ -420,27 +429,27 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
   const collectAudioFilesInRoot = async (
     listRoot: string,
     audioExts: Set<string>
-  ): Promise<string[]> => {
+  ): Promise<string[] | null> => {
     const filePaths: string[] = []
     const queue: string[] = [listRoot]
 
-    while (queue.length > 0 && canContinueBackgroundScan()) {
+    while (queue.length > 0) {
+      if (!canContinueBackgroundScan()) return null
       const dir = queue.shift()
       if (!dir) break
-      try {
-        const entries = await fs.readdir(dir, { withFileTypes: true })
-        for (const entry of entries) {
-          if (entry.isDirectory()) {
-            if (entry.name.startsWith('.') || entry.name === '.frkb_covers') continue
-            queue.push(path.join(dir, entry.name))
-          } else if (entry.isFile()) {
-            const ext = path.extname(entry.name).toLowerCase()
-            if (audioExts.has(ext)) {
-              filePaths.push(path.join(dir, entry.name))
-            }
+      // 目录读取失败时由外层跳过整个歌单，残缺的文件列表不能用于删除封面。
+      const entries = await fs.readdir(dir, { withFileTypes: true })
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          if (entry.name.startsWith('.') || entry.name === '.frkb_covers') continue
+          queue.push(path.join(dir, entry.name))
+        } else if (entry.isFile()) {
+          const ext = path.extname(entry.name).toLowerCase()
+          if (audioExts.has(ext)) {
+            filePaths.push(path.join(dir, entry.name))
           }
         }
-      } catch {}
+      }
     }
 
     return filePaths
@@ -466,7 +475,7 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
       info_json: string
       size: number
       mtime_ms: number
-    }> = []
+    }>
     try {
       const stmt = db.prepare<{
         rowId: number
@@ -479,7 +488,8 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
         'SELECT rowid as rowId, list_root, file_path, info_json, size, mtime_ms FROM song_cache WHERE rowid > ? ORDER BY rowid LIMIT ?'
       )
       rows = stmt.all(backgroundCursor, BACKGROUND_SCAN_ROW_LIMIT)
-    } catch {
+    } catch (error) {
+      reportCaughtError('background:query-songs', error)
       return results
     }
     if (!rows || rows.length === 0) {
@@ -508,10 +518,11 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
       evaluatedRows.push(evaluated)
       const filePath = typeof row?.file_path === 'string' ? row.file_path.trim() : ''
       if (!filePath) continue
-      let info: CachedAnalysisInfo | null = null
+      let info: CachedAnalysisInfo | null
       try {
         info = JSON.parse(String(row?.info_json || '{}')) as CachedAnalysisInfo
       } catch {
+        reportCaughtError('background:parse-song', new Error('Invalid song cache JSON'))
         info = null
       }
       const hasKey = hasUsableKeyAnalysis(info)
@@ -601,7 +612,8 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
       let dirHandle: DirHandle
       try {
         dirHandle = await fs.opendir(current.dir)
-      } catch {
+      } catch (error) {
+        reportFileError('background:open-folder', error)
         continue
       }
       let entryCount = 0
@@ -648,7 +660,11 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
       } finally {
         try {
           await dirHandle.close()
-        } catch {}
+        } catch (error) {
+          // for await 正常结束时已关闭目录。
+          if ((error as NodeJS.ErrnoException)?.code !== 'ERR_DIR_CLOSED')
+            reportFileError('background:close-folder', error)
+        }
       }
     }
     return results
@@ -659,13 +675,14 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
     if (!canContinueBackgroundScan()) return 0
     const db = getLibraryDb()
     if (!db) return 0
-    let rows: Array<{ rowId: number; list_root: string; file_path: string }> = []
+    let rows: Array<{ rowId: number; list_root: string; file_path: string }>
     try {
       const stmt = db.prepare<{ rowId: number; list_root: string; file_path: string }>(
         'SELECT rowid as rowId, list_root, file_path FROM song_cache WHERE rowid > ? ORDER BY rowid LIMIT ?'
       )
       rows = stmt.all(backgroundCleanCursor, BACKGROUND_CLEAN_ROW_LIMIT)
-    } catch {
+    } catch (error) {
+      reportCaughtError('background:query-cleanup', error)
       return 0
     }
     if (!rows || rows.length === 0) {
@@ -693,20 +710,23 @@ export const createKeyAnalysisBackground = (deps: KeyAnalysisBackgroundDeps) => 
         try {
           const st = await fs.stat(absListRoot)
           listRootExists = st.isDirectory()
-        } catch {
+        } catch (error) {
+          reportFileError('background:stat-list', error)
           listRootExists = false
         }
         listRootExistsCache.set(absListRoot, listRootExists)
       }
       if (!listRootExists) continue
-      let fileExists = false
+      // 只有明确不存在才清理。权限、设备或 I/O 故障不能视为文件已删除。
       try {
-        const st = await fs.stat(absFilePath)
-        fileExists = st.isFile()
-      } catch {
-        fileExists = false
+        await fs.stat(absFilePath)
+        continue
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          reportCaughtError('background:stat-track', error)
+          continue
+        }
       }
-      if (fileExists) continue
       await LibraryCacheDb.removeSongCacheEntry(listRoot, absFilePath)
       await LibraryCacheDb.removeWaveformCacheEntry(listRoot, absFilePath)
       await LibraryCacheDb.removeCompactVisualWaveformCacheEntry(listRoot, absFilePath)

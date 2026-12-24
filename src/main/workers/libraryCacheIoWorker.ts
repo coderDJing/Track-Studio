@@ -1,4 +1,5 @@
 import { parentPort } from 'node:worker_threads'
+import { forwardCacheErrors } from '../caughtError'
 import { withLibraryCacheWorkerConnection } from '../libraryDb'
 import store from '../store'
 import { updateSongCacheEntry } from '../services/songCacheMaintenance'
@@ -22,6 +23,7 @@ async function runTask(request: CacheIoWorkerRequest) {
   }
 }
 
+if (parentPort) forwardCacheErrors((message) => parentPort?.postMessage(message))
 parentPort?.on('message', async (request: CacheIoWorkerRequest) => {
   const { id, databaseDir } = request
   let response: CacheIoWorkerResponse

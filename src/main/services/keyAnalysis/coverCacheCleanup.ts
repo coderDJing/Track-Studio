@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import * as LibraryCacheDb from '../../libraryCacheDb'
+import { reportFileError } from '../../caughtError'
 
 export const removeCoverCacheForMissingTrack = async (listRoot: string, filePath: string) => {
   try {
@@ -14,8 +15,8 @@ export const removeCoverCacheForMissingTrack = async (listRoot: string, filePath
       '.frkb_covers',
       `${removed.hash}${removed.ext || '.jpg'}`
     )
-    try {
-      await fs.rm(coverPath, { force: true })
-    } catch {}
-  } catch {}
+    await fs.rm(coverPath, { force: true })
+  } catch (error) {
+    reportFileError('background:remove-track-cover', error)
+  }
 }

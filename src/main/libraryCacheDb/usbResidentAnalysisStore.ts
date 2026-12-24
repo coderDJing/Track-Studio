@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { log } from '../log'
+import { reportCaughtError, reportFileError } from '../caughtError'
 import {
   decodeMixxxWaveformData,
   encodeMixxxWaveformData,
@@ -200,11 +201,13 @@ const parseManifestEntries = (raw: string): Map<string, UsbResidentManifestEntry
     !parsed ||
     typeof parsed !== 'object' ||
     !parsed.entries ||
-    typeof parsed.entries !== 'object'
+    typeof parsed.entries !== 'object' ||
+    Array.isArray(parsed.entries) ||
+    parsed.version !== MANIFEST_VERSION
   )
-    return map
+    throw new Error('Invalid USB analysis manifest')
   for (const [rawKey, item] of Object.entries(parsed.entries)) {
-    if (!item || typeof item !== 'object') continue
+    if (!item || typeof item !== 'object') throw new Error('Invalid USB analysis entry')
     const relativePath = String(item.relativePath || rawKey || '')
       .trim()
       .replace(/\\/g, '/')
@@ -212,8 +215,16 @@ const parseManifestEntries = (raw: string): Map<string, UsbResidentManifestEntry
     const lookupKey = normalizeUsbRelativeLookupKey(relativePath)
     const size = Number(item.size)
     const mtimeMs = Number(item.mtimeMs)
-    if (!lookupKey || !Number.isFinite(size) || !Number.isFinite(mtimeMs)) continue
-    if (!item.info || typeof item.info !== 'object' || Array.isArray(item.info)) continue
+    if (
+      !lookupKey ||
+      !Number.isFinite(size) ||
+      !Number.isFinite(mtimeMs) ||
+      !item.info ||
+      typeof item.info !== 'object' ||
+      Array.isArray(item.info)
+    ) {
+      throw new Error('Invalid USB analysis entry')
+    }
     map.set(lookupKey, {
       relativePath,
       size,
@@ -230,8 +241,9 @@ const parseManifestEntries = (raw: string): Map<string, UsbResidentManifestEntry
   return map
 }
 
-const ensureLoaded = async (state: RootMemoryState): Promise<void> => {
-  if (state.dirty) return
+// 无法核对清单时保留已有文件，禁止以空表或上次挂载的内容覆盖、清理当前设备。
+const ensureLoaded = async (state: RootMemoryState): Promise<boolean> => {
+  if (state.dirty) return true
   const manifestPath = getManifestPath(state.rootPath)
   let stamp: string | null = null
   try {
@@ -239,31 +251,32 @@ const ensureLoaded = async (state: RootMemoryState): Promise<void> => {
     stamp = `${stat.size}:${Math.round(stat.mtimeMs)}`
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-      if (!state.loaded) state.loaded = true
-      return
+      reportCaughtError('usb-analysis:stat-manifest', error)
+      return false
     }
   }
-  if (state.loaded && stamp === state.diskStamp) return
+  if (state.loaded && stamp === state.diskStamp) return true
   if (!stamp) {
     state.entries.clear()
     state.diskStamp = null
     state.loaded = true
-    return
+    return true
   }
   try {
     const raw = await fs.readFile(manifestPath, 'utf8')
-    state.entries = parseManifestEntries(raw)
+    const entries = parseManifestEntries(raw)
+    if (state.dirty) return true
+    state.entries = entries
     state.diskStamp = stamp
     state.loaded = true
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-      state.entries.clear()
-      state.diskStamp = null
-    } else {
-      log.error('[usb-analysis] read manifest failed', { rootPath: state.rootPath, error })
-    }
-    state.loaded = true
+    reportFileError(
+      'usb-analysis:read-manifest',
+      error instanceof SyntaxError ? new Error('Invalid USB analysis JSON') : error
+    )
+    return false
   }
+  return true
 }
 
 const persistManifestNow = async (state: RootMemoryState): Promise<boolean> => {
@@ -336,7 +349,7 @@ const deleteWaveformFile = async (rootPath: string, fileName: string | undefined
   if (!fileName) return
   await fs
     .rm(path.join(getWaveformsDir(rootPath), path.basename(fileName)), { force: true })
-    .catch(() => {})
+    .catch((error) => reportFileError('usb-analysis:delete-waveform', error))
 }
 
 const toCacheEntry = (
@@ -375,7 +388,7 @@ export async function loadUsbResidentEntry(
 ): Promise<ExternalAnalysisCacheEntry | null> {
   if (!context.rootPath) return null
   const state = getOrCreateRootState(context.rootPath)
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) return null
   const lookupKey = normalizeUsbRelativeLookupKey(context.relativePath)
   const item = state.entries.get(lookupKey)
   if (!item) return null
@@ -394,7 +407,7 @@ export async function loadUsbResidentWaveform(
 ): Promise<MixxxWaveformData | null> {
   if (!context.rootPath) return null
   const state = getOrCreateRootState(context.rootPath)
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) return null
   const lookupKey = normalizeUsbRelativeLookupKey(context.relativePath)
   const item = state.entries.get(lookupKey)
   if (!item?.waveform) return null
@@ -425,6 +438,8 @@ export async function loadUsbResidentWaveform(
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
       item.waveform = undefined
       scheduleManifestFlush(state)
+    } else {
+      reportCaughtError('usb-analysis:read-waveform', error)
     }
     return null
   }
@@ -439,7 +454,7 @@ export async function upsertUsbResidentEntry(
   if (!context.rootPath || !Number.isFinite(stat?.size) || !Number.isFinite(stat?.mtimeMs))
     return false
   const state = getOrCreateRootState(context.rootPath)
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) return false
   if (options?.shouldPersist && !options.shouldPersist()) {
     if (options.result) options.result.reason = 'generation'
     return false
@@ -498,7 +513,7 @@ export async function upsertUsbResidentWaveform(
   const encoded = encodeMixxxWaveformData(data)
   if (!encoded) return false
   const state = getOrCreateRootState(context.rootPath)
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) return false
   const lookupKey = normalizeUsbRelativeLookupKey(context.relativePath)
   const fileName = buildWaveformFileName(lookupKey)
   try {
@@ -547,7 +562,7 @@ export async function clearUsbResidentEntryForReanalysis(
 ): Promise<boolean> {
   if (!context.rootPath) return false
   const state = getOrCreateRootState(context.rootPath)
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) return false
   const lookupKey = normalizeUsbRelativeLookupKey(context.relativePath)
   const existing = state.entries.get(lookupKey)
   const validExisting = existing && isSameUsbTrackStat(existing, stat) ? existing : null
@@ -577,7 +592,7 @@ export async function clearUsbResidentEntryForReanalysis(
 export async function removeUsbResidentEntry(context: ExternalAnalysisContext): Promise<boolean> {
   if (!context.rootPath) return false
   const state = getOrCreateRootState(context.rootPath)
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) return false
   const lookupKey = normalizeUsbRelativeLookupKey(context.relativePath)
   const existing = state.entries.get(lookupKey)
   if (!existing) return true
@@ -591,14 +606,14 @@ export async function listUsbResidentEntries(
   rootPath: string
 ): Promise<Map<string, UsbResidentManifestEntry>> {
   const state = getOrCreateRootState(rootPath)
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) return new Map<string, UsbResidentManifestEntry>()
   return new Map(state.entries)
 }
 
 export async function removeUsbResidentEntriesByKeys(rootPath: string, lookupKeys: string[]) {
   if (!lookupKeys.length) return 0
   const state = getOrCreateRootState(rootPath)
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) return 0
   let removed = 0
   for (const key of lookupKeys) {
     const item = state.entries.get(key)
@@ -616,7 +631,7 @@ export async function verifyUsbResidentRoot(rootPath: string): Promise<{
   removedFilePaths: string[]
 }> {
   const state = getOrCreateRootState(rootPath)
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) return { removed: 0, removedFilePaths: [] }
   const removedKeys: string[] = []
   const removedFilePaths: string[] = []
   const validWaveformFiles = new Set<string>()
@@ -634,25 +649,41 @@ export async function verifyUsbResidentRoot(rootPath: string): Promise<{
       if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
         removedKeys.push(key)
         removedFilePaths.push(absPath)
-      } else if (entry.waveform?.fileName) {
-        validWaveformFiles.add(path.basename(entry.waveform.fileName).toLowerCase())
+      } else {
+        reportCaughtError('usb-analysis:verify-track', error)
+        return { removed: 0, removedFilePaths: [] }
       }
     }
   }
-  await removeUsbResidentEntriesByKeys(state.rootPath, removedKeys)
+  if (
+    removedKeys.length &&
+    (await removeUsbResidentEntriesByKeys(state.rootPath, removedKeys)) !== removedKeys.length
+  ) {
+    return { removed: 0, removedFilePaths: [] }
+  }
   // 顺手清理孤立 .wf 与中断残留 .tmp 文件
   const waveformsDir = getWaveformsDir(state.rootPath)
-  const wfFiles = await fs.readdir(waveformsDir).catch(() => [] as string[])
+  const wfFiles = await fs.readdir(waveformsDir).catch((error) => {
+    reportFileError('usb-analysis:list-waveforms', error)
+    return []
+  })
   for (const name of wfFiles) {
     if (name.endsWith('.tmp') || !validWaveformFiles.has(name.toLowerCase())) {
-      await fs.rm(path.join(waveformsDir, name), { force: true }).catch(() => {})
+      await fs
+        .rm(path.join(waveformsDir, name), { force: true })
+        .catch((error) => reportFileError('usb-analysis:prune-waveform', error))
     }
   }
   const analysisDir = getAnalysisDir(state.rootPath)
-  const rootFiles = await fs.readdir(analysisDir).catch(() => [] as string[])
+  const rootFiles = await fs.readdir(analysisDir).catch((error) => {
+    reportFileError('usb-analysis:list-analysis', error)
+    return []
+  })
   for (const name of rootFiles) {
     if (name.endsWith('.tmp')) {
-      await fs.rm(path.join(analysisDir, name), { force: true }).catch(() => {})
+      await fs
+        .rm(path.join(analysisDir, name), { force: true })
+        .catch((error) => reportFileError('usb-analysis:prune-temp', error))
     }
   }
   await flushUsbResidentRoot(state.rootPath)
@@ -665,7 +696,7 @@ export async function summarizeUsbResidentRoot(rootPath: string): Promise<{
 }> {
   const state = getOrCreateRootState(rootPath)
   await flushUsbResidentRoot(state.rootPath)
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) return { count: 0, bytes: 0 }
   const count = state.entries.size
   if (!count) return { count: 0, bytes: 0 }
   const manifestStat = await fs.stat(getManifestPath(state.rootPath)).catch(() => null)
@@ -688,7 +719,9 @@ export async function clearUsbResidentRoot(rootPath: string): Promise<{
     state.flushTimer = null
   }
   state.dirty = false
-  await ensureLoaded(state)
+  if (!(await ensureLoaded(state))) {
+    return { ok: false, removed: 0, removedFilePaths: [], error: 'usb-manifest-unavailable' }
+  }
   const removed = state.entries.size
   const removedFilePaths = [...state.entries.values()].map((entry) =>
     path.join(state.rootPath, ...entry.relativePath.split('/'))

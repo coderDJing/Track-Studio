@@ -1,6 +1,7 @@
 import { ref, nextTick, markRaw, onUnmounted, watch } from 'vue'
 import type { ShallowRef } from 'vue'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import { reportCaughtError } from '@renderer/utils/reportCaughtError'
 import type { LibraryRenamePatch } from '@renderer/utils/libraryDirectoryRename'
 import { mapMixtapeProjectRows } from '@renderer/composables/mixtape/mixtapeSnapshotSongMapper'
 import type { ISongInfo } from '../../../../../../types/globals'
@@ -838,7 +839,8 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
           syncPlayingStateAfterReload(items, requestUUID)
           markSongListApplied(requestUUID)
         }
-      } catch {
+      } catch (error) {
+        if (isCurrent()) reportCaughtError('saved-filter:load', error)
         if (isCurrent() && !wasAlreadyApplied) {
           songsAreaState.missingWaveformFilePaths = []
           originalSongInfoArr.value = []

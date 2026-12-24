@@ -1,3 +1,4 @@
+import { reportWaveformError, reportCaughtError } from '../caughtError'
 import { ipcMain } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -303,7 +304,8 @@ export function registerMixtapeRawWaveformHandlers() {
         sendChunk(nextStartFrame, frames)
         nextStartFrame += frames
       }
-    } catch {
+    } catch (error) {
+      if (!sender.isDestroyed()) reportWaveformError('cached-chunk', error)
       closeRawWaveformStreamOpenState(requestId)
       return
     }
@@ -346,7 +348,9 @@ export function registerMixtapeRawWaveformHandlers() {
         startSec: Math.max(0, Number(params.startSec) || 0),
         totalFrames
       })
-    } catch {}
+    } catch (error) {
+      if (!sender.isDestroyed()) reportWaveformError('cached-done', error)
+    }
     closeRawWaveformStreamOpenState(requestId)
   }
 
@@ -429,7 +433,8 @@ export function registerMixtapeRawWaveformHandlers() {
             frames
           )
         })
-      } catch {
+      } catch (error) {
+        if (!continuation.sender.isDestroyed()) reportWaveformError('cached-resume', error)
         cachedRawWaveformContinuations.delete(requestId)
         closeRawWaveformStreamOpenState(requestId)
         return
@@ -453,7 +458,9 @@ export function registerMixtapeRawWaveformHandlers() {
             startSec: continuation.startSec,
             totalFrames: continuation.totalFrames
           })
-        } catch {}
+        } catch (error) {
+          if (!continuation.sender.isDestroyed()) reportWaveformError('cached-resume-done', error)
+        }
       }
     } finally {
       if (continuation.nextStartFrame >= continuation.totalFrames) {
@@ -492,7 +499,8 @@ export function registerMixtapeRawWaveformHandlers() {
       })
       continuation.chunkCount += 1
       return true
-    } catch {
+    } catch (error) {
+      if (!continuation.sender.isDestroyed()) reportWaveformError('live-chunk', error)
       return false
     }
   }
@@ -524,7 +532,9 @@ export function registerMixtapeRawWaveformHandlers() {
         filePath: continuation.filePath,
         ...continuation.donePayload
       })
-    } catch {}
+    } catch (error) {
+      if (!continuation.sender.isDestroyed()) reportWaveformError('live-done', error)
+    }
     liveRawWaveformContinuations.delete(requestId)
     closeRawWaveformStreamOpenState(requestId)
   }
@@ -577,8 +587,14 @@ export function registerMixtapeRawWaveformHandlers() {
         continue
       }
 
-      const workerPath = resolveMixtapeRawWaveformWorkerPath()
-      const worker = new Worker(workerPath)
+      let worker: Worker
+      try {
+        worker = new Worker(resolveMixtapeRawWaveformWorkerPath())
+      } catch (error) {
+        reportCaughtError('waveform:worker-start', error)
+        clearRawWaveformStreamRequest(nextRequest.requestId)
+        continue
+      }
       nextRequest.worker = worker
       nextRequest.streamStartedAt = Date.now()
       nextRequest.firstChunkAt = undefined
@@ -588,6 +604,12 @@ export function registerMixtapeRawWaveformHandlers() {
       const finishRawWaveformStreamRequest = (payloadDone: Record<string, unknown>) => {
         const activeRequest = rawWaveformStreamRequests.get(nextRequest.requestId)
         if (!activeRequest || activeRequest.worker !== worker) return
+        if (
+          typeof payloadDone.error === 'string' &&
+          !/\bENOENT\b|no such file or directory/i.test(payloadDone.error)
+        ) {
+          reportWaveformError('stream-worker', new Error(payloadDone.error))
+        }
         const liveContinuation = liveRawWaveformContinuations.get(nextRequest.requestId)
         rawWaveformStreamRequests.delete(nextRequest.requestId)
         teardownRawWaveformStreamWorker(worker)
@@ -601,7 +623,9 @@ export function registerMixtapeRawWaveformHandlers() {
               filePath: nextRequest.filePath,
               ...payloadDone
             })
-          } catch {}
+          } catch (error) {
+            if (!nextRequest.sender.isDestroyed()) reportWaveformError('stream-done', error)
+          }
           closeRawWaveformStreamOpenState(nextRequest.requestId)
         } else {
           closeRawWaveformStreamOpenState(nextRequest.requestId)
@@ -653,7 +677,9 @@ export function registerMixtapeRawWaveformHandlers() {
                   rmsLeft: bufferedChunk.rmsLeft,
                   rmsRight: bufferedChunk.rmsRight
                 })
-              } catch {}
+              } catch (error) {
+                if (!nextRequest.sender.isDestroyed()) reportWaveformError('stream-chunk', error)
+              }
             }
             nextRequest.chunkCount += 1
             return
@@ -689,7 +715,7 @@ export function registerMixtapeRawWaveformHandlers() {
               nextRequest.filePath,
               { size: nextRequest.stat.size, mtimeMs: nextRequest.stat.mtimeMs },
               message.result.rawWaveformData
-            ).catch(() => {})
+            ).catch((error) => reportWaveformError('stream-write', error))
           }
           finishRawWaveformStreamRequest({
             streamed: true,
@@ -723,23 +749,28 @@ export function registerMixtapeRawWaveformHandlers() {
         finishRawWaveformStreamRequest({ error: `stream worker exited with code ${code}` })
       })
 
-      worker.postMessage({
-        jobId,
-        filePath: nextRequest.filePath,
-        targetRate: nextRequest.targetRate,
-        startSec: nextRequest.startSec,
-        songDurationSec: nextRequest.songDurationSec,
-        streamChunks: true,
-        chunkFrames: nextRequest.chunkFrames,
-        initialChunkFrames: resolveRawWaveformInitialChunkFrames({
-          rate: Math.max(1, Number(nextRequest.targetRate) || 1),
+      try {
+        worker.postMessage({
+          jobId,
+          filePath: nextRequest.filePath,
+          targetRate: nextRequest.targetRate,
+          startSec: nextRequest.startSec,
+          songDurationSec: nextRequest.songDurationSec,
+          streamChunks: true,
           chunkFrames: nextRequest.chunkFrames,
-          bootstrapDurationSec: nextRequest.bootstrapDurationSec
-        }),
-        expectedDurationSec: nextRequest.expectedDurationSec,
-        peaksOnly: nextRequest.peaksOnly,
-        metadataOnlyResult: nextRequest.metadataOnlyResult
-      })
+          initialChunkFrames: resolveRawWaveformInitialChunkFrames({
+            rate: Math.max(1, Number(nextRequest.targetRate) || 1),
+            chunkFrames: nextRequest.chunkFrames,
+            bootstrapDurationSec: nextRequest.bootstrapDurationSec
+          }),
+          expectedDurationSec: nextRequest.expectedDurationSec,
+          peaksOnly: nextRequest.peaksOnly,
+          metadataOnlyResult: nextRequest.metadataOnlyResult
+        })
+      } catch (error) {
+        reportCaughtError('waveform:worker-dispatch', error)
+        clearRawWaveformStreamRequest(nextRequest.requestId)
+      }
     }
   }
 
@@ -812,6 +843,7 @@ export function registerMixtapeRawWaveformHandlers() {
       }
       const items: Array<{ filePath: string; data: MixtapeRawWaveformData | null }> = []
       for (const filePath of normalizedPaths) {
+        let decoding = false
         try {
           let listRoot =
             listRootByExactFilePath.get(filePath) ||
@@ -820,7 +852,9 @@ export function registerMixtapeRawWaveformHandlers() {
           if (!listRoot) {
             listRoot = (await findSongListRoot(path.dirname(filePath))) || ''
           }
-          const stat = await fs.stat(filePath).catch(() => null)
+          const stat = await fs
+            .stat(filePath)
+            .catch((error) => reportWaveformError('batch-stat', error))
           let cached: MixtapeRawWaveformData | null | undefined = null
           if (listRoot && stat) {
             cached = await LibraryCacheDb.loadMixtapeRawWaveformCacheData(listRoot, filePath, {
@@ -852,6 +886,7 @@ export function registerMixtapeRawWaveformHandlers() {
               )
               needWaveformForShare = !waveformCached
             }
+            decoding = true
             const decoded = await decodeAudioShared(filePath, {
               analyzeKey: false,
               needWaveform: needWaveformForShare,
@@ -861,6 +896,7 @@ export function registerMixtapeRawWaveformHandlers() {
               traceLabel: 'mixtape-raw-waveform-shared',
               priority: 'low'
             })
+            decoding = false
             data = decoded.rawWaveformData ?? null
             computedWaveform = needWaveformForShare ? (decoded.mixxxWaveformData ?? null) : null
           } else {
@@ -884,7 +920,9 @@ export function registerMixtapeRawWaveformHandlers() {
             )
           }
           items.push({ filePath, data: data ?? null })
-        } catch {
+        } catch (error) {
+          // 解码池已记录真实解码异常并过滤被新任务取代的请求。
+          if (!decoding) reportWaveformError('raw-batch', error)
           items.push({ filePath, data: null })
         }
       }
@@ -951,7 +989,9 @@ export function registerMixtapeRawWaveformHandlers() {
           if (!listRoot) {
             listRoot = (await findSongListRoot(path.dirname(filePath))) || ''
           }
-          const fileStat = await fs.stat(filePath).catch(() => null)
+          const fileStat = await fs
+            .stat(filePath)
+            .catch((error) => reportWaveformError('stream-stat', error))
           stat = fileStat ? { size: fileStat.size, mtimeMs: fileStat.mtimeMs } : null
         }
         if (!openRawWaveformStreamRequestIds.has(requestId)) return
@@ -961,7 +1001,7 @@ export function registerMixtapeRawWaveformHandlers() {
             mtimeMs: stat.mtimeMs
           })
           if (isRawWaveformRateSufficient(cached, targetRate)) {
-            void sendCachedRawWaveformStream({
+            await sendCachedRawWaveformStream({
               sender: event.sender,
               requestId,
               filePath,
@@ -1000,11 +1040,11 @@ export function registerMixtapeRawWaveformHandlers() {
           chunkCount: 0
         })
         rebalanceRawWaveformStreamQueue()
-      } catch {
-        closeRawWaveformStreamOpenState(requestId)
-        cachedRawWaveformContinuations.delete(requestId)
-        liveRawWaveformContinuations.delete(requestId)
-        rawWaveformStreamRequests.delete(requestId)
+      } catch (error) {
+        if (openRawWaveformStreamRequestIds.has(requestId) && !event.sender.isDestroyed()) {
+          reportWaveformError('stream-open', error)
+        }
+        clearRawWaveformStreamRequest(requestId)
       }
     }
   )

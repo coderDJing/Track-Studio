@@ -317,7 +317,8 @@ loadInitialSettings()
 if (is.dev && devInstanceLock?.isPrimaryInstance && devRuntime?.userDataDir) {
   startDevExternalOpenHandoffWatcher(devRuntime.userDataDir)
 }
-if (gotTheLock) errorReport.setup(is.dev ? undefined : app.getVersion())
+// 开发模式保留项目根目录的诊断日志，避免上报成功后清掉复现现场。
+if (gotTheLock && !is.dev) errorReport.setup(app.getVersion())
 registerWhatsNewHandlers()
 registerPlaybackForegroundActivityHandlers()
 registerLibraryMergeHandlers()

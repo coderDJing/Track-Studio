@@ -1,11 +1,11 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
 import { log } from '../log'
+import { reportWaveformError } from '../caughtError'
 import { decodeAudioShared, type SharedRawWaveformData } from './audioDecodePool'
 import { findMixtapeCacheRoot } from './cacheMaintenance'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import { isMissingFileDecodeError } from './decodeErrorUtils'
-import { resolveMixtapeFilePathWithFallback } from './mixtapeFileFallback'
+import { resolveMixtapeFilePathWithFallback, statMixtapeFile } from './mixtapeFileFallback'
 import { isLibraryMergeMutationLocked } from './libraryMerge/mutationGate'
 
 const RAW_WAVEFORM_TARGET_RATE = 2400
@@ -73,7 +73,7 @@ const computeMixtapeRawWaveform = async (
       await LibraryCacheDb.removeMixtapeRawWaveformCacheEntry(resolvedRoot, normalized)
       return
     }
-    const stat = await fs.stat(targetPath).catch(() => null)
+    const stat = await statMixtapeFile(targetPath)
     if (!stat) {
       if (generation !== cancelGeneration) return
       await LibraryCacheDb.removeMixtapeRawWaveformCacheEntry(resolvedRoot, normalized)
@@ -93,7 +93,7 @@ const computeMixtapeRawWaveform = async (
       waveform
     )
   } catch (error) {
-    log.error('[mixtape] raw waveform build failed', { filePath: normalized, error })
+    reportWaveformError('raw-build', error)
   } finally {
     inflight.delete(normalized)
   }

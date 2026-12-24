@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { log } from '../log'
 import { createSongBeatGridMapV2FromFixedGrid } from '../../shared/songBeatGridMapV2'
 import type { ISongInfo } from '../../types/globals'
 import {
@@ -27,6 +28,7 @@ const makeTempUsbRoot = async () => {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   while (tempDirs.length) {
     const dir = tempDirs.pop()!
     await flushAndEvictUsbResidentRoot(dir).catch(() => {})
@@ -35,6 +37,40 @@ afterEach(async () => {
 })
 
 describe('USB-resident .frkb/analysis store', () => {
+  it('preserves the manifest and waveform when stat fails or the manifest is corrupt', async () => {
+    const root = await makeTempUsbRoot()
+    const analysis = path.join(root, '.frkb', 'analysis')
+    const manifest = path.join(analysis, 'manifest.json')
+    const waveform = path.join(analysis, 'waveforms', 'keep.wf')
+    await fs.mkdir(path.dirname(waveform), { recursive: true })
+    await fs.writeFile(waveform, 'keep')
+    await fs.writeFile(manifest, '{"version":1,"entries":{}}')
+    const error = vi.spyOn(log, 'error').mockImplementation(() => {})
+    const denied = Object.assign(new Error('denied /private/file'), { code: 'EACCES' })
+    vi.spyOn(fs, 'stat').mockRejectedValueOnce(denied)
+    await verifyUsbResidentRoot(root)
+    expect(error).toHaveBeenCalledWith(
+      '[usb-analysis:stat-manifest]',
+      expect.stringContaining('EACCES')
+    )
+    expect(await fs.readFile(waveform, 'utf8')).toBe('keep')
+    await fs.writeFile(manifest, '{"version":1}')
+    await verifyUsbResidentRoot(root)
+    const context = buildUsbResidentContext(root, path.join(root, 'test.mp3'))!
+    expect(
+      await clearUsbResidentEntryForReanalysis(
+        context,
+        { size: 1, mtimeMs: 1 },
+        { beatGrid: true },
+        true
+      )
+    ).toBe(false)
+    await flushUsbResidentRoot(root)
+    expect(error).toHaveBeenCalledWith('[usb-analysis:read-manifest]', expect.any(String))
+    expect(await fs.readFile(manifest, 'utf8')).toBe('{"version":1}')
+    expect(await fs.readFile(waveform, 'utf8')).toBe('keep')
+  })
+
   it('persists analysis & waveform on the USB drive, tolerates FAT32 2s mtime jitter, and reloads across stick swaps', async () => {
     const root = await makeTempUsbRoot()
     const audioPath = path.join(root, 'Contents', 'Artist', 'Track.mp3')

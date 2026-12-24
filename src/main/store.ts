@@ -75,8 +75,7 @@ let settingConfig: ISettingConfig = {
   horizontalBrowseFaderControlsExpanded: false,
   // 错误日志上报默认配置
   enableErrorReport: true,
-  errorReportUsageMsSinceLastSuccess: 0,
-  errorReportRetryMsSinceLastFailure: -1,
+  errorReportCooldownUntil: 0,
   persistSongFilters: false,
   enableCuratedArtistTracking: true,
   enableExplorerContextMenu: false,

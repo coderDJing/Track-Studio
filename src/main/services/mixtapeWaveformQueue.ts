@@ -1,4 +1,4 @@
-import fs from 'node:fs/promises'
+import { reportWaveformError } from '../caughtError'
 import path from 'node:path'
 import { log } from '../log'
 import { decodeAudioShared } from './audioDecodePool'
@@ -7,7 +7,7 @@ import * as LibraryCacheDb from '../libraryCacheDb'
 import mixtapeWindow from '../window/mixtapeWindow'
 import type { MixxxWaveformData } from '../waveformCodec'
 import { isMissingFileDecodeError } from './decodeErrorUtils'
-import { resolveMixtapeFilePathWithFallback } from './mixtapeFileFallback'
+import { resolveMixtapeFilePathWithFallback, statMixtapeFile } from './mixtapeFileFallback'
 import { isLibraryMergeMutationLocked } from './libraryMerge/mutationGate'
 
 const MIXTAPE_WAVEFORM_TARGET_RATE = 441
@@ -55,7 +55,9 @@ export async function requestMixtapeWaveform(
 const notifyMixtapeWaveformUpdated = (filePath: string) => {
   try {
     mixtapeWindow.broadcast?.('mixtape-waveform-updated', { filePath })
-  } catch {}
+  } catch (error) {
+    reportWaveformError('notify-update', error)
+  }
 }
 
 const computeMixtapeWaveform = async (filePath: string, listRoot?: string) => {
@@ -81,7 +83,7 @@ const computeMixtapeWaveform = async (filePath: string, listRoot?: string) => {
       await LibraryCacheDb.removeMixtapeWaveformCacheEntry(resolvedRoot, normalized)
       return
     }
-    const stat = await fs.stat(targetPath).catch(() => null)
+    const stat = await statMixtapeFile(targetPath)
     if (!stat) {
       if (generation !== cancelGeneration) return
       await LibraryCacheDb.removeMixtapeWaveformCacheEntry(resolvedRoot, normalized)
@@ -103,7 +105,7 @@ const computeMixtapeWaveform = async (filePath: string, listRoot?: string) => {
     if (generation !== cancelGeneration) return
     notifyMixtapeWaveformUpdated(targetPath)
   } catch (error) {
-    log.error('[mixtape] waveform build failed', { filePath: normalized, error })
+    reportWaveformError('build', error)
   } finally {
     inflight.delete(normalized)
   }

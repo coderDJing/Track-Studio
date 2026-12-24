@@ -2,6 +2,7 @@ import path = require('path')
 import fs = require('fs-extra')
 import { operateHiddenFile, resolveLibraryPath } from '../utils'
 import { log } from '../log'
+import { reportFileError } from '../caughtError'
 import { prepareCoverCacheDirectory } from './coverCacheDirectory'
 import * as LibraryCacheDb from '../libraryCacheDb'
 import {
@@ -595,7 +596,7 @@ export async function sweepSongListCovers(
     if (process.platform === 'win32' && /^\//.test(input)) input = input.replace(/^\/+/, '')
     const resolvedRoot = path.isAbsolute(input) ? input : resolveLibraryPath(input).absPath
     const coversDir = path.join(resolvedRoot, '.frkb_covers')
-    if (!(await fs.pathExists(coversDir))) return { removed: 0 }
+    if (!(await fs.stat(coversDir)).isDirectory()) return { removed: 0 }
 
     const dbEntries = await LibraryCacheDb.loadCoverIndexEntries(resolvedRoot)
     if (dbEntries) {
@@ -614,7 +615,8 @@ export async function sweepSongListCovers(
         }
       }
       if (toRemove.length > 0) {
-        await LibraryCacheDb.removeCoverIndexEntries(resolvedRoot, toRemove)
+        if (!(await LibraryCacheDb.removeCoverIndexEntries(resolvedRoot, toRemove)))
+          return { removed: 0 }
       }
       let removed = 0
       const liveCacheNames = new Set<string>()
@@ -625,11 +627,11 @@ export async function sweepSongListCovers(
         }
         const p = path.join(coversDir, cacheName)
         try {
-          if (await fs.pathExists(p)) {
-            await fs.remove(p)
-            removed++
-          }
-        } catch {}
+          await fs.unlink(p)
+          removed++
+        } catch (error) {
+          reportFileError('covers:remove-unreferenced', error)
+        }
       }
       try {
         const entries = await fs.readdir(coversDir)
@@ -639,7 +641,9 @@ export async function sweepSongListCovers(
           if (name.includes('.tmp_')) {
             try {
               await fs.remove(full)
-            } catch {}
+            } catch (error) {
+              reportFileError('covers:remove-temp', error)
+            }
             continue
           }
           if (!imgRegex.test(name)) continue
@@ -647,15 +651,20 @@ export async function sweepSongListCovers(
             try {
               await fs.remove(full)
               removed++
-            } catch {}
+            } catch (error) {
+              reportFileError('covers:remove-orphan', error)
+            }
           }
         }
-      } catch {}
+      } catch (error) {
+        reportFileError('covers:list-cache', error)
+      }
       return { removed }
     }
 
     return { removed: 0 }
-  } catch {
+  } catch (error) {
+    reportFileError('covers:sweep', error)
     return { removed: 0 }
   }
 }

@@ -1,4 +1,5 @@
 import { isMainThread, Worker } from 'node:worker_threads'
+import { receiveCacheError } from '../caughtError'
 import { getLibraryDb } from '../libraryDb'
 import store from '../store'
 import { resolveMainWorkerPath } from '../workerPath'
@@ -73,6 +74,7 @@ function ensureWorker(): Worker {
     retireWorker(current, new Error(`Library cache worker exited (${code})`))
   )
   current.on('message', (response: CacheIoWorkerResponse) => {
+    if (receiveCacheError(response)) return
     if (worker !== current || pending?.id !== response.id) return
     const task = pending
     pending = undefined

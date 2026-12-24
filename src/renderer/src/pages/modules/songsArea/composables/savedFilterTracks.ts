@@ -5,6 +5,7 @@ import {
   sameRendererFilePath
 } from '@renderer/utils/filePathComparison'
 import libraryUtils from '@renderer/utils/libraryUtils'
+import { reportCaughtError } from '@renderer/utils/reportCaughtError'
 import { libraryTreeTrackCountMap } from '@renderer/utils/libraryTreeSort'
 import { loadMixtapePlaylistSongs } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
 import type { SavedFilterLibrary } from '@renderer/stores/savedSongFilters'
@@ -52,7 +53,9 @@ async function loadLocalSavedFilterSource(
       if (snapshot?.hit && Array.isArray(snapshot.items) && snapshotCountMatches) {
         return snapshot.items
       }
-    } catch {}
+    } catch (error) {
+      if (isCurrent()) reportCaughtError('saved-filter:fast-open', error)
+    }
     if (!isCurrent()) return []
   }
   const fast = (await window.electron.ipcRenderer.invoke('song-search:playlist-fast-load', {

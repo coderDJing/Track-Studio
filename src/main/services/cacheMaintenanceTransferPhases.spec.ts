@@ -1,7 +1,8 @@
 import fs = require('fs-extra')
 import os = require('node:os')
 import path = require('node:path')
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { log } from '../log'
 import { closeLibraryDb, getLibraryDb } from '../libraryDb'
 import store from '../store'
 import { transferTrackCoreCache, transferTrackDerivedCaches } from './trackCacheTransfer'
@@ -14,6 +15,7 @@ const normalizeKey = (value: string): string => {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   closeLibraryDb()
   for (const tempRoot of tempRoots.splice(0)) {
     await fs.remove(tempRoot)
@@ -78,6 +80,22 @@ describe('track cache transfer phases', () => {
           .prepare('SELECT 1 FROM cover_index WHERE list_root = ? AND file_path = ?')
           .get(sourceRootKey, fileKey)
       ).toBeDefined()
+
+      const error = vi.spyOn(log, 'error').mockImplementation(() => {})
+      const denied = Object.assign(new Error('copy denied'), { code: 'EACCES' })
+      vi.spyOn(fs, 'copyFile').mockRejectedValueOnce(denied)
+      await transferTrackDerivedCaches(params, context)
+      expect(error).toHaveBeenCalledWith(
+        '[cache-transfer:cover]',
+        expect.stringContaining('EACCES')
+      )
+      expect(await fs.readFile(path.join(sourceRoot, '.frkb_covers', 'cover.jpg'), 'utf8')).toBe(
+        'cover'
+      )
+      expect(await fs.readdir(path.join(targetRoot, '.frkb_covers'))).toEqual([])
+      const index = db.prepare('SELECT 1 FROM cover_index WHERE list_root = ? AND file_path = ?')
+      expect(index.get(sourceRootKey, fileKey)).toBeDefined()
+      expect(index.get(targetRootKey, fileKey)).toBeUndefined()
 
       await transferTrackDerivedCaches(params, context)
 
