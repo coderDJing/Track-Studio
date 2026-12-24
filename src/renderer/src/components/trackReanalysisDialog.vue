@@ -4,16 +4,25 @@ import BaseSelect from '@renderer/components/BaseSelect.vue'
 import DialogActionFooter from '@renderer/components/DialogActionFooter.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
+import singleRadioGroup from '@renderer/components/singleRadioGroup.vue'
+import type { TrackAnalysisDialogPurpose, TrackAnalysisDialogResult } from './trackReanalysisDialog'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
 import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import { useConfirmDialogPresence } from '@renderer/composables/useConfirmDialogPresence'
 import { buildAnalysisBpmRangeOptions } from '@renderer/utils/analysisBpmRangeUi'
 import { runDialogShortcut } from '@renderer/utils/runDialogShortcut'
 import { t } from '@renderer/utils/translate'
+import type { AnalysisDevicePreview } from '@shared/analysisDevice'
+import { deviceDetail, previewAnalysisDevice } from '@renderer/utils/analysisDeviceUi'
 import {
   normalizeAnalysisBpmRangeId,
   type AnalysisBpmRangePresetId
 } from '@shared/analysisBpmRange'
+import {
+  normalizeAnalysisConcurrencyMode,
+  SMOOTH_ANALYSIS_LIMIT,
+  type AnalysisConcurrencyMode
+} from '@shared/analysisConcurrencyMode'
 import {
   isDynamicAnalysisGridAvailable,
   normalizeAnalysisGridMode,
@@ -38,14 +47,6 @@ import {
 } from '@shared/trackReanalysisSelection'
 import { ensureAnalysisRuntimeForTrackReanalysis } from '@renderer/utils/trackReanalysisRuntimeGate'
 
-type TrackAnalysisDialogPurpose = 'reanalysis' | 'missing'
-type TrackAnalysisDialogResult = {
-  selection: TrackReanalysisUserSelection
-  analysisBpmRangeId?: AnalysisBpmRangePresetId
-  analysisGridMode?: AnalysisGridMode
-  keyDetectorMode?: KeyDetectorMode
-}
-
 const props = defineProps<{
   count: number
   lockedCount?: number
@@ -53,6 +54,7 @@ const props = defineProps<{
   canSelectStructureAlone: boolean
   purpose?: TrackAnalysisDialogPurpose
   initialBpmRangeId?: AnalysisBpmRangePresetId
+  initialConcurrencyMode?: AnalysisConcurrencyMode
   initialGridMode?: AnalysisGridMode
   initialKeyDetectorMode?: KeyDetectorMode
   confirmCallback?: (value: TrackAnalysisDialogResult) => void
@@ -74,6 +76,39 @@ const selectedBpmRangeId = ref<AnalysisBpmRangePresetId>(
 )
 const bpmRangeOptions = computed(() => buildAnalysisBpmRangeOptions(props.initialBpmRangeId))
 const selectedGridMode = ref<AnalysisGridMode>(normalizeAnalysisGridMode(props.initialGridMode))
+const devicePreview = ref<AnalysisDevicePreview>()
+watch(
+  () => selection.value.beatGrid,
+  async (enabled, _, onCleanup) => {
+    if (!enabled) return
+    devicePreview.value = undefined
+    let current = true
+    onCleanup(() => {
+      current = false
+    })
+    const preview = await previewAnalysisDevice()
+    if (current) devicePreview.value = preview
+  },
+  { immediate: true }
+)
+const deviceText = computed(() => {
+  const info = devicePreview.value
+  if (!info) return t('tracks.deviceChecking')
+  if (info.status === 'ready') return deviceDetail(info.device)
+  return t(info.status === 'missing' ? 'tracks.deviceMissing' : 'tracks.deviceCheckFailed')
+})
+const concurrencyMode = ref(normalizeAnalysisConcurrencyMode(props.initialConcurrencyMode))
+const concurrencyOptions = computed(() => [
+  { label: t('tracks.analysisSmooth'), value: 'smooth' },
+  { label: t('tracks.analysisPerformance'), value: 'performance' }
+])
+const concurrencyHint = computed(() => {
+  if (concurrencyMode.value === 'performance') return t('tracks.analysisPerformanceHint')
+  if (selection.value.beatGrid && selectedGridMode.value === 'dynamic') {
+    return t('tracks.analysisDynamicConcurrencyHint')
+  }
+  return t('tracks.analysisSmoothHint', { max: SMOOTH_ANALYSIS_LIMIT })
+})
 const gateBusy = ref(false)
 const gridModeAvailable = isDynamicAnalysisGridAvailable({ isDevelopment: import.meta.env.DEV })
 const gridModeOptions = computed(() =>
@@ -168,6 +203,7 @@ const confirm = async () => {
   closeWithAnimation(() =>
     props.confirmCallback?.({
       selection: next,
+      analysisConcurrencyMode: concurrencyMode.value,
       analysisBpmRangeId: next.beatGrid ? selectedBpmRangeId.value : undefined,
       analysisGridMode: next.beatGrid ? selectedGridMode.value : undefined,
       keyDetectorMode: next.key ? selectedKeyDetectorMode.value : undefined
@@ -318,6 +354,32 @@ onUnmounted(() => {
           </bubbleBoxTrigger>
         </div>
 
+        <div class="analysis-concurrency">
+          <span>{{ t('tracks.analysisConcurrencyLabel') }}</span>
+          <bubbleBoxTrigger :title="t('tracks.analysisConcurrencyHint')" :max-width="340">
+            <singleRadioGroup
+              v-model="concurrencyMode"
+              class="analysis-concurrency-options"
+              :aria-label="t('tracks.analysisConcurrencyLabel')"
+              :options="concurrencyOptions"
+              :disabled="gateBusy"
+              :option-font-size="13"
+            />
+          </bubbleBoxTrigger>
+          <div class="analysis-concurrency-hint" aria-live="polite">{{ concurrencyHint }}</div>
+          <div v-if="selection.beatGrid" class="analysis-device" role="status">
+            <span>{{ t('tracks.devicePreview') }}</span>
+            <span
+              :class="{
+                'device-warning':
+                  devicePreview &&
+                  (devicePreview.status !== 'ready' || devicePreview.device.backend === 'cpu')
+              }"
+              >{{ deviceText }}</span
+            >
+          </div>
+        </div>
+
         <div v-if="warning" class="analysis-warning" role="status">{{ warning }}</div>
       </div>
 
@@ -341,7 +403,7 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .track-reanalysis-dialog {
-  width: 416px;
+  width: 440px;
   display: flex;
   flex-direction: column;
   container-type: inline-size;
@@ -364,7 +426,7 @@ onUnmounted(() => {
 }
 .analysis-option {
   display: grid;
-  grid-template-columns: minmax(110px, 1fr) minmax(0, 1.6fr);
+  grid-template-columns: minmax(122px, 1fr) minmax(0, 2fr);
   align-items: start;
   gap: 4px 12px;
   padding: 6px 0 8px;
@@ -383,7 +445,7 @@ onUnmounted(() => {
 }
 .analysis-field {
   display: grid;
-  grid-template-columns: minmax(62px, 1fr) minmax(0, 1.65fr);
+  grid-template-columns: 68px minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   font-size: 12px;
@@ -398,10 +460,46 @@ onUnmounted(() => {
   color: var(--text-secondary);
   font-size: 12px;
 }
+.analysis-concurrency {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.analysis-concurrency .analysis-concurrency-options {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.analysis-concurrency-hint {
+  flex-basis: 100%;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
 .analysis-warning {
   margin-top: 8px;
   color: var(--warning-text);
   font-size: 12px;
+}
+.analysis-device {
+  display: flex;
+  gap: 8px;
+  flex-basis: 100%;
+  align-items: baseline;
+  padding-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  > span:first-child {
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+  .device-warning {
+    color: var(--warning-text);
+  }
 }
 @container (max-width: 340px) {
   .analysis-option {

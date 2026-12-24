@@ -1,4 +1,5 @@
 import ast
+import base64
 import contextlib
 import io
 import json
@@ -206,6 +207,25 @@ class AnalyzeWindowTests(unittest.TestCase):
         self.assertEqual(result[0]['status'], 'no-beats')
         self.assertEqual(result[0]['beatsAudioSec'], [])
         self.assertEqual(result[0]['downbeatsAudioSec'], [])
+
+    def test_interleaves_logits_without_thresholding_or_repeating_inference(self) -> None:
+        sample = dynamic_windows.pack_frame_logits([-25.0, -0.125, 2.0], [18.0, 0.0, 1.5])
+        self.assertEqual(list(sample), [0, 255, 127, 128, 144, 140])
+        payload = sample * 500
+        predict = mock.Mock(return_value=([0.5], [0.5], payload))
+        window = analyze_beat_windows(self._request(), frames(CHUNK_DURATION_SEC), predict)[0]
+        predict.assert_called_once()
+        self.assertEqual(base64.b64decode(window['frameLogits']), payload)
+        self.assertEqual(window['beatsAudioSec'], [120.5])
+
+    def test_rejects_invalid_frame_evidence(self) -> None:
+        with self.assertRaises(BeatWindowProtocolError):
+            dynamic_windows.pack_frame_logits([float('nan')], [0.0])
+        for payload in (bytes(3001), bytes(1500)):
+            with self.assertRaisesRegex(BeatWindowProtocolError, 'frame count'):
+                analyze_beat_windows(
+                    self._request(), frames(CHUNK_DURATION_SEC), lambda *_: ([], [], payload)
+                )
 
     def test_downbeats_without_beats_is_an_error(self) -> None:
         with self.assertRaises(BeatWindowProtocolError):

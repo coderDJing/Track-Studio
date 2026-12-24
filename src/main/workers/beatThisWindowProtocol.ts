@@ -6,6 +6,7 @@
  */
 
 import {
+  BEAT_THIS_FRAME_RATE,
   DYNAMIC_BEAT_GRID_POLICY,
   type DynamicBeatWindowEvidence
 } from '../../shared/dynamicBeatGridTypes'
@@ -243,13 +244,36 @@ export const normalizeBeatWindowEvidence = (
   }
   assertDownbeatsMatchBeats(downbeatsAudioSec, beatsAudioSec)
 
+  let frameLogits: Uint8Array | undefined
+  if (raw.frameLogits !== undefined) {
+    const encoded = raw.frameLogits
+    const frames = analyzedDurationSec * BEAT_THIS_FRAME_RATE
+    const invalid = () =>
+      beatThisWindowProtocolError(
+        'malformed-response',
+        `invalid frameLogits for ${request.windowId}`
+      )
+    if (typeof encoded !== 'string' || encoded.length > 4 * Math.ceil(((frames + 2) * 2) / 3)) {
+      throw invalid()
+    }
+    const bytes = Buffer.from(encoded, 'base64')
+    if (
+      bytes.length % 2 ||
+      Math.abs(bytes.length / 2 - frames) > 2 ||
+      bytes.toString('base64') !== encoded
+    ) {
+      throw invalid()
+    }
+    frameLogits = bytes
+  }
   return {
     windowId: request.windowId,
     startAudioSec: roundSeconds(startAudioSec),
     analyzedDurationSec: roundSeconds(analyzedDurationSec),
     status: normalizedStatus,
     beatsAudioSec,
-    downbeatsAudioSec
+    downbeatsAudioSec,
+    ...(frameLogits ? { frameLogits } : {})
   }
 }
 

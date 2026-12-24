@@ -61,6 +61,8 @@ const median = (values: readonly number[]): number => {
  * 进入审计计数，由调用方拒绝结果。
  */
 export const auditDynamicBeatGridRuntime = (params: {
+  continuous?: boolean
+  completeReview?: { maxTailBeats: number }
   lines: readonly SongBeatGridLineV2[]
   points: readonly DynamicFitPoint[]
   policy: DynamicBeatGridPolicy
@@ -147,7 +149,9 @@ export const auditDynamicBeatGridRuntime = (params: {
       if (
         !lastMatchedPoint ||
         distanceSec <= 0 ||
-        distanceSec > periodSec * policy.maxHeadTailExtrapolatedBeats ||
+        distanceSec >
+          periodSec *
+            (params.completeReview?.maxTailBeats ?? policy.maxHeadTailExtrapolatedBeats) ||
         periodSec <= 0
       ) {
         headTailInvalidCount += 1
@@ -183,22 +187,43 @@ export const auditDynamicBeatGridRuntime = (params: {
   let boundaryErrorMaxMs = 0
   for (let index = 1; index < lines.length; index += 1) {
     if (lines[index].clipIndex === lines[index - 1].clipIndex) continue
-    const leftPair = pairByLineIndex.get(index - 1)
+    let leftIndex = index - 1
+    // 连续段必须精确落在前段的下一拍。缺拍时还要从同一段内最近的
+    // 实测点复核整个间隔，不能跳过另一条变速边界去找证据。
+    if (params.continuous) {
+      const prev = lines[index - 1]
+      if (Math.abs(lines[index].sec - prev.sec - 60 / prev.bpm) > 0.00001) {
+        boundaryMismatchCount++
+        continue
+      }
+      while (
+        leftIndex > 0 &&
+        !pairByLineIndex.has(leftIndex) &&
+        lines[leftIndex - 1].clipIndex === prev.clipIndex
+      )
+        leftIndex--
+    }
+    const leftPair = pairByLineIndex.get(leftIndex)
     const rightPair = pairByLineIndex.get(index)
     if (!leftPair || !rightPair) {
       boundaryMismatchCount += 1
       continue
     }
-    const runtimeDelta = lines[index].sec - lines[index - 1].sec
+    const runtimeDelta = lines[index].sec - lines[leftIndex].sec
     const evidenceDelta = points[rightPair.pointIndex].timeSec - points[leftPair.pointIndex].timeSec
     const errorMs = Math.abs(runtimeDelta - evidenceDelta) * 1000
     if (errorMs > boundaryErrorMaxMs) boundaryErrorMaxMs = errorMs
-    const localPeriod = Math.min(60 / lines[index].bpm, 60 / lines[index - 1].bpm)
+    const localPeriod = params.continuous
+      ? ((index - leftIndex) * 60) / lines[index - 1].bpm
+      : Math.min(60 / lines[index].bpm, 60 / lines[index - 1].bpm)
+    // 跨缺拍段时，间隔是两个独立实测时间的差。两端各自仍受单拍误差限制，
+    // 且连续网格接缝仍需精确衔接。仅完整拍序复听允许两端误差方向相反。
+    const acrossGap = params.continuous && params.completeReview && index - leftIndex > 1
     if (
       runtimeDelta <= 0 ||
       runtimeDelta < localPeriod * 0.5 ||
       runtimeDelta > localPeriod * 2.5 ||
-      errorMs > policy.maxResidualMs
+      errorMs > policy.maxResidualMs * (acrossGap ? 2 : 1)
     ) {
       boundaryMismatchCount += 1
     }

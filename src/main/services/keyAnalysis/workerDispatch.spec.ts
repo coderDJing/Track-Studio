@@ -24,6 +24,13 @@ const createJob = (overrides: Partial<KeyAnalysisJob> = {}): KeyAnalysisJob => (
 })
 
 describe('buildKeyAnalysisWorkerMessage', () => {
+  it('只让性能优先的手动批次使用正常进程优先级', async () => {
+    const manual = createJob({ manualBatchIds: ['batch'] })
+    expect((await buildKeyAnalysisWorkerMessage(manual, true)).performanceMode).toBe(true)
+    expect((await buildKeyAnalysisWorkerMessage(manual, false)).performanceMode).toBe(false)
+    expect((await buildKeyAnalysisWorkerMessage(createJob(), true)).performanceMode).toBe(false)
+  })
+
   it('dispatches structure analysis and its timeline offset to a worker', async () => {
     const job = createJob({ needsBpm: false, needsStructure: true })
 

@@ -1,6 +1,23 @@
 use super::*;
 
 impl HorizontalBrowseTransportEngine {
+  // Loops use the original grid regardless of the sync half/double setting.
+  fn loop_beat_at_sec(&self, deck: DeckId, grid: BeatGridSnapshot, sec: f64) -> Option<f64> {
+    let state = self.deck(deck);
+    if state.rekordbox_beat_grid_entries.is_empty() && !state.dynamic_beat_grid.is_empty() {
+      return Self::dynamic_beat_distance_at_sec_with_multiplier(state, sec, 1.0);
+    }
+    Some((sec - grid.first_beat_sec) / grid.beat_sec)
+  }
+
+  fn loop_sec_at_beat(&self, deck: DeckId, grid: BeatGridSnapshot, beat: f64) -> Option<f64> {
+    let state = self.deck(deck);
+    if state.rekordbox_beat_grid_entries.is_empty() && !state.dynamic_beat_grid.is_empty() {
+      return Self::dynamic_sec_at_beat_distance_with_multiplier(state, beat, 1.0);
+    }
+    Some(grid.first_beat_sec + beat * grid.beat_sec)
+  }
+
   pub(super) fn sync_loop_range_for_deck(&mut self, deck: DeckId) -> bool {
     // Explicit ranges retain their audio positions when the beat grid is refreshed.
     if self.deck(deck).loop_exact_beat_sec.is_some() {
@@ -26,8 +43,14 @@ impl HorizontalBrowseTransportEngine {
       return false;
     };
     let duration_sec = Self::effective_track_end_sec(self.deck(deck)).unwrap_or(0.0);
-    let raw_start_sec = grid.first_beat_sec + start_beat_index as f64 * grid.beat_sec;
-    let raw_end_sec = raw_start_sec + beat_value.max(0.0) * grid.beat_sec;
+    let start = start_beat_index as f64;
+    let (Some(raw_start_sec), Some(raw_end_sec)) = (
+      self.loop_sec_at_beat(deck, grid, start),
+      self.loop_sec_at_beat(deck, grid, start + beat_value.max(0.0)),
+    ) else {
+      self.deactivate_loop(deck);
+      return false;
+    };
     let clamped_start_sec = if raw_end_sec <= 0.0 {
       0.0
     } else {
@@ -71,11 +94,13 @@ impl HorizontalBrowseTransportEngine {
       self.deactivate_loop(deck);
       return false;
     };
-    let beats_from_first = (anchor_sec - grid.first_beat_sec) / grid.beat_sec;
-    if !beats_from_first.is_finite() {
+    let Some(beats_from_first) = self
+      .loop_beat_at_sec(deck, grid, anchor_sec)
+      .filter(|beat| beat.is_finite() && anchor_sec.is_finite())
+    else {
       self.deactivate_loop(deck);
       return false;
-    }
+    };
     let start_beat_index =
       (beats_from_first + HORIZONTAL_BROWSE_LOOP_BEAT_INDEX_EPSILON).floor() as i32;
     {
@@ -193,8 +218,15 @@ impl HorizontalBrowseTransportEngine {
       self.deactivate_loop(deck);
       return false;
     }
-    let start_beat_index = ((start_sec - grid.first_beat_sec) / grid.beat_sec).round() as i32;
-    let raw_beat_value = duration_sec / grid.beat_sec;
+    let (Some(start_beat), Some(end_beat)) = (
+      self.loop_beat_at_sec(deck, grid, start_sec),
+      self.loop_beat_at_sec(deck, grid, end_sec),
+    ) else {
+      self.deactivate_loop(deck);
+      return false;
+    };
+    let start_beat_index = start_beat.round() as i32;
+    let raw_beat_value = end_beat - start_beat;
     if !raw_beat_value.is_finite() || raw_beat_value <= 0.0 {
       self.deactivate_loop(deck);
       return false;

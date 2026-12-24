@@ -30,8 +30,9 @@ import {
   type KeyAnalysisEnqueueOptions
 } from './queueJobOptions'
 import { normalizeKeyAnalysisTargets } from './analysisTargets'
+import { getAnalysisWorkerCapacity } from './analysisResources'
 import { KeyAnalysisGridRequestTracker } from './gridRequestTracking'
-import { DynamicGridSingleFlight, isDynamicGridHeavyJob } from './dynamicGridScheduler'
+import { createGridDispatchFilter } from './dynamicGridScheduler'
 import { getEstimatedAnalysisDurationSec, getKeyAnalysisStageTimeoutMs } from './jobTimeoutPolicy'
 import { log } from '../../log'
 import store from '../../store'
@@ -43,7 +44,6 @@ import { normalizeKeyDetectorMode } from '../../../shared/keyDetectorMode'
 import { resolveAnalysisBpmRange } from '../../../shared/analysisBpmRange'
 import {
   BACKGROUND_MAX_INFLIGHT,
-  KEY_ANALYSIS_WORKER_MAX,
   normalizePath,
   type KeyAnalysisAudioProbe,
   type DoneEntry,
@@ -77,7 +77,6 @@ export class KeyAnalysisQueue {
   private doneByPath = new Map<string, DoneEntry>()
   private failedByPath = new Map<string, KeyAnalysisFailureRecord>()
   private gridRequests = new KeyAnalysisGridRequestTracker()
-  private dynamicGridScheduler = new DynamicGridSingleFlight()
   private failureProbeInFlight = new Set<string>()
   private probeCache = new Map<
     string,
@@ -97,6 +96,8 @@ export class KeyAnalysisQueue {
   private workerPool: KeyAnalysisWorkerPool
   private failureTracker: KeyAnalysisFailureTracker
   private globalConcurrencyLimit = 1
+  private gridConcurrencyLimit = getAnalysisWorkerCapacity()
+  private parallelDynamic = false
   private readonly deferredHelpers = {
     nextJobId: () => ++this.nextJobId,
     isHigherPriority: isHigherKeyAnalysisPriority,
@@ -123,7 +124,7 @@ export class KeyAnalysisQueue {
 
   /** workerCount 是所有任务共享的全局并发上限。 */
   constructor(workerCount: number, events: EventEmitter) {
-    const count = Math.max(1, Math.min(workerCount, KEY_ANALYSIS_WORKER_MAX))
+    const count = Math.max(1, Math.min(workerCount, getAnalysisWorkerCapacity()))
     this.globalConcurrencyLimit = count
     this.events = events
     this.persistence = createKeyAnalysisPersistence({
@@ -238,13 +239,20 @@ export class KeyAnalysisQueue {
   }
 
   /** 缩容等待当前任务自然结束；扩容立即补充可复用 worker。 */
-  setGlobalConcurrency(targetCount: number) {
-    const clamped = Math.max(1, Math.min(targetCount, KEY_ANALYSIS_WORKER_MAX))
+  setGlobalConcurrency(targetCount: number, gridLimit = targetCount, parallelDynamic = false) {
+    const gridIncreased =
+      gridLimit > this.gridConcurrencyLimit || (parallelDynamic && !this.parallelDynamic)
+    this.gridConcurrencyLimit = gridLimit
+    this.parallelDynamic = parallelDynamic
+    const clamped = Math.max(1, Math.min(targetCount, getAnalysisWorkerCapacity()))
     this.globalConcurrencyLimit = clamped
     const current = this.workers.length
     const retiringCount = this.retiringWorkers.size
     const effectiveCurrent = current - retiringCount
-    if (clamped === effectiveCurrent) return
+    if (clamped === effectiveCurrent) {
+      if (gridIncreased) this.drain()
+      return
+    }
 
     if (clamped > effectiveCurrent) {
       let toAdd = clamped - effectiveCurrent
@@ -541,7 +549,6 @@ export class KeyAnalysisQueue {
     for (const [worker, jobId] of Array.from(this.busy.entries())) {
       const job = this.inFlight.get(jobId)
       if (!job || !normalizedPaths.has(job.normalizedPath)) continue
-      this.dynamicGridScheduler.release(job.jobId)
       if (job.source === 'background') {
         this.background.unmarkProcessing(job.jobId)
       }
@@ -619,7 +626,6 @@ export class KeyAnalysisQueue {
       if (job?.source === 'background') {
         this.background.unmarkProcessing(job.jobId)
       }
-      this.dynamicGridScheduler.release(jobId)
       this.markExpectedWorkerTermination(worker, 'library-merge-cancel')
       terminations.push(
         this.terminateWorker(worker, () => {
@@ -745,14 +751,24 @@ export class KeyAnalysisQueue {
   }
 
   private popNextJob(): KeyAnalysisJob | null {
-    const job =
-      this.pendingHigh.shift() ||
-      this.pendingMedium.shift() ||
-      this.pendingLow.shift() ||
-      this.pendingBackground.shift()
-    if (!job) return null
-    this.pendingByPath.delete(job.normalizedPath)
-    return job
+    const eligible = createGridDispatchFilter(
+      this.inFlight.values(),
+      this.gridConcurrencyLimit,
+      this.parallelDynamic
+    )
+    for (const list of [
+      this.pendingHigh,
+      this.pendingMedium,
+      this.pendingLow,
+      this.pendingBackground
+    ]) {
+      const index = list.findIndex(eligible)
+      if (index < 0) continue
+      const [job] = list.splice(index, 1)
+      this.pendingByPath.delete(job.normalizedPath)
+      return job
+    }
+    return null
   }
 
   private hasForegroundWork(): boolean {
@@ -857,7 +873,6 @@ export class KeyAnalysisQueue {
     if (this.busy.get(worker) !== job.jobId) return
     if (progress.stage === 'job-done' || progress.stage === 'job-error') {
       this.clearJobTimeout(job.jobId)
-      this.dynamicGridScheduler.release(job.jobId)
       // 正常结算后不再需要抢占恢复快照，避免影响该路径后续独立请求的默认模式。
       this.gridRequests.clearRestore(job.normalizedPath)
       return
@@ -884,9 +899,24 @@ export class KeyAnalysisQueue {
     })
   }
 
+  private finishSkippedJob(worker: Worker, job: KeyAnalysisJob) {
+    this.gridRequests.clearRestore(job.normalizedPath)
+    this.events.emit('analysis-job-skipped', {
+      filePath: job.filePath,
+      manualBatchIds: job.manualBatchIds
+    })
+    if (!this.isCurrentWorkerJob(worker, job)) return
+    this.inFlight.delete(job.jobId)
+    this.busy.delete(worker)
+    if (this.activeByPath.get(job.normalizedPath) === job) {
+      this.activeByPath.delete(job.normalizedPath)
+    }
+    this.releaseWorkerAfterSkippedJob(worker)
+    this.drain()
+  }
+
   /** 按优先级分配任务，同时限制后台任务占用的 worker 数量。 */
   private drain() {
-    this.dynamicGridScheduler.releaseIfInactive((jobId) => this.inFlight.has(jobId))
     this.deferred.promote(
       (normalizedPath) =>
         this.activeByPath.has(normalizedPath) || this.pendingByPath.has(normalizedPath),
@@ -895,8 +925,6 @@ export class KeyAnalysisQueue {
     this.failureTracker.cleanupStaleFailures()
     this.failureTracker.cleanupStaleProbeCache()
     this.cleanupStaleJobTimeouts()
-    // 本轮被全局单飞挡下的 Dynamic 任务先挪出队列，避免阻塞同轮其它任务。
-    const heldDynamicJobs: KeyAnalysisJob[] = []
     while (this.idle.length > 0) {
       if (this.busy.size >= this.globalConcurrencyLimit) break
       const hasForegroundPending =
@@ -922,12 +950,6 @@ export class KeyAnalysisQueue {
         this.idle.push(worker)
         break
       }
-      // 全局只允许一个 Dynamic 重任务真正开始（此检查在预解码之前）；等待者仍可取消。
-      if (isDynamicGridHeavyJob(job) && !this.dynamicGridScheduler.tryAcquire(job.jobId)) {
-        heldDynamicJobs.push(job)
-        this.idle.push(worker)
-        continue
-      }
       this.busy.set(worker, job.jobId)
       this.inFlight.set(job.jobId, job)
       this.activeByPath.set(job.normalizedPath, job)
@@ -936,21 +958,8 @@ export class KeyAnalysisQueue {
         const ready = !isAnalysisLocked(job.filePath) && (await this.persistence.prepareJob(job))
         if (!this.isCurrentWorkerJob(worker, job)) return
         if (!ready) {
-          this.dynamicGridScheduler.release(job.jobId)
           this.emitCachedEnergyIfVisible(job)
-          this.gridRequests.clearRestore(job.normalizedPath)
-          this.events.emit('analysis-job-skipped', {
-            filePath: job.filePath,
-            manualBatchIds: job.manualBatchIds
-          })
-          if (!this.isCurrentWorkerJob(worker, job)) return
-          this.inFlight.delete(job.jobId)
-          this.busy.delete(worker)
-          if (this.activeByPath.get(job.normalizedPath) === job) {
-            this.activeByPath.delete(job.normalizedPath)
-          }
-          this.releaseWorkerAfterSkippedJob(worker)
-          this.drain()
+          this.finishSkippedJob(worker, job)
           return
         }
         // 同一动态网格任务只运行明确请求的分析目标。
@@ -960,20 +969,7 @@ export class KeyAnalysisQueue {
             ? this.failureTracker.getFailureCooldownRecord(job)
             : null
         if (coolingRecord) {
-          this.dynamicGridScheduler.release(job.jobId)
-          this.gridRequests.clearRestore(job.normalizedPath)
-          this.events.emit('analysis-job-skipped', {
-            filePath: job.filePath,
-            manualBatchIds: job.manualBatchIds
-          })
-          if (!this.isCurrentWorkerJob(worker, job)) return
-          this.inFlight.delete(job.jobId)
-          this.busy.delete(worker)
-          if (this.activeByPath.get(job.normalizedPath) === job) {
-            this.activeByPath.delete(job.normalizedPath)
-          }
-          this.releaseWorkerAfterSkippedJob(worker)
-          this.drain()
+          this.finishSkippedJob(worker, job)
           return
         }
         if (job.source === 'background') {
@@ -1001,15 +997,15 @@ export class KeyAnalysisQueue {
           elapsedMs: 0
         }
         this.scheduleJobTimeout(worker, job, 'job-received')
-        const workerMessage = await buildKeyAnalysisWorkerMessage(job)
+        const workerMessage = await buildKeyAnalysisWorkerMessage(
+          job,
+          store.settingConfig.analysisConcurrencyMode === 'performance'
+        )
         if (this.isCurrentWorkerJob(worker, job)) worker.postMessage(workerMessage)
       })().catch((error) => {
         if (this.isCurrentWorkerJob(worker, job))
           void this.workerPool.failDispatch(worker, job, error)
       })
-    }
-    for (const heldJob of heldDynamicJobs.reverse()) {
-      this.addPending(heldJob, true)
     }
     if (this.isIdle()) {
       this.background.scheduleBackgroundScan()

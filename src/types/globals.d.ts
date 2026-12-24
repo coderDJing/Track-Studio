@@ -8,6 +8,7 @@ import type { SongBeatGridMapV2 } from '../shared/songBeatGridMapV2'
 import type { SongBeatGridQuality } from '../shared/beatGridQuality'
 import type { PlaybackRangeMode, PlaybackRangeSectionMatchMode } from '../shared/playbackRange'
 import type { AnalysisBpmRangePresetId } from '../shared/analysisBpmRange'
+import type { AnalysisConcurrencyMode } from '../shared/analysisConcurrencyMode'
 import type { AnalysisGridMode } from '../shared/analysisGridMode'
 import type { KeyDetectorMode } from '../shared/keyDetectorMode'
 import type { TrackReanalysisUserSelection } from '../shared/trackReanalysisSelection'
@@ -779,6 +780,8 @@ interface ISettingConfig {
   showIdleAnalysisStatus?: boolean
   // Beat This BPM 候选范围；用户选择的范围决定半速/倍速解释。
   analysisBpmRange?: AnalysisBpmRangePresetId
+  // 手动批量分析共享的并发模式，默认流畅优先。
+  analysisConcurrencyMode?: AnalysisConcurrencyMode
   // 网格分析模式：normal（现有 120 秒固定网格，默认）/ dynamic（全曲分段网格，实验）。
   analysisGridMode?: AnalysisGridMode
   // 调性检测算法：template（模板匹配，默认）/ neural（神经网络）。

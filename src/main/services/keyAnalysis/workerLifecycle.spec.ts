@@ -201,6 +201,59 @@ describe('analysis worker lifecycle', () => {
     expect(deps.workers).toHaveLength(1)
   })
 
+  it('counts an unresolved scan once for throughput and once as a batch failure', async () => {
+    const { deps, begin, progress } = createHarness(keyAnalysisEvents)
+    const { worker, job } = begin(1)
+    const { batchId } = enqueueManualKeyAnalysisBatch([job.filePath], {
+      analysisGridMode: 'dynamic'
+    })
+    job.analysisGridMode = 'dynamic'
+    job.needsBpm = true
+    job.manualBatchIds = [batchId]
+    const batchEnd = vi.fn()
+    const sample = vi.fn()
+    keyAnalysisEvents.on('manual-batch-end', batchEnd)
+    keyAnalysisEvents.on('analysis-manual-sample', sample)
+    try {
+      worker.emit('message', {
+        jobId: job.jobId,
+        progress: { stage: 'job-done', elapsedMs: 1000 }
+      })
+      expect(batchEnd).not.toHaveBeenCalled()
+      expect(sample).not.toHaveBeenCalled()
+      const reason = 'downbeat-phase-conflict:20/40'
+      worker.emit('message', {
+        jobId: job.jobId,
+        result: {
+          bpmError: `dynamic-grid unresolved: ${reason}`,
+          dynamicGridOutcome: { status: 'unresolved', reason }
+        }
+      })
+      await vi.waitFor(() => expect(deps.inFlight.size).toBe(0))
+      expect(progress).toHaveBeenCalledTimes(1)
+      expect(sample).toHaveBeenCalledTimes(1)
+      expect(deps.onJobSuccess).not.toHaveBeenCalled()
+      expect(batchEnd).toHaveBeenCalledTimes(1)
+      expect(batchEnd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          batchId,
+          total: 1,
+          failed: 1,
+          failedItems: [
+            {
+              filePath: expect.stringContaining('track-1.wav'),
+              detail: `bpm: dynamic-grid unresolved: ${reason}`
+            }
+          ]
+        })
+      )
+    } finally {
+      keyAnalysisEvents.off('manual-batch-end', batchEnd)
+      keyAnalysisEvents.off('analysis-manual-sample', sample)
+      keyAnalysisEvents.off('analysis-stage-update', progress)
+    }
+  })
+
   it('settles all seven timed-out tracks and releases their progress and batch ownership', () => {
     const { deps, begin, progress } = createHarness(keyAnalysisEvents)
     const batchProgress = vi.fn()

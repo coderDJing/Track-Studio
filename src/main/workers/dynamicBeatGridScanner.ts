@@ -5,6 +5,7 @@ import {
   type DynamicBeatWindowEvidence
 } from '../../shared/dynamicBeatGridTypes'
 import { createDynamicBeatGridWindowPlan } from '../../shared/dynamicBeatGridAnalysis'
+import { measureStereoOnsets, ONSET_RATE } from '../../shared/dynamicBeatGridOnsets'
 import type { BeatThisWindowSession, BeatThisWindowSessionOptions } from './beatThisAnalyzer'
 import { resolveWindowRequestTimeoutMs, MIN_WINDOW_DURATION_SEC } from './beatThisWindowProtocol'
 
@@ -802,8 +803,30 @@ export const scanDynamicBeatGrid = async (
         })
         assertEvidenceMatchesPlan({ evidence, chunk: { ...chunk, windows: plannedWindows } })
         sidecarPid = session.pid ?? sidecarPid
-        for (const item of evidence) {
-          evidenceById.set(item.windowId, item)
+        const raw = decoded.pcmData
+        const pcm = raw.byteOffset % 4 === 0 ? raw : Buffer.from(raw)
+        const onsets =
+          channels === 2 && evidence.some((w) => w.frameLogits)
+            ? measureStereoOnsets(
+                new Float32Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 4)),
+                sampleRate
+              )
+            : undefined
+        for (const observed of evidence) {
+          // 桥接层按整采样帧返回时长。只对齐曲尾四舍五入多出的半帧以内，
+          // 更大的越界仍由窗口证据校验拒绝，实际缺少的音频也不补长。
+          const remaining = options.durationAudioSec - observed.startAudioSec
+          const overrun = observed.analyzedDurationSec - remaining
+          const item =
+            overrun > 0 && overrun <= 0.5 / sampleRate + PLAN_EPSILON_SEC
+              ? { ...observed, analyzedDurationSec: roundSec(remaining) }
+              : observed
+          const start = Math.round((item.startAudioSec - chunk.startAudioSec) * ONSET_RATE)
+          const end = start + Math.round(item.analyzedDurationSec * ONSET_RATE)
+          evidenceById.set(
+            item.windowId,
+            onsets ? { ...item, onsetStrength: onsets.subarray(start, end) } : item
+          )
         }
         completedWindows += chunk.windows.length
         lastProgressAt = now()

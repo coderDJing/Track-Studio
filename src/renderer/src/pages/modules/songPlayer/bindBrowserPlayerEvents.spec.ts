@@ -86,6 +86,25 @@ it.each([
   }
 )
 
+it('只把手动跳转通知给分析调度', () => {
+  setActivePinia(createPinia())
+  const runtime = useRuntimeStore()
+  const send = vi.fn()
+  vi.stubGlobal('window', { electron: { ipcRenderer: { send } } })
+  runtime.playingData.playingSong = { filePath: 'song.wav' } as ISongInfo
+  const cleanup = bind(runtime, {})
+  const seeked = mocks.listeners.get('seeked')
+  if (typeof seeked !== 'function') throw new Error('Missing seek handler')
+  seeked({ time: 5, manual: false })
+  expect(send).not.toHaveBeenCalled()
+  seeked({ time: 30, manual: true })
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    'player:foreground-activity',
+    expect.objectContaining({ state: 'seek', filePath: 'song.wav' })
+  )
+  cleanup()
+})
+
 it('checks playback ranges without a visible clock and ignores finish during a song switch', () => {
   setActivePinia(createPinia())
   const runtime = useRuntimeStore()

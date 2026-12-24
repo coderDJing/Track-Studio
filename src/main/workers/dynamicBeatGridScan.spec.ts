@@ -112,6 +112,22 @@ const scan = (
 }
 
 describe('dynamic grid window planning', () => {
+  it('accounts for half a sample of rounding at EOF without masking longer overshoots', async () => {
+    const run = async (tail: number) => {
+      const { run } = scan({
+        durationAudioSec: 18.216,
+        sampleRate: 44100,
+        decodedFactory: (request) => decodeFrames(request, 803326 / 44100),
+        overrideEvidence: (_, evidence) =>
+          evidence.map((item) => ({ ...item, analyzedDurationSec: tail }))
+      })
+      return (await run).windows[0].analyzedDurationSec
+    }
+    expect(await run(18.216009)).toBe(18.216)
+    expect(await run(18.21603)).toBe(18.21603)
+    expect(await run(18.21599)).toBe(18.21599)
+  })
+
   it('plans absolute coarse windows with 30s length and 15s step', () => {
     const windows = planCoarseBeatWindows(100)
 

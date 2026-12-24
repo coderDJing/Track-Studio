@@ -58,7 +58,7 @@ export const bindBrowserPlayerEvents = (params: BrowserPlayerEventParams) => {
 
   const disposers: Array<() => void> = []
 
-  const sendPlaybackActivity = (state: 'play' | 'pause', filePath: string) => {
+  const sendPlaybackActivity = (state: 'play' | 'pause' | 'seek', filePath: string) => {
     if (!filePath) return
     window.electron.ipcRenderer.send(PLAYER_FOREGROUND_ACTIVITY_CHANNEL, {
       state,
@@ -153,7 +153,10 @@ export const bindBrowserPlayerEvents = (params: BrowserPlayerEventParams) => {
   player.on('seekstart', onSeekStart)
   disposers.push(() => player.off('seekstart', onSeekStart))
 
-  const onSeeked = syncManualSeekState
+  const onSeeked = (event: { time: number; manual: boolean }) => {
+    syncManualSeekState(event)
+    if (event.manual) sendPlaybackActivity('seek', runtime.playingData.playingSong?.filePath || '')
+  }
   player.on('seeked', onSeeked)
   disposers.push(() => player.off('seeked', onSeeked))
 

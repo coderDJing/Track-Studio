@@ -7,10 +7,12 @@ import {
   getPreferredAnalysisRuntimeDownloadInfo
 } from '../services/analysisRuntimeDownload'
 import mainWindow from '../window/mainWindow'
+import { getAnalysisDevicePreview } from '../services/analysisDevicePreview'
 
 const ANALYSIS_RUNTIME_CLEAR_PROGRESS_ID = 'analysis-runtime.clear-local'
 
 export function registerAnalysisRuntimeHandlers() {
+  ipcMain.handle('analysis-runtime:preview-device', () => getAnalysisDevicePreview())
   ipcMain.handle('analysis-runtime:get-status', async (_event, feature: unknown) => {
     return {
       preferred: await getPreferredAnalysisRuntimeDownloadInfo(

@@ -30,6 +30,15 @@ export const resolveBeatGridQualityBadge = (
   if (!song || !quality || isGridReviewed(song, quality)) return null
   // 列表里只有一个圆点，气泡文字必须自带「这是什么」的说明，否则用户
   // 只看到一个颜色，却不知道它代表什么。
+  if (quality.reason === 'downbeat' || quality.reason === 'pulse') {
+    return {
+      badgeText: t('tracks.beatGridListenAgain'),
+      detailText:
+        quality.reason === 'downbeat'
+          ? t('tracks.beatGridDownbeatReview')
+          : t('tracks.beatGridPulseReview')
+    }
+  }
   const label = t('tracks.beatGridQualityLabel')
   if (quality.reason === 'degraded') {
     return {

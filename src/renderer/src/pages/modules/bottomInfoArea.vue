@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import type { FingerprintSummary } from '@shared/fingerprints'
+import type { AnalysisDevice } from '@shared/analysisDevice'
+import { deviceLabel, deviceDetail } from '@renderer/utils/analysisDeviceUi'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { fingerprintErrorLabel } from '@renderer/utils/fingerprintUi'
 import type { AudioConversionReceipt } from '@shared/audioConversion'
 import { rendererFilePathKey } from '@renderer/utils/filePathComparison'
@@ -35,6 +38,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
 type ProgressPayload = {
+  analysisDevices?: AnalysisDevice[]
   id?: string
   titleKey?: string
   now?: number
@@ -48,6 +52,7 @@ type ProgressPayload = {
 }
 
 type Task = {
+  analysisDevices?: AnalysisDevice[]
   id: string // group id
   titleKey: string // latest phase key
   title: string
@@ -280,6 +285,7 @@ const applyProgressPayload = (payload: ProgressPayload) => {
   const idx = tasks.value.findIndex((t) => t.id === id)
   if (idx === -1) {
     tasks.value.push({
+      analysisDevices: payload.analysisDevices,
       id,
       titleKey,
       title: t(titleKey),
@@ -297,6 +303,7 @@ const applyProgressPayload = (payload: ProgressPayload) => {
     })
   } else {
     const task = tasks.value[idx]
+    if (payload.analysisDevices) task.analysisDevices = payload.analysisDevices
     task.titleKey = titleKey
     task.title = t(titleKey)
     updateTaskProgress(task, nowNum, total)
@@ -1001,6 +1008,15 @@ onBeforeUnmount(() => {
         </div>
         <div class="label">
           {{ task.title }}
+          <bubbleBoxTrigger
+            v-if="task.analysisDevices?.length"
+            tag="span"
+            :title="task.analysisDevices.map(deviceDetail).join(' / ')"
+            :max-width="340"
+            class="task-device"
+            :class="{ 'has-cpu': task.analysisDevices.some((d) => d.backend === 'cpu') }"
+            >· {{ task.analysisDevices.map(deviceLabel).join(' + ') }} ·</bubbleBoxTrigger
+          >
           <span v-show="!task.noNum && !isBpmFixInactive(task)"
             >{{ task.now }} / {{ task.total }}</span
           >

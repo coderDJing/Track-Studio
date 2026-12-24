@@ -7,6 +7,7 @@ global arbitration used by ``analyze_pcm``.
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import numbers
@@ -14,6 +15,7 @@ import sys
 from typing import Any, Callable
 
 PROTOCOL_VERSION = 1
+WindowPrediction = tuple[Any, Any] | tuple[Any, Any, bytes]
 COMMAND_TYPE = "analyze_beat_windows"
 RESULT_TYPE = "beat-windows-result"
 
@@ -41,6 +43,16 @@ PCM_DURATION_TOLERANCE_SEC = 0.05
 
 class BeatWindowProtocolError(ValueError):
     """Raised when a dynamic window request or its evidence is malformed."""
+
+
+def pack_frame_logits(beat: Any, downbeat: Any) -> bytes:
+    """50 Hz interleaved logits. Keep weak peaks and differences near saturation."""
+    import numpy as np
+
+    frames = np.stack((beat, downbeat), axis=1)
+    if frames.ndim != 2 or not np.isfinite(frames).all():
+        raise BeatWindowProtocolError("invalid beat frame logits")
+    return np.clip(np.rint(frames * 8) + 128, 0, 255).astype(np.uint8).tobytes()
 
 
 def _require_number(value: Any, field: str, *, minimum: float | None = None) -> float:
@@ -298,7 +310,7 @@ def validate_response_size(payload: dict[str, Any]) -> int:
 def analyze_beat_windows(
     request: dict[str, Any],
     signal: Any,
-    predict_window: Callable[[Any, float], tuple[Any, Any]],
+    predict_window: Callable[[Any, float], WindowPrediction],
     progress: Callable[[int, int], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Infer every requested window exactly once and return absolute evidence.
@@ -341,7 +353,8 @@ def analyze_beat_windows(
 
         window_origin_audio_sec = chunk_start_audio_sec + start_frame / float(sample_rate)
         window_signal = _slice_frames(signal, start_frame, end_frame)
-        raw_beats, raw_downbeats = predict_window(window_signal, window_duration_sec)
+        prediction = predict_window(window_signal, window_duration_sec)
+        raw_beats, raw_downbeats = prediction[:2]
         beats = _absolute_times(
             raw_beats,
             f"windows[{index}].beats",
@@ -376,6 +389,11 @@ def analyze_beat_windows(
                 "downbeatsAudioSec": downbeats,
             }
         )
+        if len(prediction) == 3:
+            frames = prediction[2]
+            if len(frames) % 2 or abs(len(frames) / 2 - window_duration_sec * 50) > 2:
+                raise BeatWindowProtocolError(f"windows[{index}] frame count mismatch")
+            results[-1]["frameLogits"] = base64.b64encode(frames).decode("ascii")
         if progress is not None:
             progress(index + 1, len(windows))
 
@@ -407,7 +425,7 @@ def handle_analyze_beat_windows_command(
     *,
     read_exact: Callable[[int], bytes],
     decode_signal: Callable[[bytes, int], Any],
-    predict_beats: Callable[[Any, int], tuple[Any, Any]],
+    predict_beats: Callable[[Any, int], WindowPrediction],
     emit: Callable[[dict[str, Any]], None],
     progress: Callable[[int, int], None] | None = None,
 ) -> bool:

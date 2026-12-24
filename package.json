@@ -1,6 +1,6 @@
 {
   "name": "frkb",
-  "version": "2.0.3-rc.202612241132",
+  "version": "2.0.3-rc.202612241544",
   "packageManager": "pnpm@9.15.9",
   "description": "Track Studio — Rapid Audio Organization Tool",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -32,6 +32,10 @@
       {
         "from": "scripts/beat_this_bridge.py",
         "to": "demucs/bootstrap/beat_this_bridge.py"
+      },
+      {
+        "from": "scripts/beat_this_device.py",
+        "to": "demucs/bootstrap/beat_this_device.py"
       },
       {
         "from": "scripts/beat_this_dynamic_windows.py",

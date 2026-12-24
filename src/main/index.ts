@@ -118,6 +118,8 @@ import fs from 'fs-extra'
 import {
   keyAnalysisEvents,
   isKeyAnalysisForegroundBusy,
+  notifyTransportActivity,
+  refreshKeyAnalysisConcurrency,
   startKeyAnalysisBackground,
   type KeyAnalysisBackgroundStatus
 } from './services/keyAnalysisQueue'
@@ -320,7 +322,10 @@ if (is.dev && devInstanceLock?.isPrimaryInstance && devRuntime?.userDataDir) {
 // 开发模式保留项目根目录的诊断日志，避免上报成功后清掉复现现场。
 if (gotTheLock && !is.dev) errorReport.setup(app.getVersion())
 registerWhatsNewHandlers()
-registerPlaybackForegroundActivityHandlers()
+registerPlaybackForegroundActivityHandlers({
+  onPlaybackChange: refreshKeyAnalysisConcurrency,
+  onTransportActivity: notifyTransportActivity
+})
 registerLibraryMergeHandlers()
 registerLibraryRelocateHandlers()
 registerLibrarySetupHandlers()

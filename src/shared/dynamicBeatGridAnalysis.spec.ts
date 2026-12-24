@@ -218,6 +218,256 @@ describe('createDynamicBeatGridWindowPlan', () => {
   })
 })
 
+describe('Dynamic window consensus and beat numbering', () => {
+  const durationAudioSec = 180
+  const plan = createDynamicBeatGridWindowPlan(durationAudioSec)
+  const steady = () => buildPeriodBeats(durationAudioSec, () => 0.5, 0)
+
+  it('merges competing window-edge detections without shifting the rest of the song', () => {
+    const windows = buildEvidence(steady(), plan)
+    const beats = windows[4].beatsAudioSec
+    beats[1] = 60.38
+    beats[3] = 61.32
+    const input = { windows, durationAudioSec }
+    const original = structuredClone(input)
+    const success = expectSuccess(analyzeDynamicBeatGridEvidence(input))
+    expect(input).toEqual(original)
+    expect(success.metrics.extraBeatCount).toBe(2)
+    expect(success.metrics.runtimeLineCount).toBe(360)
+    expect(success.metrics.runtimeDownbeatMismatchCount).toBe(0)
+    expect(success.beatGridMap.clips[0].bpm).toBeCloseTo(120, 5)
+    expect(analyzeDynamicBeatGridEvidence({ ...input, windows: [...windows].reverse() })).toEqual(
+      success
+    )
+  })
+
+  it('uses both sides of a short glitch while retaining a later tempo change', () => {
+    const entries = buildPeriodBeats(durationAudioSec, (sec) => (sec < 90 ? 0.5 : 0.45))
+    const windows = buildEvidence(entries, plan)
+    windows[2].beatsAudioSec.push(39.8)
+    windows[2].beatsAudioSec.sort((a, b) => a - b)
+    const success = expectSuccess(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }))
+    expect(success.status).toBe('dynamic')
+    expect(success.metrics.extraBeatCount).toBe(1)
+    expect(success.metrics.runtimeLineCount).toBe(entries.length)
+    expect(success.beatGridMap.clips.map((clip) => clip.bpm)).toEqual([120, 133.333333])
+  })
+
+  it('rejects a train of phantom peaks in one scan when two other windows agree', () => {
+    const windows = buildEvidence(steady(), [
+      ...plan,
+      { windowId: 'refine', startAudioSec: 34, durationSec: 10 }
+    ])
+    // 粗扫与精扫中有两窗均给出连续的 120 BPM。第三窗连续多报了 9 个拍点。
+    const noisy = windows.find((w) => w.windowId === plan[2].windowId)!
+    for (let i = 0; i < 9; i++) noisy.beatsAudioSec.push(36.14 + 0.5 * i)
+    noisy.beatsAudioSec.sort((a, b) => a - b)
+    const success = expectSuccess(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }))
+    expect(success.metrics.runtimeLineCount).toBe(360)
+    expect(success.metrics.runtimeUnmatchedLineCount).toBe(0)
+    expect(success.metrics.runtimeDownbeatMismatchCount).toBe(0)
+  })
+
+  it('retains a genuine last beat and discards a peak clipped from beyond the audio end', () => {
+    const entries = steady().map((b) => ({ ...b, timeSec: b.timeSec + 0.02 }))
+    const valid = expectSuccess(analyzeEntries(entries, durationAudioSec))
+    const clipped = expectSuccess(
+      analyzeEntries(
+        [...entries, { ordinal: entries.length, timeSec: durationAudioSec - 0.01 }],
+        durationAudioSec
+      )
+    )
+    expect(clipped.metrics.extraBeatCount).toBe(1)
+    expect(clipped.beatGridMap).toEqual(valid.beatGridMap)
+    expect(valid.metrics.runtimeMatchedBeatCount).toBe(entries.length)
+  })
+
+  it('keeps an extra beat confirmed by both windows for the audit to reject', () => {
+    const windows = buildEvidence(steady(), plan)
+    for (const i of [1, 2]) {
+      windows[i].beatsAudioSec.push(39.8)
+      windows[i].beatsAudioSec.sort((a, b) => a - b)
+    }
+    expect(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }).status).toBe('unresolved')
+  })
+
+  it('does not hide repeated single-window errors beyond the shared correction budget', () => {
+    const windows = buildEvidence(steady(), plan)
+    for (const window of windows.slice(1)) {
+      window.beatsAudioSec[1] -= 0.12
+    }
+    expect(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }).status).toBe('unresolved')
+  })
+
+  it('removes redundant third beats even when the first downbeat is not beat zero', () => {
+    const windows = buildEvidence(steady(), plan)
+    for (const w of windows) {
+      w.downbeatsAudioSec = w.beatsAudioSec.filter(
+        (t) => t % 2 === 0.5 || (t % 2 === 1.5 && t < 80)
+      )
+    }
+    const success = expectSuccess(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }))
+    expect(success.beatGridMap.clips[0].downbeatBeatOffset).toBe(1)
+    expect(success.metrics.runtimeDownbeatMismatchCount).toBe(0)
+  })
+
+  it('refuses to guess the first beat if every other beat has equal support', () => {
+    const windows = buildEvidence(steady(), plan)
+    for (const w of windows)
+      w.downbeatsAudioSec = w.beatsAudioSec.filter((t) => Number.isInteger(t))
+    expect(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec })).toMatchObject({
+      status: 'unresolved',
+      reason: expect.stringContaining('downbeat-phase-conflict')
+    })
+  })
+
+  it('accounts for an isolated tail detection without changing interior beats', () => {
+    const entries = steady()
+    entries[entries.length - 1].timeSec -= 0.07
+    const success = expectSuccess(analyzeEntries(entries, durationAudioSec))
+    expect(success.metrics.extraBeatCount).toBe(1)
+    expect(success.metrics.runtimeTailExtrapolatedLineCount).toBe(1)
+    expect(success.metrics.runtimeLineCount).toBe(entries.length)
+    expect(success.metrics.runtimeMatchedBeatCount).toBe(entries.length - 1)
+  })
+
+  it('preserves bar phase when the first peak is clipped at sample zero', () => {
+    const entries = steady().map((b) => ({ ...b, timeSec: Math.max(0, b.timeSec - 0.015) }))
+    const success = expectSuccess(analyzeEntries(entries, durationAudioSec))
+    expect(success.beatGridMap.clips[0].anchorSec).toBeCloseTo(0.485, 5)
+    expect(success.beatGridMap.clips[0].downbeatBeatOffset).toBe(3)
+    expect(success.metrics.runtimeDownbeatMismatchCount).toBe(0)
+  })
+
+  it('tries multiple segments even when the rejected single fit has small overall RMS', () => {
+    const entries = buildPeriodBeats(180.06, (sec) => (sec < 170 ? 0.5 : 0.503))
+    const success = expectSuccess(analyzeEntries(entries, 180.06))
+    expect(success.status).toBe('dynamic')
+    expect(success.metrics.clipCount).toBe(2)
+    expect(success.beatGridMap.clips[1].bpm).toBeCloseTo(60 / 0.503, 3)
+  })
+})
+
+describe('Dynamic bar tracking across conflicting downbeats', () => {
+  const durationAudioSec = 180
+  const plan = createDynamicBeatGridWindowPlan(durationAudioSec)
+  const entries = buildPeriodBeats(durationAudioSec, () => 0.5, 0)
+  const noisyOffsets = [
+    0.23, 1.3, 2.32, 3.28, 4.41, 5.2, 5.51, 6.31, 7.24, 8.35, 9.42, 10.13, 11.31
+  ]
+  const interrupted = (start = 148, offsets = noisyOffsets) => {
+    const beats = entries.filter((entry) => entry.ordinal < start || entry.ordinal >= start + 12)
+    const windows = buildEvidence(beats, plan)
+    for (const w of windows) {
+      for (const offset of offsets) {
+        const time = (start + offset) * 0.5
+        if (w.startAudioSec <= time && time < w.startAudioSec + w.analyzedDurationSec) {
+          w.beatsAudioSec.push(time)
+        }
+      }
+      w.beatsAudioSec.sort((a, b) => a - b)
+      w.downbeatsAudioSec = w.beatsAudioSec.filter((time) => time % 2 === 0.5)
+    }
+    return windows
+  }
+
+  it('recovers the original phase after a burst without fabricating matched evidence', () => {
+    const windows = interrupted()
+    const result = expectSuccess(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }))
+    expect(result.status).toBe('fixed')
+    expect(result.beatGridMap.clips[0].downbeatBeatOffset).toBe(1)
+    expect(result.metrics.runtimeLineCount).toBe(entries.length)
+    expect(result.metrics.runtimeMatchedBeatCount).toBe(entries.length - 12)
+    expect(result.metrics.inferredMissingBeatCount).toBe(12)
+    expect(result.metrics.extraBeatCount).toBe(noisyOffsets.length)
+    expect(result.metrics.runtimeDownbeatMismatchCount).toBe(0)
+    expect(result.quality?.status).toBe('unsure')
+    expect(
+      analyzeDynamicBeatGridEvidence({ windows: [...windows].reverse(), durationAudioSec })
+    ).toEqual(result)
+  })
+
+  it('preserves a conflicting local bar change even when the other phase dominates globally', () => {
+    const windows = interrupted()
+    for (const w of windows) {
+      w.downbeatsAudioSec = w.beatsAudioSec.filter((time) =>
+        time >= 106 && time < 116 ? time % 2 === 1 : time % 2 === 0.5
+      )
+    }
+    expect(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }).status).toBe('unresolved')
+  })
+
+  it('does not erase a stable off-grid phrase inside the interruption', () => {
+    const offsets = [...Array.from({ length: 9 }, (_, i) => i + 0.28), 9.19, 9.58, 10.31, 11.37]
+    const windows = interrupted(148, offsets)
+    expect(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }).status).toBe('unresolved')
+  })
+
+  it('does not use one interruption to discard a confirmed peak elsewhere', () => {
+    const windows = interrupted()
+    for (const w of windows) {
+      if (w.startAudioSec <= 36.2 && w.startAudioSec + w.analyzedDurationSec > 36.2) {
+        w.beatsAudioSec.push(36.2)
+        w.beatsAudioSec.sort((a, b) => a - b)
+      }
+    }
+    expect(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }).status).toBe('unresolved')
+  })
+
+  it('does not infer a long gap from a lone beat at the end of a track', () => {
+    const windows = interrupted(347)
+    for (const w of windows) {
+      w.downbeatsAudioSec = w.beatsAudioSec.filter((t) => t % 2 === 0.5 || (t < 64 && t % 2 === 1))
+    }
+    expect(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }).status).toBe('unresolved')
+  })
+
+  it('uses repeated first beats when isolated extra accents have no separate sequence', () => {
+    const windows = buildEvidence(entries, plan)
+    for (const w of windows) {
+      w.downbeatsAudioSec = w.beatsAudioSec.filter((t) => t % 2 === 1.5 || t % 6 === 2)
+    }
+    const result = expectSuccess(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }))
+    expect(result.beatGridMap.clips[0].downbeatBeatOffset).toBe(3)
+    expect(result.metrics.runtimeDownbeatMismatchCount).toBe(0)
+  })
+
+  it('cannot align equally supported competing phases by dropping one of them', () => {
+    const windows = interrupted()
+    for (const w of windows) {
+      w.downbeatsAudioSec = w.beatsAudioSec.filter((time) => time % 2 === 0.5 || time % 2 === 1)
+    }
+    expect(analyzeDynamicBeatGridEvidence({ windows, durationAudioSec }).status).toBe('unresolved')
+  })
+
+  it('moves the cut off a missing beat at a tempo change', () => {
+    const beats = buildPeriodBeats(180, (_, ordinal) => (ordinal < 160 ? 0.5 : 0.49))
+    const result = expectSuccess(
+      analyzeEntries(
+        beats.filter((beat) => beat.ordinal !== 160),
+        180
+      )
+    )
+    expect(result.status).toBe('dynamic')
+    expect(result.metrics.inferredMissingBeatCount).toBe(1)
+    expect(result.metrics.runtimeLineCount).toBe(beats.length)
+    expect(result.metrics.runtimeBoundaryMismatchCount).toBe(0)
+  })
+
+  it('rechecks adjacent cuts when the minimum RMS partition fails the P95 limit', () => {
+    const beats = Array.from({ length: 120 }, (_, ordinal) => ({
+      ordinal,
+      timeSec:
+        0.2 + ordinal * 0.5 + Math.max(0, ordinal - 62) * 0.003 + (ordinal % 5 === 0 ? 0.022 : 0)
+    }))
+    const result = expectSuccess(analyzeEntries(beats, 60.4))
+    expect(result.beatGridMap.clips).toHaveLength(2)
+    expect(result.metrics.runtimeMatchedBeatCount).toBe(120)
+    expect(result.metrics.residualP95Ms).toBeLessThanOrEqual(18)
+    expect(result.metrics.residualMaxMs).toBeLessThanOrEqual(40)
+  })
+})
+
 describe('analyzeDynamicBeatGridEvidence', () => {
   it('accepts a stable whole-song grid as one fixed clip before trying segmentation', () => {
     const outcome = analyze([{ endSec: 180, bpm: 120 }], 180)

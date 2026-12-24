@@ -285,6 +285,78 @@ fn dynamic_grid_nudge_moves_only_the_held_deck_until_release() {
 }
 
 #[test]
+fn dynamic_grid_preserves_fractional_phase_through_odd_spans_and_empty_clips() {
+  let mut engine = HorizontalBrowseTransportEngine::default();
+  let state = engine.deck_mut(DeckId::Top);
+  state.duration_sec = 15.0;
+  state.dynamic_beat_grid = dynamic_grid(
+    vec![
+      (0.0, 0.0, 120.0),
+      (1.3, 1.5, 150.0),
+      (2.6, 3.1, 150.0),
+      (2.65, 2.7, 120.0),
+    ],
+    15.0,
+  );
+  type Engine = HorizontalBrowseTransportEngine;
+  for scale in [0.5, 1.0, 2.0] {
+    for (sec, ordinal) in [
+      (-0.25, -0.5),
+      (1.25, 2.5),
+      (1.5, 3.0),
+      (1.7, 3.5),
+      (2.6, 5.75),
+      (2.7, 6.0),
+      (3.2, 7.0),
+      (15.5, 31.6),
+    ] {
+      let distance =
+        Engine::dynamic_beat_distance_at_sec_with_multiplier(state, sec, scale).unwrap();
+      assert!((distance - ordinal * scale).abs() < 1e-8);
+      let time =
+        Engine::dynamic_sec_at_beat_distance_with_multiplier(state, distance, scale).unwrap();
+      assert!((time - sec).abs() < 1e-8);
+    }
+  }
+}
+
+#[test]
+fn short_tempo_correction_smooths_sync_but_preserves_beat_time() {
+  let mut engine = HorizontalBrowseTransportEngine::default();
+  let state = engine.deck_mut(DeckId::Top);
+  state.duration_sec = 15.0;
+  state.dynamic_beat_grid = dynamic_grid(
+    vec![(0.0, 0.0, 120.0), (4.9, 5.0, 150.0), (5.3, 5.4, 120.0)],
+    15.0,
+  );
+  let bpm = engine.effective_bpm_for_deck_at_sec(DeckId::Top, 5.1);
+  assert!((bpm - 480.0 / 3.9).abs() < 1e-8);
+  let phase = engine.sync_beat_distance_at_sec(DeckId::Top, 5.1).unwrap();
+  assert!((phase - 10.25).abs() < 1e-8);
+}
+
+#[test]
+fn dynamic_loop_uses_continuous_ordinals_and_preserves_exact_cue_ranges() {
+  let mut engine = HorizontalBrowseTransportEngine::default();
+  let deck = DeckId::Top;
+  let state = engine.deck_mut(deck);
+  state.file_path = Some("continuous.mp3".into());
+  state.duration_sec = 30.0;
+  state.dynamic_beat_grid = dynamic_grid(vec![(0.0, 0.0, 120.0), (1.25, 1.5, 150.0)], 30.0);
+  state.loop_beat_value = 4.0;
+  install_loaded_test_pcm(state, 30);
+  assert!(engine.activate_loop_from_anchor(deck, 1.1));
+  assert!((engine.deck(deck).loop_start_sec - 1.0).abs() < 1e-8);
+  assert!((engine.deck(deck).loop_end_sec - 2.7).abs() < 1e-8);
+  engine.deck_mut(deck).current_sec = 1.8;
+  engine.step_loop_beats(deck, -1);
+  assert!((engine.deck(deck).loop_end_sec - 1.9).abs() < 1e-8);
+  assert!(engine.set_loop_from_range(deck, 1.1, 2.55, true));
+  assert!((engine.deck(deck).loop_start_sec - 1.1).abs() < 1e-8);
+  assert!((engine.deck(deck).loop_end_sec - 2.55).abs() < 1e-8);
+}
+
+#[test]
 fn dynamic_grid_output_preserves_the_synced_multiplier_after_tempo_changes() {
   let mut engine = setup_full_sync_grid_shift_engine();
   engine.bottom.dynamic_beat_grid = dynamic_grid(

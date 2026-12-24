@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
 import path from 'node:path'
 
-type PlaybackForegroundState = 'start' | 'end' | 'play' | 'pause'
+type PlaybackForegroundState = 'start' | 'end' | 'play' | 'pause' | 'seek'
 
 type PlaybackForegroundPayload = {
   state?: PlaybackForegroundState
@@ -265,11 +265,22 @@ function markPlaybackForegroundActivity(payload: PlaybackForegroundPayload) {
   )
 }
 
-export function registerPlaybackForegroundActivityHandlers() {
+export function registerPlaybackForegroundActivityHandlers(handlers: {
+  onPlaybackChange: () => void
+  onTransportActivity: () => void
+}) {
   if (ipcRegistered) return
   ipcRegistered = true
   ipcMain.on(PLAYBACK_FOREGROUND_ACTIVITY_CHANNEL, (_event, payload: PlaybackForegroundPayload) => {
+    // 手动跳转只影响分析调度，不占用加载曲目时的前台文件读写名额。
+    if (payload?.state === 'seek') {
+      handlers.onTransportActivity()
+      return
+    }
+    const wasPlaying = isPlaybackActive()
     markPlaybackForegroundActivity(payload || {})
+    if (payload?.state === 'start') handlers.onTransportActivity()
+    if (wasPlaying !== isPlaybackActive()) handlers.onPlaybackChange()
   })
 }
 

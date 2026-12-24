@@ -1,17 +1,25 @@
+import { withDetectedAdapter } from './analysisDevicePreview'
 import { isAnalysisLocked } from './analysisLocks'
 import { EventEmitter } from 'node:events'
+import type { AnalysisDevice, AnalysisCpuReason } from '../../shared/analysisDevice'
 import { is } from '@electron-toolkit/utils'
 import { KeyAnalysisQueue } from './keyAnalysis/queue'
+import { normalizeKeyAnalysisTargets } from './keyAnalysis/analysisTargets'
+import { mayAnalyzeBeatGrid } from './keyAnalysis/dynamicGridScheduler'
+import { AnalysisResourceBudget } from './keyAnalysis/analysisResources'
 import type {
   KeyAnalysisBackgroundStatus,
   KeyAnalysisPriority,
   KeyAnalysisQueueCategory,
   KeyAnalysisRequestFlags
 } from './keyAnalysis/types'
-import { KEY_ANALYSIS_WORKER_MAX, normalizePath } from './keyAnalysis/types'
+import { normalizePath } from './keyAnalysis/types'
 import * as LibraryCacheDb from '../libraryCacheDb'
+import store from '../store'
+import { isPlaybackActive } from './playbackForegroundActivity'
 import { isLibraryMergeMutationLocked } from './libraryMerge/mutationGate'
 import type { AnalysisBpmRangePresetId } from '../../shared/analysisBpmRange'
+import { SMOOTH_ANALYSIS_LIMIT } from '../../shared/analysisConcurrencyMode'
 import type { AnalysisGridMode } from '../../shared/analysisGridMode'
 import { isAnalysisGridModeSupported } from '../../shared/analysisGridMode'
 
@@ -33,9 +41,16 @@ type EnqueueKeyAnalysisOptions = KeyAnalysisRequestFlags & {
 // 全局并发策略：所有分析任务共享同一个全局队列和并发额度。
 // 并发上限属于全局队列，不属于任何单个任务或 batch。
 // 即使存在多个手动批量任务，也必须共享同一份额度，不能按任务线性放大。
-const KEY_ANALYSIS_WORKER_MIN = 1
+const SINGLE_WORKER = { workers: 1, grids: 1, adaptive: false }
+const SMOOTH_WORKERS = {
+  workers: SMOOTH_ANALYSIS_LIMIT,
+  grids: SMOOTH_ANALYSIS_LIMIT,
+  adaptive: false
+}
+let resources: AnalysisResourceBudget | undefined
+let memoryTimer: ReturnType<typeof setInterval> | undefined
 
-// 提升到 2 路并发所需的冷却时间（最后一次 transport 操作后需等待的毫秒数）
+// 最后一次切歌或拖动后，等待播放操作稳定再提高并发。
 const CONCURRENCY_BOOST_COOLDOWN_MS = 5000
 
 // 播放状态跟踪
@@ -43,29 +58,38 @@ let isAnyDeckPlaying = false
 let lastTransportActivityAt = 0
 let concurrencyCooldownTimer: ReturnType<typeof setTimeout> | null = null
 
-/**
- * 解析全局 key-analysis worker 数量。
- * 提升到 2 的条件（全部满足）：
- * - 队列里有手动批量任务，且待分析数量大于 1
- * - 当前没有播放中的 deck
- * - 最近 5 秒内没有 preparePlayhead / seek / 切歌操作
- * 降回 1 的条件（任意一个）：
- * - 播放开始
- * - 用户频繁切歌、seek、拖动横向浏览
- * - 队列里只有后台闲时分析
- */
-function resolveKeyAnalysisWorkerCount(): number {
-  if (isAnyDeckPlaying) return KEY_ANALYSIS_WORKER_MIN
-  if (Date.now() - lastTransportActivityAt < CONCURRENCY_BOOST_COOLDOWN_MS) {
-    return KEY_ANALYSIS_WORKER_MIN
+/** 只有流畅优先在播放、切歌和拖动期间限速。后台分析仍为单路。 */
+function resolveKeyAnalysisConcurrency() {
+  if (!manualBatches.size) return SINGLE_WORKER
+  const performance = store.settingConfig.analysisConcurrencyMode === 'performance'
+  if (
+    !performance &&
+    (isAnyDeckPlaying ||
+      Date.now() - lastTransportActivityAt < CONCURRENCY_BOOST_COOLDOWN_MS ||
+      isPlaybackActive())
+  ) {
+    return SINGLE_WORKER
   }
-  if (manualBatches.size > 0) {
-    const hasPendingWork = Array.from(manualBatches.values()).some(
-      (batch) => batch.pendingByPath.size > 1
-    )
-    if (hasPendingWork) return KEY_ANALYSIS_WORKER_MAX
+  // 流畅优先为所有 Dynamic 批次合计留一个位置，性能优先按剩余曲目数计入网格需求。
+  let cpuOnlyTracks = 0
+  let gridTracks = 0
+  let hasDynamicGrid = false
+  let hasMultiTrackBatch = false
+  for (const batch of manualBatches.values()) {
+    const count = batch.pendingByPath.size
+    if (!count) continue
+    if (count > 1) hasMultiTrackBatch = true
+    if (batch.workload === 'cpu') cpuOnlyTracks += count
+    else if (!performance && batch.workload === 'dynamic') hasDynamicGrid = true
+    else gridTracks += count
   }
-  return KEY_ANALYSIS_WORKER_MIN
+  if (hasDynamicGrid) gridTracks++
+  if (cpuOnlyTracks + gridTracks <= 1) return SINGLE_WORKER
+  if (!performance) {
+    return hasMultiTrackBatch ? SMOOTH_WORKERS : SINGLE_WORKER
+  }
+  resources ??= new AnalysisResourceBudget()
+  return { ...resources.resolve(cpuOnlyTracks, gridTracks), adaptive: true }
 }
 
 /**
@@ -74,7 +98,7 @@ function resolveKeyAnalysisWorkerCount(): number {
 export function notifyPlaybackStateChange(playing: boolean) {
   if (isAnyDeckPlaying === playing) return
   isAnyDeckPlaying = playing
-  reevaluateConcurrency()
+  refreshKeyAnalysisConcurrency()
   if (!playing) {
     scheduleCooldownReevaluation()
   }
@@ -85,14 +109,23 @@ export function notifyPlaybackStateChange(playing: boolean) {
  */
 export function notifyTransportActivity() {
   lastTransportActivityAt = Date.now()
-  reevaluateConcurrency()
+  refreshKeyAnalysisConcurrency()
   scheduleCooldownReevaluation()
 }
 
-function reevaluateConcurrency() {
+export function refreshKeyAnalysisConcurrency() {
   if (!queue) return
-  const target = resolveKeyAnalysisWorkerCount()
-  queue.setGlobalConcurrency(target)
+  const target = resolveKeyAnalysisConcurrency()
+  if (!target.adaptive) {
+    resources = undefined
+    clearInterval(memoryTimer)
+    memoryTimer = undefined
+  } else if (!memoryTimer) {
+    // 长曲分析期间也能响应其他程序占用或释放的系统内存。
+    memoryTimer = setInterval(refreshKeyAnalysisConcurrency, 2000)
+    memoryTimer.unref()
+  }
+  queue.setGlobalConcurrency(target.workers, target.grids, target.adaptive)
 }
 
 function scheduleCooldownReevaluation() {
@@ -105,16 +138,58 @@ function scheduleCooldownReevaluation() {
   if (remaining <= 0) return
   concurrencyCooldownTimer = setTimeout(() => {
     concurrencyCooldownTimer = null
-    reevaluateConcurrency()
+    refreshKeyAnalysisConcurrency()
   }, remaining + 10)
 }
 
 export const keyAnalysisEvents = new EventEmitter()
+keyAnalysisEvents.on(
+  'analysis-device-memory',
+  (sample: unknown, ids?: string[], reason?: AnalysisCpuReason) => {
+    if (
+      ids?.length &&
+      sample &&
+      typeof sample === 'object' &&
+      'device' in sample &&
+      typeof sample.device === 'string'
+    ) {
+      const backend = sample.device
+      const name = 'name' in sample && typeof sample.name === 'string' ? sample.name : undefined
+      for (const id of ids) {
+        const batch = manualBatches.get(id)
+        if (!batch || batch.workload === 'cpu') continue
+        const devices = batch.devices
+        if (devices.some((d) => d.backend === backend && (backend === 'cpu' || d.name === name)))
+          continue
+        const device = { backend, name, reason }
+        const deviceIndex = devices.push(device) - 1
+        emitManualBatchProgress(batch)
+        if (backend === 'cpu') {
+          void withDetectedAdapter(device).then((detail) => {
+            if (detail === device || manualBatches.get(id) !== batch) return
+            devices[deviceIndex] = detail
+            emitManualBatchProgress(batch)
+          })
+        }
+      }
+    }
+    if (!resources) return
+    resources.recordDeviceMemory(sample)
+    refreshKeyAnalysisConcurrency()
+  }
+)
+keyAnalysisEvents.on('analysis-manual-sample', () => {
+  if (!resources) return
+  resources.recordCompletion()
+  refreshKeyAnalysisConcurrency()
+})
 let queue: KeyAnalysisQueue | null = null
 let nextManualBatchSeq = 0
 
 type ManualKeyAnalysisBatch = {
+  devices: AnalysisDevice[]
   id: string
+  workload: 'cpu' | 'grid' | 'dynamic'
   titleKey: string
   filePaths: string[]
   pendingByPath: Map<string, string>
@@ -175,7 +250,8 @@ export function getManualKeyAnalysisPendingFilePaths(filePaths?: string[]) {
  */
 const getQueue = () => {
   if (!queue) {
-    queue = new KeyAnalysisQueue(resolveKeyAnalysisWorkerCount(), keyAnalysisEvents)
+    queue = new KeyAnalysisQueue(1, keyAnalysisEvents)
+    if (manualBatches.size) refreshKeyAnalysisConcurrency()
   }
   return queue
 }
@@ -204,6 +280,7 @@ export function prioritizePendingKeyAnalysis(filePaths: string[], apply: boolean
 
 const emitManualBatchProgress = (batch: ManualKeyAnalysisBatch) => {
   keyAnalysisEvents.emit('manual-batch-progress', {
+    ...(batch.devices.length ? { analysisDevices: [...batch.devices] } : {}),
     id: batch.id,
     titleKey: batch.titleKey,
     now: Math.min(batch.completed, batch.total),
@@ -256,7 +333,7 @@ const finishManualBatch = (
       })
     }
   }
-  reevaluateConcurrency()
+  refreshKeyAnalysisConcurrency()
 }
 
 function pruneUntrackedManualBatchPaths() {
@@ -300,7 +377,7 @@ const completeManualBatchFile = (
     }
   }
   if (changed) {
-    reevaluateConcurrency()
+    refreshKeyAnalysisConcurrency()
   }
 }
 
@@ -369,8 +446,15 @@ export function enqueueManualKeyAnalysisBatch(
   }
 
   const batchId = `key-analysis.manual.${Date.now()}.${++nextManualBatchSeq}`
+  const usesGrid = mayAnalyzeBeatGrid({
+    forceAnalysis: options?.forceAnalysis,
+    analysisTargets: normalizeKeyAnalysisTargets(options?.analysisTargets)
+  })
+  const gridMode = options?.analysisGridMode ?? store.settingConfig.analysisGridMode
   const batch: ManualKeyAnalysisBatch = {
+    devices: [],
     id: batchId,
+    workload: !usesGrid ? 'cpu' : gridMode === 'dynamic' ? 'dynamic' : 'grid',
     titleKey: String(options?.titleKey || 'tracks.analyzingTracks'),
     filePaths: uniqueFilePaths,
     pendingByPath,
@@ -385,9 +469,11 @@ export function enqueueManualKeyAnalysisBatch(
     filePaths: uniqueFilePaths
   })
   emitManualBatchProgress(batch)
+  // 在派发第一首曲目前应用弹窗刚保存的模式，避免沿用上一批的并发额度。
+  refreshKeyAnalysisConcurrency()
   enqueueKeyAnalysisList(uniqueFilePaths, 'medium', {
     source: 'foreground',
-    preemptible: true,
+    preemptible: store.settingConfig.analysisConcurrencyMode !== 'performance',
     category: 'manual-batch',
     manualBatchId: batchId,
     forceAnalysis: options?.forceAnalysis,
@@ -396,7 +482,6 @@ export function enqueueManualKeyAnalysisBatch(
     analysisBpmRangeId: options?.analysisBpmRangeId,
     includeStructure: options?.includeStructure ?? true
   })
-  reevaluateConcurrency()
   scheduleCooldownReevaluation()
   return { batchId, queued: uniqueFilePaths.length }
 }

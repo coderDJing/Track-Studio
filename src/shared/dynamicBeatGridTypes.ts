@@ -2,6 +2,7 @@ import type { SongBeatGridQuality } from './beatGridQuality'
 import type { SongBeatGridFixedProjectionV2, SongBeatGridMapV2 } from './songBeatGridMapV2'
 
 export type DynamicBeatWindowStatus = 'ok' | 'no-beats'
+export type DynamicBeatGridTracker = 'peaks' | 'frames' | 'dbn' | 'plp' | 'continuous' | 'complete'
 
 /**
  * 单个窗口的拍点证据。时间全部是整曲 audio 坐标（秒），由 Python bridge 完成
@@ -14,7 +15,13 @@ export type DynamicBeatWindowEvidence = {
   status: DynamicBeatWindowStatus
   beatsAudioSec: number[]
   downbeatsAudioSec: number[]
+  /** 每帧依次存储 beat、downbeat，logit = (byte - 128) / 8。第零帧在 startAudioSec。 */
+  frameLogits?: Uint8Array
+  /** 本地解码时提取的 200 Hz 起音强度，独立于模型输出，不经过 bridge。 */
+  onsetStrength?: Float32Array
 }
+
+export const BEAT_THIS_FRAME_RATE = 50
 
 export type DynamicBeatGridWindowPlanEntry = {
   windowId: string
@@ -22,7 +29,7 @@ export type DynamicBeatGridWindowPlanEntry = {
   durationSec: number
 }
 
-export const DYNAMIC_BEAT_GRID_POLICY_VERSION = 'dynamic-grid-experimental-2026-11-25.1'
+export const DYNAMIC_BEAT_GRID_POLICY_VERSION = 'dynamic-grid-experimental-2026-12-24.4'
 
 export const DYNAMIC_BEAT_GRID_EXPERIMENTAL_CALIBRATION = 'experimental-uncalibrated' as const
 

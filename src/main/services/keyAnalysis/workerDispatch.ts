@@ -6,7 +6,10 @@ import { normalizeAnalysisGridMode } from '../../../shared/analysisGridMode'
 import { resolveDynamicGridAudioDurationSec } from './dynamicGridAudioDuration'
 import { isSqliteReadDiagnosticsEnabled } from '../sqliteReadDiagnostics'
 
-export const buildKeyAnalysisWorkerMessage = async (job: KeyAnalysisJob) => {
+export const buildKeyAnalysisWorkerMessage = async (
+  job: KeyAnalysisJob,
+  performanceMode = false
+) => {
   const analysisBpmRange = resolveAnalysisBpmRange(job.analysisBpmRange?.id)
   const analysisGridMode = normalizeAnalysisGridMode(job.analysisGridMode)
   const stat =
@@ -34,6 +37,7 @@ export const buildKeyAnalysisWorkerMessage = async (job: KeyAnalysisJob) => {
       : undefined
   return {
     jobId: job.jobId,
+    performanceMode: performanceMode && Boolean(job.manualBatchIds?.length),
     diagnostics: isSqliteReadDiagnosticsEnabled(),
     filePath: job.filePath,
     fastAnalysis: job.fastAnalysis,

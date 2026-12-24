@@ -1,19 +1,18 @@
 /**
  * 网格质量标记：告诉用户「这首的网格需要听一遍」。
  *
- * 只标记有问题的网格，正常的网格不占任何位置。质量判定和网格本身是两件事：
- * 网格 fit 是 fail-closed 的（超阈值直接不落库），能落库的网格已经满足 reject
- * 阈值；这里判断的是它离阈值有多近——近到一定程度就值得让用户复查。
+ * 只标记需要复查的网格。除接近误差上限的结果外，Dynamic 在小节位置
+ * 有争议或局部拍点较弱时保留的网格也必须提示复听。
  *
  * 判定版本独立于网格 policy 版本：网格本身没变时不应该触发全量重算。
  */
 export const SONG_BEAT_GRID_QUALITY_VERSION = 'beat-grid-quality-2026-11-25.1'
 
-export type SongBeatGridQualityReason = 'drift' | 'degraded'
+export type SongBeatGridQualityReason = 'drift' | 'degraded' | 'downbeat' | 'pulse'
 
 export type SongBeatGridQuality = {
   status: 'unsure'
-  /** drift：某段网格和音乐有偏差；degraded：网格没能精确生成，用的是较粗的网格。 */
+  /** drift 为时间偏差，degraded 为简易网格，downbeat 为小节第一拍、pulse 为局部拍点待确认。 */
   reason: SongBeatGridQualityReason
   version: string
   /** 漂移所在段落的 clip 序号。网格段落顺序在 audio / timeline 之间保持一致。 */
@@ -60,7 +59,13 @@ export const normalizeSongBeatGridQuality = (value: unknown): SongBeatGridQualit
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const carrier = value as Partial<SongBeatGridQuality>
   if (carrier.status !== 'unsure') return undefined
-  if (carrier.reason !== 'drift' && carrier.reason !== 'degraded') return undefined
+  if (
+    carrier.reason !== 'drift' &&
+    carrier.reason !== 'degraded' &&
+    carrier.reason !== 'downbeat' &&
+    carrier.reason !== 'pulse'
+  )
+    return undefined
   const version =
     typeof carrier.version === 'string' && carrier.version.trim()
       ? carrier.version.trim()

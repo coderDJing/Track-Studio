@@ -17,6 +17,10 @@ import {
   normalizeAnalysisBpmRangeId
 } from '../../shared/analysisBpmRange'
 import {
+  DEFAULT_ANALYSIS_CONCURRENCY_MODE,
+  normalizeAnalysisConcurrencyMode
+} from '../../shared/analysisConcurrencyMode'
+import {
   DEFAULT_ANALYSIS_GRID_MODE,
   normalizeAnalysisGridMode
 } from '../../shared/analysisGridMode'
@@ -104,6 +108,7 @@ const defaultSettings = {
   browserPlayerRightTrackInfo: DEFAULT_BROWSER_PLAYER_RIGHT_TRACK_INFO,
   showIdleAnalysisStatus: false,
   analysisBpmRange: DEFAULT_ANALYSIS_BPM_RANGE_ID,
+  analysisConcurrencyMode: DEFAULT_ANALYSIS_CONCURRENCY_MODE,
   analysisGridMode: DEFAULT_ANALYSIS_GRID_MODE,
   keyDetectorMode: DEFAULT_KEY_DETECTOR_MODE,
   trackAnalysisSelection: {
@@ -215,6 +220,9 @@ export function loadInitialSettings(): ISettingConfig {
     settingFileExisted ? LEGACY_ANALYSIS_BPM_RANGE.id : DEFAULT_ANALYSIS_BPM_RANGE_ID
   )
   finalSettings.analysisGridMode = normalizeAnalysisGridMode(loadedSettings.analysisGridMode)
+  finalSettings.analysisConcurrencyMode = normalizeAnalysisConcurrencyMode(
+    loadedSettings.analysisConcurrencyMode
+  )
   finalSettings.keyDetectorMode = normalizeKeyDetectorMode(loadedSettings.keyDetectorMode)
   finalSettings.trackAnalysisSelection = normalizeTrackReanalysisSelection(
     loadedSettings.trackAnalysisSelection

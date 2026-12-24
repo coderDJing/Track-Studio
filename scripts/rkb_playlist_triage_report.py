@@ -28,6 +28,7 @@ PRODUCTION_SOLVER_SOURCE_FILES = (
     "benchmark_rkb_rekordbox_truth.py",
     "beat_this_anchor_tuning_defaults.py",
     "beat_this_bridge.py",
+    "beat_this_device.py",
     "beat_this_bpm_metrics.py",
     "beat_this_candidate_solver.py",
     "beat_this_full_logit_rescue.py",

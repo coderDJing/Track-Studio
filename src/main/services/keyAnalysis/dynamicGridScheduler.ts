@@ -1,17 +1,12 @@
 import type { KeyAnalysisJob } from './types'
 
-/**
- * Dynamic 重任务：全曲扫描 + BPM 网格。用于全局单飞调度，不改变 Normal 并发。
- *
- * 调度发生在 prepareJob 之前，此时 needsBpm 尚未解析，因此同时参考入队时冻结的
- * forceAnalysis / analysisTargets 判断本任务是否真的会跑全曲扫描。
- */
-export const isDynamicGridHeavyJob = (
-  job: Pick<KeyAnalysisJob, 'analysisGridMode' | 'needsBpm' | 'forceAnalysis' | 'analysisTargets'>
+// prepareJob 前还没有 needsBpm，先按入队时冻结的分项预留设备名额。
+export const mayAnalyzeBeatGrid = (
+  job: Pick<KeyAnalysisJob, 'waveformOnly' | 'needsBpm' | 'forceAnalysis' | 'analysisTargets'>
 ): boolean => {
-  if (job.analysisGridMode !== 'dynamic') return false
   if (job.needsBpm === true) return true
   if (job.forceAnalysis === true) return true
+  if (job.waveformOnly) return false
   if (job.analysisTargets) {
     return job.analysisTargets.bpm === true || job.analysisTargets.energy === true
   }
@@ -19,37 +14,31 @@ export const isDynamicGridHeavyJob = (
   return true
 }
 
-/**
- * 全局同一时刻最多一个真正在跑的 Dynamic 重任务。
- *
- * 只负责调度名额：拿到名额后才允许开始（含预解码）；释放发生在任务离开 inFlight 时
- * （完成、失败、取消、抢占、超时），不参与 worker 清理所有权。
- */
-export class DynamicGridSingleFlight {
-  private activeJobId: number | null = null
+/** 仅实际可能扫描全曲的 Dynamic 任务受单首限制。 */
+export const isDynamicGridHeavyJob = (
+  job: Pick<
+    KeyAnalysisJob,
+    'analysisGridMode' | 'needsBpm' | 'forceAnalysis' | 'analysisTargets' | 'waveformOnly'
+  >
+): boolean => job.analysisGridMode === 'dynamic' && mayAnalyzeBeatGrid(job)
 
-  getActiveJobId(): number | null {
-    return this.activeJobId
+// 每次派发前从 inFlight 计算占用，避免切回流畅优先时漏掉尚未完成的并发任务。
+// 等待者尚未开始预解码，不会提前占用 PCM 内存或加载模型。
+export const createGridDispatchFilter = (
+  inFlight: Iterable<KeyAnalysisJob>,
+  gridLimit: number,
+  parallelDynamic: boolean
+) => {
+  let grids = 0
+  let dynamicBusy = false
+  for (const job of inFlight) {
+    if (!mayAnalyzeBeatGrid(job)) continue
+    grids++
+    if (job.analysisGridMode === 'dynamic') dynamicBusy = true
   }
-
-  canStart(jobId: number): boolean {
-    return this.activeJobId === null || this.activeJobId === jobId
-  }
-
-  tryAcquire(jobId: number): boolean {
-    if (!this.canStart(jobId)) return false
-    this.activeJobId = jobId
-    return true
-  }
-
-  release(jobId: number) {
-    if (this.activeJobId === jobId) this.activeJobId = null
-  }
-
-  /** 任务已不在 inFlight（被 workerPool 清理）时自动释放名额。 */
-  releaseIfInactive(isInFlight: (jobId: number) => boolean) {
-    if (this.activeJobId !== null && !isInFlight(this.activeJobId)) {
-      this.activeJobId = null
-    }
+  return (job: KeyAnalysisJob) => {
+    if (grids >= gridLimit && mayAnalyzeBeatGrid(job)) return false
+    if (!dynamicBusy || !isDynamicGridHeavyJob(job)) return true
+    return parallelDynamic && Boolean(job.manualBatchIds?.length)
   }
 }

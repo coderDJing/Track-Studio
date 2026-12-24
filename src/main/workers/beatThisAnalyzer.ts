@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { parentPort, workerData } from 'node:worker_threads'
 import childProcess, { type ChildProcessWithoutNullStreams } from 'node:child_process'
 import {
   buildBeatThisChildEnv,
@@ -8,6 +9,7 @@ import {
   resolveBeatThisProjectRoot,
   resolveBeatThisRuntime
 } from './beatThisRuntime'
+import type { AnalysisCpuReason } from '../../shared/analysisDevice'
 import { lowerAnalysisProcessPriority } from './analysisRuntimeTuning'
 import { registerChildProcess, terminateChildProcess } from '../services/childProcessRegistry'
 import {
@@ -55,6 +57,7 @@ type BeatThisBridgeAnalyzeResult = Omit<BeatThisAnalyzeResult, 'downbeatBeatOffs
 }
 
 type BeatThisBridgeMessage =
+  | { type: 'device' }
   | {
       type: 'ready'
     }
@@ -292,6 +295,26 @@ const resetBridgeProcessState = (
   rejectAllPendingRequests(error || new Error('Beat This! bridge terminated'))
 }
 
+const discardBrokenBridge = (child: ChildProcessWithoutNullStreams, error: Error) => {
+  if (bridgeChild !== child) return
+  // 半条 PCM 消息无法重新对齐，后续曲目必须创建新的会话。
+  resetBridgeProcessState(error)
+  terminateChildProcess(child, 'beat-this:bridge')
+}
+
+let performanceMode = false
+
+// 每个 worker 一次只执行一首。模式切换时让上一个空闲模型正常退出，
+// 避免复用已被降优先级的进程，同一模式下继续复用模型。
+export const setBeatThisPerformanceMode = (enabled: boolean) => {
+  if (performanceMode === enabled) return
+  performanceMode = enabled
+  if (bridgeChild) {
+    bridgeChild.stdin.end()
+    resetBridgeProcessState()
+  }
+}
+
 const registerCleanupHooks = () => {
   if (cleanupHooksRegistered) return
   cleanupHooksRegistered = true
@@ -310,7 +333,21 @@ const registerCleanupHooks = () => {
   })
 }
 
+// 只向分析队列报告设备状态，独立分析脚本仍使用原有的进度和结果协议。
+let bridgeRuntime: ReturnType<typeof resolveBeatThisRuntime> = null
+const reportDeviceMemory = (message: object, cpuReason?: AnalysisCpuReason) => {
+  if (workerData?.reportDeviceMemory && 'deviceMemory' in message) {
+    parentPort?.postMessage({
+      type: 'beat-this-memory',
+      deviceMemory: message.deviceMemory,
+      cpuReason
+    })
+  }
+}
+
 const handleBridgeMessage = (message: BeatThisBridgeMessage) => {
+  reportDeviceMemory(message, bridgeRuntime?.cpuReason)
+  if (message.type === 'device') return
   if (message.type === 'ready') {
     settleBridgeReady()
     return
@@ -372,16 +409,12 @@ const handleBridgeStdoutChunk = (chunk: Buffer | string) => {
 }
 
 const startBridgeProcess = async () => {
-  if (bridgeChild && bridgeReadyPromise) {
-    await bridgeReadyPromise
-    return bridgeChild
-  }
-
   const resolvedRuntime = resolveBeatThisRuntime()
   if (!resolvedRuntime) {
     throw new Error('Beat This! Python runtime not available')
   }
   const pythonCommand = resolvedRuntime.candidate
+  bridgeRuntime = resolvedRuntime
 
   const bridgePath = resolveBridgeScriptPath()
   if (!bridgePath || !fs.existsSync(bridgePath)) {
@@ -400,7 +433,7 @@ const startBridgeProcess = async () => {
     }
   )
   registerChildProcess(child, 'beat-this:bridge')
-  lowerAnalysisProcessPriority(child)
+  if (!performanceMode) lowerAnalysisProcessPriority(child)
 
   bridgeChild = child
   registerCleanupHooks()
@@ -409,8 +442,12 @@ const startBridgeProcess = async () => {
     bridgeReadyReject = reject
   })
 
-  child.stdout.on('data', handleBridgeStdoutChunk)
+  child.stdin.on('error', (error) => discardBrokenBridge(child, error))
+  child.stdout.on('data', (chunk: Buffer | string) => {
+    if (bridgeChild === child) handleBridgeStdoutChunk(chunk)
+  })
   child.stderr.on('data', (chunk: Buffer | string) => {
+    if (bridgeChild !== child) return
     bridgeStderrBuffer += chunk.toString()
     if (bridgeStderrBuffer.length > 4000) {
       bridgeStderrBuffer = bridgeStderrBuffer.slice(-4000)
@@ -439,9 +476,20 @@ const startBridgeProcess = async () => {
 }
 
 const ensureBridgeProcess = async () => {
+  // This runs between serialized requests, never during a track.
   if (bridgeChild && bridgeReadyPromise) {
-    await bridgeReadyPromise
-    return bridgeChild
+    const next = resolveBeatThisRuntime()
+    if (
+      next &&
+      next.selectedDeviceArg === bridgeRuntime?.selectedDeviceArg &&
+      next.candidate.command === bridgeRuntime.candidate.command
+    ) {
+      bridgeRuntime = next
+      await bridgeReadyPromise
+      return bridgeChild
+    }
+    bridgeChild.stdin.end()
+    resetBridgeProcessState()
   }
 
   try {
@@ -453,28 +501,26 @@ const ensureBridgeProcess = async () => {
   }
 }
 
-const writeToBridge = async (child: ChildProcessWithoutNullStreams, chunk: Buffer | string) => {
-  await new Promise<void>((resolve, reject) => {
-    const handleError = (error: Error) => {
-      child.stdin.off('error', handleError)
-      reject(error)
-    }
-    child.stdin.once('error', handleError)
-    const flushed = child.stdin.write(chunk, (error) => {
-      child.stdin.off('error', handleError)
-      if (error) {
-        reject(error)
-        return
-      }
-      resolve()
+// 多路同时写入整块 PCM 会在 Windows 管道上触发 write UNKNOWN。
+// 每路同时只提交一小块，Python 仍按 header 中的总字节数读取整条请求。
+const PCM_WRITE_BYTES = 256 * 1024
+const writeToBridge = async (
+  child: ChildProcessWithoutNullStreams,
+  header: string,
+  pcm?: Buffer
+) => {
+  const write = (data: Buffer | string) =>
+    new Promise<void>((resolve, reject) => {
+      child.stdin.write(data, (error) => (error ? reject(error) : resolve()))
     })
-    if (!flushed) {
-      child.stdin.once('drain', () => {})
-    }
-  })
+  await write(header)
+  if (!pcm) return
+  for (let start = 0; start < pcm.length; start += PCM_WRITE_BYTES) {
+    await write(pcm.subarray(start, start + PCM_WRITE_BYTES))
+  }
 }
 
-const analyzeBeatGridWithBeatThisFromPcm = async (params: {
+type BeatThisPcmInput = {
   pcmData: Buffer
   sampleRate: number
   channels: number
@@ -484,7 +530,9 @@ const analyzeBeatGridWithBeatThisFromPcm = async (params: {
   minBpm?: number
   maxBpm?: number
   onDiagnosticPhase?: (phase: string) => void
-}) => {
+}
+
+const analyzeBeatGridWithBeatThisFromPcm = async (params: BeatThisPcmInput) => {
   const pcmData = Buffer.isBuffer(params.pcmData) ? params.pcmData : Buffer.from(params.pcmData)
   const totalSamples = Math.floor(pcmData.byteLength / 4)
   const channels = Math.max(1, Math.floor(Number(params.channels) || 0))
@@ -504,6 +552,7 @@ const analyzeBeatGridWithBeatThisFromPcm = async (params: {
         usableSamples * 4 === pcmData.byteLength ? pcmData : pcmData.subarray(0, usableSamples * 4)
       const header = JSON.stringify({
         type: 'analyze_pcm',
+        reportDevice: workerData?.reportDeviceMemory,
         requestId,
         sampleRate: Math.max(1, Math.floor(Number(params.sampleRate) || 0)),
         channels,
@@ -524,10 +573,15 @@ const analyzeBeatGridWithBeatThisFromPcm = async (params: {
 
       try {
         params.onDiagnosticPhase?.('bpm:bridge-write')
-        await writeToBridge(child, `${header}\n`)
-        await writeToBridge(child, pcmSlice)
-        params.onDiagnosticPhase?.('bpm:bridge-inference-wait')
-        const result = await response
+        const sending = writeToBridge(child, `${header}\n`, pcmSlice).then(
+          () => params.onDiagnosticPhase?.('bpm:bridge-inference-wait'),
+          (error: Error) => {
+            discardBrokenBridge(child, error)
+            throw error
+          }
+        )
+        // 写入期间子进程也可能先退出，同时监听两端的错误。
+        const [result] = await Promise.all([response, sending])
         params.onDiagnosticPhase?.('bpm:bridge-result')
         return result
       } catch (error) {
@@ -539,17 +593,9 @@ const analyzeBeatGridWithBeatThisFromPcm = async (params: {
   return runRequest
 }
 
-export const analyzeBeatGridWithBeatThisSlidingWindowsFromPcm = async (params: {
-  pcmData: Buffer
-  sampleRate: number
-  channels: number
-  sourceFilePath?: string
-  windowSec?: number
-  maxScanSec?: number
-  minBpm?: number
-  maxBpm?: number
-  onDiagnosticPhase?: (phase: string) => void
-}) => {
+export const analyzeBeatGridWithBeatThisSlidingWindowsFromPcm = async (
+  params: BeatThisPcmInput
+) => {
   const pcmData = Buffer.isBuffer(params.pcmData) ? params.pcmData : Buffer.from(params.pcmData)
   const sampleRate = Math.max(1, Math.floor(Number(params.sampleRate) || 0))
   const channels = Math.max(1, Math.floor(Number(params.channels) || 0))
@@ -603,6 +649,7 @@ export const createBeatThisWindowSession = (
   options: BeatThisWindowSessionOptions = {}
 ): BeatThisWindowSession => {
   let child: ChildProcessWithoutNullStreams | null = null
+  let cpuReason: AnalysisCpuReason | undefined
   let readyPromise: Promise<void> | null = null
   let settleReady: ((error?: Error) => void) | null = null
   let ready = false
@@ -661,6 +708,7 @@ export const createBeatThisWindowSession = (
   }
 
   const handleMessage = (message: BeatWindowsBridgeMessage) => {
+    reportDeviceMemory(message, cpuReason)
     if (message.type === 'ready') {
       ready = true
       clearReadyTimer()
@@ -750,6 +798,7 @@ export const createBeatThisWindowSession = (
 
   const spawnOwnedBridge = () => {
     const resolvedRuntime = resolveBeatThisRuntime()
+    cpuReason = resolvedRuntime?.cpuReason
     if (!resolvedRuntime) {
       throw beatThisWindowProtocolError('bridge-exited', 'Beat This! Python runtime not available')
     }
@@ -799,7 +848,7 @@ export const createBeatThisWindowSession = (
     spawned.once('exit', notifyProcessGone)
     spawned.once('close', notifyProcessGone)
     registerChildProcess(spawned, 'beat-this:dynamic-windows')
-    lowerAnalysisProcessPriority(spawned)
+    if (!performanceMode) lowerAnalysisProcessPriority(spawned)
 
     readyPromise = new Promise<void>((resolve, reject) => {
       settleReady = (error?: Error) => {
@@ -821,8 +870,14 @@ export const createBeatThisWindowSession = (
       }
     })
 
-    spawned.stdout.on('data', handleStdoutChunk)
+    spawned.stdin.on('error', (error) => {
+      if (child === spawned) abandonOwnedProcess(error)
+    })
+    spawned.stdout.on('data', (chunk: Buffer | string) => {
+      if (child === spawned) handleStdoutChunk(chunk)
+    })
     spawned.stderr.on('data', (chunk: Buffer | string) => {
+      if (child !== spawned) return
       stderrBuffer += chunk.toString()
       if (stderrBuffer.length > 4000) {
         stderrBuffer = stderrBuffer.slice(-4000)
@@ -942,10 +997,10 @@ export const createBeatThisWindowSession = (
 
     try {
       params.onDiagnosticPhase?.('dynamic-windows:write')
-      await writeToBridge(spawned, `${header}\n`)
-      await writeToBridge(spawned, normalized.pcmData)
-      params.onDiagnosticPhase?.('dynamic-windows:inference-wait')
-      const evidence = await response
+      const sending = writeToBridge(spawned, `${header}\n`, normalized.pcmData).then(() =>
+        params.onDiagnosticPhase?.('dynamic-windows:inference-wait')
+      )
+      const [evidence] = await Promise.all([response, sending])
       params.onDiagnosticPhase?.('dynamic-windows:result')
       return evidence
     } catch (error) {

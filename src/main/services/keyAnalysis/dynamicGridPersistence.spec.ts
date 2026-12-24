@@ -160,40 +160,43 @@ describe('persistDynamicGridDefinition', () => {
     expect(info?.beatGridPolicyVersion).toBe('dynamic-test-policy')
   })
 
-  it('persists the grid quality marker and exposes it on the event', async () => {
-    const { filePath, stat } = await setupFile()
-    await seedSong({ filePath, stat, info: buildInfo({ map: createMap('analysis', 120, 0) }) })
-    const expectedGrid = buildDynamicGridExpectedSnapshot(await loadSongInfo(filePath))
-    const nextMap = createMap('analysis', 128, 0.25)
-    const quality = {
-      status: 'unsure' as const,
-      reason: 'drift' as const,
-      version: 'beat-grid-quality-test',
-      clipIndex: 2,
-      sinceSec: 42.5
+  it.each(['drift', 'downbeat', 'pulse'] as const)(
+    'persists the %s grid marker and exposes it on the event',
+    async (reason) => {
+      const { filePath, stat } = await setupFile()
+      await seedSong({ filePath, stat, info: buildInfo({ map: createMap('analysis', 120, 0) }) })
+      const expectedGrid = buildDynamicGridExpectedSnapshot(await loadSongInfo(filePath))
+      const nextMap = createMap('analysis', 128, 0.25)
+      const quality = {
+        status: 'unsure' as const,
+        reason,
+        version: 'beat-grid-quality-test',
+        clipIndex: 2,
+        sinceSec: 42.5
+      }
+      const listener = listenEvents()
+
+      const result = await persistDynamicGridDefinition({
+        filePath,
+        expectedAudioIdentity: stat,
+        listRoot: mockState.listRoot,
+        externalContext: null,
+        beatGridMap: nextMap,
+        timeBasisOffsetMs: 120,
+        beatGridAlgorithmVersion: 1,
+        gridMetadata: { ...metadata, quality },
+        expectedGrid,
+        shouldPersist: () => true
+      })
+      listener.stop()
+
+      expect(result).toEqual({ status: 'written' })
+      const info = await loadSongInfo(filePath)
+      expect(info?.beatGridQuality).toEqual(quality)
+      expect(listener.events).toHaveLength(1)
+      expect(listener.events[0].beatGridQuality).toEqual(quality)
     }
-    const listener = listenEvents()
-
-    const result = await persistDynamicGridDefinition({
-      filePath,
-      expectedAudioIdentity: stat,
-      listRoot: mockState.listRoot,
-      externalContext: null,
-      beatGridMap: nextMap,
-      timeBasisOffsetMs: 120,
-      beatGridAlgorithmVersion: 1,
-      gridMetadata: { ...metadata, quality },
-      expectedGrid,
-      shouldPersist: () => true
-    })
-    listener.stop()
-
-    expect(result).toEqual({ status: 'written' })
-    const info = await loadSongInfo(filePath)
-    expect(info?.beatGridQuality).toEqual(quality)
-    expect(listener.events).toHaveLength(1)
-    expect(listener.events[0].beatGridQuality).toEqual(quality)
-  })
+  )
 
   it('clears the grid quality marker when the new grid has none', async () => {
     const { filePath, stat } = await setupFile()

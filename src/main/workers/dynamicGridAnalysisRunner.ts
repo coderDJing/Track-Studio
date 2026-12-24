@@ -1,6 +1,7 @@
 import { analyzeDynamicBeatGridEvidence } from '../../shared/dynamicBeatGridAnalysis'
 import { DYNAMIC_BEAT_GRID_POLICY } from '../../shared/dynamicBeatGridTypes'
 import type {
+  DynamicBeatGridTracker,
   DynamicBeatWindowEvidence,
   DynamicGridOutcome
 } from '../../shared/dynamicBeatGridTypes'
@@ -325,9 +326,13 @@ export const runDynamicBeatGridAnalysis = async (params: {
 
   const coarseWindowIds = new Set(scan.windows.map((window) => window.windowId))
   const windowsById = new Map(scan.windows.map((window) => [window.windowId, window]))
-  const fit = () =>
+  // 仅在精扫结束后共享该曲目的合并帧和 DBN 结果。
+  const frameCache = {}
+  const fit = (tracker: DynamicBeatGridTracker = 'peaks') =>
     analyzeDynamicBeatGridEvidence({
       windows: [...windowsById.values()],
+      tracker,
+      frameCache,
       durationAudioSec,
       minBpm: params.minBpm,
       maxBpm: params.maxBpm
@@ -388,10 +393,6 @@ export const runDynamicBeatGridAnalysis = async (params: {
       ? validateFullCoverage(scan, durationAudioSec)
       : validateRefineCoverage(scan.windows, regions)
     if (!coverage.ok) {
-      if (coverage.outcome.status === 'unresolved') {
-        outcome = coverage.outcome
-        continue
-      }
       return coverage.outcome
     }
     for (const window of scan.windows) windowsById.set(window.windowId, window)
@@ -404,5 +405,31 @@ export const runDynamicBeatGridAnalysis = async (params: {
     outcome = fit()
   }
 
-  return outcome
+  // 精扫后只对尚未解决的曲目解码整曲。DBN 和局部脉冲共用已有帧。
+  if (outcome.status !== 'unresolved' || ![...windowsById.values()].every((w) => w.frameLogits))
+    return outcome
+  if (outcome.reason.startsWith('downbeat-phase-conflict:')) outcome = fit('frames')
+  if (outcome.status !== 'unresolved') return outcome
+  if (params.signal?.aborted) return { status: 'cancelled', reason: 'cancelled' }
+  const decoded = fit('dbn')
+  if (decoded.status === 'fixed' || decoded.status === 'dynamic') {
+    return decoded
+  }
+  // PLP 不识别拍号，不能把 DBN 已判定的三拍子按四拍拟合。
+  if (decoded.status !== 'unresolved' || decoded.reason.startsWith('dbn-meter:')) return outcome
+  if (params.signal?.aborted) return { status: 'cancelled', reason: 'cancelled' }
+  const local = fit('plp')
+  if (local.status === 'fixed' || local.status === 'dynamic') return local
+  if (local.status !== 'unresolved') return local
+  if (params.signal?.aborted) return { status: 'cancelled', reason: 'cancelled' }
+  const continuous = fit('continuous')
+  if (
+    continuous.status !== 'unresolved' ||
+    ![...windowsById.values()].every((w) => w.onsetStrength?.length)
+  )
+    return continuous
+  if (params.signal?.aborted) return { status: 'cancelled', reason: 'cancelled' }
+  // 最后只复核已经跟踪到的完整拍序，不重扫音频。复核未通过时保留原失败原因。
+  const complete = fit('complete')
+  return complete.status === 'unresolved' ? continuous : complete
 }

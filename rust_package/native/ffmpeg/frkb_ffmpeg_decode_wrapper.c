@@ -474,7 +474,6 @@ int frkb_ffmpeg_transport_decode(
                 AV_ROUND_UP);
             if (out_count < frame->nb_samples) out_count = frame->nb_samples;
 
-            int needed = out_count * ctx.out_channels;
             if (out_count > buf_capacity_frames) {
                 buf_capacity_frames = out_count * 2;
                 int16_t *next_buf = (int16_t *)realloc(
@@ -525,7 +524,7 @@ int frkb_ffmpeg_transport_decode(
                 av_frame_unref(frame);
                 break;
             }
-            if ((int64_t)take_frames > remaining_frames) {
+            if ((int64_t)take_frames >= remaining_frames) {
                 take_frames = (int)remaining_frames;
                 reached_limit = 1;
             }
@@ -554,9 +553,12 @@ int frkb_ffmpeg_transport_decode(
             if (ret != 0) goto finish_transport;
             written_frames += take_frames;
             av_frame_unref(frame);
+            if (reached_limit) break;
         }
 
-        if (ret == AVERROR_EOF) break;
+        /* An exact frame boundary completes the request with ret == 0.
+         * Only check receive_frame's status if that call ended the loop. */
+        if (reached_limit || ret == AVERROR_EOF) break;
         if (ret != AVERROR(EAGAIN)) {
             ret = FRKB_ERR_DECODE;
             goto finish_transport;
@@ -607,7 +609,7 @@ int frkb_ffmpeg_transport_decode(
                     av_frame_unref(frame);
                     break;
                 }
-                if ((int64_t)take_frames > remaining_frames) {
+                if ((int64_t)take_frames >= remaining_frames) {
                     take_frames = (int)remaining_frames;
                     reached_limit = 1;
                 }

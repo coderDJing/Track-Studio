@@ -263,6 +263,175 @@ describe('runDynamicBeatGridAnalysis', () => {
     expect(progress.some((update) => update.sidecarPid === 5151)).toBe(true)
   })
 
+  it('uses the captured strengths after peak analysis without another scan', async () => {
+    const window = buildWindow('c0000', 0, 30, buildBeats(0, 30, 0.5))
+    window.frameLogits = new Uint8Array(3000)
+    mocks.scanDynamicBeatGrid.mockResolvedValueOnce(buildScanResult({ windows: [window] }))
+    mocks.analyzeDynamicBeatGridEvidence
+      .mockReturnValueOnce({ status: 'unresolved', reason: 'downbeat-phase-conflict:12/30' })
+      .mockReturnValueOnce(fixedOutcome)
+    const result = await runDynamicBeatGridAnalysis({
+      filePath: 'a.mp3',
+      durationAudioSec: DURATION
+    })
+    expect(result).toBe(fixedOutcome)
+    expect(mocks.scanDynamicBeatGrid).toHaveBeenCalledTimes(1)
+    expect(mocks.analyzeDynamicBeatGridEvidence.mock.calls.map(([v]) => v.tracker)).toEqual([
+      'peaks',
+      'frames'
+    ])
+    expect(mocks.analyzeDynamicBeatGridEvidence.mock.calls[1][0].windows[0]).toBe(window)
+  })
+
+  it('only runs the DBN on unresolved grids and shares frames and tempo limits', async () => {
+    const window = buildWindow('c0000', 0, 30, buildBeats(0, 30, 0.5))
+    window.frameLogits = new Uint8Array(3000)
+    mocks.scanDynamicBeatGrid.mockResolvedValueOnce(buildScanResult({ windows: [window] }))
+    const conflict = { status: 'unresolved', reason: 'downbeat-phase-conflict:12/30' }
+    mocks.analyzeDynamicBeatGridEvidence
+      .mockReturnValueOnce(conflict)
+      .mockReturnValueOnce(conflict)
+      .mockReturnValueOnce(fixedOutcome)
+    const outcome = await runDynamicBeatGridAnalysis({
+      filePath: 'a.mp3',
+      durationAudioSec: DURATION,
+      minBpm: 95,
+      maxBpm: 160
+    })
+    expect(outcome).toBe(fixedOutcome)
+    expect(mocks.scanDynamicBeatGrid).toHaveBeenCalledTimes(1)
+    const calls = mocks.analyzeDynamicBeatGridEvidence.mock.calls
+    expect(calls.map(([v]) => v.tracker)).toEqual(['peaks', 'frames', 'dbn'])
+    expect(calls[2][0].windows[0].frameLogits).toBe(window.frameLogits)
+    expect(calls[2][0]).toMatchObject({ minBpm: 95, maxBpm: 160 })
+  })
+
+  it('reports the continuous audit failure instead of the earlier peak error', async () => {
+    const window = buildWindow('c0000', 0, 30, buildBeats(0, 30, 0.5))
+    window.frameLogits = new Uint8Array(3000)
+    mocks.scanDynamicBeatGrid.mockResolvedValueOnce(buildScanResult({ windows: [window] }))
+    const original = { status: 'unresolved', reason: 'ambiguous-beat-ordinal-gap:8/52' }
+    const final = { status: 'unresolved', reason: 'continuous-unobserved-gap' }
+    mocks.analyzeDynamicBeatGridEvidence
+      .mockReturnValueOnce(original)
+      .mockReturnValueOnce({ status: 'unresolved', reason: 'runtime-line-count:95!=96' })
+      .mockReturnValueOnce({ status: 'unresolved', reason: 'plp-local-pulse-conflict' })
+      .mockReturnValueOnce(final)
+    const outcome = await runDynamicBeatGridAnalysis({
+      filePath: 'a.mp3',
+      durationAudioSec: DURATION
+    })
+    expect(outcome).toBe(final)
+    expect(mocks.analyzeDynamicBeatGridEvidence.mock.calls.map(([v]) => v.tracker)).toEqual([
+      'peaks',
+      'dbn',
+      'plp',
+      'continuous'
+    ])
+    expect(mocks.scanDynamicBeatGrid).toHaveBeenCalledTimes(1)
+    const calls = mocks.analyzeDynamicBeatGridEvidence.mock.calls
+    expect(calls[3][0].frameCache).toBe(calls[1][0].frameCache)
+    expect(calls[3][0].windows[0]).toBe(calls[1][0].windows[0])
+  })
+
+  it('reviews the complete grid with cached timing and onset data only after continuous fails', async () => {
+    const window = buildWindow('c0000', 0, 30, buildBeats(0, 30, 0.5))
+    window.frameLogits = new Uint8Array(3000)
+    window.onsetStrength = new Float32Array(6000)
+    mocks.scanDynamicBeatGrid.mockResolvedValueOnce(buildScanResult({ windows: [window] }))
+    const missing = { status: 'unresolved', reason: 'continuous-unobserved-gap' }
+    const flagged = {
+      ...fixedOutcome,
+      quality: { status: 'unsure', reason: 'pulse', version: 'test' }
+    }
+    mocks.analyzeDynamicBeatGridEvidence
+      .mockReturnValueOnce(missing)
+      .mockReturnValueOnce(missing)
+      .mockReturnValueOnce(missing)
+      .mockReturnValueOnce(missing)
+      .mockReturnValueOnce(flagged)
+    expect(
+      await runDynamicBeatGridAnalysis({
+        filePath: 'a.mp3',
+        durationAudioSec: DURATION,
+        minBpm: 70,
+        maxBpm: 180
+      })
+    ).toBe(flagged)
+    const calls = mocks.analyzeDynamicBeatGridEvidence.mock.calls
+    expect(calls.map(([v]) => v.tracker)).toEqual(['peaks', 'dbn', 'plp', 'continuous', 'complete'])
+    expect(calls[4][0].frameCache).toBe(calls[3][0].frameCache)
+    expect(calls[4][0].windows[0].onsetStrength).toBe(window.onsetStrength)
+    expect(mocks.scanDynamicBeatGrid).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses PLP with the same frames and BPM limits after the DBN fails its audit', async () => {
+    const window = buildWindow('c0000', 0, 30, buildBeats(0, 30, 0.5))
+    window.frameLogits = new Uint8Array(3000)
+    mocks.scanDynamicBeatGrid.mockResolvedValueOnce(buildScanResult({ windows: [window] }))
+    const rejection = { status: 'unresolved', reason: 'runtime-downbeat-mismatch:22/85' }
+    mocks.analyzeDynamicBeatGridEvidence
+      .mockReturnValueOnce(rejection)
+      .mockReturnValueOnce(rejection)
+      .mockReturnValueOnce(fixedOutcome)
+    const result = await runDynamicBeatGridAnalysis({
+      filePath: 'a.mp3',
+      durationAudioSec: DURATION,
+      minBpm: 85,
+      maxBpm: 170
+    })
+    expect(result).toBe(fixedOutcome)
+    expect(mocks.scanDynamicBeatGrid).toHaveBeenCalledTimes(1)
+    const calls = mocks.analyzeDynamicBeatGridEvidence.mock.calls
+    expect(calls.map(([v]) => v.tracker)).toEqual(['peaks', 'dbn', 'plp'])
+    expect(calls[2][0]).toMatchObject({ minBpm: 85, maxBpm: 170 })
+    expect(calls[2][0].windows[0].frameLogits).toBe(window.frameLogits)
+  })
+
+  it.each(['meter', 'cancel'] as const)('skips PLP after DBN for %s', async (cause) => {
+    const controller = new AbortController()
+    const window = buildWindow('c0000', 0, 30, buildBeats(0, 30, 0.5))
+    window.frameLogits = new Uint8Array(3000)
+    mocks.scanDynamicBeatGrid.mockResolvedValueOnce(buildScanResult({ windows: [window] }))
+    const original = { status: 'unresolved', reason: 'ambiguous-beat-ordinal-gap:8/52' }
+    mocks.analyzeDynamicBeatGridEvidence
+      .mockReturnValueOnce(original)
+      .mockImplementationOnce(() => {
+        if (cause === 'cancel') controller.abort()
+        return { status: 'unresolved', reason: cause === 'meter' ? 'dbn-meter:3' : 'dbn-peak-gap' }
+      })
+    const result = await runDynamicBeatGridAnalysis({
+      filePath: 'a.mp3',
+      durationAudioSec: DURATION,
+      signal: controller.signal
+    })
+    expect(result).toEqual(
+      cause === 'cancel' ? { status: 'cancelled', reason: 'cancelled' } : original
+    )
+    expect(mocks.analyzeDynamicBeatGridEvidence.mock.calls.map(([v]) => v.tracker)).toEqual([
+      'peaks',
+      'dbn'
+    ])
+  })
+
+  it('skips DBN work if cancelled after scanning', async () => {
+    const controller = new AbortController()
+    const window = buildWindow('c0000', 0, 30, buildBeats(0, 30, 0.5))
+    window.frameLogits = new Uint8Array(3000)
+    mocks.scanDynamicBeatGrid.mockResolvedValueOnce(buildScanResult({ windows: [window] }))
+    mocks.analyzeDynamicBeatGridEvidence.mockImplementationOnce(() => {
+      controller.abort()
+      return { status: 'unresolved', reason: 'ambiguous-beat-ordinal-gap:8/52' }
+    })
+    const outcome = await runDynamicBeatGridAnalysis({
+      filePath: 'a.mp3',
+      durationAudioSec: DURATION,
+      signal: controller.signal
+    })
+    expect(outcome.status).toBe('cancelled')
+    expect(mocks.analyzeDynamicBeatGridEvidence).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects a refine pass that leaves a requested region uncovered', async () => {
     const coarse = buildScanResult({
       windows: [

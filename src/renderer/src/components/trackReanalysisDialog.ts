@@ -2,6 +2,7 @@ import { createVNode, render } from 'vue'
 import { attachAppContext } from '@renderer/utils/appContext'
 import TrackReanalysisDialog from './trackReanalysisDialog.vue'
 import type { AnalysisBpmRangePresetId } from '@shared/analysisBpmRange'
+import type { AnalysisConcurrencyMode } from '@shared/analysisConcurrencyMode'
 import type { AnalysisGridMode } from '@shared/analysisGridMode'
 import type { KeyDetectorMode } from '@shared/keyDetectorMode'
 import type { TrackReanalysisUserSelection } from '@shared/trackReanalysisSelection'
@@ -10,6 +11,7 @@ export type TrackAnalysisDialogPurpose = 'reanalysis' | 'missing'
 
 export type TrackAnalysisDialogResult = {
   selection: TrackReanalysisUserSelection
+  analysisConcurrencyMode: AnalysisConcurrencyMode
   analysisBpmRangeId?: AnalysisBpmRangePresetId
   analysisGridMode?: AnalysisGridMode
   keyDetectorMode?: KeyDetectorMode
@@ -22,6 +24,7 @@ type TrackReanalysisDialogOptions = {
   canSelectStructureAlone: boolean
   purpose?: TrackAnalysisDialogPurpose
   initialBpmRangeId?: AnalysisBpmRangePresetId
+  initialConcurrencyMode?: AnalysisConcurrencyMode
   initialGridMode?: AnalysisGridMode
   initialKeyDetectorMode?: KeyDetectorMode
 }

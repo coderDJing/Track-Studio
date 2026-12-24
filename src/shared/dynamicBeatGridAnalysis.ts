@@ -6,18 +6,22 @@ import {
 } from './songBeatGridMapV2'
 import {
   DYNAMIC_BEAT_GRID_POLICY,
+  type DynamicBeatGridTracker,
   type DynamicBeatGridPolicy,
   type DynamicBeatGridWindowPlanEntry,
   type DynamicBeatWindowEvidence,
   type DynamicGridMetrics,
+  type DynamicGridSuccessOutcome,
   type DynamicGridOutcome
 } from './dynamicBeatGridTypes'
 import {
+  inspectDynamicBeatWindows,
   mergeDynamicBeatGridWindowEvidence,
   type DynamicEvidenceMetrics
 } from './dynamicBeatGridEvidence'
 import {
   fitSegmentedDynamicBeatGrid,
+  fitSharedDynamicPulse,
   fitSingleDynamicBeatGrid,
   type DynamicFitPoint,
   type DynamicSegmentFit
@@ -26,7 +30,22 @@ import {
   auditDynamicBeatGridRuntime,
   type DynamicRuntimeAudit
 } from './dynamicBeatGridRuntimeAudit'
-import { resolveSongBeatGridDriftQuality } from './beatGridQuality'
+import { resolveSongBeatGridDriftQuality, SONG_BEAT_GRID_QUALITY_VERSION } from './beatGridQuality'
+import { fitContinuousPulse } from './dynamicBeatGridContinuous'
+import { mergeOnsetStrength } from './dynamicBeatGridOnsets'
+import { reviewTailLimit, supportsTrackedGap, type CompletePulse } from './dynamicBeatGridReview'
+import {
+  hasLocalPulseConflict,
+  hasUnsupportedBeatGap,
+  prepareDynamicFrames,
+  preservesPulseAcrossBarChange,
+  supportsReviewGap,
+  trackDynamicDbnEvidence,
+  trackDynamicFrameEvidence,
+  trackDynamicLocalPulse,
+  trackReviewPulse,
+  type FramePhase
+} from './dynamicBeatGridFrames'
 
 const TIME_EPSILON_SEC = 1e-6
 
@@ -173,7 +192,7 @@ const buildMetrics = (params: {
  */
 const buildClips = (
   fits: readonly DynamicSegmentFit[],
-  downbeatPhase: number,
+  downbeatPhases: readonly number[],
   durationAudioSec: number,
   policy: DynamicBeatGridPolicy
 ): { status: 'ok'; clips: SongBeatGridClipV2[] } | { status: 'error'; reason: string } => {
@@ -219,7 +238,7 @@ const buildClips = (
       startSec,
       anchorSec,
       bpm: fit.bpm,
-      downbeatBeatOffset: moduloFour(downbeatPhase - fit.anchorOrdinal)
+      downbeatBeatOffset: moduloFour(downbeatPhases[index] - fit.anchorOrdinal)
     })
   }
   return { status: 'ok', clips }
@@ -256,6 +275,8 @@ const validateRuntimeShape = (
 
 const auditFailureReason = (params: {
   audit: DynamicRuntimeAudit
+  disputedDownbeat?: boolean
+  reviewTailBeats?: number
   points: readonly DynamicFitPoint[]
   inferredMissingBeatCount: number
   excludedBeatCount: number
@@ -278,7 +299,8 @@ const auditFailureReason = (params: {
   }
   if (
     audit.unmatchedHeadLineCount > policy.maxHeadTailExtrapolatedBeats ||
-    audit.unmatchedTailLineCount > policy.maxHeadTailExtrapolatedBeats ||
+    audit.unmatchedTailLineCount >
+      (params.reviewTailBeats ?? policy.maxHeadTailExtrapolatedBeats) ||
     audit.headTailInvalidCount > 0
   ) {
     return `runtime-head-tail-extrapolation:${audit.unmatchedHeadLineCount}/${audit.unmatchedTailLineCount}/${audit.headTailInvalidCount}`
@@ -292,7 +314,7 @@ const auditFailureReason = (params: {
     audit.downbeatComparisonCount > 0
       ? audit.downbeatMismatchCount / audit.downbeatComparisonCount
       : 0
-  if (downbeatMismatchRatio > policy.maxDownbeatMismatchRatio) {
+  if (!params.disputedDownbeat && downbeatMismatchRatio > policy.maxDownbeatMismatchRatio) {
     return (
       `runtime-downbeat-mismatch:${audit.downbeatMismatchCount}` +
       `/${audit.downbeatComparisonCount}`
@@ -315,6 +337,7 @@ const auditFailureReason = (params: {
 }
 
 const success = (params: {
+  reviewReason?: 'downbeat' | 'pulse'
   fits: readonly DynamicSegmentFit[]
   points: readonly DynamicFitPoint[]
   map: SongBeatGridMapV2
@@ -338,19 +361,25 @@ const success = (params: {
     policy
   })
   // fit 与 clip 一一对应（调用方已校验 clip 数量），所以 fit 序号就是 clip 序号。
-  const quality = resolveSongBeatGridDriftQuality({
-    unexplainedBeatRatio: metrics.unexplainedBeatRatio,
-    segments: fits.map((fit, clipIndex) => ({
-      clipIndex,
-      residualP95Ms: fit.residualP95Ms,
-      residualMaxMs: fit.residualMaxMs
-    })),
-    rejectThresholds: {
-      p95ResidualMs: policy.p95ResidualMs,
-      maxResidualMs: policy.maxResidualMs,
-      maxUnexplainedBeatRatio: policy.maxUnexplainedBeatRatio
-    }
-  })
+  const quality = params.reviewReason
+    ? {
+        status: 'unsure' as const,
+        reason: params.reviewReason,
+        version: SONG_BEAT_GRID_QUALITY_VERSION
+      }
+    : resolveSongBeatGridDriftQuality({
+        unexplainedBeatRatio: metrics.unexplainedBeatRatio,
+        segments: fits.map((fit, clipIndex) => ({
+          clipIndex,
+          residualP95Ms: fit.residualP95Ms,
+          residualMaxMs: fit.residualMaxMs
+        })),
+        rejectThresholds: {
+          p95ResidualMs: policy.p95ResidualMs,
+          maxResidualMs: policy.maxResidualMs,
+          maxUnexplainedBeatRatio: policy.maxUnexplainedBeatRatio
+        }
+      })
   return {
     status: fits.length === 1 ? 'fixed' : 'dynamic',
     coordinate: 'audio',
@@ -362,6 +391,59 @@ const success = (params: {
   }
 }
 
+const fitBarSections = (
+  points: DynamicFitPoint[],
+  phases: readonly FramePhase[],
+  policy: DynamicBeatGridPolicy,
+  minBpm: number,
+  maxBpm: number
+) => {
+  const options = { policy, minBpm, maxBpm }
+  if (phases.length > 1) {
+    const shared = fitSharedDynamicPulse({
+      ...options,
+      points,
+      starts: phases.map((p) => p.startIndex)
+    })
+    if (shared)
+      return { status: 'ok' as const, fits: shared, downbeatPhases: phases.map((p) => p.phase) }
+  }
+  const fits: DynamicSegmentFit[] = []
+  const downbeatPhases: number[] = []
+  for (const [i, { startIndex, phase }] of phases.entries()) {
+    const section =
+      phases.length === 1 ? points : points.slice(startIndex, phases[i + 1]?.startIndex)
+    const single = fitSingleDynamicBeatGrid({ ...options, points: section })
+    let sectionFits: DynamicSegmentFit[]
+    if (single.status === 'ok') {
+      sectionFits = [single.fit]
+    } else {
+      const segmented = fitSegmentedDynamicBeatGrid({ ...options, points: section })
+      if (segmented.status !== 'ok') {
+        return {
+          status: segmented.status,
+          reason: `single:${single.reason};segmented:${segmented.reason}`
+        }
+      }
+      sectionFits = segmented.fits
+    }
+    for (const fit of sectionFits) {
+      fits.push({
+        ...fit,
+        startIndex: fit.startIndex + startIndex,
+        endIndexExclusive: fit.endIndexExclusive + startIndex
+      })
+      downbeatPhases.push(phase)
+    }
+    if (fits.length > policy.maxClips)
+      return {
+        status: 'unsupported' as const,
+        reason: `clip-limit:${fits.length}>${policy.maxClips}`
+      }
+  }
+  return { status: 'ok' as const, fits, downbeatPhases }
+}
+
 /**
  * 纯 TS 全曲分析：窗口证据校验 → 重叠多拍匹配/拍序 → 单调拟合 → 分段 → 最终
  * runtime.lines 对证据的一对一审计。输入和输出都是 audio 坐标。
@@ -369,6 +451,16 @@ const success = (params: {
 export const analyzeDynamicBeatGridEvidence = (params: {
   windows: DynamicBeatWindowEvidence[]
   durationAudioSec: number
+  tracker?: DynamicBeatGridTracker
+  frameCache?: {
+    prepared?: {
+      windows: readonly DynamicBeatWindowEvidence[]
+      durationAudioSec: number
+      minBpm: number
+      maxBpm: number
+      frames: NonNullable<ReturnType<typeof prepareDynamicFrames>>
+    }
+  }
   minBpm?: number
   maxBpm?: number
 }): DynamicGridOutcome => {
@@ -395,11 +487,113 @@ export const analyzeDynamicBeatGridEvidence = (params: {
     return { status: 'error', reason: `invalid-bpm-range:${minBpm}>=${maxBpm}` }
   }
 
-  const evidence = mergeDynamicBeatGridWindowEvidence({
-    windows: params.windows,
-    durationAudioSec,
-    policy
-  })
+  const windowInput = { windows: params.windows, durationAudioSec, policy }
+  const options = { durationAudioSec, policy, minBpm, maxBpm }
+  const complete = params.tracker === 'complete'
+  const continuous = params.tracker === 'continuous' || complete
+  if (params.tracker === 'dbn' || params.tracker === 'plp' || continuous) {
+    const inspected = inspectDynamicBeatWindows({ ...windowInput, reviewCompleteGrid: complete })
+    if (inspected.status !== 'ok') return inspected
+    const cached = params.frameCache?.prepared
+    const frames =
+      cached &&
+      cached.durationAudioSec === durationAudioSec &&
+      cached.minBpm === minBpm &&
+      cached.maxBpm === maxBpm &&
+      cached.windows.length === params.windows.length &&
+      cached.windows.every((w, i) => w === params.windows[i])
+        ? cached.frames
+        : prepareDynamicFrames(params.windows, durationAudioSec, policy, minBpm, maxBpm)
+    if (!frames) return { status: 'unresolved', reason: `${params.tracker}-insufficient-frames` }
+    if (params.frameCache && cached?.frames !== frames)
+      params.frameCache.prepared = {
+        windows: [...params.windows],
+        durationAudioSec,
+        minBpm,
+        maxBpm,
+        frames
+      }
+    const local = params.tracker === 'plp'
+    const onsets = continuous ? mergeOnsetStrength(params.windows, durationAudioSec) : undefined
+    if (complete && !onsets) return { status: 'unresolved', reason: 'complete-missing-onsets' }
+    const attempt = (
+      tracked: ReturnType<typeof trackDynamicDbnEvidence>,
+      source?: 'dbn' | 'plp'
+    ): DynamicGridOutcome => {
+      if (tracked.status !== 'ok') return tracked
+      return fitAndAudit({
+        ...options,
+        continuous,
+        onsets,
+        review: source
+          ? {
+              reason: tracked.disputed ? 'downbeat' : 'pulse',
+              complete:
+                complete && onsets
+                  ? {
+                      beats: source === 'dbn' ? frames.decode().beats : frames.localPulse(),
+                      firstStep: tracked.firstStep,
+                      onsets
+                    }
+                  : undefined,
+              otherBeats: () => (source === 'dbn' ? frames.localPulse() : frames.decode().beats)
+            }
+          : undefined,
+        localPeaks: local || continuous ? frames.peaks : undefined,
+        points: tracked.points,
+        phases: tracked.phases,
+        evidenceMetrics: {
+          ...inspected.metrics,
+          fittedBeatCount: tracked.points.length,
+          inferredMissingBeatCount: tracked.missing,
+          extraBeatCount: tracked.rejected,
+          gapAnomalyCount: 0,
+          downbeatObservedCount: tracked.observed,
+          downbeatConflictCount: tracked.conflicts
+        }
+      })
+    }
+    let primary: DynamicGridOutcome = { status: 'unresolved', reason: 'complete-no-supported-grid' }
+    if (!complete) {
+      const tracked = local
+        ? trackDynamicLocalPulse(frames, policy)
+        : trackDynamicDbnEvidence(frames, policy, continuous)
+      primary = attempt(tracked)
+      if (
+        continuous &&
+        tracked.status === 'ok' &&
+        tracked.missing &&
+        (primary.status === 'fixed' || primary.status === 'dynamic')
+      ) {
+        const pulse = trackReviewPulse(frames, policy, 'plp')
+        if (
+          pulse.status === 'ok' &&
+          pulse.phases.length > 1 &&
+          preservesPulseAcrossBarChange(tracked.points, pulse.points, policy)
+        ) {
+          const verified = attempt(pulse, 'plp')
+          if (verified.status === 'fixed' || verified.status === 'dynamic') return verified
+        }
+      }
+      if (!continuous || primary.status !== 'unresolved' || primary.reason.startsWith('dbn-meter:'))
+        return primary
+    }
+
+    // 只处理常规路径未通过的曲目。按真实匹配拍数选网格，推算拍不加分。
+    let best: DynamicGridSuccessOutcome | undefined
+    for (const source of ['dbn', 'plp'] as const) {
+      let candidate = attempt(trackReviewPulse(frames, policy, source), source)
+      // 量化拍序附近的偏峰可能造成局部超速。收窄到最终时间容差后重新匹配，
+      // 未采用的峰仍计入全曲、局部竞争节奏复查，绝不扩大用户选定的 BPM 范围。
+      if (candidate.status === 'unresolved' && candidate.reason === 'continuous-tempo-range')
+        candidate = attempt(trackReviewPulse(frames, policy, source, true), source)
+      if (candidate.status !== 'fixed' && candidate.status !== 'dynamic') continue
+      if (!best || candidate.metrics.runtimeMatchedBeatCount > best.metrics.runtimeMatchedBeatCount)
+        best = candidate
+    }
+    return best ?? primary
+  }
+  const evidence = mergeDynamicBeatGridWindowEvidence(windowInput)
   if (evidence.status !== 'ok') {
     return { status: evidence.status, reason: evidence.reason }
   }
@@ -428,7 +622,12 @@ export const analyzeDynamicBeatGridEvidence = (params: {
     sequence.metrics.downbeatObservedCount > 0
       ? sequence.metrics.downbeatConflictCount / sequence.metrics.downbeatObservedCount
       : 0
-  if (downbeatConflictRatio > policy.maxDownbeatConflictRatio) {
+  const conflicted = downbeatConflictRatio > policy.maxDownbeatConflictRatio
+  const frames =
+    conflicted && params.tracker !== 'peaks'
+      ? trackDynamicFrameEvidence(params.windows, durationAudioSec, policy, minBpm, maxBpm)
+      : null
+  if (conflicted && !frames) {
     return {
       status: 'unresolved',
       reason:
@@ -437,28 +636,53 @@ export const analyzeDynamicBeatGridEvidence = (params: {
     }
   }
 
-  const points: DynamicFitPoint[] = sequence.beats.map((beat) => ({
-    ordinal: beat.ordinal,
-    timeSec: beat.timeSec,
-    isDownbeat: beat.isDownbeat
-  }))
+  const points: DynamicFitPoint[] =
+    frames?.points ??
+    sequence.beats.map((beat) => ({
+      ordinal: beat.ordinal,
+      timeSec: beat.timeSec,
+      isDownbeat: beat.isDownbeat
+    }))
 
-  const single = fitSingleDynamicBeatGrid({ points, policy, minBpm, maxBpm })
-  let fits: DynamicSegmentFit[]
-  if (single.status === 'ok') {
-    fits = [single.fit]
-  } else {
-    const segmented = fitSegmentedDynamicBeatGrid({ points, policy, minBpm, maxBpm })
-    if (segmented.status !== 'ok') {
-      return {
-        status: segmented.status,
-        reason: `single:${single.reason};segmented:${segmented.reason}`
+  const evidenceMetrics = frames
+    ? {
+        ...sequence.metrics,
+        fittedBeatCount: points.length,
+        inferredMissingBeatCount: frames.missing,
+        extraBeatCount: frames.rejected,
+        gapAnomalyCount: 0,
+        downbeatObservedCount: frames.observed,
+        downbeatConflictCount: frames.conflicts
       }
-    }
-    fits = segmented.fits
-  }
+    : sequence.metrics
+  const phases = frames?.phases ?? [{ startIndex: 0, phase: sequence.downbeatPhase }]
+  return fitAndAudit({ ...options, points, phases, evidenceMetrics })
+}
 
-  const clipsResult = buildClips(fits, sequence.downbeatPhase, durationAudioSec, policy)
+const fitAndAudit = (params: {
+  continuous?: boolean
+  review?: {
+    reason: 'downbeat' | 'pulse'
+    otherBeats: () => readonly number[]
+    complete?: CompletePulse
+  }
+  onsets?: Float32Array
+  localPeaks?: Parameters<typeof hasLocalPulseConflict>[0]
+  durationAudioSec: number
+  policy: DynamicBeatGridPolicy
+  minBpm: number
+  maxBpm: number
+  points: DynamicFitPoint[]
+  phases: FramePhase[]
+  evidenceMetrics: DynamicEvidenceMetrics
+}): DynamicGridOutcome => {
+  const { durationAudioSec, policy, minBpm, maxBpm, points, phases, evidenceMetrics } = params
+  const sections = params.continuous
+    ? fitContinuousPulse(points, phases, policy, minBpm, maxBpm, durationAudioSec, params.onsets)
+    : fitBarSections(points, phases, policy, minBpm, maxBpm)
+  if (sections.status !== 'ok') return sections
+  const { fits, downbeatPhases } = sections
+  const clipsResult = buildClips(fits, downbeatPhases, durationAudioSec, policy)
   if (clipsResult.status !== 'ok') {
     return { status: 'unresolved', reason: clipsResult.reason }
   }
@@ -478,7 +702,13 @@ export const analyzeDynamicBeatGridEvidence = (params: {
   }
   const runtime = createSongBeatGridRuntimeV2(map, durationAudioSec)
   if (!runtime) return { status: 'unresolved', reason: 'runtime-grid-failed' }
+  const complete = params.review?.complete
+  const reviewTailBeats = complete
+    ? reviewTailLimit(policy, durationAudioSec, fits[fits.length - 1].bpm)
+    : undefined
   const auditResult = auditDynamicBeatGridRuntime({
+    continuous: params.continuous,
+    completeReview: reviewTailBeats === undefined ? undefined : { maxTailBeats: reviewTailBeats },
     lines: runtime.lines,
     points,
     policy
@@ -489,19 +719,72 @@ export const analyzeDynamicBeatGridEvidence = (params: {
   const excludedBeatCount = fits.reduce((total, fit) => total + fit.excludedCount, 0)
   const auditReason = auditFailureReason({
     audit: auditResult.audit,
+    disputedDownbeat: params.review?.reason === 'downbeat',
+    reviewTailBeats,
     points,
-    inferredMissingBeatCount: sequence.metrics.inferredMissingBeatCount,
+    inferredMissingBeatCount: evidenceMetrics.inferredMissingBeatCount,
     excludedBeatCount,
     policy
   })
   if (auditReason) return { status: 'unresolved', reason: auditReason }
+  if (params.localPeaks) {
+    const tracker = params.continuous ? 'continuous' : 'plp'
+    if (
+      hasLocalPulseConflict(
+        params.localPeaks,
+        runtime.lines,
+        policy,
+        complete ? 'complete' : params.review ? 'review' : 'strict'
+      )
+    )
+      return { status: 'unresolved', reason: `${tracker}-local-pulse-conflict` }
+    // 稀疏段可能没有足够的峰参加局部复核。按最终匹配到实测峰的拍序限制内部空档。
+    const pairs = auditResult.audit.matchedPairs
+    for (let i = 1; i < pairs.length; i++) {
+      const start = pairs[i - 1].lineIndex
+      const end = pairs[i].lineIndex
+      const unsupported = params.continuous
+        ? hasUnsupportedBeatGap(params.localPeaks, runtime.lines, start, end, policy)
+        : end - start > policy.maxInferredGapBeats
+      if (!unsupported) continue
+      if (
+        params.review &&
+        supportsReviewGap(
+          runtime.lines,
+          start,
+          end,
+          points,
+          pairs[i].pointIndex,
+          params.review.otherBeats(),
+          policy
+        )
+      )
+        continue
+      if (
+        complete &&
+        supportsTrackedGap({
+          pulse: complete,
+          peaks: params.localPeaks,
+          lines: runtime.lines,
+          start,
+          end,
+          ordinal: points[pairs[i - 1].pointIndex].ordinal,
+          minBpm,
+          policy
+        })
+      )
+        continue
+      return { status: 'unresolved', reason: `${tracker}-unobserved-gap` }
+    }
+  }
 
   return success({
+    reviewReason: params.review?.reason,
     fits,
     points,
     map,
     durationAudioSec,
-    evidenceMetrics: sequence.metrics,
+    evidenceMetrics,
     audit: auditResult.audit,
     minBpm,
     maxBpm,

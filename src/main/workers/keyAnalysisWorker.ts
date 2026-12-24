@@ -16,7 +16,10 @@ import {
   SONG_ENERGY_ANALYSIS_SAMPLE_RATE,
   SONG_ENERGY_MODEL_CHANNELS
 } from './songEnergyModel'
-import { analyzeBeatGridWithBeatThisSlidingWindowsFromPcm } from './beatThisAnalyzer'
+import {
+  analyzeBeatGridWithBeatThisSlidingWindowsFromPcm,
+  setBeatThisPerformanceMode
+} from './beatThisAnalyzer'
 import { getBeatThisRuntimeAvailabilitySnapshot } from './beatThisRuntime'
 import { computeRawWaveform } from './rawWaveformBuilder'
 import {
@@ -65,6 +68,7 @@ import {
 
 type KeyJob = StructureWorkerOptions & {
   jobId: number
+  performanceMode?: boolean
   diagnostics?: boolean
   filePath: string
   fastAnalysis?: boolean
@@ -118,8 +122,6 @@ type KeyProgressPayload = {
     | 'analyze-done'
     | 'waveform-start'
     | 'waveform-done'
-    | 'job-done'
-    | 'job-error'
   elapsedMs: number
   decodeMs?: number
   analyzeMs?: number
@@ -850,6 +852,7 @@ parentPort?.on('message', async (job: KeyJob) => {
       needsEnergy: Boolean(job.needsEnergy),
       needsStructure: Boolean(job.needsStructure)
     })
+    if (job.needsBpm) setBeatThisPerformanceMode(job.performanceMode === true)
     const result = await analyzeKeyForFile(
       job.filePath,
       {
@@ -873,15 +876,10 @@ parentPort?.on('message', async (job: KeyJob) => {
       reportProgress,
       reportDiagnosticPhase
     )
+    // 最终状态由主进程校验分析结果、完成持久化后统一发布。
     response.result = result
-    reportProgress({ stage: 'job-done' })
   } catch (error) {
-    const message = (error as Error)?.message ?? String(error)
-    response.error = message
-    reportProgress({
-      stage: 'job-error',
-      detail: message.slice(0, 300)
-    })
+    response.error = (error as Error)?.message ?? String(error)
   }
 
   reportDiagnosticPhase?.('result:copy-buffers')

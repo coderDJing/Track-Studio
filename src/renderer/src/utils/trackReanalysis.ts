@@ -4,7 +4,8 @@ import { isAnalysisLocked } from './analysisLockState'
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import openTrackReanalysisDialog, {
-  type TrackAnalysisDialogPurpose
+  type TrackAnalysisDialogPurpose,
+  type TrackAnalysisDialogResult
 } from '@renderer/components/trackReanalysisDialog'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { collectFilesNeedingSelectedAnalysis } from '@renderer/utils/manualKeyAnalysisCompleteness'
@@ -15,8 +16,9 @@ import {
   type TrackReanalysisUserSelection
 } from '@shared/trackReanalysisSelection'
 import { normalizeAnalysisBpmRangeId } from '@shared/analysisBpmRange'
-import { normalizeAnalysisGridMode, type AnalysisGridMode } from '@shared/analysisGridMode'
-import { normalizeKeyDetectorMode, type KeyDetectorMode } from '@shared/keyDetectorMode'
+import { normalizeAnalysisConcurrencyMode } from '@shared/analysisConcurrencyMode'
+import { normalizeAnalysisGridMode } from '@shared/analysisGridMode'
+import { normalizeKeyDetectorMode } from '@shared/keyDetectorMode'
 import {
   isCurrentRendererWindowsPathPlatform,
   normalizeFilePathForComparison
@@ -28,12 +30,13 @@ const normalizeFilePathKey = (filePath: string) =>
 
 const persistTrackAnalysisDialogSettings = async (
   purpose: TrackAnalysisDialogPurpose,
-  selection: TrackReanalysisUserSelection,
-  analysisBpmRangeId?: string,
-  analysisGridMode?: AnalysisGridMode,
-  keyDetectorMode?: KeyDetectorMode
+  result: TrackAnalysisDialogResult
 ) => {
   const runtime = useRuntimeStore()
+  const { selection, analysisBpmRangeId, analysisGridMode, keyDetectorMode } = result
+  runtime.setting.analysisConcurrencyMode = normalizeAnalysisConcurrencyMode(
+    result.analysisConcurrencyMode
+  )
   if (purpose === 'missing') {
     runtime.setting.trackAnalysisSelection = selection
   } else {
@@ -101,25 +104,16 @@ export const promptTrackAnalysisSelection = async (options: {
       isCurrentRendererWindowsPathPlatform()
     ),
     initialBpmRangeId: normalizeAnalysisBpmRangeId(runtime.setting.analysisBpmRange),
+    initialConcurrencyMode: normalizeAnalysisConcurrencyMode(
+      runtime.setting.analysisConcurrencyMode
+    ),
     initialGridMode: normalizeAnalysisGridMode(runtime.setting.analysisGridMode),
     initialKeyDetectorMode: normalizeKeyDetectorMode(runtime.setting.keyDetectorMode)
   })
   if (!result || options.shouldContinue?.() === false) return null
 
-  await persistTrackAnalysisDialogSettings(
-    options.purpose,
-    result.selection,
-    result.analysisBpmRangeId,
-    result.analysisGridMode,
-    result.keyDetectorMode
-  )
-  return {
-    files,
-    selection: result.selection,
-    analysisBpmRangeId: result.analysisBpmRangeId,
-    analysisGridMode: result.analysisGridMode,
-    keyDetectorMode: result.keyDetectorMode
-  }
+  await persistTrackAnalysisDialogSettings(options.purpose, result)
+  return { files, ...result }
 }
 
 /** 重新分析提交结果；blocked 表示主进程在清理前就拦下了本次请求，未改动任何缓存。 */

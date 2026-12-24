@@ -33,6 +33,8 @@ type StageEvent = KeyAnalysisProgress & { filePath: string; manualBatchIds?: str
 
 const createHarness = (options?: { isCurrentGridRequest?: (job: KeyAnalysisJob) => boolean }) => {
   const events = new EventEmitter()
+  const onSample = vi.fn()
+  events.on('analysis-manual-sample', onSample)
   const stageEvents: StageEvent[] = []
   events.on('analysis-stage-update', (payload: StageEvent) => stageEvents.push(payload))
   const expected = new Map<Worker, string>()
@@ -131,8 +133,56 @@ const createHarness = (options?: { isCurrentGridRequest?: (job: KeyAnalysisJob) 
     await new Promise((resolve) => setTimeout(resolve, 0))
   }
 
-  return { deps, pool, worker, stageEvents, startJob, sendProgress, sendResult }
+  return { deps, pool, worker, stageEvents, startJob, sendProgress, sendResult, onSample }
 }
+
+describe('manual analysis completion', () => {
+  it('keeps a decode error out of the speed sample even without a separate bpmError', async () => {
+    const harness = createHarness()
+    const job = harness.startJob({ analysisGridMode: 'dynamic', fileSize: 999, fileMtimeMs: 999 })
+    await harness.sendProgress(job, { stage: 'job-error', elapsedMs: 20 })
+    await harness.sendResult(job, {
+      dynamicGridOutcome: { status: 'error', reason: 'decode-failed' }
+    })
+    expect(harness.stageEvents).toEqual([
+      expect.objectContaining({ stage: 'job-error', manualBatchFailed: true })
+    ])
+    expect(harness.onSample).not.toHaveBeenCalled()
+  })
+
+  it('waits for persistence before publishing success and sampling the track', async () => {
+    const harness = createHarness()
+    const job = harness.startJob({ fileSize: 999, fileMtimeMs: 999 })
+    let finishWrite!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finishWrite = resolve
+    })
+    vi.mocked(harness.deps.persistence.persistBpm).mockReturnValueOnce(pending)
+    await harness.sendResult(job, { bpm: 120, firstBeatMs: 0 })
+    expect(harness.deps.persistence.persistBpm).toHaveBeenCalledTimes(1)
+    expect(harness.stageEvents).toHaveLength(0)
+    expect(harness.onSample).not.toHaveBeenCalled()
+    finishWrite()
+    await vi.waitFor(() => expect(harness.onSample).toHaveBeenCalledTimes(1))
+    expect(harness.stageEvents).toEqual([expect.objectContaining({ stage: 'job-done' })])
+  })
+
+  it('reports failed writes once and skips them for throughput', async () => {
+    const harness = createHarness()
+    const job = harness.startJob({ fileSize: 999, fileMtimeMs: 999 })
+    vi.mocked(harness.deps.persistence.persistBpm).mockRejectedValueOnce(new Error('write failed'))
+    await harness.sendProgress(job, { stage: 'job-done', elapsedMs: 1000 })
+    await harness.sendResult(job, { bpm: 120, firstBeatMs: 0 })
+    expect(harness.stageEvents).toEqual([
+      expect.objectContaining({
+        stage: 'job-error',
+        manualBatchFailed: true,
+        manualBatchFailureDetail: 'persist: write failed'
+      })
+    ])
+    expect(harness.onSample).not.toHaveBeenCalled()
+  })
+})
 
 describe('worker pool dynamic progress publishing', () => {
   beforeEach(() => {
@@ -220,6 +270,7 @@ describe('worker pool discarded result settlement', () => {
 
     expect(harness.deps.persistence.persistBpm).not.toHaveBeenCalled()
     expect(harness.deps.onJobSuccess).not.toHaveBeenCalled()
+    expect(harness.onSample).not.toHaveBeenCalled()
     const terminal = harness.stageEvents[harness.stageEvents.length - 1]
     expect(terminal).toMatchObject({
       filePath: job.filePath,

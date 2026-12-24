@@ -111,87 +111,33 @@ impl HorizontalBrowseTransportEngine {
     self.effective_bpm_for_deck_at_sec(deck, current_sec)
   }
 
+  pub(super) fn sync_base_bpm_at_sec(&self, deck: DeckId, sec: f64) -> Option<f64> {
+    let state = self.deck(deck);
+    if state.rekordbox_beat_grid_entries.is_empty() && !state.dynamic_beat_grid.is_empty() {
+      return Self::dynamic_sync_bpm_at_sec(state, sec);
+    }
+    self
+      .original_beat_grid_at_sec(deck, sec)
+      .map(|grid| grid.bpm)
+  }
+
+  fn sync_base_bpm(&self, deck: DeckId) -> Option<f64> {
+    let sec = Self::estimate_current_sec(self.deck(deck), self.last_now_ms);
+    self.sync_base_bpm_at_sec(deck, sec)
+  }
+
   pub(super) fn effective_bpm_for_deck_at_sec(&self, deck: DeckId, sec: f64) -> f64 {
-    let Some(grid) = self.beat_grid_at_sec(deck, sec) else {
+    let Some(bpm) = self.sync_base_bpm_at_sec(deck, sec) else {
       return 0.0;
     };
     let playback_rate = self.deck(deck).playback_rate;
-    grid.bpm
+    bpm
+      * Self::normalized_bpm_multiplier(self.bpm_multiplier[Self::deck_index(deck)])
       * if playback_rate.is_finite() && playback_rate > 0.0 {
         playback_rate
       } else {
         1.0
       }
-  }
-
-  pub(super) fn smooth_dynamic_sync_playback_rate(
-    &mut self,
-    deck: DeckId,
-    output_sample_rate: f64,
-  ) {
-    let Some(leader) = self.leader else {
-      return;
-    };
-    if deck == leader || self.top.tempo_nudge_active || self.bottom.tempo_nudge_active {
-      return;
-    }
-    let deck_index = Self::deck_index(deck);
-    if !self.sync_enabled[deck_index] || self.sync_lock[deck_index] == "off" {
-      return;
-    }
-    if self.deck(deck).dynamic_beat_grid.is_empty()
-      && self.deck(leader).dynamic_beat_grid.is_empty()
-    {
-      return;
-    }
-
-    let now_ms = self.last_now_ms;
-    let leader_sec = Self::estimate_current_sec(self.deck(leader), now_ms);
-    let target_sec = Self::estimate_current_sec(self.deck(deck), now_ms);
-    let Some(leader_grid) = self.original_beat_grid_at_sec(leader, leader_sec) else {
-      return;
-    };
-    let leader_effective_bpm =
-      leader_grid.bpm * Self::normalize_playback_rate(self.deck(leader).playback_rate);
-    if !leader_effective_bpm.is_finite() || leader_effective_bpm <= 0.0 {
-      return;
-    }
-    let Some(target_grid) = self.original_beat_grid_at_sec(deck, target_sec) else {
-      return;
-    };
-    // Preserve the chosen half/double relationship during tempo control. Only
-    // a change of grid BPM during playback requires a new multiplier here.
-    let bpms = match leader {
-      DeckId::Top => (leader_grid.bpm, target_grid.bpm),
-      DeckId::Bottom => (target_grid.bpm, leader_grid.bpm),
-    };
-    if self.synced_grid_bpms != Some(bpms) {
-      self.update_multipliers();
-    }
-    let multiplier = self.bpm_multiplier[deck_index];
-    let adjusted_target_bpm = target_grid.bpm
-      * if multiplier.is_finite() && multiplier > 0.0 {
-        multiplier
-      } else {
-        1.0
-      };
-    if !adjusted_target_bpm.is_finite() || adjusted_target_bpm <= 0.0 {
-      return;
-    }
-    let desired_rate = (leader_effective_bpm / adjusted_target_bpm).clamp(0.25, 4.0);
-    let current_rate = Self::normalize_playback_rate(self.deck(deck).playback_rate);
-    let diff = desired_rate - current_rate;
-    if diff.abs() <= 0.000001 {
-      return;
-    }
-    let smoothing_sec = 0.08;
-    let alpha = (1.0 / (output_sample_rate.max(1.0) * smoothing_sec)).clamp(0.0, 1.0);
-    let next_rate = if diff.abs() <= 0.00001 {
-      desired_rate
-    } else {
-      current_rate + diff * alpha
-    };
-    self.deck_mut(deck).playback_rate = Self::normalize_playback_rate(next_rate);
   }
 
   pub(super) fn estimate_current_sec(deck: &DeckState, now_ms: f64) -> f64 {
@@ -273,8 +219,8 @@ impl HorizontalBrowseTransportEngine {
 
   pub(super) fn update_multipliers(&mut self) {
     let grids = self
-      .original_beat_grid(DeckId::Top)
-      .zip(self.original_beat_grid(DeckId::Bottom));
+      .sync_base_bpm(DeckId::Top)
+      .zip(self.sync_base_bpm(DeckId::Bottom));
     let (Some(leader), Some((top, bottom))) = (self.leader, grids) else {
       self.bpm_multiplier = [1.0, 1.0];
       self.synced_grid_bpms = None;
@@ -282,14 +228,14 @@ impl HorizontalBrowseTransportEngine {
     };
     let follower = leader.other();
     let index = Self::deck_index(follower);
-    let bpms = self.sync_enabled[index].then_some((top.bpm, bottom.bpm));
+    let bpms = self.sync_enabled[index].then_some((top, bottom));
     // A new match uses the closest audible tempo. Further transport commands
     // keep that relationship as long as both source grids are unchanged.
     self.normalize_leader_multiplier(leader);
     if bpms.is_none() || self.synced_grid_bpms != bpms {
       let mut follower_bpm = match follower {
-        DeckId::Top => top.bpm,
-        DeckId::Bottom => bottom.bpm,
+        DeckId::Top => top,
+        DeckId::Bottom => bottom,
       };
       if bpms.is_some() && self.synced_grid_bpms.is_some() {
         // Across dynamic grid changes, match the already playing tempo. A small

@@ -1,3 +1,12 @@
+import {
+  normalizeBeatThisFsPath,
+  readBeatThisRuntimeCache,
+  writeBeatThisRuntimeCache,
+  removeBeatThisRuntimeCache,
+  type CachedBeatThisResolvedRuntime
+} from './beatThisRuntimeCache'
+export { normalizeBeatThisFsPath } from './beatThisRuntimeCache'
+import type { AnalysisCpuReason, AnalysisDevice } from '../../shared/analysisDevice'
 import fs from 'node:fs'
 import path from 'node:path'
 import childProcess from 'node:child_process'
@@ -22,13 +31,16 @@ type BeatThisRuntimeProbeSnapshot = {
   importOk: boolean
   devices: BeatThisComputeDevice[]
   deviceArgs: Partial<Record<BeatThisComputeDevice, string>>
+  cudaName?: string
   probeError: string
 }
 
-type BeatThisResolvedRuntime = {
+export type BeatThisResolvedRuntime = {
   candidate: BeatThisPythonCommand
   selectedDevice: BeatThisComputeDevice | 'manual'
   selectedDeviceArg: string
+  deviceName?: string
+  cpuReason?: AnalysisCpuReason
 }
 
 const ENV_BEAT_THIS_PYTHON = 'FRKB_BEAT_THIS_PYTHON'
@@ -41,14 +53,11 @@ const ENV_DEMUCS_ROOT = 'FRKB_DEMUCS_ROOT'
 const ENV_IGNORE_BUNDLED_DEMUCS_RUNTIME = 'FRKB_IGNORE_BUNDLED_DEMUCS_RUNTIME'
 const ENV_IGNORE_DEV_BEAT_THIS_RUNTIME = 'FRKB_IGNORE_DEV_BEAT_THIS_RUNTIME'
 const ENV_USER_DATA_DIR = 'FRKB_USER_DATA_DIR'
-const ENV_BEAT_THIS_RUNTIME_CACHE = 'FRKB_BEAT_THIS_RUNTIME_CACHE'
 const ENV_BEAT_THIS_STRICT_DEVICE_PROBE = 'FRKB_BEAT_THIS_STRICT_DEVICE_PROBE'
 const LOCAL_RUNTIME_DIR = 'grid-analysis-lab/beat-this-runtime'
 const DEFAULT_BEAT_THIS_CHECKPOINT_RELATIVE_PATH = 'beat-this-checkpoints/final0.ckpt'
 const BEAT_THIS_PROBE_TIMEOUT_MS = 30_000
 const BEAT_THIS_COMPATIBILITY_TIMEOUT_MS = 90_000
-const BEAT_THIS_RUNTIME_CACHE_FILE = 'beat-this-runtime-resolution.json'
-const BEAT_THIS_RUNTIME_CACHE_VERSION = 2
 
 let cachedProjectRoot = ''
 let cachedResolvedRuntime: BeatThisResolvedRuntime | null | undefined
@@ -58,21 +67,6 @@ const beatThisCompatibilityProbeCache = new Map<string, { ok: boolean; error: st
 type RequestedBeatThisDevice =
   | { selectedDevice: BeatThisComputeDevice; deviceArg: string }
   | { selectedDevice: 'manual'; deviceArg: string }
-
-type CachedBeatThisResolvedRuntime = {
-  version: number
-  createdAt: number
-  command: string
-  args: string[]
-  runtimeDir?: string
-  selectedDevice: BeatThisResolvedRuntime['selectedDevice']
-  selectedDeviceArg: string
-}
-
-export const normalizeBeatThisFsPath = (value: string) => {
-  const normalized = String(value || '').trim()
-  return normalized ? path.normalize(normalized) : ''
-}
 
 export const resolveBeatThisProjectRoot = () => {
   if (cachedProjectRoot) return cachedProjectRoot
@@ -579,7 +573,7 @@ const runBeatThisJsonProbe = (
 
 const resolveBeatThisPreferredDevices = (): BeatThisComputeDevice[] => {
   if (process.platform === 'win32') {
-    return ['directml', 'cuda', 'xpu', 'cpu']
+    return ['cuda', 'directml', 'xpu', 'cpu']
   }
   if (process.platform === 'darwin') {
     return ['mps', 'cuda', 'cpu']
@@ -621,6 +615,9 @@ const probeBeatThisRuntimeCandidate = (
     '  payload["torch_version"] = torch_version',
     '  cuda_api = getattr(torch, "cuda", None)',
     '  payload["cuda"] = bool(cuda_api and cuda_api.is_available())',
+    '  if payload["cuda"]:',
+    '    try: payload["cuda_name"] = cuda_api.get_device_name()',
+    '    except Exception: pass',
     '  mps_backend = getattr(getattr(torch, "backends", None), "mps", None)',
     '  payload["mps"] = bool(mps_backend and mps_backend.is_available())',
     '  xpu_api = getattr(torch, "xpu", None)',
@@ -670,6 +667,7 @@ const probeBeatThisRuntimeCandidate = (
     runtimeUsable: importOk,
     importOk,
     devices: availableDevices,
+    cudaName: String(parsed.cuda_name || '').trim(),
     deviceArgs: {
       directml: directmlDevice || 'privateuseone:0',
       cuda: 'cuda',
@@ -760,100 +758,24 @@ const probeBeatThisDeviceCompatibility = (candidate: BeatThisPythonCommand, devi
   return resolved
 }
 
-const parseRequestedBeatThisDevice = (value: string) => {
+const parseRequestedBeatThisDevice = (value: string): RequestedBeatThisDevice | null => {
   const normalized = String(value || '')
     .trim()
     .toLowerCase()
   if (!normalized || normalized === 'auto') return null
-  if (normalized === 'cpu') return { selectedDevice: 'cpu' as const, deviceArg: 'cpu' }
-  if (normalized === 'directml') return { selectedDevice: 'directml' as const, deviceArg: '' }
+  if (normalized === 'cpu') return { selectedDevice: 'cpu', deviceArg: 'cpu' }
+  if (normalized === 'directml') return { selectedDevice: 'directml', deviceArg: '' }
   if (normalized.startsWith('privateuseone')) {
-    return { selectedDevice: 'directml' as const, deviceArg: normalized }
+    return { selectedDevice: 'directml', deviceArg: normalized }
   }
   if (normalized === 'cuda' || normalized.startsWith('cuda:')) {
-    return { selectedDevice: 'cuda' as const, deviceArg: normalized }
+    return { selectedDevice: 'cuda', deviceArg: normalized }
   }
   if (normalized === 'xpu' || normalized.startsWith('xpu:')) {
-    return { selectedDevice: 'xpu' as const, deviceArg: normalized }
+    return { selectedDevice: 'xpu', deviceArg: normalized }
   }
-  if (normalized === 'mps') return { selectedDevice: 'mps' as const, deviceArg: normalized }
-  return { selectedDevice: 'manual' as const, deviceArg: normalized }
-}
-
-const resolveBeatThisRuntimeCachePath = () => {
-  const configuredPath = normalizeBeatThisFsPath(process.env[ENV_BEAT_THIS_RUNTIME_CACHE] || '')
-  if (configuredPath) return configuredPath
-  const userDataDir = normalizeBeatThisFsPath(process.env[ENV_USER_DATA_DIR] || '')
-  if (!userDataDir) return ''
-  return path.join(userDataDir, BEAT_THIS_RUNTIME_CACHE_FILE)
-}
-
-const readBeatThisRuntimeCache = (): CachedBeatThisResolvedRuntime | null => {
-  const cachePath = resolveBeatThisRuntimeCachePath()
-  if (!cachePath || !fs.existsSync(cachePath)) return null
-  try {
-    const parsed = JSON.parse(
-      fs.readFileSync(cachePath, 'utf8')
-    ) as Partial<CachedBeatThisResolvedRuntime>
-    const createdAt = Number(parsed.createdAt)
-    if (parsed.version !== BEAT_THIS_RUNTIME_CACHE_VERSION) return null
-    if (!Number.isFinite(createdAt) || createdAt <= 0) {
-      return null
-    }
-    const command = normalizeBeatThisFsPath(String(parsed.command || ''))
-    const args = Array.isArray(parsed.args) ? parsed.args.map((item) => String(item)) : []
-    const selectedDevice = parsed.selectedDevice
-    const selectedDeviceArg = String(parsed.selectedDeviceArg || '').trim()
-    if (!command || !selectedDeviceArg) return null
-    if (
-      selectedDevice !== 'directml' &&
-      selectedDevice !== 'cuda' &&
-      selectedDevice !== 'xpu' &&
-      selectedDevice !== 'mps' &&
-      selectedDevice !== 'cpu' &&
-      selectedDevice !== 'manual'
-    ) {
-      return null
-    }
-    return {
-      version: BEAT_THIS_RUNTIME_CACHE_VERSION,
-      createdAt,
-      command,
-      args,
-      runtimeDir: normalizeBeatThisFsPath(String(parsed.runtimeDir || '')) || undefined,
-      selectedDevice,
-      selectedDeviceArg
-    }
-  } catch {
-    return null
-  }
-}
-
-const removeBeatThisRuntimeCache = () => {
-  const cachePath = resolveBeatThisRuntimeCachePath()
-  if (!cachePath) return
-  try {
-    fs.rmSync(cachePath, { force: true })
-  } catch {}
-}
-
-const writeBeatThisRuntimeCache = (resolved: BeatThisResolvedRuntime) => {
-  const cachePath = resolveBeatThisRuntimeCachePath()
-  const command = normalizeBeatThisFsPath(resolved.candidate.command)
-  if (!cachePath || !path.isAbsolute(command) || !fs.existsSync(command)) return
-  const payload: CachedBeatThisResolvedRuntime = {
-    version: BEAT_THIS_RUNTIME_CACHE_VERSION,
-    createdAt: Date.now(),
-    command,
-    args: resolved.candidate.args.map((item) => String(item)),
-    runtimeDir: normalizeBeatThisFsPath(resolved.candidate.runtimeDir || '') || undefined,
-    selectedDevice: resolved.selectedDevice,
-    selectedDeviceArg: resolved.selectedDeviceArg
-  }
-  try {
-    fs.mkdirSync(path.dirname(cachePath), { recursive: true })
-    fs.writeFileSync(cachePath, JSON.stringify(payload), 'utf8')
-  } catch {}
+  if (normalized === 'mps') return { selectedDevice: 'mps', deviceArg: normalized }
+  return { selectedDevice: 'manual', deviceArg: normalized }
 }
 
 const stringListEquals = (left: string[], right: string[]) => {
@@ -861,22 +783,17 @@ const stringListEquals = (left: string[], right: string[]) => {
   return left.every((item, index) => item === right[index])
 }
 
-const requestedDeviceMatchesCachedRuntime = (
-  cached: CachedBeatThisResolvedRuntime,
-  requestedDevice: RequestedBeatThisDevice | null
-) => {
-  if (!requestedDevice) return true
-  if (requestedDevice.selectedDevice !== cached.selectedDevice) return false
-  if (!requestedDevice.deviceArg) return true
-  return requestedDevice.deviceArg === cached.selectedDeviceArg
-}
-
 const findCachedRuntimeCandidate = (
   cached: CachedBeatThisResolvedRuntime,
-  candidates: BeatThisPythonCommand[],
-  requestedDevice: RequestedBeatThisDevice | null
+  candidates: BeatThisPythonCommand[]
 ): BeatThisPythonCommand | null => {
-  if (!requestedDeviceMatchesCachedRuntime(cached, requestedDevice)) return null
+  // Windows must recheck CUDA even if a lower-priority backend was available.
+  if (
+    cached.selectedDevice === 'manual' ||
+    cached.selectedDevice === 'cpu' ||
+    (process.platform === 'win32' && cached.selectedDevice !== 'cuda')
+  )
+    return null
   for (const candidate of candidates) {
     const commandMatches =
       mainFilePathKey(normalizeBeatThisFsPath(candidate.command)) ===
@@ -901,12 +818,11 @@ const findCachedRuntimeCandidate = (
 }
 
 const restoreCachedBeatThisRuntime = (
-  candidates: BeatThisPythonCommand[],
-  requestedDevice: RequestedBeatThisDevice | null
+  candidates: BeatThisPythonCommand[]
 ): BeatThisResolvedRuntime | null => {
   const cached = readBeatThisRuntimeCache()
   if (!cached) return null
-  const candidate = findCachedRuntimeCandidate(cached, candidates, requestedDevice)
+  const candidate = findCachedRuntimeCandidate(cached, candidates)
   if (!candidate) {
     removeBeatThisRuntimeCache()
     return null
@@ -914,7 +830,8 @@ const restoreCachedBeatThisRuntime = (
   return {
     candidate,
     selectedDevice: cached.selectedDevice,
-    selectedDeviceArg: cached.selectedDeviceArg
+    selectedDeviceArg: cached.selectedDeviceArg,
+    deviceName: cached.deviceName
   }
 }
 
@@ -943,7 +860,20 @@ const shouldProbeCandidateForDevice = (
   return true
 }
 
-export const resolveBeatThisRuntime = (): BeatThisResolvedRuntime | null => {
+let retryAfter = 0
+const shouldRefreshBeatThisDevice = () =>
+  retryAfter > 0 &&
+  (Date.now() >= retryAfter || readBeatThisRuntimeCache()?.selectedDevice === 'cuda')
+
+export const describeBeatThisDevice = (resolved: BeatThisResolvedRuntime): AnalysisDevice => ({
+  backend:
+    resolved.selectedDevice === 'manual' ? resolved.selectedDeviceArg : resolved.selectedDevice,
+  name: resolved.deviceName,
+  reason: resolved.cpuReason
+})
+
+export const resolveBeatThisRuntime = (fresh = false): BeatThisResolvedRuntime | null => {
+  if (fresh || shouldRefreshBeatThisDevice()) clearLocalResolution()
   if (cachedResolvedRuntime !== undefined) return cachedResolvedRuntime
 
   const candidates = resolvePythonCommandCandidates()
@@ -953,7 +883,7 @@ export const resolveBeatThisRuntime = (): BeatThisResolvedRuntime | null => {
   }
 
   const requestedDevice = parseRequestedBeatThisDevice(process.env[ENV_BEAT_THIS_DEVICE] || '')
-  const cachedRuntime = restoreCachedBeatThisRuntime(candidates, requestedDevice)
+  const cachedRuntime = fresh || requestedDevice ? null : restoreCachedBeatThisRuntime(candidates)
   if (cachedRuntime) {
     cachedResolvedRuntime = cachedRuntime
     return cachedResolvedRuntime
@@ -968,9 +898,32 @@ export const resolveBeatThisRuntime = (): BeatThisResolvedRuntime | null => {
     return probe
   }
 
+  let cudaRejected = false
   const cacheAndReturn = (resolved: BeatThisResolvedRuntime) => {
+    if (resolved.selectedDevice === 'cpu') {
+      const cuda = [...runtimeProbes.values()].filter((p) =>
+        getCandidateRuntimeLabel(p.candidate).includes('cuda')
+      )
+      resolved.cpuReason = requestedDevice
+        ? 'forced'
+        : cudaRejected
+          ? 'incompatible'
+          : cuda.some((p) => p.importOk)
+            ? 'cudaUnavailable'
+            : cuda.length
+              ? 'probeFailed'
+              : 'noAccelerator'
+    }
     cachedResolvedRuntime = resolved
-    writeBeatThisRuntimeCache(resolved)
+    if (!requestedDevice) {
+      if (
+        resolved.selectedDevice === 'cpu' ||
+        (process.platform === 'win32' && resolved.selectedDevice !== 'cuda')
+      ) {
+        retryAfter = Date.now() + 60000
+        if (fresh) removeBeatThisRuntimeCache()
+      } else writeBeatThisRuntimeCache(resolved)
+    }
     return cachedResolvedRuntime
   }
 
@@ -986,12 +939,16 @@ export const resolveBeatThisRuntime = (): BeatThisResolvedRuntime | null => {
       const deviceArg = deviceArgOverride || probe.deviceArgs[selectedDevice] || selectedDevice
       if (selectedDevice !== 'cpu' && shouldProbeBeatThisDeviceCompatibility(selectedDevice)) {
         const compatibility = probeBeatThisDeviceCompatibility(probe.candidate, deviceArg)
-        if (!compatibility.ok) continue
+        if (!compatibility.ok) {
+          if (selectedDevice === 'cuda') cudaRejected = true
+          continue
+        }
       }
       return {
         candidate: probe.candidate,
         selectedDevice,
-        selectedDeviceArg: deviceArg
+        selectedDeviceArg: deviceArg,
+        deviceName: selectedDevice === 'cuda' && deviceArg === 'cuda' ? probe.cudaName : undefined
       }
     }
     return null
@@ -1050,9 +1007,14 @@ export const getBeatThisRuntimeAvailabilitySnapshot = (): boolean | null => {
   return cachedResolvedRuntime !== null
 }
 
-export const resetBeatThisRuntimeResolution = () => {
+const clearLocalResolution = () => {
+  retryAfter = 0
   cachedResolvedRuntime = undefined
   beatThisRuntimeProbeCache.clear()
   beatThisCompatibilityProbeCache.clear()
+}
+
+export const resetBeatThisRuntimeResolution = () => {
+  clearLocalResolution()
   removeBeatThisRuntimeCache()
 }

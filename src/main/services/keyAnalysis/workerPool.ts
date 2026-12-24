@@ -1,3 +1,4 @@
+import type { AnalysisCpuReason } from '../../../shared/analysisDevice'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import type { EventEmitter } from 'node:events'
@@ -12,6 +13,8 @@ import { hasCurrentKeyAnalysisJobOwnership } from './jobOwnership'
 import { getKeyAnalysisJobDiagnostics, recordKeyAnalysisDiagnosticPhase } from './diagnostics'
 import { createStageDiagnostics } from '../stageDiagnostics'
 import {
+  buildDynamicGridFailureDetail,
+  isDynamicGridSuccessOutcome,
   readAnalysisGridMode,
   readDynamicGridOutcomeFromResult,
   readDynamicGridSidecarPid
@@ -21,7 +24,6 @@ import { createDynamicSidecarTracker } from './dynamicSidecarTracker'
 import { normalizeDynamicGridPublicProgress } from '../../../shared/dynamicGridProgress'
 import { createWorkerPersistGuard } from './persistGuard'
 import type { AudioIdentity } from './persistGuard'
-import { isDynamicGridSuccessOutcome } from './dynamicGridIntegration'
 import {
   isNoBpmBeatGridResultError,
   isValidBpm,
@@ -109,11 +111,13 @@ export const collectKeyAnalysisJobResultErrors = (
     payloadResult &&
     !payloadResult.bpmError &&
     job?.needsBpm !== false &&
-    readAnalysisGridMode(job) === 'dynamic' &&
-    !readDynamicGridOutcomeFromResult(payloadResult)
+    readAnalysisGridMode(job) === 'dynamic'
   ) {
-    // 请求 dynamic 但结果没有可校验的 outcome：不能按固定网格提交。
-    errors.push('bpm: dynamic grid outcome missing or invalid')
+    const outcome = readDynamicGridOutcomeFromResult(payloadResult)
+    if (!outcome) errors.push('bpm: dynamic grid outcome missing or invalid')
+    else if (!isDynamicGridSuccessOutcome(outcome)) {
+      errors.push(`bpm: ${buildDynamicGridFailureDetail(outcome)}`)
+    }
   }
   if (
     job?.needsEnergy === true &&
@@ -624,6 +628,8 @@ export const createKeyAnalysisWorkerPool = (deps: KeyAnalysisWorkerPoolDeps) => 
     }
 
     if (payloadProgress) {
+      // 进度消息不能抢先结算批次，终态只接受主进程对最终结果的判定。
+      if (payloadProgress.stage === 'job-done' || payloadProgress.stage === 'job-error') return
       if (job && isCurrentWorkerJob(worker, job)) {
         applyWorkerProgress(worker, job, payloadProgress)
         await persistAnalyzePartialResult(worker, job, payloadProgress)
@@ -821,6 +827,17 @@ export const createKeyAnalysisWorkerPool = (deps: KeyAnalysisWorkerPoolDeps) => 
       } else {
         deps.onJobSuccess(job)
       }
+      // Dynamic 已完整分析但无法确定网格时，仍然消耗了一首的计算量。
+      // 它计入测速，批次依然报失败。解码、运行时及写入错误不参与测速。
+      if (
+        job.manualBatchIds?.length &&
+        payloadResult &&
+        !payloadError &&
+        !persistenceErrorDetail &&
+        (!resultErrorDetail || (isDynamicJob && dynamicGridOutcome?.status === 'unresolved'))
+      ) {
+        deps.events.emit('analysis-manual-sample')
+      }
       logCompletedJobErrors(worker, job, payloadResult, payloadError || persistenceErrorDetail)
     }
 
@@ -865,13 +882,37 @@ export const createKeyAnalysisWorkerPool = (deps: KeyAnalysisWorkerPoolDeps) => 
 
   const createWorker = (): Worker => {
     const workerPath = resolveMainWorkerPath(__dirname, 'keyAnalysisWorker.js')
-    const worker = new Worker(workerPath)
+    const worker = new Worker(workerPath, { workerData: { reportDeviceMemory: true } })
 
-    worker.on('message', (payload: WorkerPayload) => {
-      const job = deps.inFlight.get(payload.jobId)
-      const handling = handleWorkerMessage(worker, payload)
-      if (job) void trackAnalysisWrite(job.filePath, handling)
-    })
+    worker.on(
+      'message',
+      (
+        payload:
+          | WorkerPayload
+          | {
+              type: 'beat-this-memory'
+              deviceMemory: unknown
+              cpuReason?: AnalysisCpuReason
+            }
+      ) => {
+        if ('type' in payload) {
+          const jobId = deps.busy.get(worker)
+          const job = jobId === undefined ? undefined : deps.inFlight.get(jobId)
+          if (job && isCurrentWorkerJob(worker, job)) {
+            deps.events.emit(
+              'analysis-device-memory',
+              payload.deviceMemory,
+              job.manualBatchIds,
+              payload.cpuReason
+            )
+          }
+          return
+        }
+        const job = deps.inFlight.get(payload.jobId)
+        const handling = handleWorkerMessage(worker, payload)
+        if (job) void trackAnalysisWrite(job.filePath, handling)
+      }
+    )
 
     worker.on('error', (error: Error) => {
       handleWorkerFailure(worker, error)

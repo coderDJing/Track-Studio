@@ -268,3 +268,10 @@
   line-height: 20px;
   padding: 0 5px;
 }
+.task-device {
+  color: var(--text);
+  white-space: nowrap;
+  &.has-cpu {
+    color: var(--warning-text);
+  }
+}

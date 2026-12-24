@@ -39,6 +39,7 @@ type TestWindowEvidence = {
   status: string
   beatsAudioSec: number[]
   downbeatsAudioSec: number[]
+  frameLogits?: string
 }
 
 type TestResponse = {
@@ -91,6 +92,26 @@ const expectCode = (fn: () => unknown, code: string) => {
 }
 
 describe('dynamic beat-window protocol normalization', () => {
+  it('decodes interleaved frame logits while preserving the window time origin', () => {
+    const response = buildResponse()
+    const frames = Buffer.alloc(3002)
+    frames.set([128, 255, 0, 127])
+    response.windows[1].frameLogits = frames.toString('base64')
+    const [legacy, current] = normalizeBeatWindowResponse(response, expected)
+    expect(legacy.frameLogits).toBeUndefined()
+    expect(current.frameLogits).toEqual(frames)
+    expect(current.startAudioSec).toBe(120)
+  })
+
+  it('rejects corrupt, truncated, unpaired or oversized frame data', () => {
+    for (const payload of ['!', Buffer.alloc(1500), Buffer.alloc(3001), Buffer.alloc(3010)]) {
+      const response = buildResponse()
+      response.windows[0].frameLogits =
+        typeof payload === 'string' ? payload : payload.toString('base64')
+      expectCode(() => normalizeBeatWindowResponse(response, expected), 'malformed-response')
+    }
+  })
+
   it('exports the one-shot bridge API and session factory', () => {
     expect(typeof analyzeBeatWindowsWithBeatThisFromPcm).toBe('function')
     expect(typeof createBeatThisWindowSession).toBe('function')

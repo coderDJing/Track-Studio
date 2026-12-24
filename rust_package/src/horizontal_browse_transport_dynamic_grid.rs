@@ -1,11 +1,5 @@
 use super::*;
 
-#[derive(Clone, Copy)]
-struct DynamicBeatGridLineSnapshot {
-  sec: f64,
-  beat_ordinal: f64,
-}
-
 impl HorizontalBrowseTransportEngine {
   pub(super) fn normalize_downbeat_beat_offset(value: f64) -> Option<f64> {
     if !value.is_finite() {
@@ -265,14 +259,10 @@ impl HorizontalBrowseTransportEngine {
       return None;
     }
     let safe_sec = if sec.is_finite() { sec.max(0.0) } else { 0.0 };
-    let mut answer = deck_state.dynamic_beat_grid[0];
-    for clip in &deck_state.dynamic_beat_grid {
-      if clip.start_sec <= safe_sec + HORIZONTAL_BROWSE_DYNAMIC_GRID_EPSILON_SEC {
-        answer = *clip;
-      } else {
-        break;
-      }
-    }
+    let clips = &deck_state.dynamic_beat_grid;
+    let index = clips
+      .partition_point(|c| c.start_sec <= safe_sec + HORIZONTAL_BROWSE_DYNAMIC_GRID_EPSILON_SEC);
+    let answer = clips[index.saturating_sub(1)];
     if safe_sec <= answer.end_sec + HORIZONTAL_BROWSE_DYNAMIC_GRID_EPSILON_SEC {
       Some(answer)
     } else {
@@ -295,7 +285,94 @@ impl HorizontalBrowseTransportEngine {
     }
   }
 
-  fn normalized_bpm_multiplier(value: f64) -> f64 {
+  // Short correction spans locate beats accurately but can cause rate spikes.
+  // Only the sync rate uses this average. Seeking and phase use the exact grid.
+  pub(super) fn dynamic_sync_bpm_at_sec(state: &DeckState, sec: f64) -> Option<f64> {
+    let clip = Self::dynamic_grid_clip_at_sec(state, sec)?;
+    let clips = &state.dynamic_beat_grid;
+    let last = clips.last()?;
+    let end = last.first_beat_ordinal + last.line_count - 1;
+    if clip.line_count >= 8 || end < 8 {
+      return Some(clip.bpm);
+    }
+    let beat = Self::dynamic_beat_distance_at_sec_with_multiplier(state, sec, 1.0)?;
+    let start = ((beat.ceil() as i64) - 4).clamp(0, end - 8);
+    let left = Self::dynamic_grid_line_sec(clips, start)?;
+    let right = Self::dynamic_grid_line_sec(clips, start + 8)?;
+    (right > left).then_some(480.0 / (right - left))
+  }
+
+  pub(super) fn smooth_dynamic_sync_playback_rate(
+    &mut self,
+    deck: DeckId,
+    output_sample_rate: f64,
+  ) {
+    let Some(leader) = self.leader else {
+      return;
+    };
+    if deck == leader || self.top.tempo_nudge_active || self.bottom.tempo_nudge_active {
+      return;
+    }
+    let deck_index = Self::deck_index(deck);
+    if !self.sync_enabled[deck_index] || self.sync_lock[deck_index] == "off" {
+      return;
+    }
+    if self.deck(deck).dynamic_beat_grid.is_empty()
+      && self.deck(leader).dynamic_beat_grid.is_empty()
+    {
+      return;
+    }
+
+    let now_ms = self.last_now_ms;
+    let leader_sec = Self::estimate_current_sec(self.deck(leader), now_ms);
+    let target_sec = Self::estimate_current_sec(self.deck(deck), now_ms);
+    let Some(leader_bpm) = self.sync_base_bpm_at_sec(leader, leader_sec) else {
+      return;
+    };
+    let leader_effective_bpm =
+      leader_bpm * Self::normalize_playback_rate(self.deck(leader).playback_rate);
+    if !leader_effective_bpm.is_finite() || leader_effective_bpm <= 0.0 {
+      return;
+    }
+    let Some(target_bpm) = self.sync_base_bpm_at_sec(deck, target_sec) else {
+      return;
+    };
+    // Preserve the chosen half/double relationship during tempo control. Only
+    // a change of grid BPM during playback requires a new multiplier here.
+    let bpms = match leader {
+      DeckId::Top => (leader_bpm, target_bpm),
+      DeckId::Bottom => (target_bpm, leader_bpm),
+    };
+    if self.synced_grid_bpms != Some(bpms) {
+      self.update_multipliers();
+    }
+    let multiplier = self.bpm_multiplier[deck_index];
+    let adjusted_target_bpm = target_bpm
+      * if multiplier.is_finite() && multiplier > 0.0 {
+        multiplier
+      } else {
+        1.0
+      };
+    if !adjusted_target_bpm.is_finite() || adjusted_target_bpm <= 0.0 {
+      return;
+    }
+    let desired_rate = (leader_effective_bpm / adjusted_target_bpm).clamp(0.25, 4.0);
+    let current_rate = Self::normalize_playback_rate(self.deck(deck).playback_rate);
+    let diff = desired_rate - current_rate;
+    if diff.abs() <= 0.000001 {
+      return;
+    }
+    let smoothing_sec = 0.08;
+    let alpha = (1.0 / (output_sample_rate.max(1.0) * smoothing_sec)).clamp(0.0, 1.0);
+    let next_rate = if diff.abs() <= 0.00001 {
+      desired_rate
+    } else {
+      current_rate + diff * alpha
+    };
+    self.deck_mut(deck).playback_rate = Self::normalize_playback_rate(next_rate);
+  }
+
+  pub(super) fn normalized_bpm_multiplier(value: f64) -> f64 {
     if value.is_finite() && value > 0.0 {
       value
     } else {
@@ -303,52 +380,34 @@ impl HorizontalBrowseTransportEngine {
     }
   }
 
-  fn dynamic_grid_beat_sec_for_multiplier(
-    clip: DynamicBeatGridClipSnapshot,
-    multiplier: f64,
-  ) -> f64 {
-    clip.beat_sec / Self::normalized_bpm_multiplier(multiplier)
+  // Locate the two surrounding beats on the unscaled timeline. A clip can
+  // have zero lines. Its ordinal is then shared by the next nonempty clip.
+  fn dynamic_grid_line_sec(clips: &[DynamicBeatGridClipSnapshot], ordinal: i64) -> Option<f64> {
+    let index = clips.partition_point(|c| c.first_beat_ordinal + c.line_count <= ordinal);
+    let clip = clips.get(index)?;
+    let offset = ordinal - clip.first_beat_ordinal;
+    Some(clip.anchor_sec + (clip.first_beat_index + offset) as f64 * clip.beat_sec)
   }
 
-  fn dynamic_grid_beat_lines_for_multiplier(
-    deck_state: &DeckState,
-    multiplier: f64,
-  ) -> Vec<DynamicBeatGridLineSnapshot> {
-    if deck_state.dynamic_beat_grid.is_empty() {
-      return Vec::new();
+  fn dynamic_grid_interval(
+    clips: &[DynamicBeatGridClipSnapshot],
+    ordinal: i64,
+  ) -> Option<(f64, f64, f64)> {
+    let last = clips.last()?;
+    let end = last.first_beat_ordinal + last.line_count - 1;
+    if end < 0 {
+      return None;
     }
-    let mut lines = Vec::new();
-    let mut next_beat_ordinal = 0_i64;
-    for clip in &deck_state.dynamic_beat_grid {
-      let beat_sec = Self::dynamic_grid_beat_sec_for_multiplier(*clip, multiplier);
-      if !beat_sec.is_finite() || beat_sec <= 0.0 || clip.end_sec <= clip.start_sec {
-        continue;
-      }
-      let first_beat_index =
-        Self::dynamic_grid_first_beat_index(clip.start_sec, clip.anchor_sec, beat_sec);
-      let last_beat_index =
-        Self::dynamic_grid_last_beat_index(clip.end_sec, clip.anchor_sec, beat_sec);
-      for beat_index in first_beat_index..=last_beat_index {
-        let sec = clip.anchor_sec + beat_index as f64 * beat_sec;
-        if sec < clip.start_sec - HORIZONTAL_BROWSE_DYNAMIC_GRID_EPSILON_SEC {
-          continue;
-        }
-        if sec >= clip.end_sec - HORIZONTAL_BROWSE_DYNAMIC_GRID_EPSILON_SEC
-          && clip.end_sec < deck_state.duration_sec
-        {
-          continue;
-        }
-        if sec > deck_state.duration_sec + HORIZONTAL_BROWSE_DYNAMIC_GRID_EPSILON_SEC {
-          continue;
-        }
-        lines.push(DynamicBeatGridLineSnapshot {
-          sec: sec.clamp(0.0, deck_state.duration_sec.max(0.0)),
-          beat_ordinal: next_beat_ordinal as f64,
-        });
-        next_beat_ordinal += 1;
-      }
-    }
-    lines
+    let base = ordinal.clamp(0, end);
+    let start_sec = Self::dynamic_grid_line_sec(clips, base)?;
+    let period = if ordinal < 0 {
+      clips.first()?.beat_sec
+    } else if ordinal >= end {
+      last.beat_sec
+    } else {
+      Self::dynamic_grid_line_sec(clips, base + 1)? - start_sec
+    };
+    (period.is_finite() && period > 0.0).then_some((base as f64, start_sec, period))
   }
 
   pub(super) fn dynamic_beat_distance_at_sec_with_multiplier(
@@ -356,56 +415,18 @@ impl HorizontalBrowseTransportEngine {
     sec: f64,
     multiplier: f64,
   ) -> Option<f64> {
-    let lines = Self::dynamic_grid_beat_lines_for_multiplier(deck_state, multiplier);
-    if lines.is_empty() {
-      return None;
-    }
-    let safe_sec = if sec.is_finite() { sec } else { 0.0 };
-    let first_line = lines[0];
-    if safe_sec <= first_line.sec {
-      let clip = Self::dynamic_grid_clip_at_sec(deck_state, safe_sec).unwrap_or(
-        deck_state
-          .dynamic_beat_grid
-          .first()
-          .copied()
-          .unwrap_or(DynamicBeatGridClipSnapshot {
-            start_sec: 0.0,
-            end_sec: deck_state.duration_sec.max(0.0),
-            anchor_sec: first_line.sec,
-            bpm: 120.0,
-            beat_sec: 0.5,
-            downbeat_beat_offset: 0.0,
-            first_beat_index: 0,
-            first_beat_ordinal: 0,
-            line_count: 0,
-          }),
-      );
-      let beat_sec = Self::dynamic_grid_beat_sec_for_multiplier(clip, multiplier);
-      if !beat_sec.is_finite() || beat_sec <= 0.0 {
-        return None;
-      }
-      return Some(first_line.beat_ordinal + (safe_sec - first_line.sec) / beat_sec);
-    }
-    for pair in lines.windows(2) {
-      let left = pair[0];
-      let right = pair[1];
-      if safe_sec < left.sec || safe_sec > right.sec {
-        continue;
-      }
-      let span_sec = right.sec - left.sec;
-      if !span_sec.is_finite() || span_sec <= HORIZONTAL_BROWSE_DYNAMIC_GRID_EPSILON_SEC {
-        return Some(left.beat_ordinal);
-      }
-      return Some(left.beat_ordinal + (safe_sec - left.sec) / span_sec);
-    }
-    let last_line = *lines.last()?;
-    let clip = Self::dynamic_grid_clip_at_sec(deck_state, safe_sec)
-      .or_else(|| deck_state.dynamic_beat_grid.last().copied())?;
-    let beat_sec = Self::dynamic_grid_beat_sec_for_multiplier(clip, multiplier);
-    if !beat_sec.is_finite() || beat_sec <= 0.0 {
-      return None;
-    }
-    Some(last_line.beat_ordinal + (safe_sec - last_line.sec) / beat_sec)
+    let clips = &deck_state.dynamic_beat_grid;
+    let sec = if sec.is_finite() { sec } else { 0.0 };
+    let index = clips
+      .partition_point(|c| c.start_sec <= sec)
+      .saturating_sub(1);
+    let clip = clips.get(index)?;
+    let local = ((sec - Self::dynamic_grid_first_line_sec(*clip)) / clip.beat_sec).floor() as i64;
+    let ordinal = clip.first_beat_ordinal + local.clamp(-1, clip.line_count - 1);
+    let (base, start, period) = Self::dynamic_grid_interval(clips, ordinal)?;
+    // Scale the continuous beat position once. Restarting a half-time grid
+    // at every tempo marker adds a phantom half beat after each odd span.
+    Some((base + (sec - start) / period) * Self::normalized_bpm_multiplier(multiplier))
   }
 
   pub(super) fn dynamic_sec_at_beat_distance_with_multiplier(
@@ -413,41 +434,12 @@ impl HorizontalBrowseTransportEngine {
     beat_distance: f64,
     multiplier: f64,
   ) -> Option<f64> {
-    if !beat_distance.is_finite() {
+    let distance = beat_distance / Self::normalized_bpm_multiplier(multiplier);
+    if !distance.is_finite() {
       return None;
     }
-    let lines = Self::dynamic_grid_beat_lines_for_multiplier(deck_state, multiplier);
-    if lines.is_empty() {
-      return None;
-    }
-    let first_line = lines[0];
-    if beat_distance <= first_line.beat_ordinal {
-      let clip = deck_state.dynamic_beat_grid.first().copied()?;
-      let beat_sec = Self::dynamic_grid_beat_sec_for_multiplier(clip, multiplier);
-      if !beat_sec.is_finite() || beat_sec <= 0.0 {
-        return None;
-      }
-      return Some(first_line.sec + (beat_distance - first_line.beat_ordinal) * beat_sec);
-    }
-    for pair in lines.windows(2) {
-      let left = pair[0];
-      let right = pair[1];
-      if beat_distance < left.beat_ordinal || beat_distance > right.beat_ordinal {
-        continue;
-      }
-      let span_beats = right.beat_ordinal - left.beat_ordinal;
-      if !span_beats.is_finite() || span_beats <= 0.0 {
-        return Some(left.sec);
-      }
-      let ratio = ((beat_distance - left.beat_ordinal) / span_beats).clamp(0.0, 1.0);
-      return Some(left.sec + (right.sec - left.sec) * ratio);
-    }
-    let last_line = *lines.last()?;
-    let clip = deck_state.dynamic_beat_grid.last().copied()?;
-    let beat_sec = Self::dynamic_grid_beat_sec_for_multiplier(clip, multiplier);
-    if !beat_sec.is_finite() || beat_sec <= 0.0 {
-      return None;
-    }
-    Some(last_line.sec + (beat_distance - last_line.beat_ordinal) * beat_sec)
+    let (base, start, period) =
+      Self::dynamic_grid_interval(&deck_state.dynamic_beat_grid, distance.floor() as i64)?;
+    Some(start + (distance - base) * period)
   }
 }

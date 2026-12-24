@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRenderer, defineComponent, h, nextTick, ref } from 'vue'
 import { DEFAULT_TRACK_REANALYSIS_SELECTION } from '@shared/trackReanalysisSelection'
+import type { AnalysisConcurrencyMode } from '@shared/analysisConcurrencyMode'
 import TrackReanalysisDialog from './trackReanalysisDialog.vue'
 
 vi.mock('hotkeys-js', () => ({ default: vi.fn() }))
@@ -101,7 +102,11 @@ afterEach(() => {
 
 const mount = async (
   canSelectStructureAlone: boolean,
-  options: { initialGridMode?: 'normal' | 'dynamic' } = {}
+  options: {
+    initialGridMode?: 'normal' | 'dynamic'
+    initialConcurrencyMode?: AnalysisConcurrencyMode
+    purpose?: 'missing' | 'reanalysis'
+  } = {}
 ) => {
   const root = new HostNode('root')
   const confirmCallback = vi.fn()
@@ -110,7 +115,7 @@ const mount = async (
     count: 50,
     initialSelection: { ...DEFAULT_TRACK_REANALYSIS_SELECTION },
     canSelectStructureAlone,
-    initialGridMode: options.initialGridMode,
+    ...options,
     confirmCallback,
     cancelCallback
   })
@@ -138,7 +143,12 @@ const mount = async (
             (child) => child.type === '#text' && String(child.props.text).includes(text)
           ))
     )
-  return { checkbox, click, button, confirmCallback, cancelCallback }
+  const radio = (mode: AnalysisConcurrencyMode) => {
+    const node = find(root, (node) => node.props.type === 'radio' && node.props.value === mode)
+    if (!node) throw new Error('Missing analysis mode radio')
+    return node
+  }
+  return { checkbox, click, button, radio, confirmCallback, cancelCallback }
 }
 
 describe.each([true, false])('track reanalysis dialog with existing grid: %s', (hasGrid) => {
@@ -173,16 +183,63 @@ describe.each([true, false])('track reanalysis dialog with existing grid: %s', (
     expect(dialog.confirmCallback).toHaveBeenCalledWith({
       selection: { key: false, waveform: false, energy: true, structure: true, beatGrid: true },
       analysisBpmRangeId: expect.any(String),
-      analysisGridMode: 'normal'
+      analysisGridMode: 'normal',
+      analysisConcurrencyMode: 'smooth'
     })
   })
 
   it('把弹窗选择的网格模式原样提交给重新分析调用', async () => {
     const dialog = await mount(hasGrid, { initialGridMode: 'dynamic' })
+    expect(dialog.button('tracks.analysisDynamicConcurrencyHint')).toBeDefined()
     await dialog.click(dialog.button('tracks.analysisStart'))
     expect(dialog.confirmCallback).toHaveBeenCalledWith(
       expect.objectContaining({ analysisGridMode: 'dynamic' })
     )
+  })
+})
+
+describe.each(['missing', 'reanalysis'] as const)('analysis mode in %s dialog', (purpose) => {
+  it('切换 Dynamic 并发偏好时同步更新提示和提交值', async () => {
+    const dialog = await mount(true, { purpose, initialGridMode: 'dynamic' })
+    expect(dialog.button('tracks.analysisDynamicConcurrencyHint')).toBeDefined()
+    const change = dialog.radio('performance').props.onChange
+    if (typeof change !== 'function') throw new Error('Missing radio change handler')
+    change({ currentTarget: null })
+    await nextTick()
+    expect(dialog.button('tracks.analysisPerformanceHint')).toBeDefined()
+    expect(dialog.button('tracks.analysisDynamicConcurrencyHint')).toBeUndefined()
+    await dialog.click(dialog.button('tracks.analysisStart'))
+    expect(dialog.confirmCallback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        analysisGridMode: 'dynamic',
+        analysisConcurrencyMode: 'performance'
+      })
+    )
+  })
+
+  it('可以选择性能优先，取消网格和调性后仍提交该偏好', async () => {
+    const dialog = await mount(true, { purpose })
+    expect(dialog.radio('smooth').props.checked).toBe(true)
+    const change = dialog.radio('performance').props.onChange
+    if (typeof change !== 'function') throw new Error('Missing radio change handler')
+    change({ currentTarget: null })
+    await nextTick()
+    expect(dialog.radio('performance').props.checked).toBe(true)
+    expect(dialog.button('tracks.analysisPerformanceHint')).toBeDefined()
+    await dialog.click(dialog.checkbox('energy'))
+    await dialog.click(dialog.checkbox('beat-grid'))
+    await dialog.click(dialog.checkbox('key'))
+    await dialog.click(dialog.button('tracks.analysisStart'))
+    expect(dialog.confirmCallback).toHaveBeenCalledWith(
+      expect.objectContaining({ analysisConcurrencyMode: 'performance' })
+    )
+  })
+
+  it('打开时恢复上次的性能偏好，取消不提交', async () => {
+    const dialog = await mount(true, { purpose, initialConcurrencyMode: 'performance' })
+    expect(dialog.radio('performance').props.checked).toBe(true)
+    await dialog.click(dialog.button('common.cancel'))
+    expect(dialog.confirmCallback).not.toHaveBeenCalled()
   })
 })
 
@@ -213,6 +270,7 @@ describe('track reanalysis dialog runtime gate', () => {
     if (!onClick) throw new Error('Missing start button handler')
     const pending = onClick()
     await nextTick()
+    expect(dialog.radio('performance').props.disabled).toBe(true)
     // 第二次点击必须立刻返回，不能排队等第一次的门禁结果。
     await onClick()
     release(true)

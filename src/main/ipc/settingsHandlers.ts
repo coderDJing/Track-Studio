@@ -19,6 +19,7 @@ import {
 } from '../curatedArtistLibrary'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import { normalizeAnalysisBpmRangeId } from '../../shared/analysisBpmRange'
+import { normalizeAnalysisConcurrencyMode } from '../../shared/analysisConcurrencyMode'
 import {
   isAnalysisGridModeSupported,
   normalizeAnalysisGridMode
@@ -84,6 +85,7 @@ export function registerSettingsHandlers(deps: Dependencies) {
         globalCallShortcut: store.settingConfig.globalCallShortcut,
         playerGlobalShortcuts: store.settingConfig.playerGlobalShortcuts,
         analysisBpmRange: normalizeAnalysisBpmRangeId(setting?.analysisBpmRange),
+        analysisConcurrencyMode: normalizeAnalysisConcurrencyMode(setting?.analysisConcurrencyMode),
         analysisGridMode: normalizeAnalysisGridMode(setting?.analysisGridMode),
         keyDetectorMode: normalizeKeyDetectorMode(setting?.keyDetectorMode),
         trackAnalysisSelection: normalizeTrackReanalysisSelection(setting?.trackAnalysisSelection),

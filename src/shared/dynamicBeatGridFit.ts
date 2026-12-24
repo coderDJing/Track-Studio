@@ -166,6 +166,7 @@ const evaluateFit = (params: {
   startIndex: number
   endIndexExclusive: number
   fit: LinearFit
+  sharedPulse?: boolean
   policy: DynamicBeatGridPolicy
   minBpm: number
   maxBpm: number
@@ -195,7 +196,7 @@ const evaluateFit = (params: {
     if (!outlierIndices.includes(index)) inlierSet.add(index)
   }
   const inliers = slice.filter((_, index) => inlierSet.has(index))
-  const refined = inliers.length >= 2 ? fitPointsDirect(inliers) : null
+  const refined = !params.sharedPulse && inliers.length >= 2 ? fitPointsDirect(inliers) : null
   const usableFit = refined ?? fit
   if (!isUsableBpm(usableFit.bpm, minBpm, maxBpm)) {
     return { status: 'fail', reason: `bpm-out-of-range:${usableFit.bpm.toFixed(6)}` }
@@ -261,6 +262,33 @@ const evaluateFit = (params: {
   }
 }
 
+// 小节第一拍可以换位置而速度不变。优先用同一条实测直线逐段验算，
+// 每一段都单独满足原有误差上限时才共用它，避免在小节交界产生微小变速。
+export const fitSharedDynamicPulse = (params: {
+  points: readonly DynamicFitPoint[]
+  starts: readonly number[]
+  policy: DynamicBeatGridPolicy
+  minBpm: number
+  maxBpm: number
+}): DynamicSegmentFit[] | null => {
+  const { points, starts } = params
+  const fit = fitPointsDirect(points)
+  if (!fit) return null
+  const fits: DynamicSegmentFit[] = []
+  for (const [i, startIndex] of starts.entries()) {
+    const result = evaluateFit({
+      ...params,
+      fit,
+      sharedPulse: true,
+      startIndex,
+      endIndexExclusive: starts[i + 1] ?? points.length
+    })
+    if (result.status !== 'ok') return null
+    fits.push(result.fit)
+  }
+  return fits
+}
+
 export const fitSingleDynamicBeatGrid = (params: {
   points: readonly DynamicFitPoint[]
   policy: DynamicBeatGridPolicy
@@ -322,6 +350,7 @@ const buildDpRanges = (params: {
   minBpm: number
   maxBpm: number
   rmsLimitMs: number
+  verifyResiduals?: boolean
 }):
   | { status: 'ok'; ranges: SegmentRange[] }
   | { status: 'none' }
@@ -336,10 +365,19 @@ const buildDpRanges = (params: {
   const previousIndex = new Array<number>(totalPoints + 1).fill(-1)
   bestSegments[0] = 0
   bestCost[0] = 0
+  // 仅在 RMS 最优解未通过逐拍检查时启用。限制复核点数，防止长曲退化到立方复杂度。
+  let remainingChecks = 2 * policy.maxBeats ** 2
 
   for (let endIndex = minSegmentBeats; endIndex <= totalPoints; endIndex += 1) {
     for (let startIndex = 0; startIndex <= endIndex - minSegmentBeats; startIndex += 1) {
+      // 单段已由调用方完整验过。原始 RMS 小并不保证尾拍和 P95 合格，
+      // 不能让它在最后一步挤掉所有合法的多段路径。
+      if (startIndex === 0 && endIndex === totalPoints) continue
       if (!Number.isFinite(bestSegments[startIndex])) continue
+      // 两段都只保留到各自最外侧的实测拍。跨缺拍切段会把中间的拍线截掉，
+      // 即使两边各自拟合合格，也无法通过最终的拍数审计。
+      if (startIndex > 0 && points[startIndex].ordinal !== points[startIndex - 1].ordinal + 1)
+        continue
       const fit = fitRangeWithPrefix(prefix, startIndex, endIndex)
       if (!fit) continue
       if (!isUsableBpm(fit.bpm, minBpm, maxBpm)) continue
@@ -350,6 +388,11 @@ const buildDpRanges = (params: {
         candidateSegments < bestSegments[endIndex] ||
         (candidateSegments === bestSegments[endIndex] && candidateCost < bestCost[endIndex] - 1e-12)
       ) {
+        if (params.verifyResiduals) {
+          remainingChecks -= endIndex - startIndex
+          if (remainingChecks < 0) return { status: 'none' }
+          if (!passesResidualCheck(points, startIndex, endIndex, fit, policy)) continue
+        }
         bestSegments[endIndex] = candidateSegments
         bestCost[endIndex] = candidateCost
         previousIndex[endIndex] = startIndex
@@ -374,6 +417,52 @@ const buildDpRanges = (params: {
   return { status: 'ok', ranges }
 }
 
+// 搜索时用超限点数判断 P95，免去每次排序。存在离群点时按合格拍点重新拟合，
+// 选出的完整路径仍逐段交给 evaluateFit 和运行时审计。
+const passesResidualCheck = (
+  points: readonly DynamicFitPoint[],
+  start: number,
+  end: number,
+  fit: LinearFit,
+  policy: DynamicBeatGridPolicy
+) => {
+  const count = end - start
+  const maxSec = policy.maxResidualMs / 1000
+  const p95Sec = policy.p95ResidualMs / 1000
+  let outliers = 0
+  let over = 0
+  for (let i = start; i < end; i++) {
+    const point = points[i]
+    const error = Math.abs(point.timeSec - (fit.interceptSec + fit.periodSec * point.ordinal))
+    if (error > p95Sec) over++
+    if (error <= maxSec) continue
+    if (++outliers > count * policy.maxUnexplainedBeatRatio) return false
+  }
+  if (outliers === 0) return over <= count - Math.ceil(count * 0.95)
+  const inliers = points
+    .slice(start, end)
+    .filter(
+      (point) =>
+        Math.abs(point.timeSec - (fit.interceptSec + fit.periodSec * point.ordinal)) <= maxSec
+    )
+  const refined = fitPointsDirect(inliers)
+  if (!refined) return false
+  over = 0
+  for (let i = start; i < end; i++) {
+    const point = points[i]
+    const error = Math.abs(
+      point.timeSec - (refined.interceptSec + refined.periodSec * point.ordinal)
+    )
+    const excluded =
+      Math.abs(point.timeSec - (fit.interceptSec + fit.periodSec * point.ordinal)) > maxSec
+    const outside = error > maxSec
+    if (excluded !== outside) return false
+    if (excluded && (i === start || i === end - 1)) return false
+    if (!excluded && error > p95Sec) over++
+  }
+  return over <= inliers.length - Math.ceil(inliers.length * 0.95)
+}
+
 const splitFailingRange = (params: {
   points: readonly DynamicFitPoint[]
   range: SegmentRange
@@ -386,16 +475,18 @@ const splitFailingRange = (params: {
   const minIndex = range.startIndex + policy.minSegmentBeats
   const maxIndex = range.endIndexExclusive - policy.minSegmentBeats
   if (minIndex > maxIndex) return null
-  let splitIndex = minIndex
+  let splitIndex: number | null = null
   let maxResidual = -1
   for (let index = minIndex; index <= maxIndex; index += 1) {
     const point = points[index]
+    if (point.ordinal !== points[index - 1].ordinal + 1) continue
     const residual = Math.abs(point.timeSec - (fit.interceptSec + fit.periodSec * point.ordinal))
     if (residual > maxResidual) {
       maxResidual = residual
       splitIndex = index
     }
   }
+  if (splitIndex === null) return null
   return [
     { startIndex: range.startIndex, endIndexExclusive: splitIndex },
     { startIndex: splitIndex, endIndexExclusive: range.endIndexExclusive }
@@ -481,6 +572,15 @@ export const fitSegmentedDynamicBeatGrid = (params: {
   }
 
   if (!fallbackRanges) return { status: 'unresolved', reason: fallbackReason }
+  // RMS 最小的切法可能在某一段集中出现超限点。拆短这段之前，先允许相邻
+  // 两段一起移动边界，让每段都满足同一套逐拍误差约束。
+  const verified = buildDpRanges({
+    ...params,
+    prefix,
+    rmsLimitMs: policy.segmentMaxRmsMs,
+    verifyResiduals: true
+  })
+  if (verified.status === 'ok') fallbackRanges = verified.ranges
   let ranges = [...fallbackRanges]
   let evaluated = evaluateRanges({ points, prefix, ranges, policy, minBpm, maxBpm })
   while (evaluated.status !== 'ok') {

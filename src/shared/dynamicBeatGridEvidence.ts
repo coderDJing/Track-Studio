@@ -1,4 +1,10 @@
 import type { DynamicBeatGridPolicy, DynamicBeatWindowEvidence } from './dynamicBeatGridTypes'
+import { trackConflictingBars } from './dynamicBeatGridBarTracking'
+import {
+  reconcileDynamicBeatClusters,
+  resolveDynamicDownbeats,
+  type BeatCluster
+} from './dynamicBeatGridConsensus'
 
 const TIME_EPSILON_SEC = 1e-6
 const MIN_CLUSTER_TOLERANCE_SEC = 0.03
@@ -6,6 +12,7 @@ const MAX_CLUSTER_TOLERANCE_SEC = 0.08
 const EXTRA_BEAT_INTERVAL_RATIO = 0.6
 const MISSING_BEAT_INTERVAL_RATIO = 1.5
 const MISSING_BEAT_ROUND_TOLERANCE = 0.3
+const WINDOW_EDGE_SEC = 2
 
 export type DynamicMergedBeat = {
   ordinal: number
@@ -66,17 +73,9 @@ type BeatObservation = {
   timeSec: number
   windowId: string
   centralitySec: number
+  // 只有相邻拍间隔正常时，才可用这段完整上下文质疑另一扇窗的边缘峰。
+  nextRegularBeatSec?: number
   isDownbeat: boolean
-}
-
-type BeatCluster = {
-  observations: BeatObservation[]
-  representative: BeatObservation
-  medianTimeSec: number
-  isDownbeat: boolean
-  downbeatVotes: number
-  support: number
-  sourceWindowIds: string[]
 }
 
 type SeamMetrics = {
@@ -396,7 +395,10 @@ const buildClusters = (
     if (windowEvidence.status !== 'ok') continue
     const downbeatSet = windowEvidence.downbeats
     let downbeatCursor = 0
-    for (const beatSec of windowEvidence.beats) {
+    const interval = computeIntervalMedian(windowEvidence.beats)
+    for (const [index, beatSec] of windowEvidence.beats.entries()) {
+      const next = windowEvidence.beats[index + 1]
+      const ratio = next === undefined ? 0 : (next - beatSec) / interval
       const centralitySec = Math.min(
         beatSec - windowEvidence.startSec,
         windowEvidence.endSec - beatSec
@@ -419,6 +421,10 @@ const buildClusters = (
         timeSec: beatSec,
         windowId: windowEvidence.windowId,
         centralitySec,
+        nextRegularBeatSec:
+          ratio > EXTRA_BEAT_INTERVAL_RATIO && ratio < MISSING_BEAT_INTERVAL_RATIO
+            ? next
+            : undefined,
         isDownbeat
       })
     }
@@ -445,29 +451,49 @@ const buildClusters = (
   }
   if (currentGroup.length) grouped.push(currentGroup)
 
-  return grouped.map((group) => {
+  // 精扫会产生三窗或更多重叠。若至少两个其它窗口独立确认了同一对
+  // 连续拍，夹在其间的单窗孤峰不构成新拍。原始接缝一致性在合并前检查。
+  const consensus = grouped.filter((group, index) => {
+    if (group.length !== 1 || !index || index === grouped.length - 1) return true
+    const previous = grouped[index - 1]
+    const next = grouped[index + 1]
+    if (previous.length < 2 || next.length < 2) return true
+    const [peak] = group
+    const following = new Map(next.map((beat) => [beat.windowId, beat.timeSec]))
+    const votes = new Set<string>()
+    for (const beat of previous) {
+      if (beat.windowId === peak.windowId || beat.nextRegularBeatSec === undefined) continue
+      if (following.get(beat.windowId) === beat.nextRegularBeatSec) votes.add(beat.windowId)
+    }
+    return votes.size < 2
+  })
+
+  // 若整段都存在另一套拍序，保留原始分歧，不能凭局部多数消除倍速歧义。
+  const agreed =
+    consensus.length >= grouped.length * policy.minOverlapMatchRate ? consensus : grouped
+  return agreed.map((group, index) => {
+    // 单窗边缘峰必须落在另一窗中心连续、间隔正常的两拍之间才算冲突。
+    const [peak] = group
+    const edgeConflict =
+      group.length === 1 &&
+      peak.centralitySec <= WINDOW_EDGE_SEC &&
+      index > 0 &&
+      agreed[index - 1].some(
+        (item) =>
+          item.windowId !== peak.windowId &&
+          item.centralitySec > WINDOW_EDGE_SEC &&
+          item.nextRegularBeatSec !== undefined &&
+          peak.timeSec > item.timeSec &&
+          peak.timeSec < item.nextRegularBeatSec
+      )
     const times = group.map((item) => item.timeSec)
     const groupMedianSec = median(times)
-    let representative = group[0]
-    for (const observation of group) {
-      if (observation.centralitySec > representative.centralitySec + TIME_EPSILON_SEC) {
-        representative = observation
-        continue
-      }
-      if (
-        Math.abs(observation.centralitySec - representative.centralitySec) <= TIME_EPSILON_SEC &&
-        Math.abs(observation.timeSec - groupMedianSec) <
-          Math.abs(representative.timeSec - groupMedianSec)
-      ) {
-        representative = observation
-      }
-    }
     const sourceWindowIds = Array.from(new Set(group.map((item) => item.windowId)))
     const downbeatVotes = group.filter((item) => item.isDownbeat).length
     return {
-      observations: group,
-      representative,
-      medianTimeSec: groupMedianSec,
+      // 长粗扫窗的中心距离天然大于短精扫窗，多窗重叠时用中位数避免长窗独占。
+      timeSec: groupMedianSec,
+      edgeConflict,
       isDownbeat: downbeatVotes > 0 && downbeatVotes * 2 >= group.length,
       downbeatVotes,
       support: sourceWindowIds.length,
@@ -476,34 +502,29 @@ const buildClusters = (
   })
 }
 
-const resolveDownbeatPhase = (
-  clusters: readonly BeatCluster[],
-  ordinals: readonly number[]
-): { phase: number; conflictCount: number; observedCount: number } => {
-  const observed = clusters
-    .map((cluster, index) => ({ cluster, ordinal: ordinals[index] }))
-    .filter((item) => item.cluster.isDownbeat)
-  if (!observed.length) return { phase: 0, conflictCount: 0, observedCount: 0 }
-  let bestPhase = 0
-  let bestConflicts = Number.POSITIVE_INFINITY
-  for (let phase = 0; phase < 4; phase += 1) {
-    let conflicts = 0
-    for (const item of observed) {
-      if (item.ordinal % 4 !== phase) conflicts += 1
-    }
-    if (conflicts < bestConflicts) {
-      bestConflicts = conflicts
-      bestPhase = phase
-    }
-  }
-  return { phase: bestPhase, conflictCount: bestConflicts, observedCount: observed.length }
-}
-
-export const mergeDynamicBeatGridWindowEvidence = (params: {
+type WindowInput = {
   windows: readonly DynamicBeatWindowEvidence[]
   durationAudioSec: number
   policy: DynamicBeatGridPolicy
-}): DynamicEvidenceResult => {
+}
+
+type WindowMetrics = Omit<
+  DynamicEvidenceMetrics,
+  | 'fittedBeatCount'
+  | 'inferredMissingBeatCount'
+  | 'extraBeatCount'
+  | 'gapAnomalyCount'
+  | 'downbeatObservedCount'
+  | 'downbeatConflictCount'
+>
+
+// 两种解码都要先检查真实窗口的覆盖、重叠与倍速歧义。不能用解码后的单条
+// 节拍序列替换重叠区证据，否则两扇窗会天然一致。
+export const inspectDynamicBeatWindows = (
+  params: WindowInput & { reviewCompleteGrid?: boolean }
+):
+  | { status: 'ok'; windows: NormalizedWindow[]; metrics: WindowMetrics }
+  | Exclude<DynamicEvidenceResult, { status: 'ok' }> => {
   const { durationAudioSec, policy } = params
   if (!Number.isFinite(durationAudioSec) || durationAudioSec <= 0) {
     return { status: 'error', reason: 'duration-invalid' }
@@ -542,28 +563,55 @@ export const mergeDynamicBeatGridWindowEvidence = (params: {
   const overlapMatchRate = seamMetrics.comparisonCount
     ? seamMetrics.matchedCount / seamMetrics.comparisonCount
     : 1
+  // 仅放宽最终复听网格的总一致率，保留原来的逐窗倍速歧义和覆盖检查。
+  const requiredRate = params.reviewCompleteGrid ? 0.8 : policy.minOverlapMatchRate
   if (
     seamMetrics.comparisonCount >= policy.minOverlapComparisonCount &&
-    overlapMatchRate < policy.minOverlapMatchRate - 1e-9
+    overlapMatchRate < requiredRate - 1e-9
   ) {
     return {
       status: 'unresolved',
-      reason: `overlap-seam-mismatch:${overlapMatchRate.toFixed(6)}<${policy.minOverlapMatchRate}`
+      reason: `overlap-seam-mismatch:${overlapMatchRate.toFixed(6)}<${requiredRate}`
     }
   }
 
-  const clusters = buildClusters(windows, policy)
+  const metrics = {
+    windowCount: windows.length,
+    okWindowCount,
+    noBeatWindowCount,
+    noBeatWindowDurationAudioSec,
+    scannedDurationAudioSec,
+    scannedCoverageRatio,
+    evidenceBeatCount: windows.reduce((total, item) => total + item.beats.length, 0),
+    overlapComparisonCount: seamMetrics.comparisonCount,
+    overlapMatchedCount: seamMetrics.matchedCount,
+    overlapMatchRate,
+    overlapResidualP95Ms: nearestRankPercentile(seamMetrics.residualsMs, 0.95),
+    overlapResidualMaxMs: seamMetrics.residualsMs.length ? Math.max(...seamMetrics.residualsMs) : 0,
+    octaveConflictCount: seamMetrics.octaveConflictCount,
+    octaveConflictPairCount: seamMetrics.pairCount
+  }
+  return { status: 'ok', windows, metrics }
+}
+
+export const mergeDynamicBeatGridWindowEvidence = (params: WindowInput): DynamicEvidenceResult => {
+  const inspected = inspectDynamicBeatWindows(params)
+  if (inspected.status !== 'ok') return inspected
+  const { windows } = inspected
+  const { policy, durationAudioSec } = params
+  const rawClusters = buildClusters(windows, policy)
+  let clusters = reconcileDynamicBeatClusters(rawClusters, policy, durationAudioSec)
   if (!clusters.length) {
     return { status: 'unresolved', reason: 'no-beat-evidence' }
   }
 
   const intervals: number[] = []
   for (let index = 1; index < clusters.length; index += 1) {
-    intervals.push(clusters[index].medianTimeSec - clusters[index - 1].medianTimeSec)
+    intervals.push(clusters[index].timeSec - clusters[index - 1].timeSec)
   }
   const globalIntervalSec = intervals.length ? median(intervals) : 0.5
 
-  let extraBeatCount = 0
+  let extraBeatCount = rawClusters.length - clusters.length
   for (let index = 1; index < intervals.length; index += 1) {
     const previousInterval = intervals[index - 1]
     const nextInterval = intervals[index]
@@ -579,7 +627,7 @@ export const mergeDynamicBeatGridWindowEvidence = (params: {
 
   let inferredMissingBeatCount = 0
   let gapAnomalyCount = 0
-  const ordinals: number[] = [0]
+  let ordinals: number[] = [0]
   for (let index = 0; index < intervals.length; index += 1) {
     const interval = intervals[index]
     const localInterval = computeLocalInterval(intervals, index, globalIntervalSec)
@@ -614,37 +662,35 @@ export const mergeDynamicBeatGridWindowEvidence = (params: {
     }
   }
 
-  const downbeat = resolveDownbeatPhase(clusters, ordinals)
+  let downbeat = resolveDynamicDownbeats(clusters, ordinals, policy)
+  if (downbeat.conflictCount > downbeat.observedCount * policy.maxDownbeatConflictRatio) {
+    const tracked = trackConflictingBars(clusters, policy)
+    if (tracked) {
+      clusters = tracked.clusters
+      ordinals = tracked.ordinals
+      downbeat = tracked.downbeat
+      extraBeatCount = rawClusters.length - clusters.length
+      inferredMissingBeatCount = tracked.missing
+      gapAnomalyCount = 0
+    }
+  }
   const beats: DynamicMergedBeat[] = clusters.map((cluster, index) => ({
     ordinal: ordinals[index],
-    timeSec: cluster.representative.timeSec,
-    isDownbeat: cluster.isDownbeat,
+    timeSec: cluster.timeSec,
+    isDownbeat: downbeat.marked.has(ordinals[index]),
     support: cluster.support,
     sourceWindowIds: cluster.sourceWindowIds,
     downbeatVotes: cluster.downbeatVotes
   }))
 
   const metrics: DynamicEvidenceMetrics = {
-    windowCount: windows.length,
-    okWindowCount,
-    noBeatWindowCount,
-    noBeatWindowDurationAudioSec,
-    scannedDurationAudioSec,
-    scannedCoverageRatio,
-    evidenceBeatCount: windows.reduce((total, item) => total + item.beats.length, 0),
+    ...inspected.metrics,
     fittedBeatCount: clusters.length,
     inferredMissingBeatCount,
     extraBeatCount,
     gapAnomalyCount,
-    overlapComparisonCount: seamMetrics.comparisonCount,
-    overlapMatchedCount: seamMetrics.matchedCount,
-    overlapMatchRate,
-    overlapResidualP95Ms: nearestRankPercentile(seamMetrics.residualsMs, 0.95),
-    overlapResidualMaxMs: seamMetrics.residualsMs.length ? Math.max(...seamMetrics.residualsMs) : 0,
     downbeatObservedCount: downbeat.observedCount,
-    downbeatConflictCount: downbeat.conflictCount,
-    octaveConflictCount: seamMetrics.octaveConflictCount,
-    octaveConflictPairCount: seamMetrics.pairCount
+    downbeatConflictCount: downbeat.conflictCount
   }
 
   return {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DynamicGridSingleFlight, isDynamicGridHeavyJob } from './dynamicGridScheduler'
+import { createGridDispatchFilter, isDynamicGridHeavyJob } from './dynamicGridScheduler'
 import type { KeyAnalysisJob } from './types'
 
 const job = (jobId: number, overrides: Partial<KeyAnalysisJob> = {}): KeyAnalysisJob => ({
@@ -12,7 +12,7 @@ const job = (jobId: number, overrides: Partial<KeyAnalysisJob> = {}): KeyAnalysi
   ...overrides
 })
 
-describe('dynamic grid single-flight scheduling', () => {
+describe('dynamic grid scheduling', () => {
   it('only treats dynamic jobs that may scan the full track as heavy', () => {
     expect(isDynamicGridHeavyJob(job(1, { analysisGridMode: 'dynamic', needsBpm: true }))).toBe(
       true
@@ -56,42 +56,41 @@ describe('dynamic grid single-flight scheduling', () => {
     expect(isDynamicGridHeavyJob(job(7, { analysisGridMode: 'dynamic' }))).toBe(true)
   })
 
-  it('starts normal work while one dynamic task runs, and only starts the second after release', () => {
-    const scheduler = new DynamicGridSingleFlight()
-    // 模拟真实入队：Dynamic 任务在 prepareJob 之前 needsBpm 为 undefined。
-    const queue: KeyAnalysisJob[] = [
-      job(1, { analysisGridMode: 'normal', needsBpm: true }),
-      job(2, { analysisGridMode: 'dynamic', forceAnalysis: true }),
-      job(3, { analysisGridMode: 'dynamic', forceAnalysis: true })
-    ]
-    const started: number[] = []
-    const dispatchPass = () => {
-      for (const candidate of [...queue]) {
-        if (isDynamicGridHeavyJob(candidate) && !scheduler.tryAcquire(candidate.jobId)) continue
-        started.push(candidate.jobId)
-        queue.splice(queue.indexOf(candidate), 1)
-      }
-    }
+  const dynamic = (id: number) =>
+    job(id, { analysisGridMode: 'dynamic', manualBatchIds: ['manual'] })
 
-    dispatchPass()
-    expect(started).toEqual([1, 2])
-    expect(queue.map((item) => item.jobId)).toEqual([3])
-    expect(scheduler.getActiveJobId()).toBe(2)
-
-    scheduler.release(2)
-    dispatchPass()
-    expect(started).toEqual([1, 2, 3])
-    expect(scheduler.getActiveJobId()).toBe(3)
+  it('keeps one Dynamic slot in smooth mode without blocking Normal or CPU work', () => {
+    const active = new Map([[1, dynamic(1)]])
+    const canStart = () => createGridDispatchFilter(active.values(), 2, false)
+    expect(canStart()(dynamic(2))).toBe(false)
+    expect(canStart()(job(3, { analysisGridMode: 'normal' }))).toBe(true)
+    expect(canStart()(job(4, { analysisGridMode: 'dynamic', waveformOnly: true }))).toBe(true)
+    active.delete(1)
+    expect(canStart()(dynamic(2))).toBe(true)
   })
 
-  it('releases the slot when the owning job left inFlight (finish/cancel/preempt)', () => {
-    const scheduler = new DynamicGridSingleFlight()
-    expect(scheduler.tryAcquire(7)).toBe(true)
-    scheduler.releaseIfInactive((jobId) => jobId === 7)
-    expect(scheduler.getActiveJobId()).toBe(7)
+  it('shares grid capacity across manual Normal and Dynamic scans without boosting background work', () => {
+    const active = [dynamic(1)]
+    const eligible = createGridDispatchFilter(active, 2, true)
+    expect(eligible(dynamic(2))).toBe(true)
+    expect(eligible(job(3, { source: 'background', analysisGridMode: 'dynamic' }))).toBe(false)
+    active.push(job(4, { analysisGridMode: 'normal', analysisTargets: { energy: true } }))
+    const full = createGridDispatchFilter(active, 2, true)
+    expect(full(dynamic(2))).toBe(false)
+    expect(full(job(5, { analysisGridMode: 'normal' }))).toBe(false)
+    expect(full(job(6, { analysisTargets: { key: true } }))).toBe(true)
+  })
 
-    scheduler.releaseIfInactive(() => false)
-    expect(scheduler.getActiveJobId()).toBeNull()
-    expect(scheduler.tryAcquire(8)).toBe(true)
+  it('counts every scan already running when switching back to smooth mode', () => {
+    const active = new Map([
+      [1, dynamic(1)],
+      [2, dynamic(2)]
+    ])
+    const canStart = () => createGridDispatchFilter(active.values(), 2, false)(dynamic(3))
+    expect(canStart()).toBe(false)
+    active.delete(1)
+    expect(canStart()).toBe(false)
+    active.delete(2)
+    expect(canStart()).toBe(true)
   })
 })

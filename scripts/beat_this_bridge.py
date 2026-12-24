@@ -47,6 +47,7 @@ import numpy as np
 import soxr
 import torch
 from beat_this_anchor_tuning_defaults import DEFAULT_ANCHOR_TUNING
+from beat_this_device import _is_directml_device, _resolve_directml_device, make_device_sampler
 
 import beat_this.inference as _beat_this_inference
 from beat_this.inference import Audio2Beats, split_predict_aggregate
@@ -90,7 +91,7 @@ from beat_this_runtime_constant_grid import (
     try_solve_runtime_constant_grid_dp as _try_solve_runtime_constant_grid_dp,
 )
 from beat_this_window_selection import select_anchor_window_result as _select_anchor_window_result
-from beat_this_dynamic_windows import handle_analyze_beat_windows_command
+from beat_this_dynamic_windows import handle_analyze_beat_windows_command, pack_frame_logits
 
 _ORIGINAL_BEAT_THIS_LOAD_MODEL = _beat_this_inference.load_model
 _ORIGINAL_TORCH_AUTOCAST = torch.autocast
@@ -106,29 +107,6 @@ def _mps_safe_autocast(*args: Any, **kwargs: Any) -> Any:
 
 
 torch.autocast = _mps_safe_autocast
-
-
-def _is_directml_device(device: Any) -> bool:
-    normalized = str(device or "").strip().lower()
-    return normalized == "directml" or normalized.startswith("privateuseone")
-
-
-def _resolve_directml_device(device: Any) -> str:
-    normalized = str(device or "").strip()
-    if not _is_directml_device(normalized):
-        return normalized
-
-    try:
-        import torch_directml
-    except Exception as error:
-        raise RuntimeError(f"DirectML device requested but torch_directml is unavailable: {error}") from error
-
-    if normalized.lower() == "directml":
-        directml_device = torch_directml.device()
-        if not directml_device:
-            raise RuntimeError("DirectML device requested but no torch_directml device is available")
-        return str(directml_device)
-    return normalized
 
 
 def _load_model_with_directml_cpu_checkpoint(
@@ -900,7 +878,7 @@ def _uses_accelerated_device(device: str) -> bool:
     return normalized not in {"", "cpu"}
 
 
-def _predict_beats_with_accelerated_device(
+def _predict_accelerated_frames(
     predictor: Audio2Beats,
     cpu_spect: LogMelSpect,
     signal: np.ndarray,
@@ -928,7 +906,7 @@ def _predict_beats_with_accelerated_device(
         beat_logits = model_prediction["beat"].float()
         downbeat_logits = model_prediction["downbeat"].float()
 
-    return predictor.frames2beats(beat_logits, downbeat_logits)
+    return beat_logits, downbeat_logits
 
 
 def _predict_beats(
@@ -940,7 +918,18 @@ def _predict_beats(
 ) -> tuple[Any, Any]:
     if cpu_spect is None or not _uses_accelerated_device(device):
         return predictor(signal, sample_rate)
-    return _predict_beats_with_accelerated_device(predictor, cpu_spect, signal, sample_rate)
+    return predictor.frames2beats(*_predict_accelerated_frames(predictor, cpu_spect, signal, sample_rate))
+
+
+def _predict_dynamic_window(
+    predictor: Audio2Beats, signal: np.ndarray, sample_rate: int, cpu_spect: LogMelSpect | None
+) -> tuple[Any, Any, bytes]:
+    if cpu_spect is None:
+        logits = predictor.spect2frames(predictor.signal2spect(signal, sample_rate))
+    else:
+        logits = _predict_accelerated_frames(predictor, cpu_spect, signal, sample_rate)
+    beats, downbeats = predictor.frames2beats(*logits)
+    return beats, downbeats, pack_frame_logits(*(v.detach().cpu().numpy() for v in logits))
 
 
 def _resolve_checkpoint_path() -> str:
@@ -961,7 +950,14 @@ def _resolve_checkpoint_path() -> str:
 def serve(device: str, dbn: bool) -> int:
     predictor = Audio2Beats(checkpoint_path=_resolve_checkpoint_path(), device=device, dbn=dbn)
     cpu_spect = LogMelSpect(device="cpu") if _uses_accelerated_device(device) else None
-    _emit({"type": "ready"})
+
+    sample_device = make_device_sampler(predictor.device, torch)
+
+    def emit_with_memory(payload: dict[str, Any]) -> None:
+        _emit({**payload, "deviceMemory": sample_device()})
+
+    emit_with_memory({"type": "ready"})
+    served_pcm = False
 
     while True:
         header_line = sys.stdin.buffer.readline()
@@ -987,10 +983,10 @@ def serve(device: str, dbn: bool) -> int:
                 request_id,
                 read_exact=_read_exact,
                 decode_signal=_decode_signal,
-                predict_beats=lambda window_signal, sample_rate: _predict_beats(
-                    predictor, window_signal, sample_rate, device, cpu_spect
+                predict_beats=lambda window_signal, sample_rate: _predict_dynamic_window(
+                    predictor, window_signal, sample_rate, cpu_spect
                 ),
-                emit=_emit,
+                emit=emit_with_memory,
             ):
                 # Malformed PCM framing cannot be resynchronised; never parse
                 # the remaining binary audio as the next JSON header.
@@ -1007,6 +1003,10 @@ def serve(device: str, dbn: bool) -> int:
             )
             continue
 
+        # A reused Normal model does not send a new ready event for the next batch.
+        if served_pcm and header.get("reportDevice"):
+            emit_with_memory({"type": "device"})
+        served_pcm = True
         pcm_bytes = None
         signal = None
         prepared_windows = None
@@ -1069,7 +1069,7 @@ def serve(device: str, dbn: bool) -> int:
                     f"{min_bpm:.6f}-{max_bpm:.6f}"
                 )
 
-            _emit(
+            emit_with_memory(
                 {
                     "type": "result",
                     "requestId": request_id,
@@ -1077,7 +1077,7 @@ def serve(device: str, dbn: bool) -> int:
                 }
             )
         except Exception as error:
-            _emit({"type": "error", "requestId": request_id, "error": str(error)})
+            emit_with_memory({"type": "error", "requestId": request_id, "error": str(error)})
         finally:
             pcm_bytes = None
             signal = None
