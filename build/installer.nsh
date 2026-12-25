@@ -11,6 +11,90 @@
 !define TRACK_STUDIO_INSTALLER_UI "${__FILEDIR__}\..\dist\installer-ui\TrackStudioInstallerUi.exe"
 !define TRACK_STUDIO_UNINSTALLER_FILENAME "Uninstall Track Studio.exe"
 
+; “打开方式”注册只写 Applications\FRKB.exe 与 SupportedTypes / OpenWithProgids，
+; 不写 Software\Classes\.<ext> 默认 ProgID，避免覆盖用户原有默认程序。
+; 同时清理旧版 electron-builder fileAssociations 写入的默认值。
+!define TRACK_STUDIO_LEGACY_PROGID_NEW "Track Studio Audio"
+!define TRACK_STUDIO_LEGACY_PROGID_OLD "FRKB Audio"
+
+!macro TrackStudioRegisterOpenWithType EXT
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe\SupportedTypes" ".${EXT}" ""
+  ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+  StrCmp $R0 "${TRACK_STUDIO_LEGACY_PROGID_NEW}" 0 track_studio_keep_legacy_new_${EXT}
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+track_studio_keep_legacy_new_${EXT}:
+  StrCmp $R0 "${TRACK_STUDIO_LEGACY_PROGID_OLD}" 0 track_studio_keep_legacy_old_${EXT}
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+track_studio_keep_legacy_old_${EXT}:
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "${TRACK_STUDIO_LEGACY_PROGID_NEW}"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "${TRACK_STUDIO_LEGACY_PROGID_OLD}"
+!macroend
+
+!macro TrackStudioCleanupOpenWithType EXT
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe\SupportedTypes" ".${EXT}"
+  ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+  StrCmp $R0 "${TRACK_STUDIO_LEGACY_PROGID_NEW}" 0 track_studio_cleanup_keep_new_${EXT}
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+track_studio_cleanup_keep_new_${EXT}:
+  StrCmp $R0 "${TRACK_STUDIO_LEGACY_PROGID_OLD}" 0 track_studio_cleanup_keep_old_${EXT}
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+track_studio_cleanup_keep_old_${EXT}:
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "${TRACK_STUDIO_LEGACY_PROGID_NEW}"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "${TRACK_STUDIO_LEGACY_PROGID_OLD}"
+!macroend
+
+!macro TrackStudioRegisterOpenWith
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe" "FriendlyAppName" "Track Studio"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe\DefaultIcon" "" "$INSTDIR\FRKB.exe,0"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe\shell\open\command" "" '"$INSTDIR\FRKB.exe" "%1"'
+  !insertmacro TrackStudioRegisterOpenWithType "mp3"
+  !insertmacro TrackStudioRegisterOpenWithType "wav"
+  !insertmacro TrackStudioRegisterOpenWithType "flac"
+  !insertmacro TrackStudioRegisterOpenWithType "aif"
+  !insertmacro TrackStudioRegisterOpenWithType "aiff"
+  !insertmacro TrackStudioRegisterOpenWithType "ogg"
+  !insertmacro TrackStudioRegisterOpenWithType "opus"
+  !insertmacro TrackStudioRegisterOpenWithType "aac"
+  !insertmacro TrackStudioRegisterOpenWithType "m4a"
+  !insertmacro TrackStudioRegisterOpenWithType "mp4"
+  !insertmacro TrackStudioRegisterOpenWithType "wma"
+  !insertmacro TrackStudioRegisterOpenWithType "ac3"
+  !insertmacro TrackStudioRegisterOpenWithType "dts"
+  !insertmacro TrackStudioRegisterOpenWithType "mka"
+  !insertmacro TrackStudioRegisterOpenWithType "webm"
+  !insertmacro TrackStudioRegisterOpenWithType "ape"
+  !insertmacro TrackStudioRegisterOpenWithType "tak"
+  !insertmacro TrackStudioRegisterOpenWithType "tta"
+  !insertmacro TrackStudioRegisterOpenWithType "wv"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\${TRACK_STUDIO_LEGACY_PROGID_NEW}"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\${TRACK_STUDIO_LEGACY_PROGID_OLD}"
+!macroend
+
+!macro TrackStudioCleanupOpenWith
+  !insertmacro TrackStudioCleanupOpenWithType "mp3"
+  !insertmacro TrackStudioCleanupOpenWithType "wav"
+  !insertmacro TrackStudioCleanupOpenWithType "flac"
+  !insertmacro TrackStudioCleanupOpenWithType "aif"
+  !insertmacro TrackStudioCleanupOpenWithType "aiff"
+  !insertmacro TrackStudioCleanupOpenWithType "ogg"
+  !insertmacro TrackStudioCleanupOpenWithType "opus"
+  !insertmacro TrackStudioCleanupOpenWithType "aac"
+  !insertmacro TrackStudioCleanupOpenWithType "m4a"
+  !insertmacro TrackStudioCleanupOpenWithType "mp4"
+  !insertmacro TrackStudioCleanupOpenWithType "wma"
+  !insertmacro TrackStudioCleanupOpenWithType "ac3"
+  !insertmacro TrackStudioCleanupOpenWithType "dts"
+  !insertmacro TrackStudioCleanupOpenWithType "mka"
+  !insertmacro TrackStudioCleanupOpenWithType "webm"
+  !insertmacro TrackStudioCleanupOpenWithType "ape"
+  !insertmacro TrackStudioCleanupOpenWithType "tak"
+  !insertmacro TrackStudioCleanupOpenWithType "tta"
+  !insertmacro TrackStudioCleanupOpenWithType "wv"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\${TRACK_STUDIO_LEGACY_PROGID_NEW}"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\${TRACK_STUDIO_LEGACY_PROGID_OLD}"
+!macroend
+
 !ifndef BUILD_UNINSTALLER
 !define MUI_CUSTOMFUNCTION_GUIINIT TrackStudioGuiInit
 
@@ -504,6 +588,7 @@ track_studio_payload_done:
 !macro customInstall
   ; Launch the installed executable even if a shell shortcut is missing or stale.
   StrCpy $launchLink "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  !insertmacro TrackStudioRegisterOpenWith
   ${If} $TrackStudioUpdatePrepared == "1"
   ${AndIf} ${FileExists} "$TrackStudioUpdateBackupDir\*.*"
     ClearErrors
@@ -581,6 +666,7 @@ done_users:
 !macroend
 
 !macro customUnInstall
+  !insertmacro TrackStudioCleanupOpenWith
   !insertmacro FrkbDeleteMenusForRoot HKCU "Software\Classes" hkcu
   !insertmacro FrkbDeleteMenusAllUsers
 !macroend

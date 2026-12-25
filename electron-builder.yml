@@ -82,30 +82,6 @@ extraResources:
       - models/rkb-official-downbeat-rotation-candidate-v1.json
   - from: resources/rekordboxDesktopLibrary
     to: rekordboxDesktopLibrary
-fileAssociations:
-  - ext:
-      - mp3
-      - wav
-      - flac
-      - aif
-      - aiff
-      - ogg
-      - opus
-      - aac
-      - m4a
-      - mp4
-      - wma
-      - ac3
-      - dts
-      - mka
-      - webm
-      - ape
-      - tak
-      - tta
-      - wv
-    name: Track Studio Audio
-    description: Audio files supported by Track Studio
-    role: Editor
 win:
   executableName: FRKB
   extraResources:
@@ -126,7 +102,32 @@ nsis:
   uninstallerIcon: 'build/icon.ico'
   include: build/installer.nsh
 mac:
-  executableName: FRKB
+  executableName: Track Studio
+  fileAssociations:
+    - ext:
+        - mp3
+        - wav
+        - flac
+        - aif
+        - aiff
+        - ogg
+        - opus
+        - aac
+        - m4a
+        - mp4
+        - wma
+        - ac3
+        - dts
+        - mka
+        - webm
+        - ape
+        - tak
+        - tta
+        - wv
+      name: Track Studio Audio
+      description: Audio files supported by Track Studio
+      role: Editor
+      rank: Alternate
   hardenedRuntime: true
   identity: Developer ID Application
   entitlements: build/entitlements.mac.plist

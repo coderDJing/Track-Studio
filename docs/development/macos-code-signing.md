@@ -156,9 +156,9 @@ pnpm run build:mac
 ```bash
 node scripts/verify-macos-signing.mjs
 # 指定路径（CI 的 universal 产物在 dist/mac-universal/ 下）：
-node scripts/verify-macos-signing.mjs --app "dist/mac-universal/FRKB.app"
+node scripts/verify-macos-signing.mjs --app "dist/mac-universal/Track Studio.app"
 # 只验证签名、不要求已公证（本地还没跑公证时用）：
-node scripts/verify-macos-signing.mjs --app "dist/mac-arm64/FRKB.app" --allow-unsigned
+node scripts/verify-macos-signing.mjs --app "dist/mac-arm64/Track Studio.app" --allow-unsigned
 ```
 
 脚本会依次检查：Developer ID 签名身份、Hardened Runtime 标记、

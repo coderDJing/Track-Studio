@@ -932,7 +932,7 @@ jobs:
             exit 1
           fi
 
-          MAIN_BINARY="$APP_DIR/Contents/MacOS/FRKB"
+          MAIN_BINARY="$APP_DIR/Contents/MacOS/Track Studio"
           FRAMEWORK_BINARY="$APP_DIR/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework"
 
           if [ "$EXPECT_SIGNED" = "true" ]; then

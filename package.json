@@ -1,6 +1,6 @@
 {
   "name": "frkb",
-  "version": "2.0.3",
+  "version": "2.0.4-rc.202612251451",
   "packageManager": "pnpm@9.15.9",
   "description": "Track Studio — Rapid Audio Organization Tool",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -210,34 +210,6 @@
     "asarUnpack": [
       "resources/**"
     ],
-    "fileAssociations": [
-      {
-        "ext": [
-          "mp3",
-          "wav",
-          "flac",
-          "aif",
-          "aiff",
-          "ogg",
-          "opus",
-          "aac",
-          "m4a",
-          "mp4",
-          "wma",
-          "ac3",
-          "dts",
-          "mka",
-          "webm",
-          "ape",
-          "tak",
-          "tta",
-          "wv"
-        ],
-        "name": "Track Studio Audio",
-        "description": "Audio files supported by Track Studio",
-        "role": "Editor"
-      }
-    ],
     "win": {
       "artifactName": "Track-Studio-Setup-${version}.${ext}",
       "files": [
@@ -280,7 +252,7 @@
         "!node_modules/**/prebuilds/linuxmusl-*.node",
         "!node_modules/**/prebuilds/android-*.node"
       ],
-      "executableName": "FRKB",
+      "executableName": "Track Studio",
       "hardenedRuntime": true,
       "identity": "Developer ID Application",
       "entitlements": "build/entitlements.mac.plist",
@@ -302,7 +274,36 @@
         }
       ],
       "x64ArchFiles": "{Contents/Frameworks/**/*,Contents/Resources/ffmpeg/darwin/{ffmpeg,ffprobe},Contents/Resources/app.asar.unpacked/node_modules/@parcel/watcher-darwin-arm64/**/*,Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/**/*,Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3-multiple-ciphers/**/*,Contents/Resources/app.asar.unpacked/node_modules/serato-connect/node_modules/better-sqlite3-multiple-ciphers/**/*,Contents/Resources/app.asar.unpacked/node_modules/rust_package/**/*}",
-      "artifactName": "Track-Studio-${version}-universal.${ext}"
+      "artifactName": "Track-Studio-${version}-universal.${ext}",
+      "fileAssociations": [
+        {
+          "ext": [
+            "mp3",
+            "wav",
+            "flac",
+            "aif",
+            "aiff",
+            "ogg",
+            "opus",
+            "aac",
+            "m4a",
+            "mp4",
+            "wma",
+            "ac3",
+            "dts",
+            "mka",
+            "webm",
+            "ape",
+            "tak",
+            "tta",
+            "wv"
+          ],
+          "name": "Track Studio Audio",
+          "description": "Audio files supported by Track Studio",
+          "role": "Editor",
+          "rank": "Alternate"
+        }
+      ]
     },
     "dmg": {
       "artifactName": "Track-Studio-${version}-mac-${arch}.${ext}",

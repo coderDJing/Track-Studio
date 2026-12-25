@@ -151,6 +151,10 @@ import { isLibrarySetupActive } from './librarySetupState'
 import { openSafeExternalUrl } from './window/externalNavigation'
 import { isPackagedRcBuild } from './services/rcDiagnostics'
 import { stopRecycleBinCacheTransferQueue } from './services/recycleBinCacheTransferQueue'
+import {
+  beginMacBundleRenameMigrationIfNeeded,
+  cleanupLegacyMacBundleIfNeeded
+} from './services/macBundleRenameMigration'
 
 const devRuntime = configureDevRuntime(is.dev, log)
 configureLogTransports()
@@ -590,6 +594,12 @@ app.whenReady().then(async () => {
     }
     return
   }
+  // 旧版包名 FRKB.app 升级后先退出并由后台脚本改名为 Track Studio.app，再重新启动。
+  if (beginMacBundleRenameMigrationIfNeeded()) {
+    app.exit(0)
+    return
+  }
+  void cleanupLegacyMacBundleIfNeeded()
   try {
     if (!protocol.isProtocolRegistered(PREVIEW_PROTOCOL)) {
       protocol.registerStreamProtocol(PREVIEW_PROTOCOL, async (request, callback) => {
