@@ -115,7 +115,8 @@ type RustHorizontalBrowseTransportBinding = {
   horizontalBrowseTransportSetPlaying?: (
     deck: HorizontalBrowseDeckKey,
     nowMs: number,
-    playing: boolean
+    playing: boolean,
+    leaderAtPressSec?: number
   ) => HorizontalBrowseTransportSnapshot
   horizontalBrowseTransportSetAuditionSuspended?: (
     nowMs: number,
@@ -284,8 +285,13 @@ export const horizontalBrowseTransportBridge = {
   setCueMonitorEnabled(deck: HorizontalBrowseDeckKey, enabled: boolean) {
     return requireFn('horizontalBrowseTransportSetCueMonitorEnabled')(deck, enabled)
   },
-  setPlaying(deck: HorizontalBrowseDeckKey, nowMs: number, playing: boolean) {
-    return requireFn('horizontalBrowseTransportSetPlaying')(deck, nowMs, playing)
+  setPlaying(
+    deck: HorizontalBrowseDeckKey,
+    nowMs: number,
+    playing: boolean,
+    leaderAtPressSec?: number
+  ) {
+    return requireFn('horizontalBrowseTransportSetPlaying')(deck, nowMs, playing, leaderAtPressSec)
   },
   setAuditionSuspended(nowMs: number, suspended: boolean) {
     return requireFn('horizontalBrowseTransportSetAuditionSuspended')(nowMs, suspended)

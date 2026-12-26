@@ -20,6 +20,7 @@ const PENDING_PLAY_VISIBLE_DELAY_MS = 250
 type ToggleOptions = {
   params: UseHorizontalBrowseDeckPlaybackControllerParams
   dragStates: Record<DeckKey, DeckWaveformDragState>
+  resolveDeckActionToken: (deck: DeckKey) => number
   isLinked: () => boolean
   isDeckPlayheadReady: (deck: DeckKey) => boolean
   prepareDeckPlayheadIfNeeded: (deck: DeckKey) => Promise<void>
@@ -30,6 +31,7 @@ type ToggleOptions = {
 type PlayRequest = {
   source: DeckKey
   decks: DeckKey[]
+  syncReference?: { deck: DeckKey; token: number; seconds: number }
   waiting: boolean
   isCurrent: () => boolean
 }
@@ -37,6 +39,7 @@ type PlayRequest = {
 export const useHorizontalBrowsePlaybackToggle = ({
   params,
   dragStates,
+  resolveDeckActionToken,
   isLinked,
   isDeckPlayheadReady,
   prepareDeckPlayheadIfNeeded,
@@ -192,20 +195,39 @@ export const useHorizontalBrowsePlaybackToggle = ({
     return true
   }
 
-  const startSingle = async ({ source: deck, isCurrent }: PlayRequest) => {
-    let alignedStartSec: number | undefined
-    if (params.resolveTransportDeckSnapshot(deck).syncEnabled && !params.isDeckLoopActive(deck)) {
-      await params.nativeTransport.beatsync(deck)
+  const startSingle = async ({ source: deck, syncReference, isCurrent }: PlayRequest) => {
+    const pendingSync = syncReference && params.prepareBeatSyncForPlay?.(deck)
+    if (pendingSync) {
+      await pendingSync
+      if (!isCurrent()) return false
+    }
+    const sync =
+      params.resolveTransportDeckSnapshot(deck).syncEnabled && !params.isDeckLoopActive(deck)
+    if (sync && syncReference && params.resolveDeckPlaying(syncReference.deck)) {
+      // 等待期间主轨若换曲、暂停或跳转，原来的拍号已失效。
+      const leaderSec =
+        resolveDeckActionToken(syncReference.deck) === syncReference.token
+          ? syncReference.seconds
+          : params.resolveDeckRenderCurrentSeconds(syncReference.deck)
+      // 选拍和起播在同一个音频缓冲边界完成，不提前显示未对齐的播放位置。
+      await params.nativeTransport.setPlaying(deck, true, leaderSec)
       if (!isCurrent()) return false
       const snapshot = params.resolveTransportDeckSnapshot(deck)
-      const seconds = Number(snapshot.renderCurrentSec ?? snapshot.currentSec)
-      if (Number.isFinite(seconds)) alignedStartSec = seconds
+      params.startDeckRenderPlaybackClock(deck, snapshot.renderCurrentSec ?? snapshot.currentSec)
+    } else {
+      if (sync) {
+        await params.nativeTransport.beatsync(deck)
+        if (!isCurrent()) return false
+      }
+      const snapshot = params.resolveTransportDeckSnapshot(deck)
+      params.startDeckRenderPlaybackClock(
+        deck,
+        sync
+          ? (snapshot.renderCurrentSec ?? snapshot.currentSec)
+          : params.resolveDeckRenderCurrentSeconds(deck)
+      )
+      await params.nativeTransport.setPlaying(deck, true)
     }
-    params.startDeckRenderPlaybackClock(
-      deck,
-      alignedStartSec ?? params.resolveDeckRenderCurrentSeconds(deck)
-    )
-    await params.nativeTransport.setPlaying(deck, true)
     if (!isCurrent()) return false
     traceDeckAction(deck, 'play-toggle:done', {
       sincePlayToggleMs: resolveHorizontalBrowseDeckActionElapsedMs(
@@ -239,12 +261,18 @@ export const useHorizontalBrowsePlaybackToggle = ({
         beginHorizontalBrowseDeckAction(deck, 'play-toggle', filePath)
         if (!linked) traceDeckAction(deck, 'play-toggle:start')
       }
-      // 就绪时原生端已持有曲目、网格和播放位置。仅缺音频时提交曲目信息，
-      // 避免每次起播都重新读取两轨的响度缓存。Loop 起点由 set_playing 处理。
       if (!decks.every(isDeckPlayheadReady)) {
         for (const deck of decks) deckPendingPlayOnLoad[deck] = true
-        await params.commitDeckStatesToNative()
-        if (!isCurrent()) return
+        // 已经开始解码的轨道只需准备播放头，不重交两轨曲目和响度缓存。
+        if (
+          decks.some((deck) => {
+            const snapshot = params.resolveTransportDeckSnapshot(deck)
+            return !snapshot.loaded && !snapshot.decoding
+          })
+        ) {
+          await params.commitDeckStatesToNative()
+          if (!isCurrent()) return
+        }
         for (const deck of decks) {
           await prepareDeckPlayheadIfNeeded(deck)
           if (!isCurrent()) return
@@ -278,7 +306,7 @@ export const useHorizontalBrowsePlaybackToggle = ({
     }
   }
 
-  const handleDeckPlayPauseToggle = (source: DeckKey) => {
+  const handleDeckPlayPauseToggle = (source: DeckKey, pressedAtMs?: number) => {
     const linked = isLinked()
     const decks = linked ? [source, resolveOtherHorizontalBrowseLinkedDeck(source)] : [source]
     for (const deck of decks) params.touchDeckInteraction(deck)
@@ -311,9 +339,21 @@ export const useHorizontalBrowsePlaybackToggle = ({
     }
     const mode = params.resolveBrowseViewMode?.()
     const paths = decks.map(fileKey)
+    const other = resolveOtherHorizontalBrowseLinkedDeck(source)
+    const reference = params.resolveTransportDeckSnapshot(other)
+    const captureSync =
+      !linked && reference.playing && (reference.playingAudible || reference.renderCurrentSec < 0)
     const request: PlayRequest = {
       source,
       decks,
+      // 取按键时的大波形时钟，等 Cue 回跳或音频首段就绪后仍使用这一次选拍。
+      syncReference: captureSync
+        ? {
+            deck: other,
+            token: resolveDeckActionToken(other),
+            seconds: params.resolveDeckRenderCurrentSeconds(other, pressedAtMs)
+          }
+        : undefined,
       waiting: false,
       isCurrent: () =>
         linked === isLinked() &&

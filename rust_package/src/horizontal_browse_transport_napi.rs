@@ -356,11 +356,15 @@ pub fn horizontal_browse_transport_set_playing(
   deck: String,
   now_ms: f64,
   playing: bool,
+  leader_at_press_sec: Option<f64>,
 ) -> napi::Result<HorizontalBrowseTransportSnapshot> {
   let deck_id = parse_deck_id(&deck)?;
   let mut engine_guard = engine().lock();
   engine_guard.observe_external_now_ms(now_ms);
   let _ = engine_guard.ensure_output_stream();
+  if let Some(press_sec) = leader_at_press_sec.filter(|_| playing) {
+    engine_guard.align_sync_play_start(deck_id, press_sec);
+  }
   engine_guard.set_playing(deck_id, now_ms, playing);
   engine_guard.refresh_auto_gain();
   Ok(engine_guard.snapshot(engine_guard.last_now_ms))

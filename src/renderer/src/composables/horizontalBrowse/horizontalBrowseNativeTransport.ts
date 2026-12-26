@@ -377,13 +377,18 @@ export const createHorizontalBrowseNativeTransport = () => {
     return snapshot
   }
 
-  const setPlaying = async (deck: HorizontalBrowseDeckKey, playing: boolean) => {
+  const setPlaying = async (
+    deck: HorizontalBrowseDeckKey,
+    playing: boolean,
+    leaderAtPressSec?: number
+  ) => {
     const finishTiming = startHorizontalBrowseUserTiming(`frkb:hb:native:set-playing:${deck}`)
     const snapshot = await invoke(
       'horizontal-browse-transport:set-playing',
       deck,
       performance.now(),
-      playing
+      playing,
+      leaderAtPressSec
     )
     finishTiming()
     applySnapshot(snapshot)

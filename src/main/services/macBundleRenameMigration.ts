@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import path from 'node:path'
+import { posix as path } from 'node:path'
 import { app, shell } from 'electron'
 import { log } from '../log'
 

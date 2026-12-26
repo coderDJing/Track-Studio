@@ -40,6 +40,22 @@ const setup = (initialEditMode = true) => {
 }
 
 describe('empty deck sync preselection', () => {
+  it('shares the default sync activation when play is requested as the first audio arrives', async () => {
+    const { state, bottomSong, activateBeatSync, selection } = setup(false)
+    bottomSong.value = song('bottom.mp3')
+    state.top.loaded = true
+    state.top.bpm = state.bottom.bpm = 120
+    expect(selection.prepareBeatSyncForPlay('bottom')).toBeUndefined()
+    state.bottom.loaded = true
+    const activation = selection.prepareBeatSyncForPlay('bottom')
+    expect(activation).toBeDefined()
+    expect(selection.prepareBeatSyncForPlay('bottom')).toBe(activation)
+    await activation
+    expect(state.bottom.syncEnabled).toBe(true)
+    expect(activateBeatSync).toHaveBeenCalledOnce()
+    expect(selection.prepareBeatSyncForPlay('bottom')).toBeUndefined()
+  })
+
   it('turns off retained Beat Sync on an ejected deck without preselecting it again', async () => {
     const { state, activateBeatSync, selection } = setup()
     state.bottom.syncEnabled = true

@@ -9,6 +9,7 @@ import {
   type HorizontalBrowseDeckKey
 } from '@shared/horizontalBrowseTransport'
 import { useHorizontalBrowseDeckPlaybackController } from './useHorizontalBrowseDeckPlaybackController'
+import { useHorizontalBrowseRenderSync } from './useHorizontalBrowseRenderSync'
 import type { UseHorizontalBrowseDeckPlaybackControllerParams } from './useHorizontalBrowseDeckPlaybackControllerTypes'
 
 const createHarness = (playing = true) => {
@@ -91,6 +92,121 @@ const gate = () => {
 }
 
 describe('播放、跳转与后续操作交错', () => {
+  it.each([
+    ['Space', 'top', 'bottom'],
+    ['Shift+Space', 'bottom', 'top']
+  ] as const)(
+    '%s 排队 50 毫秒跨过半拍时，按键按下时的主轨位置仍用于起播',
+    async (_, deck, master) => {
+      const h = createHarness(false)
+      try {
+        h.params.resolveDualTransportSyncEnabled = () => false
+        Object.assign(h.snapshot[master], {
+          playing: true,
+          playingAudible: true,
+          leader: true,
+          currentSec: 10,
+          renderCurrentSec: 10,
+          playbackRate: 1,
+          bpm: 120
+        })
+        Object.assign(h.snapshot[deck], {
+          leader: false,
+          currentSec: 0,
+          renderCurrentSec: 0,
+          bpm: 120
+        })
+        const clock = useHorizontalBrowseRenderSync(h.params)
+        clock.syncDeckRenderState(1000)
+        h.params.resolveDeckRenderCurrentSeconds = clock.resolveDeckRenderCurrentSeconds
+        vi.spyOn(performance, 'now').mockReturnValue(1290)
+        expect(clock.resolveDeckRenderCurrentSeconds(master)).toBeCloseTo(10.29)
+        h.controller.handleDeckPlayPauseToggle(deck, 1240)
+        expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledExactlyOnceWith(
+          deck,
+          true,
+          10.24
+        )
+        await flushCommands()
+      } finally {
+        h.stop()
+      }
+    }
+  )
+
+  it.each([0, -0.00001, -0.18])('整曲解码中从 %s 秒按下播放，直接按主轨画面选拍', async (cue) => {
+    const h = createHarness(false)
+    try {
+      h.params.resolveDualTransportSyncEnabled = () => false
+      Object.assign(h.snapshot.top, { playing: true, playingAudible: true, syncEnabled: false })
+      Object.assign(h.snapshot.bottom, {
+        currentSec: cue,
+        renderCurrentSec: cue,
+        playheadLoaded: cue >= 0,
+        loadedSegmentStartSec: 0,
+        loadedSegmentEndSec: 10,
+        decoding: true,
+        fullDecoding: true,
+        fullyDecoded: false
+      })
+      const native = h.params.nativeTransport
+      h.controller.handleDeckPlayPauseToggle('bottom')
+      expect(native.setPlaying).toHaveBeenCalledExactlyOnceWith('bottom', true, h.visible.top)
+      expect(native.beatsync).not.toHaveBeenCalled()
+      expect(native.preparePlayhead).not.toHaveBeenCalled()
+      expect(h.params.commitDeckStatesToNative).not.toHaveBeenCalled()
+      expect(h.controller.deckPendingPlayOnLoad.bottom).toBe(false)
+      await flushCommands()
+    } finally {
+      h.stop()
+    }
+  })
+
+  it.each([false, true])(
+    '等待首段音频和默认 Sync 时只在主轨跳转后重新选拍，跳转=%s',
+    async (seek) => {
+      const h = createHarness(false)
+      try {
+        const sync = gate()
+        h.params.prepareBeatSyncForPlay = () => sync.task
+        h.params.resolveDualTransportSyncEnabled = () => false
+        Object.assign(h.snapshot.top, { playing: true, playingAudible: true })
+        Object.assign(h.snapshot.bottom, {
+          loaded: false,
+          playheadLoaded: false,
+          decoding: true,
+          syncEnabled: false
+        })
+        h.visible.top = 10.24
+        const native = h.params.nativeTransport
+        h.controller.handleDeckPlayPauseToggle('bottom')
+        await flushCommands()
+        expect(native.setPlaying).not.toHaveBeenCalled()
+        expect(native.preparePlayhead).toHaveBeenCalledExactlyOnceWith('bottom')
+        expect(h.params.commitDeckStatesToNative).not.toHaveBeenCalled()
+        h.visible.top = 10.29
+        Object.assign(h.snapshot.bottom, { loaded: true, playheadLoaded: true, fullDecoding: true })
+        h.controller.maybeResumePendingPlay('bottom', true)
+        await flushCommands()
+        expect(native.setPlaying).not.toHaveBeenCalled()
+        if (seek) {
+          h.controller.cancelDeckPlaybackWork('top')
+          h.visible.top = 72.1
+        }
+        h.snapshot.bottom.syncEnabled = true
+        sync.release()
+        await flushCommands()
+        expect(native.setPlaying).toHaveBeenCalledExactlyOnceWith(
+          'bottom',
+          true,
+          seek ? 72.1 : 10.24
+        )
+      } finally {
+        h.stop()
+      }
+    }
+  )
+
   it.each(['single', 'sync', 'linked'] as const)(
     '%s 音频就绪时不重交两轨资料，等播放成功再发分析请求',
     async (mode) => {
@@ -417,7 +533,7 @@ describe('播放、跳转与后续操作交错', () => {
       wait.release()
       await flushCommands()
       expect(h.params.nativeTransport.setPlaying).toHaveBeenCalledTimes(linked ? 2 : 1)
-      expect(h.params.commitDeckStatesToNative).toHaveBeenCalledTimes(1)
+      expect(h.params.commitDeckStatesToNative).not.toHaveBeenCalled()
       expect(h.params.nativeTransport.snapshot).not.toHaveBeenCalled()
       expect(h.controller.deckPendingPlayOnLoad.top).toBe(false)
     } finally {

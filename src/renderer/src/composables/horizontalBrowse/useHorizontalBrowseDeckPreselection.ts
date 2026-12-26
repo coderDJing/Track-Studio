@@ -207,6 +207,12 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
     )
   }
 
+  // 播放头和 BPM 可能在同一条快照里刚刚就绪，播放请求无需等下一轮 watch。
+  const prepareBeatSyncForPlay = (deck: DeckKey) => {
+    tryActivatePendingBeatSync(deck)
+    return applyingBeatSync[deck]?.task
+  }
+
   watch(
     () => [
       pendingMasterDeck.value,
@@ -296,6 +302,7 @@ export const useHorizontalBrowseDeckPreselection = (params: Params) => {
     pendingMasterDeck,
     failedMasterDeck,
     pendingBeatSync,
+    prepareBeatSyncForPlay,
     toggleDeckMaster,
     triggerDeckBeatSync
   }

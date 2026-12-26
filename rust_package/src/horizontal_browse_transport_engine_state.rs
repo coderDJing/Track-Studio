@@ -333,7 +333,7 @@ impl HorizontalBrowseTransportEngine {
     Some((sec - grid.first_beat_sec) / grid.beat_sec)
   }
 
-  fn sync_sec_at_beat_distance(
+  pub(super) fn sync_sec_at_beat_distance(
     &self,
     deck: DeckId,
     beat_distance: f64,

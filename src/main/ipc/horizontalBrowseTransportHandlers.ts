@@ -412,8 +412,19 @@ export function registerHorizontalBrowseTransportHandlers() {
 
   ipcMain.handle(
     'horizontal-browse-transport:set-playing',
-    async (_event, deck: HorizontalBrowseDeckKey, nowMs: number, playing: boolean) => {
-      const snapshot = horizontalBrowseTransportBridge.setPlaying(deck, nowMs, playing)
+    async (
+      _event,
+      deck: HorizontalBrowseDeckKey,
+      nowMs: number,
+      playing: boolean,
+      leaderAtPressSec?: number
+    ) => {
+      const snapshot = horizontalBrowseTransportBridge.setPlaying(
+        deck,
+        nowMs,
+        playing,
+        leaderAtPressSec
+      )
       notifyPlaybackStateChange(
         [snapshot.top, snapshot.bottom].some((d) => d.playingAudible || d.playing)
       )

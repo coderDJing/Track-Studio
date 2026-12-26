@@ -327,6 +327,7 @@ const {
   pendingMasterDeck,
   failedMasterDeck,
   pendingBeatSync,
+  prepareBeatSyncForPlay,
   toggleDeckMaster,
   triggerDeckBeatSync
 } = useHorizontalBrowseDeckPreselection({
@@ -508,6 +509,7 @@ const {
   resolveDualTransportSyncEnabled: () =>
     dualTransportSyncEnabled.value && canUseDualTransportSync.value,
   ensureDualTransportSync: activateDualTransportSync,
+  prepareBeatSyncForPlay,
   deactivateDualTransportSync
 })
 provide(dragPlaybackKey, resolveDeckDragPlayback)

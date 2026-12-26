@@ -401,7 +401,8 @@ export declare function horizontalBrowseTransportSetCueMonitorEnabled(
 export declare function horizontalBrowseTransportSetPlaying(
   deck: string,
   nowMs: number,
-  playing: boolean
+  playing: boolean,
+  leaderAtPressSec?: number | undefined | null
 ): HorizontalBrowseTransportSnapshot
 export declare function horizontalBrowseTransportSetAuditionSuspended(
   nowMs: number,

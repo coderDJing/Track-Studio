@@ -55,6 +55,71 @@ fn sync_and_link_choose_the_nearest_lead_in_beat_across_zero() {
 }
 
 #[test]
+fn play_uses_the_visible_master_beat_even_when_the_nearest_match_is_before_zero() {
+  for (cue, pressed, rendered, expected) in [
+    // The first line is at +30 ms. Master is still 90 ms away from the upcoming beat.
+    (0.03, 9.91, 9.91, -0.06),
+    (0.0, 9.91, 9.93, -0.04),
+    (-0.47, 9.91, 9.93, -0.54),
+    // Master crosses the midpoint during the request. The chosen beat must not change.
+    (0.03, 10.24, 10.27, 0.30),
+    (0.03, 10.26, 10.27, -0.20),
+    // A delayed startup can even cross the next beat.
+    (0.03, 9.94, 10.28, 0.31),
+    (-0.47, 9.94, 10.28, -0.19),
+  ] {
+    let mut engine = setup_start_alignment(rendered, false);
+    engine.top.playing = true;
+    engine.top.output_clock_active = true;
+    engine.bottom.current_sec = cue;
+    engine.bottom.first_beat_ms = Some(30.0);
+    engine.bottom.pending_full_decode_file_path = engine.bottom.file_path.clone();
+    engine.set_sync_enabled(DeckId::Bottom, true);
+    engine.align_sync_play_start(DeckId::Bottom, pressed);
+    engine.set_playing(DeckId::Bottom, 1000.0, true);
+    assert!(
+      (engine.bottom.current_sec - expected).abs() < 1e-9,
+      "cue {cue}, press {pressed}, rendered {rendered}, got {}",
+      engine.bottom.current_sec
+    );
+    assert_eq!(engine.top.current_sec, rendered);
+    assert_eq!(engine.sync_lock[1], "full");
+    let snapshot = engine.snapshot(1000.0).bottom;
+    assert!(snapshot.playing && snapshot.full_decoding && !snapshot.fully_decoded);
+    assert_eq!(snapshot.playing_audible, expected >= 0.0);
+  }
+}
+
+#[test]
+fn sync_play_start_keeps_the_chosen_beat_across_a_master_loop_wrap() {
+  let mut engine = setup_start_alignment(8.025, false);
+  engine.top.playing = true;
+  engine.top.loop_active = true;
+  engine.top.loop_start_sec = 8.0;
+  engine.top.loop_end_sec = 10.0;
+  engine.bottom.current_sec = 0.3;
+  engine.set_sync_enabled(DeckId::Bottom, true);
+  engine.align_sync_play_start(DeckId::Bottom, 9.95);
+  engine.set_playing(DeckId::Bottom, 1000.0, true);
+  assert!((engine.bottom.current_sec - 0.325).abs() < 1e-9);
+}
+
+#[test]
+fn sync_play_start_uses_the_followers_beat_length_and_respects_sync_off() {
+  let mut engine = setup_start_alignment(10.28, false);
+  engine.top.playing = true;
+  engine.bottom.bpm = Some(125.0);
+  engine.bottom.current_sec = 0.3;
+  engine.align_sync_play_start(DeckId::Bottom, 10.22);
+  assert_eq!(engine.bottom.current_sec, 0.3);
+  engine.set_sync_enabled(DeckId::Bottom, true);
+  engine.align_sync_play_start(DeckId::Bottom, 10.22);
+  engine.set_playing(DeckId::Bottom, 1000.0, true);
+  assert!((engine.bottom.playback_rate - 0.96).abs() < 1e-9);
+  assert!((engine.bottom.current_sec - (0.3 + 0.28 * 0.96)).abs() < 1e-9);
+}
+
+#[test]
 fn sync_start_tracks_frames_rendered_between_beatsync_and_play() {
   check_sync_start(false);
   if std::env::var_os("FRKB_R3_STRETCH_LIBRARY").is_some() {

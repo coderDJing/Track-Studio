@@ -23,6 +23,16 @@ const emit = defineEmits<{
 
 let cueKeyHeld = false
 
+const handlePlayPointerDown = (event: PointerEvent) => {
+  if (props.disabled || event.button !== 0 || !event.isPrimary) return
+  emit('play-toggle')
+}
+
+const handlePlayClick = (event: MouseEvent) => {
+  // 鼠标和触控已在按下时触发。键盘和辅助技术发出的 click 仍需处理。
+  if (!props.disabled && event.detail === 0) emit('play-toggle')
+}
+
 const handleCueKeyDown = (event: KeyboardEvent) => {
   if (
     props.disabled ||
@@ -108,7 +118,8 @@ onBeforeUnmount(() => {
       }"
       :aria-busy="props.pendingPlay ? 'true' : undefined"
       :disabled="props.disabled"
-      @click="emit('play-toggle')"
+      @pointerdown="handlePlayPointerDown"
+      @click="handlePlayClick"
     >
       <svg v-if="props.playing" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
         <rect x="4.25" y="3.5" width="2.75" height="9"></rect>

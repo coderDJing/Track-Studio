@@ -31,7 +31,7 @@ type UseHorizontalBrowseAudioEditShellParams = {
   nativePlaying: ComputedRef<boolean>
   nativeSeconds: Ref<number> | ComputedRef<number>
   quantizeEnabled: { readonly value: boolean }
-  nativePlayToggle: (deck: DeckKey) => void
+  nativePlayToggle: (deck: DeckKey, pressedAtMs?: number) => void
   nativeSeek: (deck: DeckKey, seconds: number) => void
   nativeSectionSeekPlay: (deck: DeckKey, seconds: number) => void
   nativeLoadEditAdjacentSong: (direction: -1 | 1) => boolean
@@ -96,13 +96,13 @@ export const useHorizontalBrowseAudioEditShell = (
   const ownsAudioTransport = () => params.isEditMode.value && audioEdit.enabled.value
   const interactionLocked = () => params.isEditMode.value && audioEdit.saving.value
 
-  const handleDeckPlayPauseToggle = (deck: DeckKey) => {
+  const handleDeckPlayPauseToggle = (deck: DeckKey, pressedAtMs?: number) => {
     if (deck === 'top' && interactionLocked()) return
     if (deck === 'top' && ownsAudioTransport()) {
       void audioEdit.handlePlayPause()
       return
     }
-    params.nativePlayToggle(deck)
+    params.nativePlayToggle(deck, pressedAtMs)
   }
 
   const handleDeckPlayheadSeek = (deck: DeckKey, seconds: number) => {

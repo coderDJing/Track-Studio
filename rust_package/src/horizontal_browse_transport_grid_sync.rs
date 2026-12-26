@@ -1,6 +1,61 @@
 use super::*;
 
 impl HorizontalBrowseTransportEngine {
+  pub(super) fn align_sync_play_start(&mut self, deck: DeckId, leader_at_press_sec: f64) {
+    let index = Self::deck_index(deck);
+    let leader = deck.other();
+    if !leader_at_press_sec.is_finite()
+      || !self.sync_enabled[index]
+      || self.deck(deck).playing
+      || self.deck(deck).loop_active
+      || !self.deck(leader).playing
+      || self.resolve_leader_candidate(deck) != Some(leader)
+    {
+      return;
+    }
+    self.set_sync_lock(deck, "full");
+    self.refresh_sync_state(false);
+    if self.leader != Some(leader) || self.sync_lock[index] != "full" {
+      return;
+    }
+
+    let master = self.deck(leader);
+    let master_sec = Self::estimate_current_sec(master, self.last_now_ms);
+    let anchor_sec = self.deck(deck).current_sec;
+    let (Some(press), Some(now), Some(anchor)) = (
+      self.sync_beat_distance_at_sec(leader, leader_at_press_sec),
+      self.sync_beat_distance_at_sec(leader, master_sec),
+      self.sync_beat_distance_at_sec(deck, anchor_sec),
+    ) else {
+      return;
+    };
+    // Round once against the visible Master at button-down. Carry that whole-beat
+    // offset to the audio callback's position, even across zero or a half-beat boundary.
+    let mut offset = (anchor - press).round();
+    if master.loop_active && master.loop_end_sec > master.loop_start_sec {
+      // A wrap changes the Master's track position without a jump in output time.
+      if let (Some(start), Some(end)) = (
+        self.sync_beat_distance_at_sec(leader, master.loop_start_sec),
+        self.sync_beat_distance_at_sec(leader, master.loop_end_sec),
+      ) {
+        let span = end - start;
+        if span > 0.0 && master_sec < leader_at_press_sec && press - now > span * 0.5 {
+          offset += span.round();
+        }
+      }
+    }
+    let Some(aligned_sec) = self.sync_sec_at_beat_distance(deck, now + offset, anchor_sec) else {
+      return;
+    };
+    // Negative positions consume silence until the buffered first frame.
+    if !aligned_sec.is_finite() || !self.has_loaded_segment_covering(deck, aligned_sec.max(0.0)) {
+      return;
+    }
+    let target = self.deck_mut(deck);
+    target.current_sec = aligned_sec;
+    target.metronome_state.next_beat_index = None;
+  }
+
   // A single clip is projected to its first visible beat. Keep the original anchor's
   // sign before normalization discards that clip, including on live grid edits.
   pub(super) fn grid_starts_before_zero(

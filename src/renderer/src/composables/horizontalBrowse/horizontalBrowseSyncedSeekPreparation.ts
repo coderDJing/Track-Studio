@@ -7,6 +7,7 @@ import type {
   HorizontalBrowseDeckKey,
   HorizontalBrowseTransportDeckSnapshot
 } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
+import { isHorizontalBrowsePlayheadReady } from './horizontalBrowseDeckPlaybackState'
 
 type DeckKey = HorizontalBrowseDeckKey
 
@@ -17,14 +18,6 @@ type HorizontalBrowseSyncedSeekPreparationParams = {
 }
 
 const SYNCED_SEEK_PHASE_EPSILON_BEATS = 0.04
-
-export const isSyncedSeekPlayheadReady = (snapshot: HorizontalBrowseTransportDeckSnapshot) =>
-  snapshot.playheadLoaded ||
-  // A negative playhead is silent. Only the audio at zero needs to be buffered.
-  (snapshot.currentSec < 0 &&
-    snapshot.loaded &&
-    snapshot.loadedSegmentStartSec <= 0 &&
-    snapshot.loadedSegmentEndSec > 0)
 
 const resolveOtherDeck = (deck: DeckKey): DeckKey => (deck === 'top' ? 'bottom' : 'top')
 const normalizePhase = (value: number, modulo: number) => ((value % modulo) + modulo) % modulo
@@ -78,7 +71,7 @@ export const createHorizontalBrowseSyncedSeekPreparation = (
     const snapshot = params.resolveTransportDeckSnapshot(deck)
     const phaseDelta = resolveSyncedSeekPhaseDelta(deck)
     const phaseReady = phaseDelta === null || phaseDelta <= SYNCED_SEEK_PHASE_EPSILON_BEATS
-    const playheadReady = isSyncedSeekPlayheadReady(snapshot)
+    const playheadReady = isHorizontalBrowsePlayheadReady(snapshot)
     return {
       snapshot,
       phaseDelta,

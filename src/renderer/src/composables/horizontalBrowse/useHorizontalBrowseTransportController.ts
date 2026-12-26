@@ -1,6 +1,7 @@
 import { computed, reactive } from 'vue'
 import { createHorizontalBrowseNativeTransport } from '@renderer/composables/horizontalBrowse/horizontalBrowseNativeTransport'
 import { useHorizontalBrowseRenderSync } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseRenderSync'
+import { isHorizontalBrowsePlayheadReady } from './horizontalBrowseDeckPlaybackState'
 import type {
   HorizontalBrowseDeckKey,
   HorizontalBrowseTransportSnapshot,
@@ -49,8 +50,10 @@ export const useHorizontalBrowseTransportController = (
 
   const resolveDeckPlaying = (deck: DeckKey) => Boolean(resolveTransportDeckSnapshot(deck).playing)
   const resolveDeckLoaded = (deck: DeckKey) => Boolean(resolveTransportDeckSnapshot(deck).loaded)
-  const resolveDeckDecoding = (deck: DeckKey) =>
-    Boolean(resolveTransportDeckSnapshot(deck).decoding)
+  const resolveDeckDecoding = (deck: DeckKey) => {
+    const snapshot = resolveTransportDeckSnapshot(deck)
+    return snapshot.decoding && !isHorizontalBrowsePlayheadReady(snapshot)
+  }
   const resolveDeckPlaybackRate = (deck: DeckKey) =>
     Number(resolveTransportDeckSnapshot(deck).playbackRate) || 1
 

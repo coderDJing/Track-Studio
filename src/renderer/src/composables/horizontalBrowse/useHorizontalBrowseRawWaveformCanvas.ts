@@ -226,7 +226,9 @@ export const useHorizontalBrowseRawWaveformCanvas = (
   const resetWaveformRenderState = (resetOptions: { preserveDisplay?: boolean } = {}) => {
     clearStableFullRenderTimer()
     clearStablePlaybackRenderRetryTimer()
-    const preserveDisplay = resetOptions.preserveDisplay === true && resolveDisplayReadyForReuse()
+    const preserveDisplay =
+      resetOptions.preserveDisplay === true &&
+      (resolveDisplayReadyForReuse() || placeholderVisible.value)
     if (!preserveDisplay) {
       liveCanvasRenderToken += 1
       dragPresentation.invalidateFrames()
@@ -961,6 +963,8 @@ export const useHorizontalBrowseRawWaveformCanvas = (
   }
 
   const scheduleGridOverlayDraw = () => {
+    // 同一播放进度版本内可能先有空时间轴，随后才收到拍网。
+    lastQueuedMissingPlaybackRawSyncRevision = -1
     scheduleDraw()
   }
 

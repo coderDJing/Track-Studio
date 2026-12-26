@@ -1,5 +1,17 @@
 import type { InjectionKey } from 'vue'
-import type { HorizontalBrowseDeckKey } from '@shared/horizontalBrowseTransport'
+import type {
+  HorizontalBrowseDeckKey,
+  HorizontalBrowseTransportDeckSnapshot
+} from '@shared/horizontalBrowseTransport'
+
+export const isHorizontalBrowsePlayheadReady = (snapshot: HorizontalBrowseTransportDeckSnapshot) =>
+  snapshot.playingAudible ||
+  snapshot.playheadLoaded ||
+  // A negative playhead is silent. Only the audio at zero needs to be buffered.
+  (snapshot.currentSec < 0 &&
+    snapshot.loaded &&
+    snapshot.loadedSegmentStartSec <= 0 &&
+    snapshot.loadedSegmentEndSec > 0)
 
 export const dragPlaybackKey: InjectionKey<(deck: HorizontalBrowseDeckKey) => boolean | null> =
   Symbol('horizontalBrowseDragPlayback')

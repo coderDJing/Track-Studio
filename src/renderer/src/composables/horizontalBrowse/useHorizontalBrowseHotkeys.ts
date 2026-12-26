@@ -20,7 +20,7 @@ type CrossfaderDirection = -1 | 0 | 1
 type UseHorizontalBrowseHotkeysParams = {
   runtime: ReturnType<typeof useRuntimeStore>
   onPlayerInteraction?: () => void
-  onTogglePlayPause: (deck: HorizontalBrowseDeckKey) => void
+  onTogglePlayPause: (deck: HorizontalBrowseDeckKey, pressedAtMs: number) => void
   onToggleTransportSync: () => void
   onCueKeyDown: (deck: HorizontalBrowseDeckKey) => boolean
   onCueKeyUp: (deck: HorizontalBrowseDeckKey) => void
@@ -215,7 +215,8 @@ export const useHorizontalBrowseHotkeys = (params: UseHorizontalBrowseHotkeysPar
 
     if (code === 'Space') {
       consumePlaybackKey(event)
-      params.onTogglePlayPause(deck)
+      // 波形加载时事件可能排队。用按键时间读取主轨时钟，避免处理时已经跨过半拍。
+      params.onTogglePlayPause(deck, event.timeStamp)
       return
     }
 

@@ -143,13 +143,9 @@ export const createHorizontalBrowseDeckAssigner = (
     const applyHydratedCue = options?.applyHydratedCue ?? !hasInitialCurrentSec
     params.primeDeckRenderCurrentSeconds(deck, initialCurrentSec)
     params.setDeckSong(deck, initialSong)
-    queueHorizontalBrowseDeckAnalysis(
-      deck,
-      initialSong,
-      params.shouldDeferDeckSongPriorityAnalysis(deck)
-    )
     params.syncDeckDefaultCue(deck, initialSong, true)
 
+    // 音频首段和已有拍网先进入主进程，避免排在波形分析之后。
     const initialCommit = params.commitDeckStateToNative(deck, {
       currentSec: initialCurrentSec,
       lastObservedAtMs: nowMs,
@@ -158,6 +154,11 @@ export const createHorizontalBrowseDeckAssigner = (
       playbackRate: 1
     })
     const hydration = resolveDeckSongWithSharedGrid(initialSong)
+    queueHorizontalBrowseDeckAnalysis(
+      deck,
+      initialSong,
+      params.shouldDeferDeckSongPriorityAnalysis(deck)
+    )
 
     await initialCommit
     sendHorizontalBrowseInteractionTrace('assign-song:ready', {

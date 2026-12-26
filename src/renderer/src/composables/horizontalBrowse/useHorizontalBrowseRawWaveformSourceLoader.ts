@@ -36,7 +36,7 @@ type SourceLoaderOptions = {
   resolveWaveformCurrentSeconds: () => number
   requestCompactVisualWaveformStrip: (
     seconds: number,
-    options: { force: true; clearIfOutside: true }
+    options: { force: true; clearIfOutside: boolean }
   ) => Promise<unknown>
 }
 
@@ -93,34 +93,25 @@ export const useHorizontalBrowseRawWaveformSourceLoader = (options: SourceLoader
       options.syncGridStateFromSongForDisplay()
       return
     }
+    // 拍网可以独立滚动。只有收到实际波形后才启用稳定画布和它的帧等待。
+    options.previewLoading.value = true
+    options.syncGridStateFromSongForDisplay()
+    options.previewStartSec.value = options.resolvePlaybackAlignedStart(
+      options.resolveWaveformCurrentSeconds()
+    )
+    options.scheduleDraw({ preferPreviewStart: true })
     if (isHorizontalBrowseNativeDetailSong(currentSong)) {
-      options.previewLoading.value = true
       await loadNativeWaveform(currentSong, currentToken, false)
-      if (currentToken !== loadToken) return
-      options.syncGridStateFromSongForDisplay()
       return
     }
-
     try {
-      options.previewLoading.value = true
-      options.syncGridStateFromSongForDisplay()
-      options.previewStartSec.value = options.resolvePlaybackAlignedStart(
-        options.resolveWaveformCurrentSeconds()
-      )
-      options.compactVisualWaveformActive.value = true
       await options.requestCompactVisualWaveformStrip(options.resolveWaveformCurrentSeconds(), {
         force: true,
-        clearIfOutside: true
+        clearIfOutside: false
       })
-      if (currentToken !== loadToken) return
     } catch {
       if (currentToken !== loadToken) return
       options.previewLoading.value = false
-      options.compactVisualWaveformActive.value = true
-      options.commitAudioEditSourceRaw(null)
-      options.resetGridRenderer()
-      options.clearCanvas()
-      options.syncGridStateFromSongForDisplay()
     }
   }
 

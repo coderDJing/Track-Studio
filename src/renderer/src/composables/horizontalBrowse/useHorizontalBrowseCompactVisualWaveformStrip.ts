@@ -48,6 +48,7 @@ export const useHorizontalBrowseCompactVisualWaveformStrip = (
   let requestKey = ''
 
   const clearWaveformShape = () => {
+    options.active.value = false
     options.rawData.value = null
     options.mixxxData.value = null
     options.replaceLiveWaveformRaw(null)

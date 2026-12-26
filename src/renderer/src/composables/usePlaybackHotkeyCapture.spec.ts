@@ -95,7 +95,9 @@ function mountHotkeys() {
     code = '',
     init: Partial<KeyboardEvent> = {}
   ) => {
-    const event = Object.assign(new Event(type, { cancelable: true }), { code, ...init })
+    const { timeStamp, ...fields } = init
+    const event = Object.assign(new Event(type, { cancelable: true }), { code, ...fields })
+    if (timeStamp !== undefined) Object.defineProperty(event, 'timeStamp', { value: timeStamp })
     Object.defineProperty(event, 'target', { value: target })
     events.dispatchEvent(event)
     return event.defaultPrevented
@@ -137,7 +139,9 @@ describe('主窗口播放快捷键与控件焦点', () => {
     expect(fire('keydown', button, 'Space')).toBe(true)
     expect(fire('keydown', button, 'Space', { repeat: true })).toBe(true)
     expect(fire('keyup', button, 'Space')).toBe(true)
-    expect(actions.onTogglePlayPause.mock.calls).toEqual(mode === 'browser' ? [] : [['top']])
+    expect(actions.onTogglePlayPause.mock.calls).toEqual(
+      mode === 'browser' ? [] : [['top', expect.any(Number)]]
+    )
     expect(browser.togglePlayPause).toHaveBeenCalledTimes(mode === 'browser' ? 1 : 0)
   })
 
@@ -248,11 +252,19 @@ describe('主窗口播放快捷键与控件焦点', () => {
     runtime.hotkeysScopesHeap.pop()
     fire('focusin', button)
     for (const shiftKey of [false, true]) {
-      expect(fire('keydown', button, 'Space', { shiftKey })).toBe(true)
+      const timeStamp = shiftKey ? 1567.5 : 1240
+      expect(fire('keydown', button, 'Space', { shiftKey, timeStamp })).toBe(true)
+      expect(actions.onTogglePlayPause).toHaveBeenLastCalledWith(
+        shiftKey ? 'bottom' : 'top',
+        timeStamp
+      )
       expect(fire('keydown', button, 'Space', { shiftKey, repeat: true })).toBe(true)
       expect(fire('keyup', button, 'Space')).toBe(true)
     }
-    expect(actions.onTogglePlayPause.mock.calls).toEqual([['top'], ['bottom']])
+    expect(actions.onTogglePlayPause.mock.calls).toEqual([
+      ['top', 1240],
+      ['bottom', 1567.5]
+    ])
   })
 
   it('Tab 选中控件时保留空格激活和滑块方向键，再次点击同一控件后播放优先', () => {
@@ -263,7 +275,10 @@ describe('主窗口播放快捷键与控件焦点', () => {
     fire('pointerdown', button)
     expect(fire('keydown', button, 'Space')).toBe(true)
     fire('keyup', button, 'Space')
-    expect(actions.onTogglePlayPause.mock.calls).toEqual([['bottom'], ['top']])
+    expect(actions.onTogglePlayPause.mock.calls).toEqual([
+      ['bottom', expect.any(Number)],
+      ['top', expect.any(Number)]
+    ])
     tabTo(slider)
     expect(fire('keydown', slider, 'ArrowLeft')).toBe(false)
     fire('pointerdown', slider)
@@ -281,7 +296,7 @@ describe('主窗口播放快捷键与控件焦点', () => {
     expect(fire('keydown', button, 'Space', { shiftKey: true })).toBe(true)
     expect(fire('keydown', button, 'Space', { repeat: true })).toBe(true)
     expect(fire('keyup', button, 'Space')).toBe(true)
-    expect(actions.onTogglePlayPause.mock.calls).toEqual([['bottom']])
+    expect(actions.onTogglePlayPause.mock.calls).toEqual([['bottom', expect.any(Number)]])
   })
 
   it('曲库竖排标签上的左右键跳小节，普通按钮的 Enter 不受影响', () => {
@@ -297,7 +312,7 @@ describe('主窗口播放快捷键与控件焦点', () => {
     expect(actions.onJumpBar).toHaveBeenCalledWith('bottom', 1)
     expect(fire('keydown', button, 'Enter')).toBe(false)
     expect(fire('keydown', new FocusTarget(['button']), 'Space')).toBe(true)
-    expect(actions.onTogglePlayPause).toHaveBeenCalledWith('top')
+    expect(actions.onTogglePlayPause).toHaveBeenCalledWith('top', expect.any(Number))
   })
 
   it.each([
@@ -318,7 +333,7 @@ describe('主窗口播放快捷键与控件焦点', () => {
     fire('keydown', target, 'KeyA')
     fire('keydown', target, 'KeyD', { altKey: true, shiftKey: true })
     fire('keydown', target, 'KeyS', { shiftKey: true })
-    expect(actions.onTogglePlayPause).toHaveBeenCalledWith('top')
+    expect(actions.onTogglePlayPause).toHaveBeenCalledWith('top', expect.any(Number))
     expect(actions.onCueKeyDown).toHaveBeenCalledWith('bottom')
     expect(actions.onCueKeyUp).toHaveBeenCalledWith('bottom')
     expect(actions.onToggleTransportSync).toHaveBeenCalledOnce()

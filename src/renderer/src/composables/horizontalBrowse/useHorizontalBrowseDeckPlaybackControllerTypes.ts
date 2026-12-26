@@ -26,7 +26,7 @@ export type UseHorizontalBrowseDeckPlaybackControllerParams =
     ) => Promise<boolean>
     nativeTransport: {
       state?: { auditionSuspended?: boolean; outputInterrupted?: boolean }
-      setPlaying: (deck: DeckKey, playing: boolean) => Promise<unknown>
+      setPlaying: (deck: DeckKey, playing: boolean, leaderAtPressSec?: number) => Promise<unknown>
       setLeader: (
         deck?: DeckKey | null,
         options?: { notifySnapshotListeners?: boolean }
@@ -67,6 +67,7 @@ export type UseHorizontalBrowseDeckPlaybackControllerParams =
     ) => Promise<HorizontalBrowseLoopRange | null>
     resolveDualTransportSyncEnabled?: () => boolean
     ensureDualTransportSync?: (sourceDeck?: DeckKey) => Promise<boolean>
+    prepareBeatSyncForPlay?: (deck: DeckKey) => Promise<void> | undefined
     deactivateDualTransportSync?: () => void
     resolveBrowseViewMode?: () => HorizontalBrowsePendingPlayViewMode
     resolvePendingCueReturn?: (deck: DeckKey) => Promise<void> | null

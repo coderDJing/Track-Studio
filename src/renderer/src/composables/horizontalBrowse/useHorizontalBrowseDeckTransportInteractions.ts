@@ -9,6 +9,7 @@ import type {
 import { useHorizontalBrowseDeckCueController } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckCueController'
 import { useHorizontalBrowseDeckLoopController } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckLoopController'
 import { useHorizontalBrowseDeckPlaybackController } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckPlaybackController'
+import { isHorizontalBrowsePlayheadReady } from './horizontalBrowseDeckPlaybackState'
 import type { HorizontalBrowseRenderSyncOptions } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseRenderSync'
 import type {
   HorizontalBrowseDeckStateCommitOptions,
@@ -23,7 +24,6 @@ import {
 
 type DeckKey = HorizontalBrowseDeckKey
 type HorizontalBrowsePendingPlayViewMode = 'dual' | 'edit' | 'unknown'
-const PLAYHEAD_READY_NEGATIVE_EPSILON_SEC = 0.0001
 
 type UseHorizontalBrowseDeckTransportInteractionsParams =
   HorizontalBrowseBeatSyncDragReleaseVisualTransactionHooks & {
@@ -34,7 +34,7 @@ type UseHorizontalBrowseDeckTransportInteractionsParams =
     prepareDeckStableFrameForAnchor?: (deck: DeckKey, seconds: number) => Promise<boolean>
     nativeTransport: {
       state?: { auditionSuspended?: boolean; outputInterrupted?: boolean }
-      setPlaying: (deck: DeckKey, playing: boolean) => Promise<unknown>
+      setPlaying: (deck: DeckKey, playing: boolean, leaderAtPressSec?: number) => Promise<unknown>
       setLeader: (deck?: DeckKey | null) => Promise<unknown>
       preparePlayhead: (deck: DeckKey) => Promise<unknown>
       seek: (deck: DeckKey, currentSec: number) => Promise<unknown>
@@ -67,7 +67,7 @@ type UseHorizontalBrowseDeckTransportInteractionsParams =
     resolveDeckGridBpm: (deck: DeckKey) => number
     resolveDeckDurationSeconds: (deck: DeckKey) => number
     resolveDeckCurrentSeconds: (deck: DeckKey) => number
-    resolveDeckRenderCurrentSeconds: (deck: DeckKey) => number
+    resolveDeckRenderCurrentSeconds: (deck: DeckKey, nowMs?: number) => number
     resolveDeckPlaying: (deck: DeckKey) => boolean
     resolveDeckQuantizeEnabled: (deck: DeckKey) => boolean
     resolveDeckLoaded: (deck: DeckKey) => boolean
@@ -76,6 +76,7 @@ type UseHorizontalBrowseDeckTransportInteractionsParams =
     resolveDeckCuePlacementSec: (deck: DeckKey, anchorOverrideSec?: number | null) => number
     resolveDualTransportSyncEnabled?: () => boolean
     ensureDualTransportSync?: (sourceDeck?: DeckKey) => Promise<boolean>
+    prepareBeatSyncForPlay?: (deck: DeckKey) => Promise<void> | undefined
     deactivateDualTransportSync?: () => void
     resolveBrowseViewMode?: () => HorizontalBrowsePendingPlayViewMode
   }
@@ -159,6 +160,7 @@ export const useHorizontalBrowseDeckTransportInteractions = (
     applyDeckStoredCueDefinition,
     resolveDualTransportSyncEnabled: params.resolveDualTransportSyncEnabled,
     ensureDualTransportSync: params.ensureDualTransportSync,
+    prepareBeatSyncForPlay: params.prepareBeatSyncForPlay,
     deactivateDualTransportSync: params.deactivateDualTransportSync,
     resolveBrowseViewMode: params.resolveBrowseViewMode
   })
@@ -237,17 +239,8 @@ export const useHorizontalBrowseDeckTransportInteractions = (
     })()
   }
 
-  const resolveDeckPlayheadReady = (deck: DeckKey) => {
-    const snapshot = params.resolveTransportDeckSnapshot(deck)
-    if (snapshot.playheadLoaded || snapshot.playingAudible) return true
-    const currentSec = Number(snapshot.currentSec) || 0
-    const renderCurrentSec = Number(snapshot.renderCurrentSec) || 0
-    return (
-      params.resolveDeckLoaded(deck) &&
-      (currentSec < -PLAYHEAD_READY_NEGATIVE_EPSILON_SEC ||
-        renderCurrentSec < -PLAYHEAD_READY_NEGATIVE_EPSILON_SEC)
-    )
-  }
+  const resolveDeckPlayheadReady = (deck: DeckKey) =>
+    isHorizontalBrowsePlayheadReady(params.resolveTransportDeckSnapshot(deck))
 
   watch(
     () =>
