@@ -13,7 +13,8 @@ import { isBrowserPlayerRightTrackInfoField } from '../../../shared/browserPlaye
 import {
   normalizePlaybackRangeMode,
   normalizePlaybackRangeSectionKinds,
-  normalizePlaybackRangeSectionMatchMode
+  normalizePlaybackRangeSectionMatchMode,
+  normalizePlaybackRangeSectionPreRollBars
 } from '../../../shared/playbackRange'
 
 const STORAGE_KEY = 'frkb_ui_settings_v1'
@@ -110,6 +111,9 @@ const sanitizeUiSettings = (input: Record<string, unknown>): UiSettings => {
         if (value === 'all' || value === 'first' || value === 'last') {
           output[key] = normalizePlaybackRangeSectionMatchMode(value)
         }
+        break
+      case 'playbackRangeSectionPreRollBars':
+        if (value !== undefined) output[key] = normalizePlaybackRangeSectionPreRollBars(value)
         break
       case 'startPlayPercent':
       case 'endPlayPercent':

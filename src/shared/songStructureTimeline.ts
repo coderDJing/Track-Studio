@@ -6,7 +6,7 @@ import {
 } from './audioEditTimeline'
 import {
   isPlaybackSectionRangeMode,
-  pickPlaybackRangeSections,
+  resolvePlaybackSectionTargets,
   sectionDisplayLabels,
   type PlaybackRangeSettingsLike
 } from './playbackRange'
@@ -43,17 +43,35 @@ export const resolveSectionJumpSeconds = (
   timeline: ResolvedSongStructureTimeline,
   position: number,
   direction: -1 | 1,
-  setting: PlaybackRangeSettingsLike
+  setting: PlaybackRangeSettingsLike,
+  song?: ISongInfo | null
 ): number | undefined => {
-  // 以当前高亮段的起点为准，按上一段时即使已听到段中也不重播本段。
-  const anchor = findActiveStructureSection(timeline, position)?.startSec ?? position
-  // 自动播放会合并相邻区间，手动跳转仍保留段落条上的每个落点。
+  // 自动播放合并重叠区间，手动跳转保留每个不同的试听起点。
   const sections = isPlaybackSectionRangeMode(setting)
-    ? pickPlaybackRangeSections(timeline.sections, setting)
+    ? resolvePlaybackSectionTargets(
+        timeline.sections,
+        setting,
+        timeline.durationSec,
+        song?.songStructure,
+        song?.beatGridMap
+      )
     : timeline.sections
-  if (direction === 1) return sections.find((section) => section.startSec > anchor)?.startSec
+  if (direction === 1) return sections.find((section) => section.startSec > position)?.startSec
+
+  // 提前播放时，高亮可能还在上一段。已到达的最近落点才是当前试听段。
+  let activeStart: number | undefined
   for (let i = sections.length - 1; i >= 0; i--) {
-    if (sections[i].startSec < anchor) return sections[i].startSec
+    const { startSec, endSec } = sections[i]
+    if (startSec > position) continue
+    if (activeStart !== undefined) {
+      if (startSec < activeStart) return startSec
+      continue
+    }
+    if (position < endSec || (position === endSec && endSec === timeline.durationSec)) {
+      activeStart = startSec
+    } else {
+      return startSec
+    }
   }
 }
 

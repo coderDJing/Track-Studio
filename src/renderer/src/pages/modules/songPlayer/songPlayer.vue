@@ -472,7 +472,8 @@ const jumpSection = (direction: -1 | 1) => {
     playerStructureTimeline.value,
     playerCurrentSeconds.value,
     direction,
-    runtime.setting
+    runtime.setting,
+    runtime.playingData.playingSong
   )
   if (target !== undefined) playAtSeconds(target)
 }

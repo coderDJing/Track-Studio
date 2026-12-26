@@ -503,6 +503,7 @@ export const useRuntimeStore = defineStore('runtime', {
         playbackRangeMode: 'custom',
         playbackRangeSectionKinds: ['lift', 'drop'],
         playbackRangeSectionMatchMode: 'all',
+        playbackRangeSectionPreRollBars: 0,
         fastForwardTime: 10,
         fastBackwardTime: -5,
         autoScrollToCurrentSong: true,

@@ -62,6 +62,9 @@ export const ensureSettingDialogRuntimeDefaults = (runtime: SettingDialogRuntime
   if (runtime.setting.playbackRangeSectionMatchMode === undefined) {
     runtime.setting.playbackRangeSectionMatchMode = 'all'
   }
+  if (runtime.setting.playbackRangeSectionPreRollBars === undefined) {
+    runtime.setting.playbackRangeSectionPreRollBars = 0
+  }
   if (runtime.setting.showIdleAnalysisStatus === undefined) {
     runtime.setting.showIdleAnalysisStatus = false
   }

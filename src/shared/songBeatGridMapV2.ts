@@ -469,8 +469,11 @@ export const resolveSongBeatGridV2BeatOrdinalAtSec = (
   secInput: unknown
 ): number | null => {
   const runtime = createSongBeatGridRuntimeV2(value, durationSecInput)
-  if (!runtime) return null
-  const sec = Math.max(0, Math.min(runtime.durationSec, Number(secInput) || 0))
+  return runtime && beatOrdinalAtSec(runtime, Number(secInput))
+}
+
+const beatOrdinalAtSec = (runtime: SongBeatGridRuntimeV2, secInput: number): number | null => {
+  const sec = Math.max(0, Math.min(runtime.durationSec, secInput || 0))
   const lines = runtime.lines
   if (!lines.length) return null
   for (let index = 0; index < lines.length - 1; index += 1) {
@@ -481,7 +484,7 @@ export const resolveSongBeatGridV2BeatOrdinalAtSec = (
     if (!Number.isFinite(spanSec) || spanSec <= 0) return left.beatOrdinal
     return left.beatOrdinal + (sec - left.sec) / spanSec
   }
-  const clip = resolveSongBeatGridV2ClipAtSec(runtime.map, runtime.durationSec, sec)
+  const clip = resolveSongBeatGridV2RuntimeClipAtSec(runtime, sec)
   if (!clip) return lines[0].beatOrdinal
   const referenceLine = sec < lines[0].sec ? lines[0] : lines[lines.length - 1]
   return referenceLine.beatOrdinal + (sec - referenceLine.sec) / clip.beatSec
@@ -493,8 +496,10 @@ export const resolveSongBeatGridV2SecAtBeatOrdinal = (
   beatOrdinalInput: unknown
 ): number | null => {
   const runtime = createSongBeatGridRuntimeV2(value, durationSecInput)
-  if (!runtime) return null
-  const beatOrdinal = Number(beatOrdinalInput)
+  return runtime && secAtBeatOrdinal(runtime, Number(beatOrdinalInput))
+}
+
+const secAtBeatOrdinal = (runtime: SongBeatGridRuntimeV2, beatOrdinal: number): number | null => {
   if (!Number.isFinite(beatOrdinal)) return null
   const lines = runtime.lines
   if (!lines.length) return null
@@ -507,8 +512,9 @@ export const resolveSongBeatGridV2SecAtBeatOrdinal = (
   }
   const leftOrdinal = Math.floor(beatOrdinal)
   const rightOrdinal = Math.ceil(beatOrdinal)
-  const leftLine = lines.find((line) => line.beatOrdinal === leftOrdinal) || null
-  const rightLine = lines.find((line) => line.beatOrdinal === rightOrdinal) || null
+  // 运行时逐条分配连续拍号，跨 clip 也不重新计数。
+  const leftLine = lines[leftOrdinal]
+  const rightLine = lines[rightOrdinal]
   if (!leftLine || !rightLine) return null
   if (leftOrdinal === rightOrdinal) return leftLine.sec
   return roundSec(leftLine.sec + (rightLine.sec - leftLine.sec) * (beatOrdinal - leftOrdinal))
@@ -520,10 +526,21 @@ export const resolveSongBeatGridV2BeatJumpSec = (
   secInput: unknown,
   beatDeltaInput: unknown
 ): number | null => {
-  const beatOrdinal = resolveSongBeatGridV2BeatOrdinalAtSec(value, durationSecInput, secInput)
-  const beatDelta = Number(beatDeltaInput)
-  if (beatOrdinal === null || !Number.isFinite(beatDelta)) return null
-  return resolveSongBeatGridV2SecAtBeatOrdinal(value, durationSecInput, beatOrdinal + beatDelta)
+  const runtime = createSongBeatGridRuntimeV2(value, durationSecInput)
+  return (
+    runtime &&
+    resolveSongBeatGridRuntimeV2BeatJumpSec(runtime, Number(secInput), Number(beatDeltaInput))
+  )
+}
+
+export const resolveSongBeatGridRuntimeV2BeatJumpSec = (
+  runtime: SongBeatGridRuntimeV2,
+  sec: number,
+  beatDelta: number
+): number | null => {
+  if (!Number.isFinite(beatDelta)) return null
+  const beatOrdinal = beatOrdinalAtSec(runtime, sec)
+  return beatOrdinal === null ? null : secAtBeatOrdinal(runtime, beatOrdinal + beatDelta)
 }
 
 export const summarizeSongBeatGridV2Bpm = (

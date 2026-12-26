@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildLiteSongInfo } from '../main/services/songInfoLite'
+import { createSongBeatGridMapV2FromFixedGrid } from './songBeatGridMapV2'
 import type { PlaybackRangeSettingsLike } from './playbackRange'
 import { resolveSectionJumpSeconds, resolveSongStructureTimeline } from './songStructureTimeline'
 
@@ -34,6 +35,28 @@ const jump = (position: number, direction: -1 | 1, setting: PlaybackRangeSetting
   resolveSectionJumpSeconds(timeline, position, direction, setting)
 
 describe('播放器段落跳转', () => {
+  it('提前播放期间连续按键不会停在同一段，也不会修改段落条的真实起点', () => {
+    const song = {
+      ...buildLiteSongInfo('track.wav'),
+      beatGridMap: createSongBeatGridMapV2FromFixedGrid({ bpm: 120, downbeatBeatOffset: 0 })!
+    }
+    const setting = { ...drops, playbackRangeSectionPreRollBars: 2 }
+    const seek = (position: number, direction: -1 | 1) =>
+      resolveSectionJumpSeconds(timeline, position, direction, setting, song)
+    expect(seek(0, 1)).toBe(16)
+    expect(seek(16, 1)).toBe(46)
+    expect(seek(46.1, 1)).toBe(56)
+    expect(seek(56, 1)).toBeUndefined()
+    expect(seek(56.1, -1)).toBe(46)
+    expect(seek(46, -1)).toBe(16)
+    expect(seek(16, -1)).toBeUndefined()
+    expect(seek(40, -1)).toBe(16)
+    expect(timeline.sections[2].startSec).toBe(20)
+    expect(
+      resolveSectionJumpSeconds(timeline, 10, 1, { ...setting, enablePlaybackRange: false }, song)
+    ).toBe(20)
+  })
+
   it('以高亮段为起点，连按逐段前进，回跳可到第 0 秒', () => {
     let position = 8
     for (const start of [10, 20, 30]) {

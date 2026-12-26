@@ -10,6 +10,7 @@ import {
   normalizePlaybackRangeMode,
   normalizePlaybackRangeSectionKinds,
   normalizePlaybackRangeSectionMatchMode,
+  normalizePlaybackRangeSectionPreRollBars,
   resolveCustomPlaybackRangeEndSec,
   resolveInitialPlaybackRangeStartSec,
   resolvePlaybackRangeHandleVisual,
@@ -51,7 +52,8 @@ export function usePlaybackRangeController(options: PlaybackRangeControllerOptio
     resolvePlaybackSectionRangeResolution(
       runtime.setting,
       runtime.playingData.playingSong?.songStructure,
-      playerWaveformDurationSec.value
+      playerWaveformDurationSec.value,
+      runtime.playingData.playingSong?.beatGridMap
     )
   )
 
@@ -69,7 +71,8 @@ export function usePlaybackRangeController(options: PlaybackRangeControllerOptio
     resolvePlaybackRangeHandleVisual(
       runtime.setting,
       runtime.playingData.playingSong?.songStructure,
-      playerWaveformDurationSec.value
+      playerWaveformDurationSec.value,
+      runtime.playingData.playingSong?.beatGridMap
     )
   )
 
@@ -177,7 +180,8 @@ export function usePlaybackRangeController(options: PlaybackRangeControllerOptio
     resolveInitialPlaybackRangeStartSec(
       runtime.setting,
       runtime.playingData.playingSong?.songStructure,
-      durationSec
+      durationSec,
+      runtime.playingData.playingSong?.beatGridMap
     )
 
   const resolveCustomPlaybackRange = (durationSec: number): PlaybackSectionRange | null => {
@@ -300,6 +304,9 @@ export function usePlaybackRangeController(options: PlaybackRangeControllerOptio
       ).join('|'),
       sectionMatchMode: normalizePlaybackRangeSectionMatchMode(
         runtime.setting.playbackRangeSectionMatchMode
+      ),
+      preRollBars: normalizePlaybackRangeSectionPreRollBars(
+        runtime.setting.playbackRangeSectionPreRollBars
       )
     }),
     (state, previousState) => {
@@ -315,7 +322,8 @@ export function usePlaybackRangeController(options: PlaybackRangeControllerOptio
         previousState.enabled &&
         state.mode === 'section' &&
         (previousState.sectionKinds !== state.sectionKinds ||
-          previousState.sectionMatchMode !== state.sectionMatchMode)
+          previousState.sectionMatchMode !== state.sectionMatchMode ||
+          previousState.preRollBars !== state.preRollBars)
 
       if (becameEnabled || modeChanged || sectionSelectionChanged) {
         applyPlaybackRangeActivation()

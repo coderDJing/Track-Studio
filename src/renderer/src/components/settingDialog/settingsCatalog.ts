@@ -32,6 +32,7 @@ export type SettingId =
   | 'playbackRangeMode'
   | 'playbackRangeSectionKinds'
   | 'playbackRangeSectionMatchMode'
+  | 'playbackRangeSectionPreRollBars'
   | 'globalCallShortcut'
   | 'shortcutTogglePlayPause'
   | 'shortcutFastForward'
@@ -296,6 +297,16 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     page: 'player',
     labelKey: 'player.playbackRangeSectionMatchMode',
     aliases: ['区间匹配', '匹配方式', 'match mode'],
+    requires: [
+      { key: 'enablePlaybackRange', value: true },
+      { key: 'playbackRangeMode', value: 'section' }
+    ]
+  },
+  {
+    id: 'playbackRangeSectionPreRollBars',
+    page: 'player',
+    labelKey: 'player.playbackRangeSectionPreRollBars',
+    aliases: ['提前播放', '段落起点', '小节', 'pre-roll', 'preroll', 'bars', 'section start'],
     requires: [
       { key: 'enablePlaybackRange', value: true },
       { key: 'playbackRangeMode', value: 'section' }

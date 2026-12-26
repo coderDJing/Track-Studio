@@ -6,7 +6,11 @@ import type { RekordboxSourceKind, RekordboxSourceLibraryType } from '../shared/
 import type { SongStructureAnalysis } from '../shared/songStructure'
 import type { SongBeatGridMapV2 } from '../shared/songBeatGridMapV2'
 import type { SongBeatGridQuality } from '../shared/beatGridQuality'
-import type { PlaybackRangeMode, PlaybackRangeSectionMatchMode } from '../shared/playbackRange'
+import type {
+  PlaybackRangeMode,
+  PlaybackRangeSectionMatchMode,
+  PlaybackRangeSectionPreRollBars
+} from '../shared/playbackRange'
 import type { AnalysisBpmRangePresetId } from '../shared/analysisBpmRange'
 import type { AnalysisConcurrencyMode } from '../shared/analysisConcurrencyMode'
 import type { AnalysisGridMode } from '../shared/analysisGridMode'
@@ -796,6 +800,7 @@ interface ISettingConfig {
   playbackRangeMode?: PlaybackRangeMode
   playbackRangeSectionKinds?: import('../shared/songStructure').SongStructureSectionKind[]
   playbackRangeSectionMatchMode?: PlaybackRangeSectionMatchMode
+  playbackRangeSectionPreRollBars?: PlaybackRangeSectionPreRollBars
   fastForwardTime: number
   fastBackwardTime: number
   autoScrollToCurrentSong: boolean

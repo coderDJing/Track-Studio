@@ -14,6 +14,7 @@ export const UI_SETTING_KEYS = [
   'playbackRangeMode',
   'playbackRangeSectionKinds',
   'playbackRangeSectionMatchMode',
+  'playbackRangeSectionPreRollBars',
   'fastForwardTime',
   'fastBackwardTime',
   'enablePlaybackRange',

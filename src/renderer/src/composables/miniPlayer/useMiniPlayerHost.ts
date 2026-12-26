@@ -195,7 +195,8 @@ export function useMiniPlayerHost(params: {
       playbackRange: resolvePlaybackRangeHandleVisual(
         params.runtime.setting,
         params.runtime.playingData.playingSong?.songStructure,
-        params.playerWaveformDurationSec.value
+        params.playerWaveformDurationSec.value,
+        params.runtime.playingData.playingSong?.beatGridMap
       ),
       canDeleteAllAbove: aboveCount > 0,
       deleteAllAboveCount: aboveCount,
@@ -431,6 +432,7 @@ export function useMiniPlayerHost(params: {
       params.runtime.playingData.playingSong?.hotCues,
       params.runtime.playingData.playingSong?.memoryCues,
       params.runtime.playingData.playingSong?.songStructure,
+      params.runtime.playingData.playingSong?.beatGridMap?.signature,
       params.runtime.playingData.playingSong?.rekordboxPhrase,
       params.runtime.playingData.playingSong?.title,
       params.runtime.playingData.playingSong?.artist,
@@ -448,6 +450,7 @@ export function useMiniPlayerHost(params: {
       params.runtime.setting.startPlayPercent,
       params.runtime.setting.endPlayPercent,
       params.runtime.setting.playbackRangeSectionMatchMode,
+      params.runtime.setting.playbackRangeSectionPreRollBars,
       normalizePlaybackRangeSectionKinds(params.runtime.setting.playbackRangeSectionKinds).join('|')
     ],
     () => publishHostState()

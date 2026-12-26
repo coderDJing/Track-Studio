@@ -7,9 +7,12 @@ import { t } from '@renderer/utils/translate'
 import {
   PLAYBACK_RANGE_SECTION_KINDS,
   PLAYBACK_RANGE_SECTION_OPTIONS,
+  PLAYBACK_RANGE_SECTION_PRE_ROLL_BARS,
   normalizePlaybackRangeSectionKinds,
+  normalizePlaybackRangeSectionPreRollBars,
   type PlaybackRangeMode,
-  type PlaybackRangeSectionMatchMode
+  type PlaybackRangeSectionMatchMode,
+  type PlaybackRangeSectionPreRollBars
 } from '@shared/playbackRange'
 import type { SongStructureSectionKind } from '@shared/songStructure'
 import { settingDialogContextKey, type SettingDialogContext } from './context'
@@ -124,6 +127,24 @@ const playbackRangeSectionMatchModeModel = computed<PlaybackRangeSectionMatchMod
     runtime.setting.playbackRangeSectionMatchMode = value
   }
 })
+
+const preRollBars = computed<PlaybackRangeSectionPreRollBars>({
+  get: () =>
+    normalizePlaybackRangeSectionPreRollBars(runtime.setting.playbackRangeSectionPreRollBars),
+  set: (value) => {
+    runtime.setting.playbackRangeSectionPreRollBars = value
+  }
+})
+
+const preRollOptions = computed(() =>
+  PLAYBACK_RANGE_SECTION_PRE_ROLL_BARS.map((value) => ({
+    value,
+    label:
+      value === 0
+        ? t('player.playbackRangeSectionStart')
+        : t('player.playbackRangeSectionEarlier', { count: value })
+  }))
+)
 
 const playbackRangeModeOptions = computed(() => [
   { label: t('player.playbackRangeModeCustom'), value: 'custom' },
@@ -367,6 +388,14 @@ const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], check
               :options="playbackRangeSectionMatchModeOptions"
               width="var(--settings-select-width, 220px)"
               @change="setSetting('playbackRangeSectionMatchMode')"
+            />
+          </SettingRow>
+          <SettingRow id="playbackRangeSectionPreRollBars" inline>
+            <BaseSelect
+              v-model="preRollBars"
+              :options="preRollOptions"
+              width="var(--settings-select-width, 220px)"
+              @change="setSetting('playbackRangeSectionPreRollBars')"
             />
           </SettingRow>
         </template>

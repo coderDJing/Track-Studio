@@ -63,6 +63,7 @@ let settingConfig: ISettingConfig = {
   playbackRangeMode: 'custom' as const,
   playbackRangeSectionKinds: ['lift', 'drop'],
   playbackRangeSectionMatchMode: 'all' as const,
+  playbackRangeSectionPreRollBars: 0 as const,
   fastForwardTime: 10,
   fastBackwardTime: -5,
   autoScrollToCurrentSong: true,

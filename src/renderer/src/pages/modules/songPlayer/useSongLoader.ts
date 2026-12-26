@@ -173,7 +173,8 @@ export function useSongLoader(params: {
         resolveInitialPlaybackRangeStartSec(
           runtime.setting,
           runtime.playingData.playingSong?.songStructure,
-          duration
+          duration,
+          runtime.playingData.playingSong?.beatGridMap
         ),
       shouldPlay: playOnReady ?? handoff?.shouldPlay ?? true,
       handoffId: handoff?.id

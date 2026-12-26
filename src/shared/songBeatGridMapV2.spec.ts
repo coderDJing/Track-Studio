@@ -7,6 +7,7 @@ import {
   normalizeSongBeatGridDownbeatBeatOffset,
   normalizeSongBeatGridMapV2,
   projectSongBeatGridMapV2ToFixedGrid,
+  resolveSongBeatGridRuntimeV2BeatJumpSec,
   resolveSongBeatGridV2BeatJumpSec,
   resolveSongBeatGridV2BpmAtSec,
   summarizeSongBeatGridV2Bpm,
@@ -91,6 +92,30 @@ describe('SongBeatGridMap v2', () => {
     expect(resolveSongBeatGridV2BpmAtSec(map, 4, 1)).toBe(120)
     expect(resolveSongBeatGridV2BpmAtSec(map, 4, 3)).toBe(150)
     expect(resolveSongBeatGridV2BeatJumpSec(map, 4, 0.5, 2)).toBe(1.5)
+  })
+
+  it('reuses one runtime for jumps across tempo changes, fractional beats and track edges', () => {
+    const map = createSongBeatGridMapV2FromClips(
+      [
+        { startSec: 0, anchorSec: 0.1, bpm: 120, downbeatBeatOffset: 0 },
+        { startSec: 4, anchorSec: 4.1, bpm: 150, downbeatBeatOffset: 1 }
+      ],
+      'manual'
+    )
+    const runtime = createSongBeatGridRuntimeV2(map, 8)!
+    const jumps = [
+      [5.7, -8, 2.1],
+      [5.9, -8, 2.35],
+      [2.35, 8, 5.9],
+      [0.05, 1, 0.55],
+      [0.1, -4, 0],
+      [7.9, 4, 8]
+    ] as const
+    for (const [sec, beats, expected] of jumps) {
+      expect(resolveSongBeatGridRuntimeV2BeatJumpSec(runtime, sec, beats)).toBe(expected)
+      expect(resolveSongBeatGridV2BeatJumpSec(map, 8, sec, beats)).toBe(expected)
+    }
+    expect(resolveSongBeatGridRuntimeV2BeatJumpSec(runtime, 3, Number.NaN)).toBeNull()
   })
 
   it('builds list display and sorting values from a v2 map', () => {

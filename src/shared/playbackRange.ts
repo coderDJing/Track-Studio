@@ -1,6 +1,13 @@
 import { isMeasuredKind, productSectionKind } from './songStructureEngine/sectionNames'
 import {
+  createSongBeatGridRuntimeV2,
+  resolveSongBeatGridRuntimeV2BeatJumpSec,
+  SONG_BEAT_GRID_DOWNBEAT_BEAT_INTERVAL,
+  type SongBeatGridMapV2
+} from './songBeatGridMapV2'
+import {
   normalizeSongStructureAnalysis,
+  type SongStructureAnalysis,
   type SongStructureSection,
   type SongStructureSectionKind
 } from './songStructure'
@@ -58,12 +65,15 @@ export const DEFAULT_PLAYBACK_RANGE_SECTION_KINDS = [
 
 export type PlaybackRangeMode = 'custom' | 'section'
 export type PlaybackRangeSectionMatchMode = 'all' | 'first' | 'last'
+export const PLAYBACK_RANGE_SECTION_PRE_ROLL_BARS = [0, 1, 2, 4, 8] as const
+export type PlaybackRangeSectionPreRollBars = (typeof PLAYBACK_RANGE_SECTION_PRE_ROLL_BARS)[number]
 
 export type PlaybackRangeSettingsLike = {
   enablePlaybackRange?: unknown
   playbackRangeMode?: unknown
   playbackRangeSectionKinds?: unknown
   playbackRangeSectionMatchMode?: unknown
+  playbackRangeSectionPreRollBars?: unknown
   startPlayPercent?: unknown
   endPlayPercent?: unknown
 }
@@ -119,6 +129,11 @@ export const normalizePlaybackRangeSectionMatchMode = (
   return 'all'
 }
 
+export const normalizePlaybackRangeSectionPreRollBars = (
+  value: unknown
+): PlaybackRangeSectionPreRollBars =>
+  PLAYBACK_RANGE_SECTION_PRE_ROLL_BARS.find((bars) => bars === value) ?? 0
+
 export const normalizePlaybackRangeSectionKinds = (
   value: unknown,
   fallback: readonly SongStructureSectionKind[] = DEFAULT_PLAYBACK_RANGE_SECTION_KINDS
@@ -145,20 +160,6 @@ const resolvePositiveSeconds = (value: unknown) => {
 
 type TimedSection = Pick<SongStructureSection, 'kind' | 'startSec' | 'endSec'>
 
-const clampSectionRange = (
-  section: TimedSection,
-  durationSec: number
-): PlaybackSectionRange | null => {
-  const startSec = Math.max(0, Math.min(section.startSec, durationSec))
-  const endSec = Math.max(0, Math.min(section.endSec, durationSec))
-  if (endSec <= startSec) return null
-  return {
-    startSec,
-    endSec,
-    kinds: [section.kind]
-  }
-}
-
 const mergePlaybackSectionRanges = (ranges: PlaybackSectionRange[]) => {
   const sorted = [...ranges].sort((left, right) => left.startSec - right.startSec)
   const merged: PlaybackSectionRange[] = []
@@ -174,7 +175,7 @@ const mergePlaybackSectionRanges = (ranges: PlaybackSectionRange[]) => {
   return merged
 }
 
-export const pickPlaybackRangeSections = (
+const pickPlaybackRangeSections = (
   sections: readonly TimedSection[],
   setting: PlaybackRangeSettingsLike
 ) => {
@@ -193,10 +194,41 @@ export const pickPlaybackRangeSections = (
   return picked.sort((left, right) => left.startSec - right.startSec)
 }
 
+// 只改试听起点，不移动真实段落。一次解析整首拍网，跨速度变化也按实际拍序倒数。
+export const resolvePlaybackSectionTargets = (
+  sections: readonly TimedSection[],
+  setting: PlaybackRangeSettingsLike,
+  durationSec: number,
+  structure?: SongStructureAnalysis,
+  beatGridMap?: SongBeatGridMapV2
+): TimedSection[] => {
+  const selected = pickPlaybackRangeSections(sections, setting)
+  if (!selected.length) return []
+  const bars = normalizePlaybackRangeSectionPreRollBars(setting.playbackRangeSectionPreRollBars)
+  const beats = bars * SONG_BEAT_GRID_DOWNBEAT_BEAT_INTERVAL
+  const grid = beats && beatGridMap ? createSongBeatGridRuntimeV2(beatGridMap, durationSec) : null
+  const fixedBpm =
+    structure && 'bpm' in structure && !structure.beatGridSignature ? structure.bpm : undefined
+  return selected.flatMap(({ startSec, endSec, kind }) => {
+    const start = Math.max(0, startSec)
+    const end = Math.min(durationSec, endSec)
+    if (end <= start) return []
+    let target = start
+    if (grid && (!structure?.beatGridSignature || grid.signature === structure.beatGridSignature)) {
+      target = resolveSongBeatGridRuntimeV2BeatJumpSec(grid, start, -beats) ?? start
+    } else if (beats && fixedBpm && !beatGridMap) {
+      // 旧版固定拍网直接在段落分析中保存速度。
+      target = Math.max(0, start - (beats * 60) / fixedBpm)
+    }
+    return [{ kind, startSec: target, endSec: end }]
+  })
+}
+
 export const resolvePlaybackSectionRangeResolution = (
   setting: PlaybackRangeSettingsLike,
   songStructure: unknown,
-  durationSec?: unknown
+  durationSec?: unknown,
+  beatGridMap?: SongBeatGridMapV2
 ): PlaybackSectionRangeResolution => {
   const mode = normalizePlaybackRangeMode(setting.playbackRangeMode)
   if (setting.enablePlaybackRange !== true) {
@@ -212,9 +244,14 @@ export const resolvePlaybackSectionRangeResolution = (
   }
 
   const timelineDuration = resolvePositiveSeconds(durationSec) || structure.durationSec
-  const ranges = pickPlaybackRangeSections(structure.sections, setting)
-    .map((section) => clampSectionRange(section, timelineDuration))
-    .filter((range): range is PlaybackSectionRange => range !== null)
+  const targets = resolvePlaybackSectionTargets(
+    structure.sections,
+    setting,
+    timelineDuration,
+    structure,
+    beatGridMap
+  )
+  const ranges = targets.map(({ startSec, endSec, kind }) => ({ startSec, endSec, kinds: [kind] }))
 
   const mergedRanges = mergePlaybackSectionRanges(ranges)
   return {
@@ -227,12 +264,18 @@ export const resolvePlaybackSectionRangeResolution = (
 export const resolveInitialPlaybackRangeStartSec = (
   setting: PlaybackRangeSettingsLike,
   songStructure: unknown,
-  durationSec: number
+  durationSec: number,
+  beatGridMap?: SongBeatGridMapV2
 ) => {
   if (setting.enablePlaybackRange !== true || durationSec <= 0) return 0
   const mode = normalizePlaybackRangeMode(setting.playbackRangeMode)
   if (mode === 'section') {
-    const resolution = resolvePlaybackSectionRangeResolution(setting, songStructure, durationSec)
+    const resolution = resolvePlaybackSectionRangeResolution(
+      setting,
+      songStructure,
+      durationSec,
+      beatGridMap
+    )
     return resolution.status === 'ready' ? (resolution.ranges[0]?.startSec ?? 0) : 0
   }
   return (durationSec * clampPlaybackRangePercent(setting.startPlayPercent, 0)) / 100
@@ -298,7 +341,8 @@ const toLockedDisplayRanges = (
 export const resolvePlaybackRangeHandleVisual = (
   setting: PlaybackRangeSettingsLike,
   songStructure: unknown,
-  durationSec: number
+  durationSec: number,
+  beatGridMap?: SongBeatGridMapV2
 ): PlaybackRangeHandleVisual => {
   const locked = isPlaybackSectionRangeMode(setting)
   const startPercent = clampPlaybackRangePercent(setting.startPlayPercent, 0)
@@ -321,7 +365,12 @@ export const resolvePlaybackRangeHandleVisual = (
       lockedRanges: []
     }
   }
-  const resolution = resolvePlaybackSectionRangeResolution(setting, songStructure, durationSec)
+  const resolution = resolvePlaybackSectionRangeResolution(
+    setting,
+    songStructure,
+    durationSec,
+    beatGridMap
+  )
   const lockedRanges =
     resolution.status === 'ready' ? toLockedDisplayRanges(resolution.ranges, durationSec) : []
   return {
