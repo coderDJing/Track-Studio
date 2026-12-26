@@ -88,6 +88,8 @@ export default defineConfig({
         },
         output: {
           format: 'cjs',
+          // Window modules resolve ../preload and ../renderer from the main bundle directory.
+          chunkFileNames: '[name]-[hash].js',
           entryFileNames: (chunk) => {
             if (chunk.name === 'qqMusicWorker') return 'workers/qqMusicWorker.js'
             if (chunk.name === 'icloudMetadataWorker') return 'workers/icloudMetadataWorker.js'

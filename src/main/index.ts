@@ -102,6 +102,7 @@ import { registerDevSongListTraceHandlers } from './ipc/devSongListTraceHandlers
 import { registerCollectionHealthHandlers } from './ipc/collectionHealthHandlers'
 import { registerAudioQualityDetectionHandlers } from './ipc/audioQualityDetectionHandlers'
 import { registerHotCueHandlers } from './ipc/hotCueHandlers'
+import { registerCueTemplateHandlers } from './ipc/cueTemplateHandlers'
 import { registerMemoryCueHandlers } from './ipc/memoryCueHandlers'
 import { registerTrackAttributeHandlers } from './ipc/trackAttributeHandlers'
 import { songTrackAttributeEvents } from './services/songTrackAttributeEvents'
@@ -371,6 +372,7 @@ registerNeteaseHandlers(() => mainWindow.instance)
 registerQqMusicHandlers(() => mainWindow.instance)
 registerHorizontalBrowseTransportHandlers()
 registerHotCueHandlers()
+registerCueTemplateHandlers()
 registerMemoryCueHandlers()
 registerTrackAttributeHandlers()
 registerDevSongListTraceHandlers()

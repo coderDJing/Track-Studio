@@ -88,6 +88,7 @@
     "confirmOverwrite": "覆盖原曲",
     "confirmNewVersion": "生成新版本",
     "saving": "正在保存",
+    "cueConflict": "原曲的 Cue 已更改，已停止覆盖。请另存为新版本，或重新载入原曲后再编辑。",
     "saveFailed": "保存失败，原文件未改动。"
   }
 }

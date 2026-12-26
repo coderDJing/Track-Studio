@@ -1,6 +1,6 @@
 import { getSetItemCues, saveSetItemCues } from '../services/setItemCues'
 import { ipcMain } from 'electron'
-import { mainFilePathKey } from '../filePathComparison'
+import { withCueWriteLock as withSerialMemoryCueWrite } from '../services/cueWriteLock'
 import type { ISongMemoryCue } from '../../types/globals'
 import {
   normalizeSongMemoryCueSec,
@@ -15,23 +15,6 @@ import {
   persistSharedSongMemoryCueDefinition
 } from '../services/sharedSongMemoryCues'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
-
-const memoryCueWriteLocks = new Map<string, Promise<unknown>>()
-
-const withSerialMemoryCueWrite = <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
-  const key = mainFilePathKey(filePath)
-  const previous = memoryCueWriteLocks.get(key) || Promise.resolve()
-  const pending = previous.then(task, task)
-  memoryCueWriteLocks.set(key, pending)
-  void pending
-    .finally(() => {
-      if (memoryCueWriteLocks.get(key) === pending) {
-        memoryCueWriteLocks.delete(key)
-      }
-    })
-    .catch(() => undefined)
-  return pending
-}
 
 export function registerMemoryCueHandlers() {
   ipcMain.handle(

@@ -79,6 +79,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
     ...(searchItems.length > 1
       ? [{ menuName: 'common.menuFindMusic' as const, children: searchItems }]
       : searchItems),
+    ...take('cueBatch.menu'),
     ...section(
       scope === 'tracks' ? 'common.menuTrackTools' : 'common.menuPlaylistTools',
       'tracks.editMetadata',

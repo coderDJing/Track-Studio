@@ -81,6 +81,56 @@ it.each(['cancel', 'discard', 'save', 'save-error'] as const)(
   }
 )
 
+it('keeps the Cue draft after a conflicting overwrite and permits saving a new version', async () => {
+  setActivePinia(createPinia())
+  vi.spyOn(eligibility, 'isWritableFrkbAudioEditContext').mockReturnValue(true)
+  const song = ref(buildLiteSongInfo('editing.wav'))
+  const invoke = vi.fn(async (channel: string, payload?: { target?: string }) => {
+    if (channel !== 'song-edit:commit') return
+    if (payload?.target === 'overwrite') throw new Error('IPC error: SONG_EDIT_CUE_CONFLICT')
+    return { outputFilePath: 'editing v2.wav', overwritten: false }
+  })
+  vi.stubGlobal('window', {
+    electron: { ipcRenderer: { invoke, send: vi.fn() } },
+    removeEventListener: vi.fn()
+  })
+  const scope = effectScope()
+  try {
+    const editor = scope.run(() =>
+      useHorizontalBrowseAudioEditController({
+        isEditMode: computed(() => true),
+        song,
+        sourceDurationSec: computed(() => 30),
+        nativePlaying: computed(() => false),
+        nativeSeconds: ref(0),
+        quantizeEnabled: ref(false),
+        nativeSeek: vi.fn(),
+        nativePause: vi.fn(),
+        nativeReleaseFile: vi.fn(),
+        nativePlayToggle: vi.fn(),
+        reloadCurrentSong: vi.fn()
+      })
+    )!
+    editor.session.setMemoryCue(3)
+    song.value.hotCues = [{ slot: 1, sec: 4 }]
+    expect(await editor.commitSave({ target: 'overwrite', format: 'original' })).toBe(false)
+    expect(invoke).toHaveBeenCalledWith(
+      'song-edit:commit',
+      expect.objectContaining({
+        beforeCues: { hotCues: [], memoryCues: [] },
+        memoryCues: [expect.objectContaining({ sec: 3 })]
+      })
+    )
+    expect(editor.saveError.value).toBe('audioEdit.cueConflict')
+    expect(editor.isDirty.value).toBe(true)
+    expect(editor.session.memoryCues.value).toMatchObject([{ sec: 3 }])
+    expect(await editor.commitSave({ target: 'new-version', format: 'original' })).toBe(true)
+    expect(editor.session.readSourceCues()).toEqual({ hotCues: [], memoryCues: [] })
+  } finally {
+    scope.stop()
+  }
+})
+
 it('saves a grid alone and retries a failed grid write on the same exported version', async () => {
   setActivePinia(createPinia())
   vi.spyOn(eligibility, 'isWritableFrkbAudioEditContext').mockReturnValue(true)

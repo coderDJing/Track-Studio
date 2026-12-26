@@ -1,0 +1,31 @@
+{
+  "deckCues": {
+    "open": "预览自动打点",
+    "noTrack": "请先载入曲目",
+    "external": "外部曲库和 U 盘暂不支持整组写入 Cue",
+    "readOnly": "当前曲目无法在编辑模式中保存 Cue",
+    "busy": "请先完成当前编辑",
+    "shiftActive": "请先退出整体移动 Cue",
+    "changed": "曲目或点位已变更，请重新预览",
+    "writeFailed": "打点未完成，请检查曲目与曲库后重试",
+    "appliedToEdit": "已添加 Cue，保存曲目后生效",
+    "addAt": "在 {name} 起点添加 Drop",
+    "removeAt": "移除 {name} 的 Drop 标记",
+    "add": "在播放头添加 Drop，也可点击段落条增删 Drop",
+    "dropList": "本次预览的 Drop",
+    "noDrop": "点击段落或 +Drop 添加",
+    "jump": "定位到 {name}",
+    "listen": "试听 {name}",
+    "select": "勾选 {name}",
+    "cancel": "取消预览",
+    "apply": "应用",
+    "applyBatch": "应用选中的 {count} 个 Cue，保留已有点位",
+    "applyEdit": "将选中的 {count} 个 Cue 加入当前编辑，可一次撤销",
+    "nothing": "没有可添加的 Cue",
+    "existing": "已有",
+    "locked": "保留已有点位",
+    "backup": "备用",
+    "template": "Cue 模板",
+    "manage": "管理模板"
+  }
+}

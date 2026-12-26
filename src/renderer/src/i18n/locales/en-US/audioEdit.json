@@ -88,6 +88,7 @@
     "confirmOverwrite": "Overwrite Original",
     "confirmNewVersion": "Create New Version",
     "saving": "Saving",
+    "cueConflict": "The original track’s cues changed. Overwrite stopped. Save a new version or reload the track before editing.",
     "saveFailed": "Save failed. The original file was not changed."
   }
 }

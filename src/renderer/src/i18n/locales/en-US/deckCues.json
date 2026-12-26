@@ -1,0 +1,31 @@
+{
+  "deckCues": {
+    "open": "Preview automatic cues",
+    "noTrack": "Load a track first",
+    "external": "Writing a group of cues to an external library or USB drive is unavailable",
+    "readOnly": "This track cannot save cues in Edit mode",
+    "busy": "Finish the current edit first",
+    "shiftActive": "Exit Shift Cues first",
+    "changed": "The track or its cues have changed. Preview again.",
+    "writeFailed": "Could not apply cues. Check the track and library, then retry.",
+    "appliedToEdit": "Cues added. Save the track to keep them.",
+    "addAt": "Add a Drop at the start of {name}",
+    "removeAt": "Remove the Drop marker at {name}",
+    "add": "Add a Drop at the playhead, or click a section to add or remove a Drop",
+    "dropList": "Drops in this preview",
+    "noDrop": "Click a section or +Drop",
+    "jump": "Jump to {name}",
+    "listen": "Audition {name}",
+    "select": "Select {name}",
+    "cancel": "Cancel preview",
+    "apply": "Apply",
+    "applyBatch": "Apply {count} selected cues and keep all existing ones",
+    "applyEdit": "Add {count} selected cues to the current edit in one undoable step",
+    "nothing": "No cues to add",
+    "existing": "Saved",
+    "locked": "Keep existing cue",
+    "backup": "Alt",
+    "template": "Cue template",
+    "manage": "Manage templates"
+  }
+}

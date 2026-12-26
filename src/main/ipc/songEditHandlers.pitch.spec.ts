@@ -47,9 +47,11 @@ vi.mock('../services/trackVersions', () => ({
   listTrackVersions: vi.fn()
 }))
 vi.mock('../services/sharedSongHotCues', () => ({
+  loadSharedSongHotCueDefinition: vi.fn(),
   persistSharedSongHotCueDefinition: fixture.saveHotCues
 }))
 vi.mock('../services/sharedSongMemoryCues', () => ({
+  loadSharedSongMemoryCueDefinition: vi.fn(),
   persistSharedSongMemoryCueDefinition: vi.fn()
 }))
 vi.mock('../mixtapeDb', () => ({
@@ -97,6 +99,7 @@ describe('song-edit:commit with pitch', () => {
       title: 'Tone',
       clips: [{ sourceStartSec: 0, sourceEndSec: seconds }],
       identityTimeline: seconds === 2,
+      beforeCues: { hotCues: [], memoryCues: [] },
       hotCues,
       target,
       pitchSemitones

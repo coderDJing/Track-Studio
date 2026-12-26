@@ -37,6 +37,7 @@ import {
   startNeteaseBpmFix
 } from '@renderer/utils/neteaseLocalActions'
 import { promptAndStartTrackReanalysis } from '@renderer/utils/trackReanalysis'
+import { addCueBatchMenu } from '@renderer/utils/cueBatchMenu'
 import choiceDialog from '@renderer/components/choiceDialog'
 import { normalizeArtistName, splitArtistNames } from '@shared/artistNames'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
@@ -412,6 +413,16 @@ export function useSongItemContextMenu(
         }
       ])
     }
+    const handleCueMenu =
+      !isRecycleBinView &&
+      !isRecordingLibraryView &&
+      !isExternalView &&
+      !isNeteaseStreamView &&
+      !isNeteaseDownloadedView &&
+      !setHasNeteaseStream &&
+      (localNode?.type === 'songList' || isEffectiveSetView() || isEffectiveLocalSongListView())
+        ? addCueBatchMenu(menuArr, selectedSongsForMenu)
+        : null
     const handleLock = addAnalysisLockMenu(
       menuArr,
       selectedSongsForMenu.filter((item) => !item.fileMissing).map(analysisFilePath)
@@ -424,6 +435,7 @@ export function useSongItemContextMenu(
     if (result === 'cancel' || !isContextCurrent() || isCloudListActive() || isCloudSong(song))
       return null
     if (await handleLock(result.menuName)) return null
+    if (handleCueMenu && (await handleCueMenu(result))) return null
     const trackAttributePatch = resolveTrackAttributeContextMenuPatch(result.menuName)
     if (trackAttributePatch) {
       const targetSongs = resolveSelectedSongs()

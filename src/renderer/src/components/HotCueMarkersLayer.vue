@@ -11,6 +11,7 @@ import {
 
 const props = defineProps<{
   hotCues?: ISongHotCue[] | null
+  previewSource?: string
   startSec?: number
   visibleDurationSec: number
   showLoopRange?: boolean
@@ -136,6 +137,7 @@ const handleLabelClick = (event: MouseEvent, marker: { slot: number; sec: number
         props.anchor === 'bottom' ? 'hotcue-marker--bottom' : 'hotcue-marker--top',
         props.size === 'tiny' ? 'is-tiny' : props.size === 'compact' ? 'is-compact' : '',
         marker.source === 'rekordbox' ? 'is-rekordbox' : '',
+        { 'is-preview': props.previewSource && marker.source === props.previewSource },
         { 'is-clickable': props.clickable, 'is-staggered': marker.staggerRow === 1 }
       ]"
       :style="{
@@ -259,6 +261,18 @@ const handleLabelClick = (event: MouseEvent, marker: { slot: number; sec: number
   line-height: 12px;
   border-radius: 2px;
   background: color-mix(in srgb, var(--hotcue-marker-color, var(--accent)) 56%, #111);
+}
+
+.hotcue-marker.is-preview {
+  --preview-ink: color-mix(in srgb, var(--hotcue-marker-color) 58%, var(--text-bright));
+  border-left: 1px dashed var(--preview-ink);
+  .hotcue-marker__label {
+    color: var(--preview-ink);
+    background: var(--waveform-bg);
+    border: 1px dashed var(--preview-ink);
+    line-height: 10px;
+    box-shadow: none;
+  }
 }
 
 .hotcue-marker__loop {

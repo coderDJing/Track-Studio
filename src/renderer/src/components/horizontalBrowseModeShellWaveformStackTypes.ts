@@ -40,6 +40,7 @@ type TransportMutations = ReturnType<typeof useHorizontalBrowseTransportMutation
 
 export type HorizontalBrowseModeShellWaveformStackExpose = {
   resolveDetailRef: (deck: DeckKey) => HorizontalBrowseDeckDetailLaneExpose | null
+  previewCue: (deck: DeckKey, slot: number) => boolean
 }
 
 export type HorizontalBrowseModeShellWaveformStackModel = {
@@ -56,6 +57,7 @@ export type HorizontalBrowseModeShellWaveformStackModel = {
   bottomDeckUiPlaying: ComputedRef<boolean>
   audioEdit: AudioEditShell['audioEdit']
   deckQuantizeEnabled: DeckQuantize['deckQuantizeEnabled']
+  resolveDeckMarkerPlacementSeconds: (deck: DeckKey) => number
   topDeckWaveformPlaybackActive: ComputedRef<boolean>
   bottomDeckWaveformPlaybackActive: ComputedRef<boolean>
   topDeckPlaybackRate: TransportController['topDeckPlaybackRate']

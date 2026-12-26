@@ -26,6 +26,7 @@ const shapes = {
   lock: 'M5 9h10v9H5zM7 9V6a3 3 0 0 1 6 0v3',
   unlock: 'M5 9h10v9H5zM7 9V6a3 3 0 0 1 6 0',
   scan: 'M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4M5 10h10',
+  cue: 'M4 18V3h12l-3 4 3 4H4',
   filter: 'M2 4h16l-6.5 7v5l-3 1v-6z',
   heart:
     'M10 17.8 8.8 16.7C4.5 12.8 1.7 10.2 1.7 7.1a4.6 4.6 0 0 1 4.6-4.6c1.4 0 2.8.7 3.7 1.7.9-1 2.3-1.7 3.7-1.7a4.6 4.6 0 0 1 4.6 4.6c0 3.1-2.8 5.7-7.1 9.6z',
@@ -100,6 +101,10 @@ const actions = {
   'tracks.lockAnalysis': 'lock',
   'tracks.unlockAnalysis': 'unlock',
   'tracks.clearTrackCache': 'scan',
+  'cueBatch.menu': 'cue',
+  'cueBatch.template': 'cue',
+  'cueBatch.manage': 'tools',
+  'cueBatch.undo': 'restore',
   'tracks.writeFrkbAnalysisToDevice': 'export',
   'tracks.restoreUsbNativeAnalysis': 'restore',
   'tracks.prioritizeAnalysis': 'scan',

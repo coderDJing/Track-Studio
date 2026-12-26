@@ -2,7 +2,7 @@ import { getSetItemCues, saveSetItemCues } from '../services/setItemCues'
 import { ipcMain } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { mainFilePathKey } from '../filePathComparison'
+import { withCueWriteLock as withSerialHotCueWrite } from '../services/cueWriteLock'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from '../../types/globals'
 import {
   normalizeSongHotCueSec,
@@ -55,23 +55,6 @@ const copyAnalysisFields = (source: Partial<ISongInfo> | null | undefined) => {
 
 const hasAnalysisFields = (value: Partial<SongAnalysisFieldPayload>) =>
   ANALYSIS_FIELD_KEYS.some((key) => value[key] !== undefined)
-
-const hotCueWriteLocks = new Map<string, Promise<unknown>>()
-
-const withSerialHotCueWrite = <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
-  const key = mainFilePathKey(filePath)
-  const previous = hotCueWriteLocks.get(key) || Promise.resolve()
-  const pending = previous.then(task, task)
-  hotCueWriteLocks.set(key, pending)
-  void pending
-    .finally(() => {
-      if (hotCueWriteLocks.get(key) === pending) {
-        hotCueWriteLocks.delete(key)
-      }
-    })
-    .catch(() => undefined)
-  return pending
-}
 
 export function registerHotCueHandlers() {
   ipcMain.handle(

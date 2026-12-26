@@ -20,13 +20,21 @@ import { AUDIO_EDIT_MAX_DURATION_SEC, type AudioEditClip } from '@shared/audioEd
 import type { ISongHotCue, ISongMemoryCue } from '../../types/globals'
 import { normalizeSongHotCues } from '../../shared/hotCues'
 import { normalizeSongMemoryCues } from '../../shared/memoryCues'
+import { sameCues, type CuePair } from '../../shared/cueOwnership'
 import {
   encodeInterleavedPcmToWavBytes,
   renderAudioEditClipsToInterleavedPcm
 } from '@shared/audioEditPcm'
 import { parseSongEditBaseTitle, resolveUniqueSongEditVersion } from '../services/songEditDest'
-import { persistSharedSongHotCueDefinition } from '../services/sharedSongHotCues'
-import { persistSharedSongMemoryCueDefinition } from '../services/sharedSongMemoryCues'
+import { withCueWriteLock } from '../services/cueWriteLock'
+import {
+  loadSharedSongHotCueDefinition,
+  persistSharedSongHotCueDefinition
+} from '../services/sharedSongHotCues'
+import {
+  loadSharedSongMemoryCueDefinition,
+  persistSharedSongMemoryCueDefinition
+} from '../services/sharedSongMemoryCues'
 import {
   upsertMixtapeItemHotCuesByFilePath,
   upsertMixtapeItemMemoryCuesByFilePath
@@ -104,12 +112,25 @@ type SongEditCommitPayload = {
   target?: 'overwrite' | 'new-version'
   outputFormat?: 'original' | 'wav'
   clips?: Array<{ sourceStartSec?: number; sourceEndSec?: number }>
+  beforeCues?: CuePair
   hotCues?: ISongHotCue[]
   memoryCues?: ISongMemoryCue[]
   title?: string
   insertAfterFilePath?: string
   existingNames?: string[]
   orderedFilePaths?: string[]
+}
+
+const assertSourceCuesUnchanged = async (filePath: string, payload: SongEditCommitPayload) => {
+  if (!Array.isArray(payload.hotCues) && !Array.isArray(payload.memoryCues)) return
+  const [hot, memory] = await Promise.all([
+    loadSharedSongHotCueDefinition(filePath),
+    loadSharedSongMemoryCueDefinition(filePath)
+  ])
+  const latest = { hotCues: hot?.hotCues ?? [], memoryCues: memory?.memoryCues ?? [] }
+  if (!payload.beforeCues || !sameCues(latest, payload.beforeCues)) {
+    throw new Error('SONG_EDIT_CUE_CONFLICT')
+  }
 }
 
 const persistEditCues = async (destPath: string, payload: SongEditCommitPayload) => {
@@ -225,9 +246,9 @@ export const registerSongEditHandlers = () => {
   )
 
   ipcMain.handle('song-edit:commit', async (_e, payload: SongEditCommitPayload) => {
+    const sourceFilePath = path.resolve(String(payload?.sourceFilePath || '').trim())
     const commit = async () => {
       const sessionId = normalizeSongEditSessionId(payload?.sessionId)
-      const sourceFilePath = path.resolve(String(payload?.sourceFilePath || '').trim())
       const listRootInput = String(payload?.listRoot || '').trim()
       const pitchSemitones = payload?.pitchSemitones ?? 0
       if (!Number.isInteger(pitchSemitones) || Math.abs(pitchSemitones) > MAX_PITCH_SEMITONES) {
@@ -245,6 +266,7 @@ export const registerSongEditHandlers = () => {
       const outputFormat = payload?.outputFormat === 'wav' ? 'wav' : 'original'
       const nextExt = outputFormat === 'wav' ? 'wav' : originalExt
       const canOverwrite = payload?.target === 'overwrite' && nextExt === originalExt
+      if (canOverwrite) await assertSourceCuesUnchanged(sourceFilePath, payload)
       const sourceDir = path.dirname(sourceFilePath)
       const snapshot = sessionId ? songEditSourceSnapshots.get(sessionId) : null
       if (snapshot && !sameFilePath(snapshot.sourceFilePath, sourceFilePath)) {
@@ -445,7 +467,11 @@ export const registerSongEditHandlers = () => {
       }
     }
     try {
-      return await commit()
+      // A batch apply or undo cannot slip between checking the source and
+      // overwriting its audio or Cue lists. Other tracks remain independent.
+      return payload?.target === 'overwrite'
+        ? await withCueWriteLock(sourceFilePath, commit)
+        : await commit()
     } catch (error) {
       log.error('song-edit:commit 保存歌曲编辑失败', error)
       throw error

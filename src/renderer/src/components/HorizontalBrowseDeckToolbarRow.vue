@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { usbEditGridKey } from '@renderer/composables/horizontalBrowse/usePioneerUsbEditGrid'
+import { deckCuePreviewsKey } from '@renderer/composables/horizontalBrowse/useDeckCuePreview'
 import { computed, inject } from 'vue'
 import HorizontalBrowsePitchControl from './HorizontalBrowsePitchControl.vue'
 import { horizontalBrowsePitchKey } from '@renderer/composables/horizontalBrowse/useHorizontalBrowsePitch'
@@ -14,6 +15,7 @@ import type { LibraryTransferActionMode } from '@renderer/utils/libraryTransfer'
 import type { HorizontalBrowseTempoNudgeDirection } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckTempoNudge'
 
 const pitchControls = inject(horizontalBrowsePitchKey, null)
+const previews = inject(deckCuePreviewsKey, null)
 
 const props = defineProps<{
   deck: 'top' | 'bottom'
@@ -152,7 +154,7 @@ const handleTempoNudgeKeyUp = (direction: HorizontalBrowseTempoNudgeDirection) =
           :show-tap-button="props.showTapButton === true"
           :show-spacing-buttons="!!usb || (props.showTapButton === true && !props.gridShiftOnly)"
           :tap-bpm-title="props.tapBpmTitle"
-          :show-memory-button="props.showGridControls"
+          :show-memory-button="props.showGridControls && !previews?.[props.deck].opened"
           :show-split-after-playhead="!!usb || props.showSplitAfterPlayhead"
           :show-delete-boundary="props.showDeleteBoundary"
           :grid-adjust-scope="

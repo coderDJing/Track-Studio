@@ -239,6 +239,7 @@ onBeforeUnmount(() => {
       </HorizontalBrowseDeckInfoCard>
       <HorizontalBrowseWaveformOverview
         v-else-if="(isTop && regionId === 2) || (!isTop && regionId === 7)"
+        :deck="props.deck"
         :song="props.song"
         :current-seconds="props.currentSeconds"
         :duration-seconds="props.durationSeconds"

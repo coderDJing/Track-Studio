@@ -1,4 +1,6 @@
 import { cueShiftBounds, offsetCues } from '@shared/cueShift'
+import { cuePair, type CuePair } from '@shared/cueOwnership'
+import { isSameMemoryCueIdentity } from '@shared/memoryCues'
 import { computed, ref, watch, type Ref } from 'vue'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
 import {
@@ -119,6 +121,9 @@ export const useHorizontalBrowseAudioEditSession = (
   const endBeatOrdinal = ref<number | null>(null)
   const checkpointHotCues = ref<ISongHotCue[]>([])
   const checkpointMemoryCues = ref<ISongMemoryCue[]>([])
+  // The source file has its own baseline. Undo, redo and saving a new version
+  // can change the editing checkpoint without writing the source.
+  let sourceCues = cuePair()
   const checkpointSongStructure = ref<SongStructureAnalysis | null>(null)
   const checkpointLoopRange = ref<AudioEditLoopRange | null>(null)
   const checkpointCuePointSec = ref<number | null>(null)
@@ -292,6 +297,7 @@ export const useHorizontalBrowseAudioEditSession = (
 
   const captureFollowersFromSong = () => {
     const song = params.song.value
+    sourceCues = cuePair(song)
     hotCues.value = cloneAudioEditHotCues(song?.hotCues)
     memoryCues.value = cloneAudioEditMemoryCues(song?.memoryCues)
     songStructure.value = cloneAudioEditSongStructure(song?.songStructure)
@@ -488,6 +494,27 @@ export const useHorizontalBrowseAudioEditSession = (
     pushUndo()
     hotCues.value = offsetCues(hotCues.value, ms)
     memoryCues.value = offsetCues(memoryCues.value, ms)
+    errorMessage.value = ''
+    return true
+  }
+
+  // A template is one marker edit. Keep all existing definitions (including unsaved
+  // changes) verbatim even if the generated lists also contain their normalized forms.
+  const applyCueBatch = (batch: { hotCues: ISongHotCue[]; memoryCues: ISongMemoryCue[] }) => {
+    const hot = batch.hotCues.filter((next) => !hotCues.value.some((cue) => cue.slot === next.slot))
+    const memory = batch.memoryCues.filter(
+      (next) => !memoryCues.value.some((cue) => isSameMemoryCueIdentity(cue, next))
+    )
+    if (!hot.length && !memory.length) return false
+    pushUndo()
+    if (hot.length)
+      hotCues.value = [...hotCues.value, ...cloneAudioEditHotCues(hot)].sort(
+        (a, b) => a.slot - b.slot
+      )
+    if (memory.length)
+      memoryCues.value = [...memoryCues.value, ...cloneAudioEditMemoryCues(memory)].sort(
+        (a, b) => a.sec - b.sec
+      )
     errorMessage.value = ''
     return true
   }
@@ -832,6 +859,10 @@ export const useHorizontalBrowseAudioEditSession = (
     isDirty,
     completeSelection,
     selectionSummary,
+    readSourceCues: () => sourceCues,
+    markSourceCuesSaved(saved: CuePair) {
+      sourceCues = cuePair(saved)
+    },
     hotCues,
     memoryCues,
     songStructure,
@@ -844,6 +875,7 @@ export const useHorizontalBrowseAudioEditSession = (
     setPendingBound,
     clearSelection,
     shiftCues,
+    applyCueBatch,
     setHotCue,
     deleteHotCue,
     setMemoryCue,

@@ -19,6 +19,7 @@ const props = defineProps<{
   currentSeconds: number
   durationSeconds: number
   audioEditClips?: readonly AudioEditClip[]
+  actionHint?: (startSec: number, name: string) => string
 }>()
 
 const emit = defineEmits<{
@@ -48,10 +49,12 @@ const structureSections = computed(() => {
   return resolvedTimeline.value.sections.map((section) => {
     const { startSec, endSec, name, fillStartSec } = section
     const hasFill = fillStartSec !== null
-    const seekHint = t('player.seekToSection', {
-      section: name,
-      time: formatPlayerTime(startSec)
-    })
+    const seekHint =
+      props.actionHint?.(startSec, name) ??
+      t('player.seekToSection', {
+        section: name,
+        time: formatPlayerTime(startSec)
+      })
     return {
       key: section.key,
       kind: section.kind,

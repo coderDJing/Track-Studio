@@ -99,6 +99,7 @@ const submenuStacked = ref(false)
 const explicitParent = shallowRef<IMenu | null>(null)
 const menuText = (key: string) => t(key).replace(/(?:…|\.{3})+\s*$/, '')
 const itemText = (item: IMenu) => {
+  if (item.cueTemplate) return item.cueTemplate.name
   const label = menuText(item.labelKey || item.menuName)
   const name = item.count === undefined ? label : `${label} (${item.count})`
   return item.labelPrefixKey ? `${menuText(item.labelPrefixKey)} · ${name}` : name
@@ -464,8 +465,6 @@ onUnmounted(() => {
       role="menu"
       :aria-activedescendant="hoverItem ? menuItemId(hoverItem) : undefined"
       tabindex="-1"
-      @keydown.tab.prevent="requestClose('cancel')"
-      @keydown.esc.stop.prevent="handleEscape"
       :class="{
         'menu--fit-content': fitContent,
         stackedBehind: stackedSubmenuOpen
@@ -475,6 +474,8 @@ onUnmounted(() => {
         left: positionLeft + 'px',
         maxHeight: maxMenuHeight + 'px'
       }"
+      @keydown.tab.prevent="requestClose('cancel')"
+      @keydown.esc.stop.prevent="handleEscape"
       @click.stop="() => {}"
       @mouseenter="cancelMenuLeave"
       @mousemove.passive="recordMainPointer"
@@ -484,11 +485,11 @@ onUnmounted(() => {
       <div v-for="item of props.menuArr" :key="item[0]?.menuName" class="menuGroup">
         <div
           v-for="button of item"
+          :id="menuItemId(button)"
           :key="button.menuName"
           :ref="(el) => setMenuItemRef(button, el)"
           class="menuButton"
           role="menuitem"
-          :id="menuItemId(button)"
           :aria-expanded="button.children?.length ? submenuParent === button : undefined"
           :aria-owns="submenuParent === button ? `${uuid}-submenu` : undefined"
           :aria-haspopup="button.children?.length ? 'menu' : undefined"
@@ -521,19 +522,19 @@ onUnmounted(() => {
   <Teleport to="body">
     <div
       v-if="isVisible && submenuParent"
+      :id="`${uuid}-submenu`"
       ref="submenuRef"
       data-frkb-context-menu="true"
       class="submenu unselectable"
-      :id="`${uuid}-submenu`"
       role="menu"
       tabindex="-1"
       :aria-activedescendant="
         hoverItem && hoverItem !== submenuParent ? menuItemId(hoverItem) : undefined
       "
-      @keydown.tab.prevent="requestClose('cancel')"
-      @keydown.esc.stop.prevent="handleEscape"
       :class="{ measuring: submenuStacked && !explicitParent }"
       :style="{ top: submenuTop + 'px', left: submenuLeft + 'px', maxHeight: maxMenuHeight + 'px' }"
+      @keydown.tab.prevent="requestClose('cancel')"
+      @keydown.esc.stop.prevent="handleEscape"
       @mouseenter="cancelMenuLeave"
       @mouseleave="mouseleave"
       @click.stop
@@ -544,11 +545,11 @@ onUnmounted(() => {
       </button>
       <div
         v-for="child of submenuParent.children"
-        :key="child.menuName"
+        :id="menuItemId(child)"
+        :key="child.cueTemplate?.id ?? child.menuName"
         :ref="(el) => setMenuItemRef(child, el)"
         class="submenuButton"
         role="menuitem"
-        :id="menuItemId(child)"
         :class="{
           menuButtonOver: !child.disabled && hoverItem === child,
           submenuButtonDisabled: child.disabled

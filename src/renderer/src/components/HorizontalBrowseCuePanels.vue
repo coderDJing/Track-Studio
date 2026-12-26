@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
-import { computed, nextTick } from 'vue'
+import { computed, inject, nextTick } from 'vue'
+import { deckCuePreviewsKey } from '@renderer/composables/horizontalBrowse/useDeckCuePreview'
+import HorizontalBrowseCuePreview from './HorizontalBrowseCuePreview.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { t } from '@renderer/utils/translate'
 import type { EngineMemoryCueAddress, ISongHotCue, ISongMemoryCue } from 'src/types/globals'
@@ -23,6 +25,7 @@ import {
 
 type DeckCuePanelMode = 'memory' | 'hot-cue'
 type DeckKey = 'top' | 'bottom'
+const previews = inject(deckCuePreviewsKey, null)
 
 const props = defineProps<{
   referenceId?: string
@@ -223,7 +226,12 @@ const handleMemoryCueDelete = async (
       class="cue-panel"
       :class="`cue-panel--${panel.deck}`"
     >
-      <div class="cue-panel__placeholder">
+      <HorizontalBrowseCuePreview
+        v-if="previews?.[panel.deck].opened"
+        :preview="previews[panel.deck]"
+        :mode="panel.mode"
+      />
+      <div v-else class="cue-panel__placeholder">
         <div v-if="panel.mode === 'hot-cue'" class="cue-panel__hotcue-grid">
           <div
             v-for="row in panel.hotCueRows"
@@ -402,7 +410,7 @@ const handleMemoryCueDelete = async (
         </OverlayScrollbarsComponent>
       </div>
 
-      <div class="cue-panel__mode-group">
+      <div v-if="!previews?.[panel.deck].opened" class="cue-panel__mode-group">
         <button
           type="button"
           class="cue-panel__mode-btn"
@@ -421,8 +429,27 @@ const handleMemoryCueDelete = async (
         >
           MEMORY
         </button>
+        <bubbleBoxTrigger
+          v-if="previews"
+          tag="span"
+          class="cue-panel__preview"
+          :title="previews[panel.deck].blocked || t('deckCues.open')"
+        >
+          <button
+            type="button"
+            :disabled="!!previews[panel.deck].blocked || previews[panel.deck].busy"
+            :aria-label="t('deckCues.open')"
+            @click="previews[panel.deck].open"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true" width="15" height="15">
+              <path
+                d="M2 16 13 5l2 2L4 18zM10 8l2 2M6 1v5M3.5 3.5h5M16 11v6M13 14h6M16 1v3M14.5 2.5h3"
+              />
+            </svg>
+          </button>
+        </bubbleBoxTrigger>
       </div>
-      <slot v-if="panel.deck === 'top'" name="top-actions" />
+      <slot v-if="panel.deck === 'top' && !previews?.top.opened" name="top-actions" />
     </section>
   </aside>
 </template>
@@ -788,6 +815,41 @@ const handleMemoryCueDelete = async (
   width: 100%;
   border-top: 1px solid var(--border);
   pointer-events: auto;
+}
+
+.cue-panel__preview {
+  display: flex;
+  button {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    color: var(--text);
+    background: transparent;
+    cursor: pointer;
+    &:disabled {
+      color: var(--text-weak);
+      opacity: 0.5;
+      pointer-events: none;
+    }
+    &:hover {
+      color: var(--text-bright, var(--text));
+      background: var(--hover);
+    }
+    &:focus-visible {
+      outline: 1px solid var(--accent);
+      outline-offset: -1px;
+    }
+  }
+  svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    stroke-width: 1.5;
+  }
 }
 
 .cue-panel__mode-btn {

@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { songDurationSecondsOrZero } from '@shared/songDuration'
+import { CUE_TEMPLATE_SOURCE } from '@shared/cueGenerator'
 import { loadExternalLibraryOverviews } from '@renderer/utils/externalLibraryWaveform'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { deckCuePreviewsKey } from '@renderer/composables/horizontalBrowse/useDeckCuePreview'
+import HorizontalBrowseDropMarkers from './HorizontalBrowseDropMarkers.vue'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import { t } from '@renderer/utils/translate'
 import type {
@@ -44,6 +47,7 @@ import {
 import { remapAudioEditOverviewWaveform } from '@renderer/composables/horizontalBrowse/audioEditCompactWaveform'
 
 const props = defineProps<{
+  deck?: 'top' | 'bottom'
   song?: ISongInfo | null
   /** Static overview with the supplied markers, independent of deck playback. */
   preview?: Partial<ISongInfo>
@@ -189,7 +193,18 @@ const resolveBoundPosition = (sec: number | null | undefined) => {
 const audioEditStartPosition = computed(() => resolveBoundPosition(props.audioEditPendingStartSec))
 const audioEditEndPosition = computed(() => resolveBoundPosition(props.audioEditPendingEndSec))
 
+const previews = inject(deckCuePreviewsKey, null)
+const cuePreview = computed(() =>
+  props.deck && previews?.[props.deck].opened ? previews[props.deck] : null
+)
+const dropActionHint = (startSec: number, name: string) =>
+  t(cuePreview.value?.hasDrop(startSec) ? 'deckCues.removeAt' : 'deckCues.addAt', { name })
+
 const handleStructureSectionClick = (startSec: number) => {
+  if (cuePreview.value) {
+    cuePreview.value.toggleDrop(startSec)
+    return
+  }
   if (props.sectionSeekMode === 'seek-play') {
     emit('seek-play', startSec)
     return
@@ -695,19 +710,31 @@ onUnmounted(() => {
       @lostpointercapture="cancelScrubbing"
     >
       <canvas ref="canvasRef" class="overview-waveform__canvas"></canvas>
+      <HorizontalBrowseDropMarkers
+        v-if="cuePreview"
+        :preview="cuePreview"
+        :duration="totalSeconds"
+      />
       <MemoryCueMarkersLayer
         :memory-cues="props.memoryCues || []"
+        :preview-source="cuePreview ? CUE_TEMPLATE_SOURCE : undefined"
+        :offset-px="cuePreview && props.hotCues?.length ? 13 : 0"
+        :clickable="!!cuePreview"
         :visible-duration-sec="totalSeconds"
         show-loop-range
         :anchor="props.markerAnchor || 'top'"
         size="compact"
+        @marker-click="cuePreview?.audition($event.sec)"
       />
       <HotCueMarkersLayer
         :hot-cues="props.hotCues || []"
+        :preview-source="cuePreview ? CUE_TEMPLATE_SOURCE : undefined"
+        :clickable="!!cuePreview"
         :visible-duration-sec="totalSeconds"
         show-loop-range
         :anchor="props.markerAnchor || 'top'"
         size="compact"
+        @marker-click="cuePreview?.audition($event.sec)"
       />
       <div v-if="loopMaskStyle" class="overview-waveform__loop-mask" :style="loopMaskStyle"></div>
       <div
@@ -767,6 +794,7 @@ onUnmounted(() => {
     <PlayerStructureRail
       class="overview-waveform__structure"
       :timeline="phraseTimeline"
+      :action-hint="cuePreview ? dropActionHint : undefined"
       :song="props.song ?? null"
       :current-seconds="props.currentSeconds ?? 0"
       :duration-seconds="totalSeconds"

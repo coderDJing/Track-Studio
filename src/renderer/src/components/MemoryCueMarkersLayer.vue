@@ -11,6 +11,7 @@ import {
 
 const props = defineProps<{
   memoryCues?: ISongMemoryCue[] | null
+  previewSource?: string
   startSec?: number
   visibleDurationSec: number
   showLoopRange?: boolean
@@ -125,6 +126,7 @@ const visibleMarkers = computed(() => {
         props.anchor === 'bottom' ? 'memorycue-marker--bottom' : 'memorycue-marker--top',
         props.size === 'tiny' ? 'is-tiny' : props.size === 'compact' ? 'is-compact' : '',
         marker.source === 'rekordbox' ? 'is-rekordbox' : '',
+        { 'is-preview': props.previewSource && marker.source === props.previewSource },
         { 'is-clickable': props.clickable }
       ]"
       :style="{
@@ -245,5 +247,17 @@ const visibleMarkers = computed(() => {
 
 .memorycue-marker.is-rekordbox {
   filter: saturate(1.06);
+}
+
+.memorycue-marker.is-preview {
+  filter: drop-shadow(0 0 1px var(--waveform-bg));
+  &::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    height: 9px;
+    border-left: 1px dashed var(--memorycue-marker-color);
+  }
 }
 </style>

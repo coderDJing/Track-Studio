@@ -755,6 +755,7 @@ useHorizontalBrowseModeShellHotkeys({
     if (!isEditMode.value) handleDeckCueHotkeyUp(deck)
   },
   onDeckHotCuePress: handleDeckHotCuePress,
+  previewCue: (deck, slot) => waveformStackRef.value?.previewCue(deck, slot),
   isEditMode,
   audioEdit,
   onJumpBar: handleDeckBarJump,
@@ -872,6 +873,7 @@ const waveformStackModel: HorizontalBrowseModeShellWaveformStackModel = {
   bottomDeckUiPlaying,
   audioEdit,
   deckQuantizeEnabled,
+  resolveDeckMarkerPlacementSeconds,
   topDeckWaveformPlaybackActive,
   bottomDeckWaveformPlaybackActive,
   topDeckPlaybackRate,

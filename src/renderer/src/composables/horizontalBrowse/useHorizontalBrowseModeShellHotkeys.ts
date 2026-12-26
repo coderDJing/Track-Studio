@@ -32,6 +32,7 @@ type UseHorizontalBrowseModeShellHotkeysParams = {
   onCueKeyDown: (deck: DeckKey) => boolean
   onCueKeyUp: (deck: DeckKey) => void
   onDeckHotCuePress: (deck: DeckKey, slot: number) => Promise<unknown>
+  previewCue: (deck: DeckKey, slot: number) => boolean | undefined
   isEditMode: Ref<boolean>
   audioEdit: EditHotCueApi
   onJumpBar: (deck: DeckKey, direction: -1 | 1) => void
@@ -68,6 +69,7 @@ export const useHorizontalBrowseModeShellHotkeys = (
   const handleHotCueSlot = (deck: DeckKey, slot: number) => {
     if (!params.resolveDeckSong(deck)) return
     if (params.isEditMode.value && params.audioEdit.saving?.value) return
+    if (params.previewCue(deck, slot)) return
     if (params.isEditMode.value && !params.audioEdit.usbGrid?.active.value && deck === 'top') {
       const existingCue = params.audioEdit.session.hotCues.value.find((item) => item.slot === slot)
       if (!existingCue) {

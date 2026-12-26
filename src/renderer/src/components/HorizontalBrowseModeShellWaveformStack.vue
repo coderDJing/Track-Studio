@@ -2,6 +2,7 @@
 import { computed, inject, onMounted, onUnmounted, provide, reactive, ref } from 'vue'
 import { usbEditGridKey } from '@renderer/composables/horizontalBrowse/usePioneerUsbEditGrid'
 import { cueShiftKey, useCueShift } from '@renderer/composables/horizontalBrowse/useCueShift'
+import { useDeckCuePreviews } from '@renderer/composables/horizontalBrowse/useDeckCuePreview'
 import { resolveHorizontalBrowseSyncedPlaybackLeader } from '@renderer/composables/horizontalBrowse/horizontalBrowseBeatSyncDecks'
 import CueShiftToolbar from './CueShiftToolbar.vue'
 import BubbleBoxTrigger from './bubbleBoxTrigger.vue'
@@ -179,14 +180,23 @@ const topDisplaySong = computed(() => {
     songStructure: model.audioEdit.session.songStructure.value ?? song.songStructure
   }
 })
-const topDisplayHotCues = computed(() =>
-  useLocalEditor.value ? shift.previewHot : model.topDeckSong.value?.hotCues || []
+const previews = useDeckCuePreviews(model, topDisplaySong, () => shift.active)
+const topDisplayHotCues = computed(
+  () =>
+    previews.top.result?.hotCues ??
+    (useLocalEditor.value ? shift.previewHot : model.topDeckSong.value?.hotCues || [])
 )
-const topDisplayMemoryCues = computed(() =>
-  useLocalEditor.value ? shift.previewMemory : model.topDeckSong.value?.memoryCues || []
+const topDisplayMemoryCues = computed(
+  () =>
+    previews.top.result?.memoryCues ??
+    (useLocalEditor.value ? shift.previewMemory : model.topDeckSong.value?.memoryCues || [])
 )
-const bottomDisplayHotCues = computed(() => model.bottomDeckSong.value?.hotCues || [])
-const bottomDisplayMemoryCues = computed(() => model.bottomDeckSong.value?.memoryCues || [])
+const bottomDisplayHotCues = computed(
+  () => previews.bottom.result?.hotCues ?? model.bottomDeckSong.value?.hotCues ?? []
+)
+const bottomDisplayMemoryCues = computed(
+  () => previews.bottom.result?.memoryCues ?? model.bottomDeckSong.value?.memoryCues ?? []
+)
 const topDisplayLoopRange = computed(() =>
   useLocalEditor.value ? model.audioEdit.session.loopRange.value : model.resolveDeckLoopRange('top')
 )
@@ -209,7 +219,8 @@ const gridSaveTooltip = computed(() => {
 })
 
 defineExpose<HorizontalBrowseModeShellWaveformStackExpose>({
-  resolveDetailRef
+  resolveDetailRef,
+  previewCue: (deck, slot) => previews[deck].previewSlot(slot)
 })
 
 onMounted(() => {

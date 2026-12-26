@@ -1,6 +1,7 @@
 export interface IMenu {
   menuName: import('../renderer/src/components/contextMenuIcons').ContextMenuAction
   labelKey?: string
+  cueTemplate?: { id: string; name: string }
   count?: number
   labelPrefixKey?: string
   shortcutKey?: string

@@ -31,6 +31,7 @@ export class LibraryMetadataContractError extends Error {
 // local-only or merged, and a mergeable key must provide an explicit merge function.
 export const LIBRARY_METADATA_CONTRACTS: readonly LibraryMetadataContract[] = [
   { kind: 'prefix', prefix: 'player_tags_v1:', strategy: 'local' },
+  { kind: 'prefix', prefix: 'cue_template_undo_v1:', strategy: 'local' },
   {
     kind: 'exact',
     key: CURATED_ARTIST_LIBRARY_META_KEY,

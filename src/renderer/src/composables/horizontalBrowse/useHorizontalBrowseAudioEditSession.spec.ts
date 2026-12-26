@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type { ISongInfo } from 'src/types/globals'
 import { useHorizontalBrowseAudioEditSession } from './useHorizontalBrowseAudioEditSession'
 
@@ -35,6 +35,61 @@ const createSession = (overrides?: Partial<ISongInfo>) => {
 }
 
 describe('useHorizontalBrowseAudioEditSession', () => {
+  it('keeps the source Cue baseline separate from draft, history and new versions', async () => {
+    const { song, session } = createSession()
+    song.value.hotCues = [{ slot: 2, sec: 5 }]
+    await nextTick()
+    const original = session.readSourceCues()
+    expect(original.hotCues).toMatchObject([{ slot: 2, sec: 5 }])
+    expect(() => structuredClone(original)).not.toThrow()
+    session.setMemoryCue(3)
+    song.value.hotCues = []
+    await nextTick()
+    expect(session.readSourceCues()).toEqual(original)
+    expect(session.undo()).toBe(true)
+    song.value.memoryCues = []
+    await nextTick()
+    expect(session.readSourceCues()).toEqual(original)
+    expect(session.redo()).toBe(true)
+    session.markCheckpoint() // A new version leaves the source untouched.
+    expect(session.readSourceCues()).toEqual(original)
+    session.markSourceCuesSaved({
+      hotCues: session.hotCues.value,
+      memoryCues: session.memoryCues.value
+    })
+    expect(session.undo()).toBe(true)
+    expect(session.readSourceCues().memoryCues).toMatchObject([{ sec: 3 }, { sec: 8 }])
+    song.value.filePath = 'next.wav'
+    await nextTick()
+    expect(session.readSourceCues()).toEqual({ hotCues: [], memoryCues: [] })
+  })
+
+  it('applies the selected hot and memory template cues as one undoable marker edit', () => {
+    const { session } = createSession()
+    const generated = { source: 'frkb-template', sec: 4, isLoop: true, loopEndSec: 6 }
+    const hot = { ...generated, slot: 1, color: '#ffaa55', comment: 'Exit' }
+    const batch = {
+      hotCues: [{ slot: 0, sec: 1 }, hot],
+      memoryCues: [{ sec: 8, comment: 'changed' }, generated]
+    }
+    expect(session.applyCueBatch(batch)).toBe(true)
+    expect(session.applyCueBatch(batch)).toBe(false)
+    expect(session.hotCues.value).toEqual([{ slot: 0, sec: 3 }, hot])
+    expect(session.memoryCues.value).toEqual([generated, { sec: 8 }])
+    expect(session.hasEdits.value).toBe(false)
+    expect(session.isDirty.value).toBe(true)
+    expect(session.undo()).toBe(true)
+    expect(session.hotCues.value).toEqual([{ slot: 0, sec: 3 }])
+    expect(session.memoryCues.value).toEqual([{ sec: 8 }])
+    expect(session.canUndo.value).toBe(false)
+    expect(session.isDirty.value).toBe(false)
+    expect(session.redo()).toBe(true)
+    expect(session.hotCues.value[1]).toEqual(hot)
+    expect(session.memoryCues.value[0]).toEqual(generated)
+    session.markCheckpoint()
+    expect(session.isDirty.value).toBe(false)
+  })
+
   it('shifts every saved cue and loop by the same milliseconds in one undo step', () => {
     const hot = { slot: 3, sec: 0.123, color: '#223344', comment: 'drop' }
     const loop = { sec: 8, isLoop: true, loopEndSec: 9.98, color: '#554433' }

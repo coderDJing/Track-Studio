@@ -153,7 +153,7 @@ export function getLooseSongCacheRoots(
   for (const candidate of candidates) {
     const value = candidate ? String(candidate) : ''
     if (!value) continue
-    let rows: SongCacheRootRow[] = []
+    let rows: SongCacheRootRow[]
     try {
       rows = stmt.all(value)
     } catch {
@@ -173,7 +173,8 @@ export function getLooseSongCacheRoots(
 function getSongCacheRowLoose(
   db: SqliteDatabase,
   listRootCandidates: string[],
-  filePathCandidates: string[]
+  filePathCandidates: string[],
+  strict = false
 ): SongCacheRowHit | null {
   if (!db || listRootCandidates.length === 0 || filePathCandidates.length === 0) return null
   const stmt = db.prepare<SongCacheDbRow>(
@@ -186,7 +187,8 @@ function getSongCacheRowLoose(
       let row: SongCacheDbRow | undefined
       try {
         row = stmt.get(listRoot, filePath)
-      } catch {
+      } catch (error) {
+        if (strict) throw error
         row = undefined
       }
       if (row && row.info_json !== undefined) {
@@ -449,7 +451,8 @@ export async function loadSongCacheAnalysisSources(
 
 export async function loadSongCacheEntry(
   listRoot: string,
-  filePath: string
+  filePath: string,
+  options?: { readOnly?: boolean }
 ): Promise<SongCacheEntry | null | undefined> {
   // 注意：虽然此函数是 async，但 better-sqlite3 是同步驱动，所有数据库操作不会 yield 控制权。
   // 唯一的 await 点是 ensureSongCacheMigrated，它通过 migratedSongRoots 去重后几乎立即返回。
@@ -470,6 +473,22 @@ export async function loadSongCacheEntry(
       : undefined
   const legacyFilePath = resolvedFile.legacyAbs
   try {
+    // A preview must not migrate rows, repair paths or persist a different playlist's
+    // metadata. Match the same playlist/file keys that the write transaction checks.
+    if (options?.readOnly) {
+      const hit = getSongCacheRowLoose(
+        db,
+        legacyListRoot ? [listRootKey, legacyListRoot] : [listRootKey],
+        [fileKey, fileKeyRaw, legacyFilePath].filter((key): key is string => !!key),
+        true
+      )
+      if (!hit) return null
+      const info = parseInfoJson(hit.row.info_json)
+      const size = toNumber(hit.row.size)
+      const mtimeMs = toNumber(hit.row.mtime_ms)
+      if (!info || size === null || mtimeMs === null) return undefined
+      return { info: { ...info, filePath: resolvedFile.abs }, size, mtimeMs }
+    }
     await ensureSongCacheMigrated(db, listRoot)
     let row = db
       .prepare(

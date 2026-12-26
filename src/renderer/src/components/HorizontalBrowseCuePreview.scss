@@ -1,0 +1,252 @@
+.cue-preview {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  gap: 3px;
+  pointer-events: auto;
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+button,
+select {
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  min-width: 0;
+  &:disabled {
+    cursor: default;
+    pointer-events: none;
+  }
+  &:enabled:hover {
+    color: var(--text-bright);
+    background: var(--hover);
+  }
+}
+
+button,
+input,
+select {
+  &:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+}
+
+.tabs {
+  display: flex;
+  height: 17px;
+  flex: none;
+  button {
+    flex: 1;
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--text-weak);
+    border-bottom: 1px solid var(--border);
+  }
+  [aria-pressed='true'] {
+    color: var(--text-bright);
+    border-color: var(--accent);
+  }
+}
+
+.cue-list,
+.drop-list {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+  overscroll-behavior: contain;
+}
+
+.drop-list {
+  max-height: 51px;
+  flex: none;
+  border-bottom: 1px solid var(--border);
+}
+.empty {
+  display: block;
+  color: var(--text-weak);
+  text-align: center;
+  line-height: 17px;
+}
+.drop {
+  display: flex;
+  height: 17px;
+  align-items: stretch;
+}
+.jump {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  color: var(--accent-text);
+  span:last-child {
+    color: var(--text);
+  }
+}
+.remove button {
+  width: 18px;
+  height: 100%;
+  font-size: 13px;
+  &:hover {
+    color: var(--danger-text);
+  }
+}
+
+.cue-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--shell-panel);
+}
+.candidate {
+  display: flex;
+  flex: 1 0 16px;
+  max-height: 23px;
+  align-items: stretch;
+  color: var(--text-weak);
+  min-width: 0;
+  & + & {
+    border-top: 1px solid var(--border);
+  }
+  &.is-checked,
+  &.is-saved {
+    color: var(--text-bright);
+  }
+}
+.row-anchor {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+.listen {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  padding: 0 2px;
+  gap: 4px;
+}
+.badge {
+  box-sizing: border-box;
+  width: 18px;
+  flex: none;
+  border-radius: 2px;
+  font-size: 9px;
+  line-height: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+.is-checked .badge {
+  line-height: 11px;
+  color: color-mix(in srgb, var(--marker) 53%, var(--text-bright));
+  border: 1px dashed color-mix(in srgb, var(--marker) 75%, var(--text-bright));
+  background: color-mix(in srgb, var(--marker) 12%, var(--shell-panel));
+}
+.is-saved .badge {
+  color: var(--shell-cue-label-text);
+  background: color-mix(in srgb, var(--marker) 72%, var(--shell-cue-label-mix));
+}
+.time {
+  flex: none;
+  min-width: 48px;
+  white-space: nowrap;
+}
+.name,
+.reason,
+.error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name {
+  flex: 1;
+  color: var(--text-weak);
+  text-align: right;
+}
+.reason,
+.backup {
+  color: color-mix(in srgb, var(--warning-text) 64%, var(--text-bright));
+}
+.backup,
+.loop {
+  white-space: nowrap;
+  flex: none;
+}
+.loop {
+  font-size: 12px;
+}
+.end {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  flex: none;
+  input {
+    margin: 0;
+    width: 12px;
+    height: 12px;
+    cursor: pointer;
+    accent-color: var(--accent);
+  }
+  svg {
+    fill: none;
+    stroke: var(--text-weak);
+    stroke-width: 1.5;
+  }
+}
+label.end {
+  cursor: pointer;
+}
+.error {
+  color: var(--danger-text);
+  flex: none;
+  line-height: 16px;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px 36px 17px;
+  gap: 2px;
+  height: 21px;
+  border-top: 1px solid var(--border);
+  padding-top: 3px;
+  flex: none;
+  button,
+  select {
+    height: 100%;
+    width: 100%;
+    border-radius: 2px;
+    font-size: 10.5px;
+    &:disabled {
+      opacity: 0.55;
+    }
+  }
+  select {
+    text-overflow: ellipsis;
+    background: var(--vscode-input-bg);
+    color: var(--text);
+  }
+  .add {
+    color: var(--accent-text);
+  }
+  .apply {
+    background: var(--accent);
+    color: var(--shell-active-control-text);
+    &:enabled:hover {
+      background: color-mix(in srgb, var(--accent) 85%, var(--shell-cue-label-mix));
+    }
+  }
+  .close {
+    font-size: 13px;
+  }
+}

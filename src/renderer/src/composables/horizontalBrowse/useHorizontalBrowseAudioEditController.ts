@@ -27,6 +27,7 @@ import emitter from '@renderer/utils/mitt'
 
 type AudioCommitResult = {
   outputFilePath: string
+  overwritten: boolean
   originalSnapshotPath?: string
   outputKey?: string
 }
@@ -515,8 +516,13 @@ export const useHorizontalBrowseAudioEditController = (
       const result: AudioCommitResult =
         pendingGridWrite?.signature === signature
           ? pendingGridWrite.audio
-          : await window.electron.ipcRenderer.invoke('song-edit:commit', commitPayload)
+          : await window.electron.ipcRenderer.invoke('song-edit:commit', {
+              ...commitPayload,
+              beforeCues: session.readSourceCues()
+            })
       if (!result?.outputFilePath) throw new Error('Missing audio output path for grid save')
+      // The Cue write is already durable even if the subsequent grid write fails.
+      if (result.overwritten) session.markSourceCuesSaved(commitPayload)
       if (result.originalSnapshotPath) {
         sourceSnapshot.value = {
           path: result.originalSnapshotPath,
@@ -567,7 +573,11 @@ export const useHorizontalBrowseAudioEditController = (
           writeAudioEditSaveErrorLog('音频编辑保存失败后恢复原曲目失败', reloadError)
         }
       }
-      saveError.value = t('audioEdit.saveFailed')
+      saveError.value = t(
+        String(error).includes('SONG_EDIT_CUE_CONFLICT')
+          ? 'audioEdit.cueConflict'
+          : 'audioEdit.saveFailed'
+      )
       cancelPendingLeave()
     } finally {
       saving.value = false
@@ -878,6 +888,13 @@ export const useHorizontalBrowseAudioEditController = (
     loopMinus: () => runMutation(() => session.adjustLoopCount(-1), t('audioEdit.loopAdjusted')),
     loopPlus: () => runMutation(() => session.adjustLoopCount(1), t('audioEdit.loopAdjusted')),
     clearSelection,
+    applyCueBatch: (batch: Parameters<typeof session.applyCueBatch>[0]) => {
+      if (!enabled.value || saving.value || saveOpen.value || leaveOpen.value) return false
+      if (!session.applyCueBatch(batch)) return false
+      saveError.value = ''
+      showNotice(t('deckCues.appliedToEdit'))
+      return true
+    },
     setHotCue: (slot: number) => runMarkerMutation(() => session.setHotCue(slot)),
     deleteHotCue: (slot: number) => runMarkerMutation(() => session.deleteHotCue(slot)),
     setMemoryCue: () => runMarkerMutation(() => session.setMemoryCue()),
