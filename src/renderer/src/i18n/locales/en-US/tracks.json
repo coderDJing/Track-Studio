@@ -14,6 +14,7 @@
     "energyRhythmGroup": "Rhythm and danceability",
     "energyDynamicsGroup": "Structure and dynamics",
     "transferFailed": "Could not complete the transfer of {name}.",
+    "movedToPlaylist": "Moved to “{name}”",
     "removeFromAudition": "Remove from audition list",
     "removeAboveFromAudition": "Remove tracks above from audition list",
     "recycleOriginal": "Move original files to the recycle bin",

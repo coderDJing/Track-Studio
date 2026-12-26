@@ -58,6 +58,7 @@ function mountHotkeys() {
     nextSong: vi.fn(),
     delSong: vi.fn(),
     moveToListLibrary: vi.fn(),
+    quickMoveToCurated: vi.fn(),
     moveToLikeLibrary: vi.fn()
   }
   const state = {
@@ -253,6 +254,41 @@ describe('主窗口播放快捷键与控件焦点', () => {
     emitter.emit('waveform-preview:state', { active: false })
     jump()
     expect(browser.jumpSection.mock.calls).toEqual([[1]])
+  })
+
+  it('浏览模式 Shift+E 只移动一次，输入、按住、预听和选歌期间不移动', () => {
+    const { runtime, state, browser, fire, actions } = keys
+    runtime.mainWindowBrowseMode = 'browser'
+    const press = (target = button, init: Partial<KeyboardEvent> = {}) =>
+      fire('keydown', target, 'KeyE', { shiftKey: true, key: 'E', ...init })
+    expect(press()).toBe(true)
+    press(button, { repeat: true })
+    press(button, { shiftKey: false })
+    press(button, { ctrlKey: true })
+    press(button, { altKey: true })
+    press(button, { isComposing: true })
+    for (const control of [search, cart, slider]) expect(press(control)).toBe(false)
+    state.selectSongListDialogShow.value = true
+    press()
+    state.selectSongListDialogShow.value = false
+    state.hotkeysEnabled.value = false
+    press()
+    state.hotkeysEnabled.value = true
+    state.waveformShow.value = false
+    press()
+    state.waveformShow.value = true
+    emitter.emit('waveform-preview:state', {
+      active: true,
+      song: { filePath: 'preview.mp3' },
+      sourceLibraryName: 'FilterLibrary',
+      sourceSongListUUID: 'preview-list'
+    })
+    press()
+    emitter.emit('waveform-preview:state', { active: false })
+    runtime.mainWindowBrowseMode = 'horizontal'
+    press()
+    expect(actions.onMoveToCurated).toHaveBeenCalledWith('bottom')
+    expect(browser.quickMoveToCurated).toHaveBeenCalledOnce()
   })
 
   it('双轨和编辑模式继续自行处理 Shift 组合键', () => {

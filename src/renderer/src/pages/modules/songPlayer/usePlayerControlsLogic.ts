@@ -641,16 +641,16 @@ export function usePlayerControlsLogic({
     openSongMoveDialog('MixtapeLibrary', song)
   }
 
-  // 这个函数在 usePlayerControlsLogic 内部使用，不需要导出
   const handleMoveSong = async (
     targetListUuid: string,
-    remote?: {
+    direct?: {
       libraryName: LibraryTransferTarget
       actionMode: LibraryTransferActionMode
+      notifyOnMove?: boolean
     }
   ) => {
-    const capturedSongToMove = !remote ? songToMoveRef.value : null
-    if (!remote) {
+    const capturedSongToMove = direct ? null : songToMoveRef.value
+    if (!direct) {
       selectSongListDialogShow.value = false
       songToMoveRef.value = null
     }
@@ -659,22 +659,21 @@ export function usePlayerControlsLogic({
     }
 
     // 使用存储的歌曲信息或当前播放的歌曲
-    const moveContext =
-      !remote && capturedSongToMove && capturedSongToMove.song
-        ? capturedSongToMove
-        : runtime.playingData.playingSong
-          ? {
-              song: runtime.playingData.playingSong,
-              sourceListUuid: String(runtime.playingData.playingSongListUUID || ''),
-              actionMode:
-                remote?.actionMode === 'copy'
-                  ? 'copy'
-                  : resolveLibraryTransferActionModeForPlayback(
-                      runtime.playingData.playingSongListUUID,
-                      runtime.playingData.playingSong
-                    )
-            }
-          : null
+    const moveContext = capturedSongToMove?.song
+      ? capturedSongToMove
+      : runtime.playingData.playingSong
+        ? {
+            song: runtime.playingData.playingSong,
+            sourceListUuid: String(runtime.playingData.playingSongListUUID || ''),
+            actionMode:
+              direct?.actionMode === 'copy'
+                ? 'copy'
+                : resolveLibraryTransferActionModeForPlayback(
+                    runtime.playingData.playingSongListUUID,
+                    runtime.playingData.playingSong
+                  )
+          }
+        : null
     if (!moveContext) {
       return
     }
@@ -690,7 +689,7 @@ export function usePlayerControlsLogic({
     const sourceNode = libraryUtils.getLibraryTreeByUUID(effectiveSourceUuid)
     const isSetTarget =
       targetNode?.type === 'setList' ||
-      (remote?.libraryName ?? selectSongListDialogLibraryName.value) === 'SetLibrary'
+      (direct?.libraryName ?? selectSongListDialogLibraryName.value) === 'SetLibrary'
     const isMixtapeTarget = targetNode?.type === 'mixtapeList'
     if (
       isSetTarget &&
@@ -1007,6 +1006,11 @@ export function usePlayerControlsLogic({
       emitter.emit('playlistContentChanged', {
         uuids: resolvePlaybackChangedPlaylistUuids(sourceListUuid, sourceSong, [targetListUuid])
       })
+      if (direct?.notifyOnMove && targetNode) {
+        emitter.emit('songsArea/clipboardHint', {
+          message: t('tracks.movedToPlaylist', { name: targetNode.dirName })
+        })
+      }
 
       // 广播删除（从源列表移除当前播放歌曲），确保 songsArea 能同步剔除并重建
       try {

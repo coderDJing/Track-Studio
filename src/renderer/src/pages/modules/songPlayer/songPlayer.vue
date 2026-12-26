@@ -33,6 +33,7 @@ import PlayerCoverSlot from './PlayerCoverSlot.vue'
 import PlayerSongInfoCard from './PlayerSongInfoCard.vue'
 import PlayerStructureRail from './PlayerStructureRail.vue'
 import { usePlayerHotkeys } from './usePlayerHotkeys'
+import { createQuickCuratedMove } from './quickCuratedMove'
 import { usePlayerControlsLogic } from './usePlayerControlsLogic'
 import { useCover } from './useCover'
 import { useWaveform } from './useWaveform'
@@ -539,6 +540,11 @@ const hotkeyActions = {
   delSong: playerActions.delSong,
   moveToListLibrary: playerActions.moveToListLibrary,
   moveToLikeLibrary: playerActions.moveToLikeLibrary,
+  quickMoveToCurated: createQuickCuratedMove(
+    runtime,
+    playerActions,
+    () => waveformShow.value && !previewHotkeysActive.value && !selectSongListDialogShow.value
+  ),
   togglePlayPause: handleUserTogglePlayPause,
   togglePlaybackRange,
   seekToPercent: handleSeekToPercent,

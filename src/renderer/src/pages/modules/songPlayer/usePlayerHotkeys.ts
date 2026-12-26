@@ -30,6 +30,7 @@ interface PlayerActions {
   delSong: () => void | Promise<unknown> // 支持返回 Promise 以精确维持删除防重入锁
   moveToListLibrary: () => void
   moveToLikeLibrary: () => void
+  quickMoveToCurated?: () => void
   seekToPercent: (percent: number) => void
   volumeUp: () => void
   volumeDown: () => void
@@ -155,6 +156,15 @@ export function usePlayerHotkeys(
       case 'Shift+KeyD':
       case 'Shift+ArrowRight':
         action = () => actions.jumpSection(1)
+        break
+      case 'Shift+KeyE':
+        if (
+          !actions.quickMoveToCurated ||
+          isPlaybackInputTarget(event.target) ||
+          !localPlayerActionsAllowed(runtime.playingData.playingSong)
+        )
+          return
+        action = actions.quickMoveToCurated
         break
       case 'Shift+KeyA':
       case 'Shift+ArrowLeft':
@@ -294,7 +304,7 @@ export function usePlayerHotkeys(
     })
 
     hotkeys('e', scope, (event) => {
-      if (skipLibraryAction(event)) return
+      if (event.shiftKey || skipLibraryAction(event)) return
       event.preventDefault()
       if (event.repeat) return
       if (isCloudListActive()) {

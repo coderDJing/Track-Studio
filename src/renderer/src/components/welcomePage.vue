@@ -171,6 +171,11 @@ const browserShortcutRows = computed<Array<ShortcutRow & { featured?: boolean }>
     keys: ['Q / E']
   },
   {
+    title: t('player.quickMoveToLastCurated'),
+    keys: ['Shift', 'E'],
+    hint: t('player.quickMoveFromFilter')
+  },
+  {
     title: t('common.delete'),
     keys: ['F'],
     hint: '( Delete )'

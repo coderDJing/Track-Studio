@@ -188,6 +188,33 @@ it('persists a new SET as the requested UUID before returning success', async ()
   expect((await fs.stat(path.join(root, setPath))).isDirectory()).toBe(true)
 })
 
+it('checks playlist identity on disk and keeps UUID-only directory checks SET-specific', async () => {
+  const { registerLibraryMaintenanceHandlers } =
+    await import('../../ipc/libraryMaintenanceHandlers')
+  registerLibraryMaintenanceHandlers()
+  const exists = ipcHandlers.get('dirPathExists')!
+  const playlistPath = 'library/CuratedLibrary/Weekend'
+  await writeSong('CuratedLibrary/Weekend/track.mp3')
+  await syncLibraryTreeFromDisk(root)
+  const playlist = loadLibraryNodes()?.find((node) => node.dirName === 'Weekend')
+  if (!playlist) throw new Error('curated playlist missing')
+  const setPath = await createSet('listening-set')
+
+  expect(await exists({}, playlistPath)).toBe(true)
+  expect(await exists({}, setPath, 'listening-set')).toBe(true)
+  expect(await exists({}, setPath, 'listening-set', 'songList')).toBe(false)
+  expect(await exists({}, playlistPath, playlist.uuid)).toBe(false)
+  expect(await exists({}, playlistPath, undefined, 'songList')).toBe(false)
+  expect(await exists({}, playlistPath, 'old-uuid', 'songList')).toBe(false)
+  expect(await exists({}, playlistPath, playlist.uuid, 'songList')).toBe(true)
+
+  const directory = path.join(root, playlistPath)
+  await fs.rename(directory, directory + '-moved')
+  expect(await exists({}, playlistPath, playlist.uuid, 'songList')).toBe(false)
+  await fs.writeFile(directory, 'not a directory')
+  expect(await exists({}, playlistPath, playlist.uuid, 'songList')).toBe(false)
+})
+
 describe('deleting SET library nodes', () => {
   it.each([
     { type: 'delete', hasStoredAudio: false },

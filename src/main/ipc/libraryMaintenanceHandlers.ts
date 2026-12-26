@@ -983,22 +983,33 @@ export function registerLibraryMaintenanceHandlers() {
     }
   })
 
-  ipcMain.handle('dirPathExists', async (_e, targetPath: string, expectedSetUuid?: string) => {
-    try {
-      const { mappedPath, absPath } = resolveLibraryPath(targetPath)
-      if (expectedSetUuid !== undefined) {
-        const stats = await fs.stat(absPath)
+  ipcMain.handle(
+    'dirPathExists',
+    async (
+      _e,
+      targetPath: string,
+      expectedUuid?: string,
+      expectedType?: 'setList' | 'songList'
+    ) => {
+      try {
+        const { mappedPath, absPath } = resolveLibraryPath(targetPath)
+        if (expectedUuid !== undefined || expectedType !== undefined) {
+          // 只传 UUID 的旧调用始终校验 SET 歌单。
+          const type = expectedType === undefined ? 'setList' : expectedType
+          if (!expectedUuid || (type !== 'setList' && type !== 'songList')) return false
+          const stats = await fs.stat(absPath)
+          const node = findLibraryNodeByPath(mappedPath)
+          return stats.isDirectory() && node?.nodeType === type && node.uuid === expectedUuid
+        }
+        if (!(await fs.pathExists(absPath))) return false
         const node = findLibraryNodeByPath(mappedPath)
-        return stats.isDirectory() && node?.nodeType === 'setList' && node.uuid === expectedSetUuid
+        const validTypes = ['root', 'library', 'dir', 'songList', 'mixtapeList', 'setList']
+        return !!(node && validTypes.includes(node.nodeType))
+      } catch {
+        return false
       }
-      if (!(await fs.pathExists(absPath))) return false
-      const node = findLibraryNodeByPath(mappedPath)
-      const validTypes = ['root', 'library', 'dir', 'songList', 'mixtapeList', 'setList']
-      return !!(node && validTypes.includes(node.nodeType))
-    } catch {
-      return false
     }
-  })
+  )
 
   ipcMain.handle('library:clear-dirty-data', async () => {
     assertLibraryMergeMutationAllowed()

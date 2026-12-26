@@ -2,6 +2,7 @@
 import { usePlayerMediaSession } from './usePlayerMediaSession'
 import { localPlayerActionsAllowed } from '@renderer/utils/activeSongListContext'
 import { usePlayerTransportButtons } from './usePlayerTransportButtons'
+import { resolveQuickCuratedMove } from '@renderer/pages/modules/songPlayer/quickCuratedMove'
 import { sectionJumpShortcuts } from '@renderer/pages/modules/songPlayer/sectionJumpShortcuts'
 import { useAnchoredMenuPopover } from '@renderer/composables/useAnchoredMenuPopover'
 
@@ -207,6 +208,18 @@ const nextSectionShortcut = computed(() =>
 const nextSongRef = useTemplateRef('nextSongRef')
 const moreButtonRef = useTemplateRef<HTMLButtonElement>('moreButtonRef')
 const moreMenuRef = useTemplateRef<HTMLDivElement>('moreMenuRef')
+const moveToCuratedRef = useTemplateRef<HTMLButtonElement>('moveToCuratedRef')
+const quickMoveShortcut = computed(() => {
+  if (props.variant !== 'main' || !moreMenuShow.value) return
+  const move = resolveQuickCuratedMove(runtime)
+  if (!move) return
+  return {
+    title: move.target
+      ? t('player.quickMoveToNamedPlaylist', { name: move.target.name })
+      : t('player.quickMoveChooseFirst'),
+    shortcut: 'Shift+E'
+  }
+})
 const miniWindowRef = useTemplateRef<HTMLButtonElement>('miniWindowRef')
 
 const handleTransportButtonKeydown = (
@@ -915,6 +928,7 @@ const hasNext = computed(() =>
             </button>
             <button
               v-if="!isReadOnlyPlaybackSource && !isStreamOnlySong"
+              ref="moveToCuratedRef"
               type="button"
               role="menuitem"
               class="menuButton"
@@ -925,6 +939,14 @@ const hasNext = computed(() =>
                 <span class="shortcut-icon" aria-hidden="true"></span><span>E</span>
               </span>
             </button>
+            <bubbleBox
+              v-if="quickMoveShortcut"
+              :dom="moveToCuratedRef"
+              :offset="18"
+              :title="t('library.moveToCurated')"
+              shortcut="E"
+              :secondary-shortcut="quickMoveShortcut"
+            />
             <button type="button" role="menuitem" class="menuButton" @click="copyToListLibrary()">
               <span>{{ t('library.copyToFilter') }}</span>
               <span v-if="isReadOnlyPlaybackSource" class="shortcut">
