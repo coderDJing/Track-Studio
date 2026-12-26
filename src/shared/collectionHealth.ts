@@ -1,12 +1,33 @@
 import type { CueSet } from './duplicateCueMerge'
 import type { ISongInfo } from '../types/globals'
 import type { TrackMetadataRevision } from './trackMetadataEdit'
+import type { AudioQualityDetectionResult } from './audioQualityDetection'
+
+/** 体检和副本对比只传检测摘要；频谱在打开单曲时按需读取。 */
+export type CollectionHealthQuality = Pick<
+  AudioQualityDetectionResult,
+  'overall' | 'checks' | 'cutoffHz'
+>
+
+export type AudioQualityUpdate = {
+  filePath: string
+  quality: CollectionHealthQuality | null
+}
+export const AUDIO_QUALITY_QUERY_LIMIT = 256
+
+export type CollectionHealthQualityRequest = {
+  requestId: number
+  action: 'start' | 'cancel' | 'recheck' | 'snapshot'
+  /** 未指定时为当前库，指定时只接受本次体检内的曲目。 */
+  tracks?: CollectionHealthTrackRef[]
+}
 
 export type CollectionHealthCorruptReason =
   'unreadable' | 'empty' | 'badHeader' | 'decodeFailed' | 'truncated' | 'checksumFailed'
 
 export type CollectionHealthCheck =
   | 'lowBitrate'
+  | 'quality'
   | 'corrupt'
   | 'noCover'
   | 'albumTags'
@@ -16,6 +37,7 @@ export type CollectionHealthCheck =
 
 export const COLLECTION_HEALTH_CHECKS: CollectionHealthCheck[] = [
   'lowBitrate',
+  'quality',
   'corrupt',
   'noCover',
   'albumTags',
@@ -28,6 +50,8 @@ export type CollectionHealthCheckStatus = 'ready' | 'working' | 'waiting-idle' |
 
 export type CollectionHealthTrackHit = {
   kind: 'track'
+  quality?: CollectionHealthQuality
+  qualityFailed?: boolean
   listRoot: string
   filePath: string
   fileName: string
@@ -106,6 +130,8 @@ export type CollectionHealthUnifyGenreRequest = {
 
 export type CollectionHealthDuplicateTrack = {
   cues: CueSet | null
+  quality?: CollectionHealthQuality
+  qualityFailed?: boolean
   listRoot: string
   filePath: string
   fileName: string
@@ -129,12 +155,15 @@ export type CollectionHealthDuplicateGroup = {
   groupId: string
   tracks: CollectionHealthDuplicateTrack[]
   confidence: CollectionHealthDuplicateConfidence
+  fingerprintVariant?: boolean
   /** 组内可解析时长的极差（秒）。有曲目缺时长时为 null，并降为 likely。 */
   durationSpreadSeconds: number | null
 }
 
 export type CollectionHealthCheckResult = {
   status: CollectionHealthCheckStatus
+  /** 本轮实际需要分析的曲目数，区别于全库已完成数量。 */
+  qualityProgress?: { done: number; total: number }
   hitCount: number
   ignoredCount: number
   trackHits: CollectionHealthTrackHit[]
@@ -156,6 +185,67 @@ export type CollectionHealthSnapshot = {
   lowBitrateThresholdKbps: number
   scannedAtMs: number
   checks: Record<CollectionHealthCheck, CollectionHealthCheckResult>
+  /** 仅同一会话内的连续进度事件使用。首次和动作响应总是完整快照。 */
+  qualityDelta?: { from: number; indices: number[] }
+}
+
+/** 体检进度频繁发布；数千条已完成的质量结果不需要随着封面/完整性进度反复跨进程复制。 */
+export function compactQualitySnapshot(
+  previous: CollectionHealthSnapshot | null,
+  next: CollectionHealthSnapshot
+): CollectionHealthSnapshot {
+  const quality = next.checks.quality
+  if (
+    !previous ||
+    previous.requestId !== next.requestId ||
+    previous.revision === undefined ||
+    previous.clientToken !== next.clientToken ||
+    quality.trackHits.length < 100
+  )
+    return next
+  const old = previous.checks.quality.trackHits
+  if (
+    old.length > quality.trackHits.length ||
+    (previous.checks.quality.status === 'working' && quality.status !== 'working')
+  )
+    return next
+  const indices: number[] = []
+  const trackHits: CollectionHealthTrackHit[] = []
+  if (quality.trackHits !== old) {
+    for (const [index, row] of quality.trackHits.entries()) {
+      if (old[index] === row) continue
+      indices.push(index)
+      trackHits.push(row)
+    }
+  }
+  if (indices.length === quality.trackHits.length) return next
+  return {
+    ...next,
+    qualityDelta: { from: previous.revision, indices },
+    checks: { ...next.checks, quality: { ...quality, trackHits } }
+  }
+}
+
+export function mergeQualitySnapshot(
+  previous: CollectionHealthSnapshot | null,
+  next: CollectionHealthSnapshot
+): CollectionHealthSnapshot {
+  if (!next.qualityDelta) return next
+  const { qualityDelta, ...snapshot } = next
+  if (
+    !previous ||
+    previous.requestId !== next.requestId ||
+    previous.revision !== qualityDelta.from
+  ) {
+    throw new Error('Missing collection health snapshot')
+  }
+  const old = previous.checks.quality.trackHits
+  const trackHits = qualityDelta.indices.length ? old.slice() : old
+  const quality = next.checks.quality
+  qualityDelta.indices.forEach((index, i) => {
+    trackHits[index] = quality.trackHits[i]
+  })
+  return { ...snapshot, checks: { ...next.checks, quality: { ...quality, trackHits } } }
 }
 
 export type CollectionHealthStartRequest = {

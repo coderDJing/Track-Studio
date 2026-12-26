@@ -9,7 +9,9 @@ import type { ISongHotCue, ISongMemoryCue } from 'src/types/globals'
 import { formatSongMemoryCueTime } from '@shared/memoryCues'
 import { resolveSongHotCueLabel } from '@shared/hotCues'
 import {
+  cueAudioPosition,
   cuePreviewBlocked,
+  hasCueShifts,
   planDuplicateCues,
   type CueChoices,
   type CueConflict
@@ -23,6 +25,11 @@ const discard = ref(false)
 const group = computed(() => props.review.groups[0])
 const plan = computed(() => planDuplicateCues(group.value?.members ?? [], choices.value))
 const blocked = computed(() => !!group.value && cuePreviewBlocked(group.value))
+const shifted = computed(() => !!group.value && hasCueShifts(group.value))
+const heldForShift = computed(() => props.review.groups.filter(hasCueShifts).length)
+const adjustments = computed(
+  () => group.value?.members.filter((m) => m.shiftMs || m.alignmentError) ?? []
+)
 const eligible = computed(() => props.review.groups.filter(readyForBatch))
 const recycleCount = computed(() => eligible.value.reduce((n, g) => n + g.members.length - 1, 0))
 const toCopy = computed(() =>
@@ -50,16 +57,22 @@ const caption = computed(() => {
   if (props.review.batch)
     return t('collectionHealth.cues.mergeCount', { count: eligible.value.length })
   if (discard.value) return t('collectionHealth.cues.skipApply')
+  if (
+    shifted.value &&
+    plan.value.additions.some((a) => group.value.members[a.point.member].shiftMs)
+  ) {
+    return t('collectionHealth.copyQuality.moveAndMerge')
+  }
   return t(
     plan.value.additions.length ? 'collectionHealth.cues.copyApply' : 'collectionHealth.cues.apply'
   )
 })
-function describe(c: ISongHotCue | ISongMemoryCue) {
+function describe(c: ISongHotCue | ISongMemoryCue, member = group.value.members[0]) {
+  const { sec, loopEndSec } = cueAudioPosition(c, member.timeBasisSec)
   const kind = 'slot' in c ? 'Hot Cue ' + resolveSongHotCueLabel(c.slot) : 'Memory Cue'
   return [
     kind,
-    formatSongMemoryCueTime(c.sec) +
-      (c.isLoop ? ' → ' + formatSongMemoryCueTime(c.loopEndSec) : ''),
+    formatSongMemoryCueTime(sec) + (c.isLoop ? ' → ' + formatSongMemoryCueTime(loopEndSec) : ''),
     'slot' in c && c.label !== resolveSongHotCueLabel(c.slot) && c.label,
     c.comment,
     c.colorName || c.color || (c.colorIndex != null ? '#' + c.colorIndex : ''),
@@ -89,7 +102,9 @@ function choose(id: string, value: string) {
 <template>
   <section
     class="cue-review"
-    :class="{ compact: review.batch || (!plan.conflicts.length && !plan.additions.length) }"
+    :class="{
+      compact: review.batch || (!shifted && !plan.conflicts.length && !plan.additions.length)
+    }"
   >
     <div class="review-scroll">
       <template v-if="review.batch">
@@ -120,6 +135,9 @@ function choose(id: string, value: string) {
         </div>
         <details v-if="held.length" class="batch-roster" open>
           <summary>{{ t('collectionHealth.batchHoldTitle') }}</summary>
+          <p v-if="heldForShift" class="cue-warning">
+            {{ t('collectionHealth.copyQuality.held', { count: heldForShift }) }}
+          </p>
           <p v-for="p in held" :key="p">{{ p }}</p>
         </details>
         <details v-if="eligible.length" class="batch-roster">
@@ -146,6 +164,29 @@ function choose(id: string, value: string) {
             >
           </div>
         </header>
+        <div v-if="adjustments.length" class="adjustments" role="status">
+          <div v-for="file in adjustments" :key="file.filePath" class="adjustment">
+            <BubbleBoxTrigger tag="span" class="path" :title="file.filePath" :max-width="520">{{
+              file.fileName
+            }}</BubbleBoxTrigger>
+            <strong v-if="file.alignmentError" class="cue-warning">{{
+              t('collectionHealth.copyQuality.error.' + file.alignmentError)
+            }}</strong>
+            <strong v-else-if="file.shiftMs">{{
+              t(
+                file.shiftMs > 0
+                  ? 'collectionHealth.copyQuality.later'
+                  : 'collectionHealth.copyQuality.earlier',
+                {
+                  ms: Math.abs(file.shiftMs)
+                }
+              )
+            }}</strong>
+          </div>
+          <small v-if="shifted && !blocked">{{
+            t('collectionHealth.copyQuality.shiftNote')
+          }}</small>
+        </div>
         <div v-if="blocked" class="merge-notice warning" role="status">
           <strong>{{ t('collectionHealth.blocked') }}</strong>
           <p class="cue-warning">
@@ -213,14 +254,17 @@ function choose(id: string, value: string) {
               <strong>{{ m.filePath }}</strong>
               <p v-if="!m.cues">{{ t('collectionHealth.cues.unknown') }}</p>
               <p
-                v-for="(cue, i) in [...(m.cues?.hotCues ?? []), ...(m.cues?.memoryCues ?? [])]"
+                v-for="(cue, i) in [
+                  ...(m.originalCues?.hotCues ?? m.cues?.hotCues ?? []),
+                  ...(m.originalCues?.memoryCues ?? m.cues?.memoryCues ?? [])
+                ]"
                 :key="i"
               >
-                {{ describe(cue) }}
+                {{ describe(cue, m) }}
               </p>
             </div>
           </details>
-          <SingleCheckbox class="discard-choice" v-model="discard" :disabled="busy">{{
+          <SingleCheckbox v-model="discard" class="discard-choice" :disabled="busy">{{
             t('collectionHealth.cues.allowSkip')
           }}</SingleCheckbox>
         </template>
@@ -320,6 +364,30 @@ function choose(id: string, value: string) {
 .merge-notice.warning {
   border-color: var(--warning-text);
 }
+.adjustments {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--bg);
+  font-size: 12px;
+  display: grid;
+  gap: 5px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.adjustment {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.adjustment strong:not(.cue-warning) {
+  color: var(--accent-text);
+}
+.adjustments small {
+  color: var(--text-secondary);
+  font-size: inherit;
+}
 .merge-notice p {
   font-size: 12px;
   margin: 4px 0 0;
@@ -332,7 +400,7 @@ function choose(id: string, value: string) {
   margin: 10px 0;
 }
 .cue-warning {
-  color: var(--warning-text);
+  color: color-mix(in srgb, var(--warning-text) 64%, var(--text-bright));
   line-height: 1.6;
 }
 .review-scroll {

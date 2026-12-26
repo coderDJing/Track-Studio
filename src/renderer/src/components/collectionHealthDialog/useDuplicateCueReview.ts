@@ -6,6 +6,7 @@ import type {
 } from '@shared/collectionHealth'
 import {
   cuePreviewBlocked,
+  hasCueShifts,
   planDuplicateCues,
   type CueChoices,
   type CuePreview
@@ -22,7 +23,7 @@ export type DuplicateReview = {
   requestId: number
 }
 export const readyForBatch = (g: CuePreview) =>
-  !cuePreviewBlocked(g) && !planDuplicateCues(g.members).unresolved
+  !cuePreviewBlocked(g) && !hasCueShifts(g) && !planDuplicateCues(g.members).unresolved
 
 export function useDuplicateCueReview(
   requestId: Readonly<Ref<number>>,
@@ -105,6 +106,12 @@ export function useDuplicateCueReview(
         failurePaths = unavailable
       } else {
         opener = nextOpener
+        if (batch) {
+          heldGroups.value = [
+            ...unavailable,
+            ...groups.filter((g) => !readyForBatch(g)).map((g) => g.members[0].filePath)
+          ]
+        }
         review.value = { groups, batch, unavailable, requestId: id }
       }
     } finally {

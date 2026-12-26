@@ -6,13 +6,14 @@ import type {
   CollectionHealthTrackHit
 } from '../../../shared/collectionHealth'
 import type { LibraryTrack } from './libraryTracks'
+import { mainFilePathKey } from '../../filePathComparison'
 import { ignoreKey } from './store'
 
 export const DEFAULT_LOW_BITRATE_KBPS = 192
 
 /** UI 动作回传的曲目引用按“歌单根 + 绝对路径”定位，避免渲染层接触缓存键。 */
 export const trackRefKey = (listRoot: string, absFilePath: string): string =>
-  `${listRoot.replace(/\\/g, '/').toLowerCase()}\u0000${absFilePath.replace(/\\/g, '/').toLowerCase()}`
+  `${mainFilePathKey(listRoot)}\u0000${mainFilePathKey(absFilePath)}`
 
 export const trackRuntimeKey = (track: LibraryTrack): string =>
   trackRefKey(track.listRoot, track.absFilePath)

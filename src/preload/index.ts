@@ -247,6 +247,7 @@ const exactListenChannels = new Set([
   'optional-component:state',
   'audio:bpm-fix:updated',
   'audio:bpm-fix:files-changed',
+  'audio:quality:changed',
   'addSongFingerprintFinished',
   'analysis-runtime-download-state',
   'app-update:state',

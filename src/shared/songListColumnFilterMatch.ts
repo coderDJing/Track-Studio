@@ -1,4 +1,5 @@
 import type { ISongInfo, ISongsAreaColumn } from '../types/globals'
+import type { CollectionHealthQuality } from './collectionHealth'
 import { normalizeCamelotKey, parseSelectedKeyFilter, getKeyDisplayText } from './keyDisplay'
 import { normalizeArtistName, splitArtistNames } from './artistNames'
 import { resolveSongBeatGridV2BpmFilterValues } from './songBeatGridMapV2'
@@ -75,6 +76,8 @@ export type SharedSongColumnFilterOptions = {
   keyStyle?: 'Camelot' | 'Classic'
   curatedArtists?: Array<{ name: string }>
   tagMembership?: TagMembership
+  /** null 为未检测，undefined 为尚未加载，后者也不应命中反向条件。 */
+  qualityForPath?: (filePath: string) => CollectionHealthQuality | null | undefined
   /** 相对日期计算锚点；测试可注入固定时刻 */
   nowMs?: number
   getOriginalPlaylistDisplay?: (song: ISongInfo) => string
@@ -150,6 +153,21 @@ export function filterSongColumnsShared(
   for (const col of columns) {
     if (!col.filterActive) continue
     const before = filtered
+    if (col.filterType === 'quality') {
+      const value = col.filterValue
+      if (!value) continue
+      filtered = before.filter((song) => {
+        const quality = options.qualityForPath?.(song.filePath)
+        if (quality === undefined) return false
+        const matches =
+          quality === null
+            ? value === 'unchecked'
+            : quality.overall === value ||
+              quality.checks.some((check) => check.verdict === 'fail' && check.kind === value)
+        return col.filterNegated ? !matches : matches
+      })
+      continue
+    }
     if (col.filterType === 'tags') {
       const required = parseTagFilter(col.filterValue)
       filtered = applyNegation(

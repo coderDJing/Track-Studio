@@ -254,6 +254,11 @@ export function getLibraryDb(): SqliteDatabase | null {
   return initLibraryDb(dir)
 }
 
+/** 异步任务写回前确认连接仍属于当前库；切换或关闭曲库后不要重新打开旧库。 */
+export function isCurrentLibraryDb(instance: SqliteDatabase): boolean {
+  return instance === db
+}
+
 export function closeLibraryDb(): void {
   if (db) {
     try {

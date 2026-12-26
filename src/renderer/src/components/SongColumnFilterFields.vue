@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { t } from '@renderer/utils/translate'
+import { qualityConditionLabel, qualityConditions } from '@renderer/utils/songAudioQuality'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import TagFilterPicker from './TagFilterPicker.vue'
 import { parseTagFilter } from '@renderer/utils/tagFilter'
@@ -85,6 +86,9 @@ const relativeDays = computed(() => {
 })
 
 const polarityLabels = computed(() => {
+  if (props.type === 'quality') {
+    return { match: t('filters.polarityFits'), exclude: t('collectionHealth.quality.exclude') }
+  }
   if (props.type === 'text') {
     return {
       match: t('filters.polarityContains'),
@@ -285,6 +289,7 @@ function getPayload(): ColumnFieldPayload {
       : undefined
   const withNegation = <T extends object>(payload: T) =>
     ({ ...payload, negated: negated.value || undefined }) as T & { negated?: boolean }
+  if (props.type === 'quality') return withNegation({ type: 'quality', value: text.value })
   if (props.type === 'tags') return withNegation({ type: 'tags', tags: parseTagFilter(text.value) })
   if (props.type === 'color') {
     return withNegation({
@@ -424,6 +429,7 @@ defineExpose({
       v-if="
         props.type !== 'text' &&
         props.type !== 'tags' &&
+        props.type !== 'quality' &&
         props.type !== 'color' &&
         !(props.type === 'date' && dateMode !== 'absolute')
       "
@@ -440,6 +446,19 @@ defineExpose({
       :negated="negated"
       @change="(tags) => (text = JSON.stringify(tags))"
     />
+    <div v-else-if="props.type === 'quality'" class="quality-filter-grid" role="group">
+      <button
+        v-for="value in qualityConditions"
+        :key="value"
+        type="button"
+        class="tag"
+        :aria-pressed="text === value"
+        @keydown.enter.stop
+        @click="text = text === value ? '' : value"
+      >
+        {{ qualityConditionLabel(value) }}
+      </button>
+    </div>
     <div v-else-if="props.type === 'color'" class="color-filter-grid" role="group">
       <button
         v-for="def in TRACK_COLOR_DEFINITIONS"
@@ -818,7 +837,7 @@ defineExpose({
 
   &[aria-pressed='true'] {
     border-color: var(--accent);
-    color: var(--accent);
+    color: var(--accent-text);
     background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
   }
 }
@@ -842,6 +861,7 @@ defineExpose({
   color: var(--text-weak);
   font-size: 13px;
 }
+.quality-filter-grid,
 .color-filter-grid,
 .rating-filter-row {
   display: flex;

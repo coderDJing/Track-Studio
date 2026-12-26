@@ -128,6 +128,7 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
     const columns =
       viewSettings.value?.columns ??
       store.getSharedColumns(columnMode.value, runtime.setting.persistSongFilters)
+    if (songsAreaState.djPlaylist) return columns.filter((col) => col.key !== 'audioQuality')
     return params.externalScope?.project?.(columns) ?? columns
   })
   const columnData = ref(cloneSongColumns(effectiveColumns.value))
@@ -227,6 +228,23 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
       store.updateSavedFilterSharedColumns(layout, savedLayoutFamily.value)
   }
 
+  function mergeSharedLayout(columns: ISongsAreaColumn[]) {
+    if (!songsAreaState.djPlaylist && !params.externalScope?.mergeShared) return columns
+    const shared = store.getSharedColumns(columnMode.value, runtime.setting.persistSongFilters)
+    if (params.externalScope?.mergeShared) return params.externalScope.mergeShared(columns, shared)
+    // 外部 DJ 歌单与本地歌单共用布局，但不能覆盖本地的音质列和筛选。
+    const index = shared.findIndex((col) => col.key === 'audioQuality')
+    if (index < 0) return columns
+    const quality = shared[index]
+    const merged = [...columns]
+    merged.splice(
+      index,
+      0,
+      columns.some((col) => col.order) ? { ...quality, order: undefined } : quality
+    )
+    return merged
+  }
+
   const persistColumnData = () => {
     if (restoringPlaylist || !params.shouldPersistToLocalStorage()) return
     if (savedViewScope.value) {
@@ -254,14 +272,9 @@ export const usePlaylistColumnSettings = (params: PlaylistColumnSettingsParams) 
         songsAreaState.compatibleKeyOnly
       )
     } else {
+      const merged = mergeSharedLayout(columnData.value)
       songsAreaState.columnCacheByMode[columnMode.value] = cloneSongColumns(columnData.value)
-      store.updateSharedColumns(
-        columnMode.value,
-        params.externalScope?.mergeShared?.(
-          columnData.value,
-          store.getSharedColumns(columnMode.value, runtime.setting.persistSongFilters)
-        ) ?? columnData.value
-      )
+      store.updateSharedColumns(columnMode.value, merged)
     }
   }
 

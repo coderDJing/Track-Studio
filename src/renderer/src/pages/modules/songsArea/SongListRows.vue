@@ -31,6 +31,7 @@ import GridReviewNotice from './SongListRows/GridReviewNotice.vue'
 import { isAnalysisLocked, analysisFilePath } from '@renderer/utils/analysisLockState'
 import ContextMenuIcon from '@renderer/components/ContextMenuIcon.vue'
 import BeatGridQualityBadge from './SongListRows/BeatGridQualityBadge.vue'
+import AudioQualityCell from './SongListRows/AudioQualityCell.vue'
 import { hasBeatGridQualityBadge as hasBeatGridQualityBadgeForCell } from '@renderer/utils/beatGridQualityDisplay'
 import PlaylistSearchText from './SongListRows/PlaylistSearchText.vue'
 import RowAnalysisRing from './SongListRows/RowAnalysisRing.vue'
@@ -685,6 +686,10 @@ const importBadgeColumn = computed(() =>
                     :get-waveform-placeholder-text="getWaveformPlaceholderText"
                     :get-waveform-placeholder-title="getWaveformPlaceholderTitle"
                     :get-waveform-preview-playhead-style="getWaveformPreviewPlayheadStyle"
+                  />
+                  <AudioQualityCell
+                    v-else-if="col.key === 'audioQuality'"
+                    :file-path="item.song.filePath"
                   />
                   <TrackRatingInlineControl
                     v-else-if="col.key === 'rating'"

@@ -12,6 +12,7 @@ import {
   translateCueTimeBasis
 } from './duplicateCueReview'
 import { decodeCueTimeline } from './cueTimeline'
+import { hasCueShifts, planDuplicateCues } from '../../../shared/duplicateCueMerge'
 import { readDuplicateCues } from './duplicateCueStore'
 import type { LibraryTrack } from './libraryTracks'
 import { mainFilePathKey } from '../../filePathComparison'
@@ -39,13 +40,15 @@ vi.mock('../../libraryDb', () => ({
 vi.mock('../../libraryCacheDb/playlistViewSnapshot', () => ({
   markPlaylistViewSnapshotContentStale: vi.fn()
 }))
-vi.mock('./cueTimeline', () => ({
-  decodeCueTimeline: vi.fn(async () => Buffer.alloc(2)),
-  alignedCueTimelines: () => true
+vi.mock('../../ffmpeg', () => ({ resolveBundledFfmpegPath: () => process.execPath }))
+vi.mock('./cueTimeline', async (importActual) => ({
+  ...(await importActual<typeof import('./cueTimeline')>()),
+  decodeCueTimeline: vi.fn(async () => Buffer.alloc(40000, 42))
 }))
 vi.mock('../audioTimeBasisOffset', () => ({ resolveBundledFfprobePath: () => process.execPath }))
+const probe = vi.hoisted(() => vi.fn(async () => ({ offsetMs: 0 })))
 vi.mock('../audioTimeBasisOffsetProbe', () => ({
-  probeAudioTimeBasisOffsetMs: async () => ({ offsetMs: 0 })
+  probeAudioTimeBasisOffsetMs: probe
 }))
 
 beforeEach(async () => {
@@ -220,6 +223,138 @@ it('preserves decoded cue and loop positions across different deck time origins'
   )
   expect(translated.hotCues[0]).toMatchObject({ sec: 0.975, loopEndSec: 2.975 })
   expect(translated.memoryCues[0].sec).toBe(2)
+})
+
+function shiftedPair(shiftMs: number) {
+  const signal = Buffer.alloc(40000)
+  let seed = 739
+  for (let i = 0; i < signal.length; i += 2) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    signal.writeInt16LE(seed >> 16, i)
+  }
+  const delayed = Buffer.concat([Buffer.alloc(4 * Math.abs(shiftMs)), signal])
+  vi.mocked(decodeCueTimeline)
+    .mockResolvedValueOnce(shiftMs > 0 ? delayed : signal)
+    .mockResolvedValueOnce(shiftMs > 0 ? signal : delayed)
+}
+
+it('previews, auditions and writes native loops and imported points on their own time bases', async () => {
+  db.prepare("UPDATE song_cache SET info_json=? WHERE file_path='copy'").run(
+    JSON.stringify({
+      hotCues: [{ slot: 2, sec: 5.025, isLoop: true, loopEndSec: 7.025 }],
+      memoryCues: [{ sec: 8, source: 'rekordbox' }]
+    })
+  )
+  shiftedPair(126)
+  probe.mockResolvedValueOnce({ offsetMs: 12 }).mockResolvedValueOnce({ offsetMs: 25 })
+  const preview = await previewDuplicateCues('g', tracks)
+  expect(preview.members.map((m) => m.timeBasisSec)).toEqual([0.012, 0.025])
+  expect(preview.aligned).toBe(true)
+  expect(hasCueShifts(preview)).toBe(true)
+  expect(preview.members[1]).toMatchObject({
+    shiftMs: 126,
+    originalCues: { hotCues: [{ sec: 5.025, loopEndSec: 7.025 }] },
+    cues: { hotCues: [{ sec: 5.138, loopEndSec: 7.138 }], memoryCues: [{ sec: 8.126 }] }
+  })
+  const request = {
+    groupId: 'g',
+    token: preview.token,
+    point: { member: 1, kind: 'hotCues' as const, index: 0 },
+    onKeeper: false
+  }
+  await readCueAudition(request)
+  expect(mockAudition).toHaveBeenLastCalledWith(tracks[1].absFilePath, 5, 7)
+  await readCueAudition({ ...request, onKeeper: true })
+  expect(mockAudition).toHaveBeenLastCalledWith(
+    tracks[0].absFilePath,
+    expect.closeTo(5.126, 6),
+    expect.closeTo(7.126, 6)
+  )
+  const verify = await applyDuplicateCueReview('g', preview.token, tracks, {}, false, () => true)
+  await verify(tracks[1])
+  expect(readDuplicateCues(tracks[0])).toEqual(preview.members[1].cues)
+  expect(readDuplicateCues(tracks[1])).toEqual(preview.members[1].originalCues)
+})
+
+it('checks conflicts after shifting even when the two files initially had identical cues', async () => {
+  db.prepare(
+    "UPDATE song_cache SET info_json=(SELECT info_json FROM song_cache WHERE file_path='copy') WHERE file_path='keeper'"
+  ).run()
+  shiftedPair(-250)
+  const preview = await previewDuplicateCues('g', tracks)
+  expect(preview.members[1].shiftMs).toBe(-250)
+  const conflict = planDuplicateCues(preview.members).conflicts[0]
+  expect(conflict).toMatchObject({ current: { sec: 5 }, incoming: { sec: 4.75 } })
+  await applyDuplicateCueReview(
+    'g',
+    preview.token,
+    tracks,
+    { [conflict.id]: 'replace' },
+    false,
+    () => true
+  )
+  expect(readDuplicateCues(tracks[0])?.hotCues[0].sec).toBe(4.75)
+})
+
+it('holds untrusted and out-of-range copies without partially applying cues', async () => {
+  shiftedPair(-250)
+  db.prepare("UPDATE song_cache SET info_json=? WHERE file_path='copy'").run(
+    JSON.stringify({ hotCues: [{ slot: 0, sec: 0.1 }], memoryCues: [{ sec: 4 }] })
+  )
+  const preview = await previewDuplicateCues('g', tracks)
+  expect(preview.aligned).toBe(false)
+  expect(preview.members[1].alignmentError).toBe('outOfRange')
+  await expect(
+    applyDuplicateCueReview('g', preview.token, tracks, {}, false, () => true)
+  ).rejects.toThrow('unresolved')
+  expect(readDuplicateCues(tracks[0])?.memoryCues).toEqual([])
+  vi.mocked(decodeCueTimeline).mockResolvedValueOnce(Buffer.alloc(40000))
+  const untrusted = await previewDuplicateCues('g', tracks)
+  expect(untrusted.members[1].alignmentError).toBe('uncertain')
+  vi.mocked(decodeCueTimeline).mockRejectedValueOnce(Error('decode-error'))
+  const unreadable = await previewDuplicateCues('g', tracks)
+  expect(unreadable.members[1].alignmentError).toBe('unreadable')
+})
+
+it('rejects an overflowing loop and a Memory Cue collision after origin conversion', () => {
+  expect(() =>
+    translateCueTimeBasis(
+      {
+        hotCues: [{ slot: 1, sec: 2, isLoop: true, loopEndSec: 9.91 }],
+        memoryCues: []
+      },
+      0,
+      0,
+      100,
+      10,
+      10
+    )
+  ).toThrow()
+  expect(() =>
+    translateCueTimeBasis(
+      {
+        hotCues: [],
+        memoryCues: [{ sec: 2.025 }, { sec: 2, source: 'rekordbox' }]
+      },
+      0.025,
+      0,
+      100,
+      10,
+      10
+    )
+  ).toThrow('cue-time-collision')
+})
+
+it('never converts an unreadable stored loop into a point during migration', async () => {
+  db.prepare("UPDATE song_cache SET info_json=? WHERE file_path='copy'").run(
+    JSON.stringify({ memoryCues: [{ sec: 2, isLoop: true, loopEndSec: 1.999 }] })
+  )
+  const preview = await previewDuplicateCues('g', tracks)
+  expect(preview.members[1].cues).toBeNull()
+  expect(decodeCueTimeline).not.toHaveBeenCalled()
+  await expect(
+    applyDuplicateCueReview('g', preview.token, tracks, {}, false, () => true)
+  ).rejects.toThrow('unresolved')
 })
 
 it('auditions the selected copy or its keeper counterpart only within the active review', async () => {

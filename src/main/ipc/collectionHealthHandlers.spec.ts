@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => {
   return {
     handlers,
     send: vi.fn(),
+    quality: vi.fn(),
     preview: vi.fn(),
     stop: vi.fn(),
     cancel: vi.fn()
@@ -26,8 +27,27 @@ vi.mock('../services/collectionHealth/unifyGenreTags', () => ({}))
 vi.mock('../services/collectionHealth/actions', () => ({}))
 vi.mock('../services/collectionHealth/scan', () => ({
   setCollectionHealthSnapshotSender: vi.fn(),
+  controlCollectionHealthQuality: mocks.quality,
   stopCollectionHealthScan: mocks.stop
 }))
+
+it('rejects malformed quality requests without expanding an empty selection to the entire library', () => {
+  registerCollectionHealthHandlers()
+  const run = mocks.handlers.get('collection-health:quality')!
+  for (const request of [
+    undefined,
+    { requestId: 1, action: 'invalid' },
+    { requestId: '1', action: 'start' },
+    { requestId: 1, action: 'recheck', tracks: [] },
+    { requestId: 1, action: 'start', tracks: [{ filePath: '/other.wav' }] }
+  ])
+    expect(run({}, request)).toBeNull()
+  expect(mocks.quality).not.toHaveBeenCalled()
+  for (const action of ['start', 'recheck', 'cancel', 'snapshot']) {
+    run({}, { requestId: 1, action })
+    expect(mocks.quality).toHaveBeenLastCalledWith({ requestId: 1, action })
+  }
+})
 vi.mock('../services/collectionHealth/coverLookup', () => ({
   previewCollectionHealthCovers: mocks.preview,
   cancelCollectionHealthCoverOp: mocks.cancel

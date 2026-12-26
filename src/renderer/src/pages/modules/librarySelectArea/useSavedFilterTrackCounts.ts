@@ -1,6 +1,7 @@
 import { onBeforeUnmount, reactive, watch, type ComputedRef, type Ref } from 'vue'
 import {
   applySavedColumnFilters,
+  flattenSavedFilterFilters,
   getSavedFilterGroups,
   isLocalSavedFilterLibrary,
   resolveSavedFilterTargets,
@@ -132,7 +133,7 @@ export function useSavedFilterTrackCounts(options: {
       if (disposed || seq !== requestSeq) return
       if (result?.counts && typeof result.counts === 'object') {
         for (const [id, count] of Object.entries(result.counts)) {
-          if (typeof count === 'number' && Number.isFinite(count)) {
+          if (typeof count === 'number' && Number.isFinite(count) && counts[id] !== count) {
             counts[id] = count
           }
         }
@@ -159,6 +160,26 @@ export function useSavedFilterTrackCounts(options: {
   }
 
   const onContentChanged = () => scheduleCount()
+
+  watch(
+    () =>
+      expanded.value &&
+      isLocalSavedFilterLibrary(sourceLibrary()) &&
+      entries.value.some((entry) =>
+        flattenSavedFilterFilters(entry).some(
+          (col) => col.key === 'audioQuality' && col.filterActive
+        )
+      ),
+    (hasQualityRules, _, onCleanup) => {
+      if (!hasQualityRules) return
+      const stop = window.electron.ipcRenderer.on('audio:quality:changed', () => {
+        if (running) rerunQueued = true
+        else if (!timer) scheduleCount(1200)
+      })
+      onCleanup(stop)
+    },
+    { immediate: true }
+  )
 
   watch(
     [

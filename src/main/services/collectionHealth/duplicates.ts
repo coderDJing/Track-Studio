@@ -2,12 +2,13 @@ import type {
   CollectionHealthCheckResult,
   CollectionHealthDuplicateGroup,
   CollectionHealthDuplicateTrack,
+  CollectionHealthQuality,
   CollectionHealthTrackHit
 } from '../../../shared/collectionHealth'
 import { readDuplicateCues } from './duplicateCueStore'
 import type { LibraryTrack } from './libraryTracks'
 import { groupSameRecordings } from './fingerprint'
-import { trackRuntimeKey, toTrackHit } from './fastChecks'
+import { trackRuntimeKey, trackRefKey, toTrackHit } from './fastChecks'
 import { ignoreKey } from './store'
 import {
   classifyDuplicateDuration,
@@ -48,6 +49,31 @@ const toDuplicateTrack = (track: LibraryTrack): CollectionHealthDuplicateTrack =
   songListPath: track.songListPath,
   songListUuid: track.songListUuid
 })
+
+// Keep earlier snapshots immutable and reuse unaffected groups without running Chromaprint again.
+export function updateDuplicateQuality(
+  groups: CollectionHealthDuplicateGroup[],
+  qualityByRuntimeKey: ReadonlyMap<string, CollectionHealthQuality>,
+  qualityFailedKeys: ReadonlySet<string>
+) {
+  let updated = groups
+  groups.forEach((group, index) => {
+    let tracks = group.tracks
+    group.tracks.forEach((track, i) => {
+      const key = trackRefKey(track.listRoot, track.filePath)
+      const quality = qualityByRuntimeKey.get(key)
+      const qualityFailed = qualityFailedKeys.has(key)
+      if (track.quality === quality && !!track.qualityFailed === qualityFailed) return
+      if (tracks === group.tracks) tracks = tracks.slice()
+      tracks[i] = { ...track, quality, qualityFailed }
+    })
+    if (tracks !== group.tracks) {
+      if (updated === groups) updated = groups.slice()
+      updated[index] = { ...group, tracks }
+    }
+  })
+  return updated
+}
 
 /**
  * 判重只对有新鲜指纹的曲目生效；被用户忽略的曲目保留在“已忽略”里，
@@ -98,16 +124,23 @@ export function buildDuplicatesResult(params: {
       .join('\u0001')
     const groupId = `dup_${hashString(identityKey)}`
     const durationClass = classifyDuplicateDuration(active.map((track) => track.duration))
+    const activeFingerprints = active
+      .map((track) => fingerprintById.get(trackRuntimeKey(track)))
+      .filter((fingerprint): fingerprint is string => Boolean(fingerprint))
+    // The matching window can cover just the opening of an edit. A close but
+    // different fingerprint needs individual review even if durations agree.
+    const fingerprintVariant = new Set(activeFingerprints).size > 1
     duplicateGroups.push({
       kind: 'duplicateGroup',
       groupId,
       tracks: active.map(toDuplicateTrack),
-      confidence: durationClass.confidence,
+      confidence:
+        fingerprintVariant && durationClass.confidence === 'sure'
+          ? 'likely'
+          : durationClass.confidence,
+      fingerprintVariant,
       durationSpreadSeconds: durationClass.durationSpreadSeconds
     })
-    const activeFingerprints = active
-      .map((track) => fingerprintById.get(trackRuntimeKey(track)))
-      .filter((fingerprint): fingerprint is string => Boolean(fingerprint))
     groupFingerprints.set(groupId, activeFingerprints)
   }
 

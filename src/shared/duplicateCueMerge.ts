@@ -5,12 +5,31 @@ import { normalizeSongMemoryCues, songMemoryCueKey } from './memoryCues'
 import type { WaveformListPreviewData } from './waveformSurfaceCache'
 
 export type CueSet = { hotCues: ISongHotCue[]; memoryCues: ISongMemoryCue[] }
-export type CueMember = { filePath: string; fileName: string; cues: CueSet | null }
+export type CueMember = {
+  filePath: string
+  fileName: string
+  /** Mapped to the keeper's timeline when alignment succeeds. */
+  cues: CueSet | null
+  /** Same point indices as cues, before audio and codec-origin adjustments. */
+  originalCues?: CueSet
+  /** Offset of this file's deck timeline from decoded audio, in seconds. */
+  timeBasisSec?: number
+  /** Positive when the keeper's audio starts later. Excludes codec priming. */
+  shiftMs?: number
+  alignmentError?: 'uncertain' | 'outOfRange' | 'unreadable'
+}
 export type CuePreview = {
   groupId: string
   token: string
   members: CueMember[] // keeper first
   aligned: boolean
+}
+export function cueAudioPosition(cue: ISongHotCue | ISongMemoryCue, timeBasisSec = 0) {
+  const offset = cue.source?.toLowerCase() === 'rekordbox' ? 0 : timeBasisSec
+  return {
+    sec: Math.max(0, cue.sec - offset),
+    loopEndSec: cue.loopEndSec === undefined ? undefined : Math.max(0, cue.loopEndSec - offset)
+  }
 }
 export type CuePointRef = { member: number; kind: keyof CueSet; index: number }
 export type CueAuditionRequest = {
@@ -134,3 +153,5 @@ export function planDuplicateCues(members: CueMember[], choices: CueChoices = {}
 
 export const cuePreviewBlocked = (preview: CuePreview) =>
   !preview.aligned || preview.members.some((m) => m.cues === null)
+
+export const hasCueShifts = (preview: CuePreview) => preview.members.some((m) => !!m.shiftMs)

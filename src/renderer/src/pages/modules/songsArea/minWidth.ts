@@ -34,6 +34,7 @@ export const MIN_WIDTH_BY_KEY: Record<string, number> = {
   confidence: 90,
   waveformPreview: 260,
   bitrate: 84,
+  audioQuality: 96,
   fileFormat: 100,
   container: 112,
   deletedAtMs: 180,

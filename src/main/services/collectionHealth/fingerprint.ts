@@ -224,15 +224,18 @@ export function groupSameRecordings(
     }
   }
 
-  const shared = new Map<string, number>()
+  // Track IDs already contain a separator between the playlist root and file path.
+  // Owners are inserted in the same track order for every fingerprint item.
+  const shared = new Map<string, Map<string, number>>()
   for (const owners of byItem.values()) {
     if (owners.length < 2 || owners.length > SOUND_COMMON) continue
     for (let i = 0; i < owners.length; i++) {
       for (let j = i + 1; j < owners.length; j++) {
         const a = owners[i]
         const b = owners[j]
-        const key = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`
-        shared.set(key, (shared.get(key) || 0) + 1)
+        const counts = shared.get(a) ?? new Map<string, number>()
+        counts.set(b, (counts.get(b) ?? 0) + 1)
+        shared.set(a, counts)
       }
     }
   }
@@ -260,18 +263,19 @@ export function groupSameRecordings(
     if (isMuted(fingerprint, fingerprint)) continue
     for (let i = 1; i < ids.length; i++) addEdge(ids[0], ids[i])
   }
-  for (const [key, common] of shared) {
-    const [a, b] = key.split('\u0000')
-    const sa = samples.get(a)
-    const sb = samples.get(b)
-    if (!sa || !sb) continue
-    const fpA = fingerprintById.get(a)
-    const fpB = fingerprintById.get(b)
-    if (!fpA || !fpB || isMuted(fpA, fpB)) continue
-    const fewer = Math.min(sa.length, sb.length)
-    if (fewer < MIN_COMPARED_ITEMS || common < MIN_SHARED_ITEMS) continue
-    if (!sameRecording(sa, sb)) continue
-    addEdge(a, b)
+  for (const [a, counts] of shared) {
+    for (const [b, common] of counts) {
+      const sa = samples.get(a)
+      const sb = samples.get(b)
+      if (!sa || !sb) continue
+      const fpA = fingerprintById.get(a)
+      const fpB = fingerprintById.get(b)
+      if (!fpA || !fpB || isMuted(fpA, fpB)) continue
+      const fewer = Math.min(sa.length, sb.length)
+      if (fewer < MIN_COMPARED_ITEMS || common < MIN_SHARED_ITEMS) continue
+      if (!sameRecording(sa, sb)) continue
+      addEdge(a, b)
+    }
   }
 
   const byId = new Map(tracks.map((track) => [track.id, track]))

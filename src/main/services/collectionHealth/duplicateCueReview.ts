@@ -8,20 +8,21 @@ import { decodeCueAudition } from './cueAudition'
 import type { CueAuditionRequest, CueSet } from '../../../shared/duplicateCueMerge'
 import { randomUUID } from 'node:crypto'
 import {
+  cueAudioPosition,
   cuePreviewBlocked,
   planDuplicateCues,
   type CueChoices,
+  type CueMember,
   type CuePreview
 } from '../../../shared/duplicateCueMerge'
 import type { LibraryTrack } from './libraryTracks'
-import { alignedCueTimelines, decodeCueTimeline } from './cueTimeline'
+import { decodeCueTimeline, measureCueShiftMs, timelineSeconds } from './cueTimeline'
 import { readDuplicateCues, writeDuplicateCues } from './duplicateCueStore'
 import { fileRevision, sameFileRevision } from '../trackFileRevision'
 import type { TrackMetadataRevision } from '../../../shared/trackMetadataEdit'
 
 type Review = {
   tracks: LibraryTrack[]
-  bases: Map<string, number>
   preview: CuePreview
   stamps: TrackMetadataRevision[]
   original: (CueSet | null)[]
@@ -56,27 +57,56 @@ async function timeBasis(filePath: string) {
   return result.offsetMs / 1000
 }
 
+class CueRangeError extends Error {}
+
 // FRKB-authored cues use the deck timeline. Imported rekordbox cues already use audio time.
-export function translateCueTimeBasis(cues: CueSet, from: number, to: number): CueSet {
-  if (from === to) return cues
+// Translate both kinds through decoded audio, adding the measured offset exactly once.
+export function translateCueTimeBasis(
+  cues: CueSet,
+  from: number,
+  to: number,
+  shiftMs = 0,
+  sourceDuration = Infinity,
+  targetDuration = Infinity
+): CueSet {
   const move = <T extends CueSet['memoryCues'][number]>(cue: T) => {
-    if (cue.source?.toLowerCase() === 'rekordbox') return cue
-    const convert = (sec: number) => Math.max(0, sec - from) + to
+    const audioTime = cue.source?.toLowerCase() === 'rekordbox'
+    const sourceBase = audioTime ? 0 : from
+    const targetBase = audioTime ? 0 : to
+    const convert = (sec: number, end = false) => {
+      const original = Math.max(0, sec - sourceBase)
+      const moved = original + shiftMs / 1000
+      const target =
+        !shiftMs && sourceBase === targetBase ? sec : Number((moved + targetBase).toFixed(3))
+      const outside = (time: number, duration: number) =>
+        time < -1e-8 || (end ? time > duration + 1e-8 : time >= duration)
+      if (
+        outside(original, sourceDuration) ||
+        outside(moved, targetDuration) ||
+        outside(Math.max(0, target - targetBase), targetDuration)
+      )
+        throw new CueRangeError()
+      return target
+    }
     return {
       ...cue,
       sec: convert(cue.sec),
-      loopEndSec: cue.loopEndSec === undefined ? undefined : convert(cue.loopEndSec)
+      loopEndSec: cue.loopEndSec === undefined ? undefined : convert(cue.loopEndSec, true)
     }
   }
-  const hotCues = normalizeSongHotCues(cues.hotCues.map(move))
-  const memoryCues = normalizeSongMemoryCues(cues.memoryCues.map(move))
+  // Keep original indices for source audition, even if the two time bases
+  // change the relative ordering of imported and native Memory Cues.
+  const mapped = { hotCues: cues.hotCues.map(move), memoryCues: cues.memoryCues.map(move) }
+  const hotCues = normalizeSongHotCues(mapped.hotCues)
+  const memoryCues = normalizeSongMemoryCues(mapped.memoryCues)
   if (
+    hotCues.length !== cues.hotCues.length ||
     memoryCues.length !== cues.memoryCues.length ||
     [...hotCues, ...memoryCues].filter((c) => c.isLoop).length !==
       [...cues.hotCues, ...cues.memoryCues].filter((c) => c.isLoop).length
   )
-    throw Error('cue-time-collision')
-  return { hotCues, memoryCues }
+    throw new CueRangeError('cue-time-collision')
+  return mapped
 }
 
 export async function previewDuplicateCues(
@@ -109,48 +139,64 @@ async function buildCueReview(
     tracks.map(async (track) => fileRevision(await readFileStat(track)))
   )
   ensureCurrent()
-  const members = tracks.map((t) => ({
+  const members: CueMember[] = tracks.map((t) => ({
     filePath: t.absFilePath,
     fileName: t.fileName,
     cues: readDuplicateCues(t)
   }))
   const preview = { groupId, token: randomUUID(), members, aligned: true }
   const original = members.map((m) => m.cues)
-  const bases = new Map<string, number>()
   const keeper = members[0]
-  let keeperBasis: number | undefined
+  const usesDeckTime = (cues: CueSet) =>
+    [...cues.hotCues, ...cues.memoryCues].some((c) => c.source?.toLowerCase() !== 'rekordbox')
   let reference: Buffer | undefined
   for (const member of members.slice(1)) {
     ensureCurrent()
-    if (!member.cues || !keeper.cues) continue
+    if (
+      !member.cues ||
+      !keeper.cues ||
+      !(member.cues.hotCues.length || member.cues.memoryCues.length)
+    )
+      continue
     try {
-      if (
-        [...member.cues.hotCues, ...member.cues.memoryCues].some(
-          (c) => c.source?.toLowerCase() !== 'rekordbox'
-        )
-      ) {
-        keeperBasis ??= await timeBasis(keeper.filePath)
-        member.cues = translateCueTimeBasis(
-          member.cues,
-          await timeBasis(member.filePath),
-          keeperBasis
-        )
-        bases.set(member.filePath, keeperBasis)
-        bases.set(keeper.filePath, keeperBasis)
-      }
-      const plan = planDuplicateCues([keeper, member])
-      if (!(plan.conflicts.length || plan.additions.length)) continue
+      // Identical numbers in two files do not guarantee the same musical position.
       reference ??= await decodeCueTimeline(keeper.filePath)
-      if (alignedCueTimelines(reference, await decodeCueTimeline(member.filePath))) continue
-    } catch {
-      /* A failed decode requires manual review. */
+      ensureCurrent()
+      const copy = await decodeCueTimeline(member.filePath)
+      ensureCurrent()
+      const shiftMs = await measureCueShiftMs(reference, copy)
+      if (shiftMs === null) {
+        member.alignmentError = 'uncertain'
+        preview.aligned = false
+        continue
+      }
+      const nativeCopy = usesDeckTime(member.cues)
+      if (nativeCopy || usesDeckTime(keeper.cues)) {
+        keeper.timeBasisSec ??= await timeBasis(keeper.filePath)
+      }
+      if (nativeCopy) member.timeBasisSec = await timeBasis(member.filePath)
+      const sourceBasis = member.timeBasisSec ?? 0
+      const keeperBasis = keeper.timeBasisSec ?? 0
+      const mapped = translateCueTimeBasis(
+        member.cues,
+        sourceBasis,
+        keeperBasis,
+        shiftMs,
+        timelineSeconds(copy),
+        timelineSeconds(reference)
+      )
+      if (shiftMs) member.shiftMs = shiftMs
+      if (shiftMs || keeperBasis !== sourceBasis) member.originalCues = member.cues
+      member.cues = mapped
+    } catch (error) {
+      ensureCurrent()
+      member.alignmentError = error instanceof CueRangeError ? 'outOfRange' : 'unreadable'
+      preview.aligned = false
     }
-    preview.aligned = false
-    break
   }
   await Promise.all(tracks.map((track, index) => verifyFile(track, stamps[index])))
   tracks.forEach((track, index) => verifyCues(track, original[index]))
-  return { preview, stamps, original, tracks, bases, current }
+  return { preview, stamps, original, tracks, current }
 }
 
 export async function applyDuplicateCueReview(
@@ -229,7 +275,8 @@ export async function readCueAudition(request?: CueAuditionRequest) {
   )
     throw Error('invalid-cue-audition')
   const source = review.preview.members[point.member]
-  const cue = source?.cues?.[point.kind][point.index]
+  const cues = onKeeper ? source?.cues : review.original[point.member]
+  const cue = cues?.[point.kind][point.index]
   if (!cue || (onKeeper && !review.preview.aligned)) throw Error('invalid-cue-audition')
   const target = onKeeper ? 0 : point.member
   const contributors = target === point.member ? [target] : [target, point.member]
@@ -240,15 +287,13 @@ export async function readCueAudition(request?: CueAuditionRequest) {
     for (const i of contributors) verifyCues(review.tracks[i], review.original[i])
   }
   await verifyAudition()
+  const targetPath = review.tracks[target].absFilePath
   const basis =
     cue.source?.toLowerCase() === 'rekordbox'
       ? 0
-      : (review.bases.get(source.filePath) ?? (await timeBasis(source.filePath)))
-  const clip = await decodeCueAudition(
-    review.tracks[target].absFilePath,
-    Math.max(0, cue.sec - basis),
-    cue.loopEndSec === undefined ? undefined : Math.max(0, cue.loopEndSec - basis)
-  )
+      : (review.preview.members[target].timeBasisSec ?? (await timeBasis(targetPath)))
+  const { sec, loopEndSec } = cueAudioPosition(cue, basis)
+  const clip = await decodeCueAudition(targetPath, sec, loopEndSec)
   await verifyAudition()
   return clip
 }

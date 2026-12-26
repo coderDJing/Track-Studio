@@ -1,4 +1,7 @@
-import type { CollectionHealthDuplicateConfidence } from './collectionHealth'
+import type {
+  CollectionHealthDuplicateConfidence,
+  CollectionHealthDuplicateTrack
+} from './collectionHealth'
 
 const LOSSLESS_EXTENSIONS = new Set([
   'flac',
@@ -84,4 +87,46 @@ export function compareDuplicateGroups(
     right.tracks.length - left.tracks.length ||
     left.groupId.localeCompare(right.groupId)
   )
+}
+
+type Copy = Pick<CollectionHealthDuplicateTrack, 'quality' | 'qualityFailed' | 'bitrate'>
+export type DuplicateRecommendation =
+  | { reason: 'specs' | 'lossless' | 'cleaner'; index: number }
+  | { reason: 'partial' | 'failed' | 'uncertain' | 'tie' | 'suspect'; index: null }
+
+/**
+ * Keep the order of rows stable while the scan runs. Before a scan the list is
+ * sorted by file specs. After a scan never break a tie using the file size.
+ */
+export function recommendDuplicateKeep(tracks: readonly Copy[]): DuplicateRecommendation {
+  if (tracks.some((track) => track.qualityFailed)) return { reason: 'failed', index: null }
+  if (tracks.length && !tracks.some((t) => t.quality)) return { reason: 'specs', index: 0 }
+  if (tracks.some((t) => !t.quality)) return { reason: 'partial', index: null }
+  if (tracks.some((t) => t.quality?.overall === 'inconclusive')) {
+    return { reason: 'uncertain', index: null }
+  }
+  const clean = tracks.filter((t) => t.quality?.overall === 'looksOk')
+  if (!clean.length) return { reason: 'suspect', index: null }
+  // A lossless transcode of a high-bitrate source can pass both checks.
+  // A "pass" describes one file, it does not prove extra detail over its peers.
+  if (clean.length !== 1) return { reason: 'tie', index: null }
+  if (clean[0].quality?.checks.some((c) => c.kind === 'fakeLossless' && c.verdict === 'pass')) {
+    return { reason: 'lossless', index: tracks.indexOf(clean[0]) }
+  }
+  // A low bit rate may pass because the file makes no high-bitrate claim.
+  // Likewise padded bit depth alone does not make a WAV worse than an MP3.
+  if (
+    (clean[0].bitrate ?? 0) >= 256 &&
+    clean[0].quality?.checks.some((c) => c.kind === 'fakeHighBitrate' && c.verdict === 'pass') &&
+    tracks.every(
+      (track) =>
+        track === clean[0] ||
+        track.quality?.checks.some(
+          (c) => c.verdict === 'fail' && (c.kind === 'fakeLossless' || c.kind === 'fakeHighBitrate')
+        )
+    )
+  ) {
+    return { reason: 'cleaner', index: tracks.indexOf(clean[0]) }
+  }
+  return { reason: 'tie', index: null }
 }

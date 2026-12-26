@@ -21,7 +21,6 @@ const props = defineProps<{
   label: string
   busy: boolean
 }>()
-const emit = defineEmits<{ position: [sec: number] }>()
 const runtime = useRuntimeStore()
 const canvas = ref<HTMLCanvasElement | null>(null)
 const state = shallowRef<{ clip: CueAuditionClip; url: string } | null>(null)
@@ -164,7 +163,6 @@ watch(
         () => active
       )
       if (!active || !clip) return
-      emit('position', clip.cueSec)
       url = URL.createObjectURL(new Blob([new Uint8Array(clip.wav)], { type: 'audio/wav' }))
       state.value = { clip, url }
     } catch {

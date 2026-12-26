@@ -103,6 +103,7 @@ const DIRTY_DATA_SQL_TABLES = [
   'external_analysis_cache',
   'collection_health_probes',
   'collection_health_integrity',
+  'audio_quality_cache',
   'collection_health_album_identity',
   'mixtape_stem_assets',
   'library_stem_assets',
@@ -220,7 +221,7 @@ async function collectLibraryDirtyCacheTargets(libraryRoot: string): Promise<str
   while (queue.length > 0) {
     const current = queue.shift()
     if (!current) continue
-    let entries: fs.Dirent[] = []
+    let entries: fs.Dirent[]
     try {
       entries = await fs.readdir(current, { withFileTypes: true })
     } catch {

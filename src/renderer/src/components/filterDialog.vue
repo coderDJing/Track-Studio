@@ -72,15 +72,13 @@ onMounted(() => {
     @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <div
-      v-dialog-drag="'.dialog-title'"
       ref="shell"
+      v-dialog-drag="'.dialog-title'"
       class="inner"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="uuid"
       tabindex="-1"
-      @keydown.tab.capture="keepTabInDialog"
-      @keydown.esc="handleEscape"
       :style="{
         width: '420px',
         minHeight: rangeMode
@@ -90,9 +88,12 @@ onMounted(() => {
         display: 'flex',
         flexDirection: 'column'
       }"
+      @keydown.tab.capture="keepTabInDialog"
+      @keydown.esc="handleEscape"
     >
       <div :id="uuid" class="dialog-title dialog-header">
-        <span>{{
+        <span v-if="props.type === 'quality'">{{ t('collectionHealth.quality.filterTitle') }}</span>
+        <span v-else>{{
           props.type === 'tags'
             ? t('myTags.filterTitle')
             : props.type === 'text'

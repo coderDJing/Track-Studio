@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import SingleRadioGroup from '../singleRadioGroup.vue'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { OverlayScrollbarsComponent } from 'overlayscrollbars-vue'
 import { t } from '@renderer/utils/translate'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { planDuplicateCues } from '@shared/duplicateCueMerge'
+import { recommendDuplicateKeep } from '@shared/collectionHealthRank'
+import { detectAudioQualityForFile } from '@renderer/utils/audioQualityActions'
 import HealthTrackActions from './HealthTrackActions.vue'
 import CollectionHealthPlaylistCell from './CollectionHealthPlaylistCell.vue'
 import type {
   CollectionHealthDuplicateConfidence,
   CollectionHealthDuplicateGroup,
   CollectionHealthDuplicateTrack,
+  CollectionHealthTrackRef,
   CollectionHealthTrackHit
 } from '@shared/collectionHealth'
 import {
@@ -19,6 +22,8 @@ import {
 } from '@shared/filePathComparison'
 
 const props = defineProps<{
+  keepers: Map<string, string>
+  qualityRunning: boolean
   heldPaths: string[]
   groups: CollectionHealthDuplicateGroup[]
   ignored: CollectionHealthTrackHit[]
@@ -26,6 +31,7 @@ const props = defineProps<{
 }>()
 
 const emits = defineEmits<{
+  (e: 'scanQuality', tracks: CollectionHealthTrackRef[]): void
   (e: 'remove', group: CollectionHealthDuplicateGroup, keepFilePath: string): void
   (e: 'mark', group: CollectionHealthDuplicateGroup): void
   (
@@ -38,9 +44,59 @@ const emits = defineEmits<{
   (e: 'restore', hit: CollectionHealthTrackHit): void
 }>()
 
-const keepByGroup = reactive(new Map<string, string>())
+const recommendations = computed(
+  () => new Map(props.groups.map((group) => [group.groupId, recommendDuplicateKeep(group.tracks)]))
+)
+const scanTargets = (groups: CollectionHealthDuplicateGroup[]) =>
+  groups.flatMap((group) =>
+    group.tracks
+      .filter((track) => !track.quality || track.qualityFailed)
+      .map(({ listRoot, filePath }) => ({ listRoot, filePath }))
+  )
+const targets = computed(() => scanTargets(props.groups))
+const scanHint = computed(() =>
+  props.qualityRunning
+    ? t('collectionHealth.copyQuality.running')
+    : props.busy
+      ? t('collectionHealth.busy')
+      : t('collectionHealth.copyQuality.scanHint')
+)
+const qualityHint = (track: CollectionHealthDuplicateTrack) => {
+  const result = track.quality
+  if (!result || track.qualityFailed) return t('audioQuality.retry')
+  return [
+    ...result.checks
+      .filter((c) => c.verdict !== 'notApplicable')
+      .map((c) => t('audioQuality.msg.' + c.messageCode)),
+    typeof result.cutoffHz === 'number'
+      ? t('collectionHealth.copyQuality.cutoff', { khz: (result.cutoffHz / 1000).toFixed(1) })
+      : '',
+    t('collectionHealth.copyQuality.details')
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+const qualityLabel = (track: CollectionHealthDuplicateTrack) => {
+  const result = track.quality
+  if (!result || track.qualityFailed) return t('collectionHealth.copyQuality.failed')
+  const failed = result.checks.filter((c) => c.verdict === 'fail')
+  return failed.length
+    ? t('collectionHealth.copyQuality.suspicious', {
+        kind: failed.map((c) => t('audioQuality.kind.' + c.kind)).join(' · ')
+      })
+    : t('collectionHealth.copyQuality.' + result.overall)
+}
+const openQuality = (track: CollectionHealthDuplicateTrack) => {
+  if (track.qualityFailed) {
+    if (!props.busy && !props.qualityRunning) {
+      emits('scanQuality', [{ listRoot: track.listRoot, filePath: track.filePath }])
+    }
+    return
+  }
+  void detectAudioQualityForFile({ filePath: track.filePath, songTitle: displayName(track) })
+}
 const ignoredOpen = ref(false)
-const filters = ['all', 'sure', 'likely', 'versions'] as const
+const filters = ['all', 'sure', 'likely', 'versions', 'undecided'] as const
 const showHeld = ref(false)
 const filter = ref<(typeof filters)[number]>('all')
 const setFilter = (value: (typeof filters)[number]) => {
@@ -55,11 +111,16 @@ const confidenceLabel = (confidence: CollectionHealthDuplicateConfidence) => {
 }
 
 const filterLabel = (item: (typeof filters)[number]) =>
-  item === 'all' ? t('collectionHealth.duplicates.filterAll') : confidenceLabel(item)
+  item === 'all'
+    ? t('collectionHealth.duplicates.filterAll')
+    : item === 'undecided'
+      ? t('collectionHealth.copyQuality.undecided')
+      : confidenceLabel(item)
 
 const confidenceHint = (group: CollectionHealthDuplicateGroup) => {
   if (group.confidence === 'sure') return t('collectionHealth.duplicates.sureHint')
   if (group.confidence === 'versions') return t('collectionHealth.duplicates.versionsHint')
+  if (group.fingerprintVariant) return t('collectionHealth.copyQuality.variant')
   if (group.durationSpreadSeconds == null) return t('collectionHealth.duplicates.likelyUnknown')
   return t('collectionHealth.duplicates.likelyHint', {
     seconds: Math.max(1, Math.round(group.durationSpreadSeconds))
@@ -70,23 +131,38 @@ const filePathKey = (value: string) =>
   normalizeFilePathForComparison(value, isCurrentRendererWindowsPathPlatform())
 
 const keeperTrackOf = (group: CollectionHealthDuplicateGroup) => {
-  const stored = keepByGroup.get(group.groupId)
-  if (!stored) return group.tracks[0]
-  const storedKey = filePathKey(stored)
-  return group.tracks.find((track) => filePathKey(track.filePath) === storedKey) ?? group.tracks[0]
+  const stored = props.keepers.get(group.groupId)
+  if (stored) {
+    const storedKey = filePathKey(stored)
+    const manual = group.tracks.find((track) => filePathKey(track.filePath) === storedKey)
+    if (manual) return manual
+  }
+  const index = recommendations.value.get(group.groupId)?.index
+  return index == null ? undefined : group.tracks[index]
 }
 const keeperOf = (group: CollectionHealthDuplicateGroup) => keeperTrackOf(group)?.filePath || ''
+const reviewHint = (group: CollectionHealthDuplicateGroup) =>
+  props.qualityRunning
+    ? t('collectionHealth.copyQuality.running')
+    : props.busy
+      ? t('collectionHealth.busy')
+      : !keeperOf(group)
+        ? t('collectionHealth.copyQuality.choose')
+        : ''
+const undecided = computed(() =>
+  props.groups.filter((group) => recommendations.value.get(group.groupId)?.index == null)
+)
 
 const summaries = computed(
   () =>
     new Map(
       visibleGroups.value.map((group) => {
         const keep = keeperTrackOf(group)
-        const plan = planDuplicateCues([keep, ...group.tracks.filter((t) => t !== keep)])
+        const plan = keep && planDuplicateCues([keep, ...group.tracks.filter((t) => t !== keep)])
         return [
           group.groupId,
           {
-            count: plan.additions.length + plan.conflicts.length,
+            count: plan ? plan.additions.length + plan.conflicts.length : 0,
             show: group.tracks.some(
               (t) => !t.cues || t.cues.hotCues.length || t.cues.memoryCues.length
             )
@@ -97,7 +173,7 @@ const summaries = computed(
 )
 const setKeeper = (group: CollectionHealthDuplicateGroup, filePath: string) => {
   if (props.busy) return
-  keepByGroup.set(group.groupId, filePath)
+  props.keepers.set(group.groupId, filePath)
 }
 
 const displayName = (track: { title?: string; fileName: string }) => track.title || track.fileName
@@ -129,19 +205,23 @@ const visibleGroups = computed(() =>
     ? held.value
     : filter.value === 'all'
       ? props.groups
-      : props.groups.filter((group) => group.confidence === filter.value)
+      : filter.value === 'undecided'
+        ? undecided.value
+        : props.groups.filter((group) => group.confidence === filter.value)
 )
 const sureJobs = computed(() =>
   props.groups
-    .filter((group) => group.confidence === 'sure' && group.tracks.length > 1)
+    .filter((group) => group.confidence === 'sure' && group.tracks.length > 1 && keeperOf(group))
     .map((group) => ({ group, keepFilePath: keeperOf(group) }))
 )
 const mergeSureDisabledHint = computed(() => {
+  if (props.qualityRunning) return t('collectionHealth.copyQuality.running')
   if (props.busy) return t('collectionHealth.busy')
   if (!sureJobs.value.length) return t('collectionHealth.cues.applyDisabledBatchEmpty')
   return ''
 })
 const filterCounts = computed(() => ({
+  undecided: undecided.value.length,
   all: props.groups.length,
   sure: props.groups.filter((group) => group.confidence === 'sure').length,
   likely: props.groups.filter((group) => group.confidence === 'likely').length,
@@ -167,11 +247,30 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
 <template>
   <div class="duplicate-panel">
     <div v-if="totalGroups" class="duplicate-toolbar">
+      <bubbleBoxTrigger
+        v-if="targets.length || qualityRunning"
+        tag="span"
+        class="toolbar-action-anchor scan"
+        :title="scanHint"
+      >
+        <button
+          type="button"
+          class="mini-button"
+          :disabled="busy || qualityRunning || !targets.length"
+          @click="emits('scanQuality', targets)"
+        >
+          {{
+            qualityRunning
+              ? t('collectionHealth.copyQuality.scanning')
+              : t('collectionHealth.copyQuality.scanAll', { count: targets.length })
+          }}
+        </button>
+      </bubbleBoxTrigger>
       <bubbleBoxTrigger tag="span" class="toolbar-action-anchor" :title="mergeSureDisabledHint">
         <button
           type="button"
           class="mini-button accent"
-          :disabled="busy || !sureJobs.length"
+          :disabled="busy || qualityRunning || !sureJobs.length"
           @click="emits('mergeSure', sureJobs)"
         >
           {{ t('collectionHealth.duplicates.mergeSure', { count: sureJobs.length }) }}
@@ -282,13 +381,34 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
                   >
                     {{ track.artist || t('collectionHealth.unknownArtist') }}
                   </bubbleBoxTrigger>
-                  <span v-if="index === 0" class="recommended">{{
-                    t('collectionHealth.duplicates.recommended')
-                  }}</span>
+                  <span
+                    v-if="recommendations.get(group.groupId)?.index === index"
+                    class="recommended"
+                    >{{
+                      recommendations.get(group.groupId)?.reason === 'specs'
+                        ? t('collectionHealth.copyQuality.bySpecs')
+                        : t('collectionHealth.duplicates.recommended')
+                    }}</span
+                  >
                 </div>
               </div>
               <CollectionHealthPlaylistCell :name="track.songListName" :path="track.songListPath" />
               <div class="duplicate-meta">
+                <bubbleBoxTrigger
+                  v-if="track.quality || track.qualityFailed"
+                  tag="button"
+                  type="button"
+                  class="quality-label"
+                  :class="track.qualityFailed ? 'failed' : track.quality?.overall"
+                  :title="
+                    track.qualityFailed && (qualityRunning || busy) ? scanHint : qualityHint(track)
+                  "
+                  :disabled="track.qualityFailed && (qualityRunning || busy)"
+                  wrapper-tag="span"
+                  :max-width="360"
+                  @click.stop="openQuality(track)"
+                  >{{ qualityLabel(track) }}</bubbleBoxTrigger
+                >
                 <div class="audio-spec">
                   <span v-if="track.bitrate" class="meta-chip">{{ track.bitrate }} kbps</span>
                   <span v-if="formatSize(track.size)" class="meta-chip">{{
@@ -296,7 +416,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
                   }}</span>
                   <span v-if="track.duration" class="meta-duration">{{ track.duration }}</span>
                 </div>
-                <span class="cue-counts" v-if="summaries.get(group.groupId)?.show">{{
+                <span v-if="summaries.get(group.groupId)?.show" class="cue-counts">{{
                   track.cues
                     ? t('collectionHealth.cues.counts', {
                         hot: track.cues.hotCues.length,
@@ -308,7 +428,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
               <HealthTrackActions
                 class="duplicate-actions"
                 :ignore="group.tracks.length > 2"
-                :disabled="busy"
+                :disabled="busy || qualityRunning"
                 @click.stop
                 @locate="emits('locate', toTrackHit(track))"
                 @edit="emits('edit', toTrackHit(track))"
@@ -318,10 +438,39 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
           </div>
 
           <div class="duplicate-footer">
+            <div class="reason" :class="{ pending: !keeperOf(group) }">
+              <span>{{
+                t(
+                  'collectionHealth.copyQuality.reason.' +
+                    recommendations.get(group.groupId)?.reason
+                )
+              }}</span>
+              <span v-if="keepers.has(group.groupId)" class="selection">{{
+                t('collectionHealth.copyQuality.manual')
+              }}</span>
+              <span v-else-if="!keeperOf(group)">{{
+                t('collectionHealth.copyQuality.choose')
+              }}</span>
+            </div>
+            <bubbleBoxTrigger
+              v-if="group.tracks.some((t) => !t.quality || t.qualityFailed)"
+              tag="span"
+              class="footer-action"
+              :title="scanHint"
+            >
+              <button
+                type="button"
+                class="mini-button"
+                :disabled="busy || qualityRunning"
+                @click="emits('scanQuality', scanTargets([group]))"
+              >
+                {{ t('collectionHealth.copyQuality.scanGroup') }}
+              </button>
+            </bubbleBoxTrigger>
             <button
               type="button"
               class="mini-button muted"
-              :disabled="busy"
+              :disabled="busy || qualityRunning"
               @click="emits('mark', group)"
             >
               {{
@@ -330,20 +479,22 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
                   : t('collectionHealth.duplicates.markNotDuplicate')
               }}
             </button>
-            <button
-              type="button"
-              class="mini-button review-group"
-              :disabled="busy"
-              @click="emits('remove', group, keeperOf(group))"
-            >
-              {{
-                summaries.get(group.groupId)?.count
-                  ? t('collectionHealth.cues.difference', {
-                      count: summaries.get(group.groupId)?.count
-                    })
-                  : t('collectionHealth.cues.review')
-              }}
-            </button>
+            <bubbleBoxTrigger tag="span" class="footer-action" :title="reviewHint(group)">
+              <button
+                type="button"
+                class="mini-button review-group"
+                :disabled="busy || qualityRunning || !keeperOf(group)"
+                @click="emits('remove', group, keeperOf(group))"
+              >
+                {{
+                  summaries.get(group.groupId)?.count
+                    ? t('collectionHealth.cues.difference', {
+                        count: summaries.get(group.groupId)?.count
+                      })
+                    : t('collectionHealth.cues.review')
+                }}
+              </button>
+            </bubbleBoxTrigger>
           </div>
         </div>
 
@@ -380,7 +531,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
               <button
                 type="button"
                 class="mini-button"
-                :disabled="busy"
+                :disabled="busy || qualityRunning"
                 @click="emits('restore', hit)"
               >
                 {{ t('collectionHealth.restoreIgnore') }}
@@ -445,7 +596,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
     color: var(--success-text);
   }
   &.likely {
-    color: var(--warning-text);
+    color: color-mix(in srgb, var(--warning-text) 64%, var(--text-bright));
   }
 }
 .duplicate-scroll {
@@ -569,7 +720,7 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
 .recommended {
   flex-shrink: 0;
   font-size: 11px;
-  color: var(--text);
+  color: var(--accent-text);
   font-weight: 550;
 }
 .duplicate-meta {
@@ -593,6 +744,8 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
 }
 .duplicate-footer {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 8px 12px;
@@ -687,6 +840,56 @@ const toTrackHit = (track: CollectionHealthDuplicateTrack): CollectionHealthTrac
 .duplicate-toolbar .toolbar-action-anchor {
   order: 2;
   display: inline-flex;
+}
+.duplicate-toolbar .scan {
+  order: 1;
+  margin-left: auto;
+}
+.reason {
+  flex: 1 1 220px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  &.pending {
+    color: color-mix(in srgb, var(--warning-text) 64%, var(--text-bright));
+  }
+}
+.selection {
+  color: var(--accent-text);
+}
+.footer-action {
+  display: inline-flex;
+}
+.quality-label {
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  justify-self: start;
+  cursor: pointer;
+  color: color-mix(in srgb, var(--warning-text) 64%, var(--text-bright));
+  &.looksOk {
+    color: color-mix(in srgb, var(--success-text) 80%, var(--text-bright));
+  }
+  &.suspicious {
+    color: color-mix(in srgb, var(--danger-text) 85%, var(--text-bright));
+  }
+  &:disabled {
+    pointer-events: none;
+    opacity: 0.55;
+  }
+  &:hover {
+    text-decoration: underline;
+  }
+}
+.quality-label:focus-visible,
+.mini-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .duplicate-toolbar .accent {
   background: var(--accent);

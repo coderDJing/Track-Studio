@@ -1,6 +1,7 @@
 import type { ISongInfo, ISongsAreaColumn } from '../../types/globals'
 import {
   countSongsByColumnGroupsShared,
+  type SharedSongColumnFilterOptions,
   type TagMembership
 } from '../../shared/songListColumnFilterMatch'
 import { arrangementKey, isTrackPitch } from '../../shared/mixtapeTrackPitch'
@@ -20,6 +21,7 @@ import globalSongSearchEngine from './globalSongSearch'
 import { openPlaylistViewFast } from './playlistViewSnapshotService'
 import { readPlayerTagFields } from './playerTags'
 import { scanSongListOffMainThread } from './songListScanWorker'
+import { readQualitySummaries } from './audioQualityDetection/cache'
 
 export type LocalSavedFilterLibraryKind =
   'FilterLibrary' | 'CuratedLibrary' | 'SetLibrary' | 'MixtapeLibrary'
@@ -201,6 +203,7 @@ export function computeSavedFilterCountsFromSourceMap(
     keyStyle?: 'Camelot' | 'Classic'
     curatedArtists?: Array<{ name: string }>
     tagMembership?: TagMembership
+    qualityForPath?: SharedSongColumnFilterOptions['qualityForPath']
     nowMs?: number
   }
 ): Record<string, number> {
@@ -234,6 +237,7 @@ export function computeSavedFilterCountsFromSourceMap(
       keyStyle,
       curatedArtists,
       tagMembership,
+      qualityForPath: options.qualityForPath,
       nowMs
     })
   }
@@ -313,10 +317,36 @@ export async function batchCountSavedFilters(
   const isSetOrMixtape =
     payload.sourceLibrary === 'SetLibrary' || payload.sourceLibrary === 'MixtapeLibrary'
 
+  // 只取实际使用音质条件的歌单，重复出现在多个 SET 的文件只核对一次。
+  let qualityForPath: SharedSongColumnFilterOptions['qualityForPath']
+  if (['FilterLibrary', 'CuratedLibrary', 'SetLibrary'].includes(payload.sourceLibrary)) {
+    const qualitySources = new Set<string>()
+    for (const item of items) {
+      if (
+        item.groupColumns?.some((group) =>
+          group.some((col) => col.key === 'audioQuality' && col.filterActive && col.filterValue)
+        )
+      ) {
+        for (const uuid of item.sourceUuids) qualitySources.add(uuid)
+      }
+    }
+    const files = new Map<string, string>()
+    for (const uuid of qualitySources) {
+      for (const song of songsBySourceUuid.get(uuid) ?? []) {
+        files.set(mainFilePathKey(song.filePath), song.filePath)
+      }
+    }
+    if (files.size) {
+      const measured = await readQualitySummaries([...files.values()], () => false)
+      qualityForPath = (filePath) => measured.get(mainFilePathKey(filePath)) ?? null
+    }
+  }
+
   const counts = computeSavedFilterCountsFromSourceMap(items, songsBySourceUuid, {
     isSetOrMixtape,
     keyStyle: payload.keyStyle,
     curatedArtists,
+    qualityForPath,
     tagMembership
   })
 

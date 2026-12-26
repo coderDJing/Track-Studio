@@ -2,6 +2,7 @@ import type { ISongsAreaColumn } from 'src/types/globals'
 import { getKeyDisplayText, KEY_FILTER_PREFIX, parseSelectedKeyFilter } from '@shared/keyDisplay'
 import { parseTagFilter, type FilterTag } from './tagFilter'
 import { t } from '@renderer/utils/translate'
+import { qualityConditionLabel } from './songAudioQuality'
 import {
   getTrackColorDefinition,
   parseTrackColorFilter,
@@ -49,6 +50,7 @@ export type ColumnFilterPayload =
     }
   | { type: 'keys'; keys: string[]; negated?: boolean }
   | { type: 'tags'; tags: FilterTag[]; negated?: boolean }
+  | { type: 'quality'; value: string; negated?: boolean }
   | { type: 'color'; colors: number[]; negated?: boolean }
 
 export function resolveNumberColumnFilterTitle(key: string): string {
@@ -132,6 +134,11 @@ export function applyColumnFilter(
       next.filterValue = next.filterActive ? JSON.stringify(payload.tags) : undefined
       next.filterNegated = next.filterActive ? negated : undefined
       break
+    case 'quality':
+      next.filterActive = Boolean(payload.value)
+      next.filterValue = payload.value || undefined
+      next.filterNegated = next.filterActive ? negated : undefined
+      break
     case 'color': {
       const serialized = serializeTrackColorFilter(payload.colors)
       next.filterActive = serialized.length > 0
@@ -202,6 +209,7 @@ export function applyColumnFilter(
 
 function polarityPrefix(column: ISongsAreaColumn) {
   if (!column.filterNegated) return ''
+  if (column.filterType === 'quality') return t('collectionHealth.quality.exclude') + ' '
   if (column.filterType === 'text') return `${t('filters.polarityDoesNotContain')} `
   if (column.filterType === 'tags') return `${t('filters.polarityDoesNotHave')} `
   if (column.filterType === 'color') return `${t('filters.polarityColorIsNot')} `
@@ -220,6 +228,8 @@ function polarityPrefix(column: ISongsAreaColumn) {
 
 export function describeColumnFilter(column: ISongsAreaColumn, style: 'Classic' | 'Camelot') {
   const prefix = polarityPrefix(column)
+  if (column.filterType === 'quality')
+    return prefix + qualityConditionLabel(column.filterValue || '')
   if (column.filterType === 'tags') {
     const tags = parseTagFilter(column.filterValue)
       .map((tag) => tag.name)

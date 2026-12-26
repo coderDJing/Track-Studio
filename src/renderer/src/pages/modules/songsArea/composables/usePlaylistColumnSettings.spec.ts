@@ -98,6 +98,70 @@ afterEach(() => {
 })
 
 describe('playlist list settings', () => {
+  it('projects quality checks into sorting and filtering without replacing untouched rows or selection', async () => {
+    const rows = songs.map((song) => ({ ...song, filePath: '/music/' + song.filePath }))
+    const invoke = vi.fn(async () => [
+      { filePath: rows[1].filePath, quality: { overall: 'suspicious', checks: [], cutoffHz: null } }
+    ])
+    const on = vi.fn((_name: string, _cb: (_event: unknown, updates: unknown[]) => void) => vi.fn())
+    vi.stubGlobal('window', { electron: { ipcRenderer: { on, invoke } } })
+    const view = mount('a', 'single', rows)
+    const before = view.state.songInfoArr
+    view.state.scrollTop = 71
+    view.state.selectedSongFilePath = [rows[1].filePath]
+    const selection = view.state.selectedSongFilePath
+    expect(invoke).not.toHaveBeenCalled()
+    view.columns.handleToggleColumnVisibility('audioQuality')
+    await nextTick()
+    await nextTick()
+    await nextTick()
+    expect(invoke).toHaveBeenCalledOnce()
+    expect(view.state.songInfoArr).toBe(before)
+    view.columns.colMenuClick(view.col('audioQuality'))
+    expect(view.state.songInfoArr[0]).toBe(before[1])
+    view.update('audioQuality', { filterActive: true, filterValue: 'suspicious' })
+    expect(view.state.songInfoArr).toHaveLength(1)
+    view.columns.handleToggleColumnVisibility('audioQuality')
+    on.mock.calls[0][1](undefined, [
+      { filePath: rows[0].filePath, quality: { overall: 'suspicious', checks: [], cutoffHz: null } }
+    ])
+    expect(view.state.songInfoArr).toHaveLength(2)
+    expect(view.state.songInfoArr[1]).toBe(before[1])
+    expect(view.state.selectedSongFilePath).toBe(selection)
+    expect(view.state.scrollTop).toBe(71)
+    expect(rows[0]).not.toHaveProperty('audioQuality')
+  })
+
+  it('keeps local quality conditions and their layout when an external DJ playlist edits shared columns', () => {
+    const runtime = useRuntimeStore()
+    runtime.songsAreaPanels.panes.left.djPlaylist = {
+      browser: {
+        ...runtime.pioneerDeviceLibrary,
+        selectedSourceKey: 'USB-A',
+        selectedPlaylistId: 11
+      },
+      externalKind: null
+    }
+    const local = mount('a', 'right', [])
+    local.update('audioQuality', {
+      show: true,
+      width: 155,
+      filterActive: true,
+      filterValue: 'looksOk'
+    })
+    const usb = mount('usb:USB-A:11', 'left')
+    expect(usb.col('audioQuality')).toBeUndefined()
+    expect(usb.state.songInfoArr).toHaveLength(2)
+    usb.update('title', { width: 402 })
+    expect(local.col('audioQuality')).toMatchObject({
+      show: true,
+      width: 155,
+      filterActive: true,
+      filterValue: 'looksOk'
+    })
+    expect(local.col('title').width).toBe(402)
+  })
+
   it('sorts by the independent groove column and keeps unscored songs last', () => {
     const rows: ISongInfo[] = [0, 50, undefined].map((grooveScore, index) => ({
       ...songs[0],

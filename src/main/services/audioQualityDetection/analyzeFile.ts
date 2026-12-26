@@ -2,8 +2,6 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { parseFile } from 'music-metadata'
-import { resolveBundledFfmpegPath, ensureExecutableOnMac } from '../../ffmpeg'
-import { log } from '../../log'
 import {
   buildAudioQualityDetectionResult,
   normalizeAudioQualityMeta,
@@ -44,14 +42,16 @@ const probeMeta = async (filePath: string) => {
   })
 }
 
-const decodeMonoFloat = async (
+const decodeMono = async (
+  ffmpegPath: string,
+  encoding: 'f32le' | 's32le',
   filePath: string,
   sampleRate: number,
   startSec: number,
-  lengthSec: number
-): Promise<Float32Array> => {
-  const ffmpegPath = resolveBundledFfmpegPath()
-  await ensureExecutableOnMac(ffmpegPath)
+  lengthSec: number,
+  signal?: AbortSignal
+): Promise<ArrayBuffer> => {
+  signal?.throwIfAborted()
   const { stdout } = await exec(
     ffmpegPath,
     [
@@ -72,67 +72,24 @@ const decodeMonoFloat = async (
       '-ar',
       String(sampleRate),
       '-f',
-      'f32le',
+      encoding,
       'pipe:1'
     ],
     {
       encoding: 'buffer',
+      signal,
       maxBuffer: MAX_BUFFER_BYTES,
       timeout: 60000,
       windowsHide: true
     }
   )
-  return new Float32Array(
-    stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.byteLength)
-  )
-}
-
-const decodeMonoInt32 = async (
-  filePath: string,
-  sampleRate: number,
-  startSec: number,
-  lengthSec: number
-): Promise<Int32Array> => {
-  const ffmpegPath = resolveBundledFfmpegPath()
-  await ensureExecutableOnMac(ffmpegPath)
-  // 不重采样位深语义：先按源采样率解成 s32，再在分析里看有效位
-  const { stdout } = await exec(
-    ffmpegPath,
-    [
-      '-nostdin',
-      '-v',
-      'error',
-      '-xerror',
-      '-ss',
-      String(startSec),
-      '-i',
-      filePath,
-      '-t',
-      String(lengthSec),
-      '-map',
-      '0:a:0',
-      '-ac',
-      '1',
-      '-ar',
-      String(sampleRate),
-      '-f',
-      's32le',
-      'pipe:1'
-    ],
-    {
-      encoding: 'buffer',
-      maxBuffer: MAX_BUFFER_BYTES,
-      timeout: 60000,
-      windowsHide: true
-    }
-  )
-  return new Int32Array(
-    stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.byteLength)
-  )
+  return new Uint8Array(stdout).buffer
 }
 
 export async function analyzeAudioQualityFile(
-  filePath: string
+  filePath: string,
+  ffmpegPath: string,
+  signal?: AbortSignal
 ): Promise<AudioQualityDetectionResult> {
   const resolved = path.resolve(String(filePath || ''))
   if (!resolved) throw new Error('AUDIO_QUALITY_PATH_REQUIRED')
@@ -140,11 +97,16 @@ export async function analyzeAudioQualityFile(
   const meta = await probeMeta(resolved)
   const window = pickAnalysisWindow(meta.durationSec)
 
-  const samples = await decodeMonoFloat(
-    resolved,
-    meta.sampleRate,
-    window.startSec,
-    window.lengthSec
+  const samples = new Float32Array(
+    await decodeMono(
+      ffmpegPath,
+      'f32le',
+      resolved,
+      meta.sampleRate,
+      window.startSec,
+      window.lengthSec,
+      signal
+    )
   )
   if (!samples.length) throw new Error('AUDIO_QUALITY_DECODE_EMPTY')
 
@@ -152,21 +114,22 @@ export async function analyzeAudioQualityFile(
   const wantsBitDepth =
     (meta.bitsPerSample !== null && meta.bitsPerSample >= 24) || meta.containerLossless === true
   if (wantsBitDepth) {
-    try {
-      intSamples = await decodeMonoInt32(
+    // 保持源采样率，以整数样本检查有效位深。解码失败时不能缓存不完整的检测。
+    intSamples = new Int32Array(
+      await decodeMono(
+        ffmpegPath,
+        's32le',
         resolved,
         meta.sampleRate,
         window.startSec,
-        Math.min(window.lengthSec, 12)
+        Math.min(window.lengthSec, 12),
+        signal
       )
-    } catch (error) {
-      log.warn('[audio-quality] bit-depth decode skipped', {
-        filePath: resolved,
-        error: error instanceof Error ? error.message : String(error)
-      })
-    }
+    )
+    if (!intSamples.length) throw new Error('AUDIO_QUALITY_DECODE_EMPTY')
   }
 
+  signal?.throwIfAborted()
   return buildAudioQualityDetectionResult({
     filePath: resolved,
     meta,

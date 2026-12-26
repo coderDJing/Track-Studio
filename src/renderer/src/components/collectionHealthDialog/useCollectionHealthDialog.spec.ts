@@ -63,6 +63,7 @@ const snapshot = (
   scannedAtMs: 10,
   checks: {
     lowBitrate: check,
+    quality: check,
     corrupt: check,
     noCover: check,
     albumTags: check,
@@ -263,11 +264,12 @@ it('submits the displayed album review once and separates disk errors from cache
   expect(model.actionBusy.value).toBe(false)
 })
 
-it('shows the corrupt check for libraries with local files', () => {
+it('offers quality and integrity checks for all local libraries', () => {
   const invoke = vi.fn(async () => null)
   const { model: curated } = setup(invoke)
   expect(curated.enabledChecks.value).toEqual([
     'lowBitrate',
+    'quality',
     'corrupt',
     'noCover',
     'albumTags',
@@ -276,7 +278,174 @@ it('shows the corrupt check for libraries with local files', () => {
     'duplicates'
   ])
   const filter = useCollectionHealthDialog({ libraryName: 'FilterLibrary' })
-  expect(filter.enabledChecks.value).toEqual(['lowBitrate', 'corrupt', 'genreTags', 'duplicates'])
+  expect(filter.enabledChecks.value).toEqual([
+    'lowBitrate',
+    'quality',
+    'corrupt',
+    'genreTags',
+    'duplicates'
+  ])
   const setLibrary = useCollectionHealthDialog({ libraryName: 'SetLibrary' })
-  expect(setLibrary.enabledChecks.value).toEqual(['lowBitrate', 'corrupt', 'duplicates'])
+  expect(setLibrary.enabledChecks.value).toEqual(['lowBitrate', 'quality', 'corrupt', 'duplicates'])
+})
+
+it('starts deep checks only on demand and keeps them running across tabs until stopped', async () => {
+  let token = ''
+  const invoke = vi.fn(
+    async (channel: string, payload: { clientToken: string; action?: string }) => {
+      if (channel === 'collection-health:start') {
+        token = payload.clientToken
+        return snapshot(token, 2, 1)
+      }
+      if (channel !== 'collection-health:quality') return null
+      const working = payload.action !== 'cancel'
+      const next = snapshot(token, 2, working ? 2 : 4)
+      next.checks.quality = {
+        ...check,
+        status: working ? 'working' : 'ready',
+        total: 25,
+        qualityProgress: working ? { done: 0, total: 2 } : undefined
+      }
+      return next
+    }
+  )
+  const { model, notify } = setup(invoke)
+  await vi.waitFor(() => expect(model.requestId.value).toBe(2))
+  model.activeCheck.value = 'quality'
+  await model.controlQuality('cancel')
+  await model.scanQualityTracks([])
+  expect(invoke).toHaveBeenCalledTimes(1)
+  const refs = [
+    { listRoot: 'demo', filePath: '/music/one.flac' },
+    { listRoot: 'demo', filePath: '/music/two.mp3' }
+  ]
+  const pending = model.scanQualityTracks(refs.map((ref) => ({ ...ref, title: 'metadata' })))
+  expect(model.qualityPending.value).toBe(true)
+  await model.controlQuality('start')
+  await pending
+  expect(invoke).toHaveBeenLastCalledWith('collection-health:quality', {
+    requestId: 2,
+    action: 'start',
+    tracks: refs
+  })
+  expect(model.qualityRunning.value).toBe(true)
+  expect(model.qualityPending.value).toBe(false)
+  model.activeCheck.value = 'duplicates'
+  await model.startScan()
+  await model.controlQuality('recheck')
+  expect(invoke).toHaveBeenCalledTimes(2)
+  const update = snapshot(token, 2, 3)
+  update.checks.quality = {
+    ...check,
+    status: 'working',
+    done: 1,
+    total: 25,
+    qualityProgress: { done: 1, total: 2 }
+  }
+  notify(update)
+  expect(model.checkResult('quality')?.qualityProgress).toEqual({ done: 1, total: 2 })
+  await model.controlQuality('cancel')
+  expect(invoke).toHaveBeenLastCalledWith('collection-health:quality', {
+    requestId: 2,
+    action: 'cancel'
+  })
+  notify(update)
+  expect(model.qualityRunning.value).toBe(false)
+})
+
+it('shows a rejected scan and permits retry without reopening the collection', async () => {
+  const invoke = vi.fn(async (channel: string, payload: { clientToken: string }) =>
+    channel === 'collection-health:start' ? snapshot(payload.clientToken, 2, 1) : null
+  )
+  const { model } = setup(invoke)
+  await vi.waitFor(() => expect(model.requestId.value).toBe(2))
+  await model.controlQuality('start')
+  expect(hooks.confirm).toHaveBeenCalledWith(
+    expect.objectContaining({ content: ['collectionHealth.actionUnavailable'] })
+  )
+  expect(model.qualityPending.value).toBe(false)
+  await model.controlQuality('recheck')
+  expect(invoke).toHaveBeenLastCalledWith('collection-health:quality', {
+    requestId: 2,
+    action: 'recheck'
+  })
+})
+
+it('closes a pending scan by token and reopens cached results without launching another scan', async () => {
+  let id = 0
+  let token = ''
+  let finish!: (response: CollectionHealthSnapshot) => void
+  const invoke = vi.fn(async (channel: string, payload: { clientToken: string }) => {
+    if (channel === 'collection-health:start') {
+      token = payload.clientToken
+      const current = snapshot(token, ++id, 1)
+      current.checks.quality = { ...check, total: 10, done: id === 1 ? 0 : 3 }
+      return current
+    }
+    if (channel === 'collection-health:quality') {
+      return new Promise<CollectionHealthSnapshot>((resolve) => {
+        finish = resolve
+      })
+    }
+    return true
+  })
+  const first = setup(invoke)
+  await vi.waitFor(() => expect(first.model.requestId.value).toBe(1))
+  const pending = first.model.controlQuality('start')
+  const old = snapshot(token, 1, 2)
+  old.checks.quality = { ...check, status: 'working', total: 10 }
+  for (const close of hooks.unmount.splice(0)) close()
+  expect(invoke).toHaveBeenLastCalledWith('collection-health:stop', { clientToken: token })
+  const second = setup(invoke)
+  await vi.waitFor(() => expect(second.model.requestId.value).toBe(2))
+  second.notify(old)
+  finish(old)
+  await pending
+  expect(first.model.qualityRunning.value).toBe(false)
+  expect(second.model.qualityRunning.value).toBe(false)
+  expect(second.model.checkResult('quality')?.done).toBe(3)
+  expect(
+    invoke.mock.calls.filter(([channel]) => channel === 'collection-health:quality')
+  ).toHaveLength(1)
+})
+
+it('restores a missed quality revision once and keeps the visible rows until the full reply', async () => {
+  let token = ''
+  let answer!: (value: CollectionHealthSnapshot) => void
+  const invoke = vi.fn(async (channel: string, payload: { clientToken: string }) => {
+    if (channel === 'collection-health:start') {
+      token = payload.clientToken
+      return snapshot(token, 2, 1)
+    }
+    return new Promise<CollectionHealthSnapshot>((resolve) => {
+      answer = resolve
+    })
+  })
+  const { model, notify } = setup(invoke)
+  await vi.waitFor(() => expect(model.requestId.value).toBe(2))
+  const row = {
+    kind: 'track' as const,
+    fileName: 'test.flac',
+    filePath: '/music/test.flac',
+    listRoot: '/music',
+    songListName: '',
+    songListPath: '',
+    songListUuid: '',
+    qualityFailed: true
+  }
+  const first = snapshot(token, 2, 2)
+  first.checks.quality = { ...check, trackHits: [row] }
+  notify({ ...first, qualityDelta: { from: 1, indices: [0] } })
+  expect(model.checkResult('quality')?.trackHits).toEqual([row])
+  notify({ ...snapshot(token, 2, 4), qualityDelta: { from: 3, indices: [] } })
+  notify({ ...snapshot(token, 2, 5), qualityDelta: { from: 4, indices: [] } })
+  expect(invoke).toHaveBeenCalledTimes(2)
+  expect(invoke).toHaveBeenLastCalledWith('collection-health:quality', {
+    requestId: 2,
+    action: 'snapshot'
+  })
+  expect(model.checkResult('quality')?.trackHits).toEqual([row])
+  answer(snapshot(token, 2, 5))
+  await vi.waitFor(() => expect(model.snapshot.value?.revision).toBe(5))
+  expect(model.checkResult('quality')?.trackHits).toEqual([])
 })

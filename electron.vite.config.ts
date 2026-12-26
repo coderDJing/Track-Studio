@@ -56,6 +56,7 @@ export default defineConfig({
             'src/main/workers/acoustIdFingerprintWorker.ts'
           ),
           collectionHealthWorker: resolve(__dirname, 'src/main/workers/collectionHealthWorker.ts'),
+          audioQualityWorker: resolve(__dirname, 'src/main/workers/audioQualityWorker.ts'),
           songListScanWorker: resolve(__dirname, 'src/main/workers/songListScanWorker.ts'),
           coverExtractionWorker: resolve(__dirname, 'src/main/workers/coverExtractionWorker.ts'),
           songCacheReadWorker: resolve(__dirname, 'src/main/workers/songCacheReadWorker.ts'),
@@ -114,6 +115,9 @@ export default defineConfig({
             }
             if (chunk.name === 'collectionHealthWorker') {
               return 'workers/collectionHealthWorker.js'
+            }
+            if (chunk.name === 'audioQualityWorker') {
+              return 'workers/audioQualityWorker.js'
             }
             if (chunk.name === 'songListScanWorker') {
               return 'workers/songListScanWorker.js'

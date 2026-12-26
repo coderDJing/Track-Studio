@@ -1,6 +1,7 @@
 import { applyCuratedLibrarySyncSchema } from './curatedLibrarySync/schema'
 import { applyNeteaseSchema } from './netease/schema'
 import { ensurePlaylistImportSchema } from './services/playlistImportBatchStore'
+import { ensureQualityCacheSchema } from './services/audioQualityDetection/schema'
 import { TRACK_VERSION_KINDS } from '../shared/trackVersions'
 import type { SqliteDatabase } from './libraryDb'
 
@@ -1078,6 +1079,7 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
     }
   }
   ensurePlaylistImportSchema(instance)
+  ensureQualityCacheSchema(instance)
   if (
     hasTable(instance, 'recycle_bin_records') &&
     !listTableColumns(instance, 'recycle_bin_records').has('original_playlist_uuid')

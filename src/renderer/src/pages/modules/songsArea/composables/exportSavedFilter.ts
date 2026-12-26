@@ -11,6 +11,7 @@ import {
   type SavedSongFilter
 } from '@renderer/stores/savedSongFilters'
 import { filterSongsBySavedFilter } from '@renderer/utils/songListColumnFilters'
+import { readCachedAudioQuality } from '@renderer/composables/useCachedAudioQuality'
 import type { TagMembership } from '@renderer/utils/tagFilter'
 import { loadSavedFilterTracks, type SavedFilterSource } from './savedFilterTracks'
 import libraryUtils from '@renderer/utils/libraryUtils'
@@ -68,17 +69,21 @@ export async function loadLocalSavedFilterMatchedTracks(
   const sources = resolveLocalSources(entry, runtime)
   const tracks = await loadSavedFilterTracks(sources, () => true, entry.sourceLibrary)
   const columns = buildSavedFilterConditionColumns(entry.sourceLibrary)
-  const needsTagMembership =
-    tracks.length > 0 &&
-    getSavedFilterGroups(entry).some((group) =>
-      applySavedColumnFilters(columns, group.filters, false).some(
-        (col) => col.filterType === 'tags' && col.filterActive
-      )
-    )
-  const tagMembership = needsTagMembership ? await loadTagMembershipForTracks(tracks) : undefined
+  const conditions = getSavedFilterGroups(entry).flatMap((group) =>
+    applySavedColumnFilters(columns, group.filters, false).filter((col) => col.filterActive)
+  )
+  const [tagMembership, qualityForPath] = await Promise.all([
+    conditions.some((col) => col.filterType === 'tags')
+      ? loadTagMembershipForTracks(tracks)
+      : undefined,
+    conditions.some((col) => col.filterType === 'quality')
+      ? readCachedAudioQuality(tracks)
+      : undefined
+  ])
   return filterSongsBySavedFilter(tracks, entry, columns, {
     keyStyle: runtime.setting.keyDisplayStyle === 'Camelot' ? 'Camelot' : 'Classic',
     tagMembership,
+    qualityForPath,
     curatedArtists: runtime.curatedArtistFavorites
   }) as ISongInfo[]
 }

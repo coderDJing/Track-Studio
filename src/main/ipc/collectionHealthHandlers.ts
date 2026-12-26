@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import mainWindow from '../window/mainWindow'
 import { isLibraryMergeMutationLocked } from '../services/libraryMerge/runtime'
 import {
-  getCollectionHealthSnapshot,
+  controlCollectionHealthQuality,
   markDuplicateGroupNotDuplicate,
   removeCollectionHealthTracks,
   removeDuplicateTracks,
@@ -25,6 +25,8 @@ import {
 } from '../services/collectionHealth/coverLookup'
 import type {
   CollectionHealthCheck,
+  CollectionHealthSnapshot,
+  CollectionHealthQualityRequest,
   CollectionHealthIgnoreToggleRequest,
   CollectionHealthMarkDuplicateFalseRequest,
   CollectionHealthRemoveDuplicatesRequest,
@@ -38,6 +40,7 @@ import type {
   CollectionHealthTrackRef
 } from '../../shared/collectionHealth'
 import type { CoreLibraryName } from '../coreLibraries'
+import { compactQualitySnapshot } from '../../shared/collectionHealth'
 
 const SUPPORTED_LIBRARIES = new Set<string>(['FilterLibrary', 'CuratedLibrary', 'SetLibrary'])
 
@@ -52,6 +55,7 @@ const isValidRef = (value: unknown): value is CollectionHealthTrackRef => {
 
 const isValidCheck = (value: unknown): value is CollectionHealthCheck =>
   value === 'lowBitrate' ||
+  value === 'quality' ||
   value === 'corrupt' ||
   value === 'noCover' ||
   value === 'albumTags' ||
@@ -59,14 +63,16 @@ const isValidCheck = (value: unknown): value is CollectionHealthCheck =>
   value === 'genreTags' ||
   value === 'duplicates'
 
-const sendSnapshot = () => {
+const sendSnapshot = (
+  snapshot: CollectionHealthSnapshot,
+  previous: CollectionHealthSnapshot | null
+) => {
   const targetWindow = mainWindow.instance
   if (!targetWindow || targetWindow.isDestroyed()) return
-  const snapshot = getCollectionHealthSnapshot()
-  if (!snapshot) return
-  try {
-    targetWindow.webContents.send('collection-health:snapshot-updated', snapshot)
-  } catch {}
+  targetWindow.webContents.send(
+    'collection-health:snapshot-updated',
+    compactQualitySnapshot(previous, snapshot)
+  )
 }
 
 const emitProgress = (
@@ -114,7 +120,7 @@ const withProgress = async <T>(
 }
 
 export function registerCollectionHealthHandlers() {
-  setCollectionHealthSnapshotSender(() => sendSnapshot())
+  setCollectionHealthSnapshotSender(sendSnapshot)
 
   ipcMain.handle('collection-health:start', async (_e, payload?: CollectionHealthStartRequest) => {
     if (!payload || !isSupportedLibrary(payload.libraryName)) return null
@@ -141,6 +147,24 @@ export function registerCollectionHealthHandlers() {
       return stopped
     }
   )
+
+  ipcMain.handle('collection-health:quality', (_e, payload?: CollectionHealthQualityRequest) => {
+    if (!payload || !Number.isSafeInteger(payload.requestId)) return null
+    if (!['start', 'cancel', 'recheck', 'snapshot'].includes(payload.action)) return null
+    if (
+      (payload.action === 'start' || payload.action === 'recheck') &&
+      isLibraryMergeMutationLocked()
+    )
+      return null
+    const tracks = payload.tracks
+    if (
+      tracks !== undefined &&
+      (!Array.isArray(tracks) || !tracks.length || !tracks.every(isValidRef))
+    ) {
+      return null
+    }
+    return controlCollectionHealthQuality(payload)
+  })
 
   ipcMain.handle(
     'collection-health:set-ignore',

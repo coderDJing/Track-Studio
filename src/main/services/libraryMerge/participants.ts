@@ -156,6 +156,7 @@ export const LIBRARY_MERGE_TABLE_PARTICIPANTS: readonly LibraryMergeTablePartici
   },
   { table: 'cover_index', strategy: 'discardable' },
   { table: 'audio_loudness_cache', strategy: 'discardable' },
+  { table: 'audio_quality_cache', strategy: 'discardable' },
   { table: 'waveform_cache', strategy: 'discardable' },
   { table: 'compact_visual_waveform_cache', strategy: 'discardable' },
   { table: 'unified_display_waveform_cache', strategy: 'discardable' },

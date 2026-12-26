@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useTemplateRef, watch } from 'vue'
+import { computed, reactive, useTemplateRef, watch } from 'vue'
 import { t } from '@renderer/utils/translate'
 import emitter from '@renderer/utils/mitt'
 import { useDialogTransition } from '@renderer/composables/useDialogTransition'
@@ -7,6 +7,7 @@ import { useScopedDialogFocus } from '@renderer/composables/useDialogFocus'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import CollectionHealthTrackList from './CollectionHealthTrackList.vue'
+import CollectionHealthQualityPanel from './CollectionHealthQualityPanel.vue'
 import CollectionHealthGenrePanel from './CollectionHealthGenrePanel.vue'
 import CollectionHealthAlbumPanel from './CollectionHealthAlbumPanel.vue'
 import CollectionHealthIncompleteAlbumPanel from './CollectionHealthIncompleteAlbumPanel.vue'
@@ -50,6 +51,10 @@ const {
   probeDone,
   probePercent,
   probing,
+  qualityPending,
+  qualityRunning,
+  controlQuality,
+  scanQualityTracks,
   startScan,
   recheckCorrupt,
   toggleIgnore,
@@ -73,6 +78,7 @@ const {
 
 const checkLabels: Record<CollectionHealthCheck, string> = {
   lowBitrate: t('collectionHealth.checks.lowBitrate'),
+  quality: t('collectionHealth.checks.quality'),
   corrupt: t('collectionHealth.checks.corrupt'),
   noCover: t('collectionHealth.checks.noCover'),
   genreTags: t('collectionHealth.checks.genreTags'),
@@ -120,10 +126,19 @@ const sectionTitle = computed(() =>
   t('collectionHealth.headings.' + activeCheck.value, { count: checkCount(activeCheck.value) })
 )
 const activeResult = computed(() => checkResult(activeCheck.value))
+const qualityResult = computed(() => checkResult('quality'))
+const qualityProgress = computed(() => qualityResult.value?.qualityProgress)
+const qualityBusy = computed(() => qualityRunning.value || qualityPending.value)
+const writeBlocked = computed(() => actionBusy.value || qualityBusy.value)
+const duplicateKeepers = reactive(new Map<string, string>())
 
 const headerSubtitle = computed(() => {
   if (!snapshot.value) return ''
-  return t('collectionHealth.subtitle', { total: probeTotal.value, done: probeDone.value })
+  return t('collectionHealth.subtitle', {
+    total: snapshot.value.checks.duplicates.total,
+    done: probeDone.value,
+    checks: probeTotal.value
+  })
 })
 
 const scanStatusText = computed(() => {
@@ -249,8 +264,8 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
     @pointerdown.self.prevent="shell?.focus({ preventScroll: true })"
   >
     <div
-      v-dialog-drag="'.dialog-title'"
       ref="shell"
+      v-dialog-drag="'.dialog-title'"
       class="inner health-window"
       :class="{ reviewing: !!cueMerge.review.value || coverReview }"
       role="dialog"
@@ -295,8 +310,14 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
             @click="activeCheck = check"
           >
             <span class="check-label">{{ checkLabels[check] }}</span>
+            <span v-if="check === 'quality' && qualityProgress" class="check-status">
+              {{ qualityProgress.done }}/{{ qualityProgress.total }}
+            </span>
+            <span v-else-if="check === 'quality'" class="check-count">
+              {{ qualityResult?.done ? qualityResult.hitCount + (qualityResult.failed || 0) : '—' }}
+            </span>
             <span
-              v-if="checkResult(check) && checkResult(check)!.status !== 'ready'"
+              v-else-if="checkResult(check) && checkResult(check)!.status !== 'ready'"
               class="check-status"
             >
               {{ checkResult(check)!.done }}/{{ checkResult(check)!.total }}
@@ -329,7 +350,12 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               {{ sectionTitle }}
             </h2>
             <p
-              v-if="activeResult?.failed && !cueMerge.review.value && !coverReview"
+              v-if="
+                activeCheck !== 'quality' &&
+                activeResult?.failed &&
+                !cueMerge.review.value &&
+                !coverReview
+              "
               class="probe-error"
               role="status"
             >
@@ -340,7 +366,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               <BaseSelect
                 v-model="threshold"
                 width="max-content"
-                :disabled="loading || actionBusy"
+                :disabled="loading || writeBlocked"
                 :options="thresholdOptions"
                 :aria-label="t('collectionHealth.lowBitrate.threshold')"
               />
@@ -350,7 +376,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               <button
                 type="button"
                 class="toolbar-button"
-                :disabled="loading || actionBusy || probing"
+                :disabled="loading || writeBlocked || probing"
                 @click="recheckCorrupt"
               >
                 {{ t('collectionHealth.corrupt.recheck') }}
@@ -361,7 +387,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               <button
                 type="button"
                 class="toolbar-button"
-                :disabled="loading || actionBusy || !noCoverRows.length"
+                :disabled="loading || writeBlocked || !noCoverRows.length"
                 @click="previewCovers(noCoverRows)"
               >
                 {{ noCoverAutoFillLabel }}
@@ -370,7 +396,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
                 v-if="coverUndo.length"
                 type="button"
                 class="toolbar-button"
-                :disabled="loading || actionBusy"
+                :disabled="loading || writeBlocked"
                 @click="undoCoverWrite"
               >
                 {{ t('collectionHealth.noCover.undo', { count: coverUndo.length }) }}
@@ -407,7 +433,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               check="lowBitrate"
               :rows="lowBitrateRows"
               :ignored="ignoredTracks"
-              :busy="actionBusy"
+              :busy="writeBlocked"
               show-bitrate
               @locate="onLocate"
               @edit="editTrack"
@@ -415,12 +441,21 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               @ignore="onLowBitrateIgnore"
               @restore="onRestore('lowBitrate', $event)"
             />
+            <CollectionHealthQualityPanel
+              v-else-if="activeCheck === 'quality' && qualityResult"
+              :result="qualityResult"
+              :busy="actionBusy || qualityPending"
+              @scan="controlQuality"
+              @ignore="toggleIgnore('quality', $event, true)"
+              @restore="onRestore('quality', $event)"
+              @locate="onLocate"
+            />
             <CollectionHealthTrackList
               v-else-if="activeCheck === 'corrupt'"
               check="corrupt"
               :rows="corruptRows"
               :ignored="ignoredTracks"
-              :busy="actionBusy"
+              :busy="writeBlocked"
               show-reason
               @locate="onLocate"
               @edit="editTrack"
@@ -443,7 +478,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               check="noCover"
               :rows="noCoverRows"
               :ignored="ignoredTracks"
-              :busy="actionBusy"
+              :busy="writeBlocked"
               show-auto-fill
               @locate="onLocate"
               @edit="editTrack"
@@ -455,14 +490,14 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
             <CollectionHealthGenrePanel
               v-else-if="activeCheck === 'genreTags'"
               :groups="activeResult?.genreGroups ?? []"
-              :busy="actionBusy"
+              :busy="writeBlocked"
               @apply="unifyGenre"
             />
             <CollectionHealthAlbumPanel
               v-else-if="activeCheck === 'albumTags'"
               :groups="albumGroups"
               :ignored="ignoredTracks"
-              :busy="actionBusy"
+              :busy="writeBlocked"
               @unify="unifyAlbum"
               @locate="onLocate"
               @edit="editTrack"
@@ -474,7 +509,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               v-else-if="activeCheck === 'incompleteAlbums'"
               :groups="incompleteAlbums"
               :ignored="ignoredTracks"
-              :busy="actionBusy"
+              :busy="writeBlocked"
               @ignore="onIncompleteAlbumIgnore"
               @locate="onLocate"
               @edit="editTrack"
@@ -492,9 +527,12 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
               <CollectionHealthDuplicatePanel
                 v-show="!cueMerge.review.value"
                 :groups="duplicateGroups"
+                :keepers="duplicateKeepers"
+                :quality-running="qualityBusy"
                 :held-paths="cueMerge.heldGroups.value"
                 :ignored="ignoredTracks"
                 :busy="actionBusy"
+                @scan-quality="scanQualityTracks"
                 @remove="onRemoveDuplicates"
                 @merge-sure="cueMerge.mergeSureDuplicates"
                 @mark="markGroupNotDuplicate"
@@ -512,7 +550,16 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
         v-if="!cueMerge.review.value && !coverReview"
         class="dialog-footer collection-health-footer"
       >
+        <div v-if="qualityProgress" class="quality-progress">
+          <span>{{ t('collectionHealth.quality.progress', qualityProgress) }}</span>
+          <progress
+            :value="qualityProgress.done"
+            :max="qualityProgress.total || 1"
+            :aria-label="t('collectionHealth.checks.quality')"
+          />
+        </div>
         <bubbleBoxTrigger
+          v-else
           tag="span"
           class="footer-note"
           :title="t('collectionHealth.footerNote')"
@@ -524,11 +571,23 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
           <span v-if="actionBusy" class="busy-text">{{
             cueMerge.progress.value || t('collectionHealth.busy')
           }}</span>
-          <button
-            v-if="!cueMerge.review.value && !cueMerge.progress.value"
+          <bubbleBoxTrigger
+            v-if="qualityRunning"
+            tag="button"
+            wrapper-tag="span"
             type="button"
             class="button"
-            :disabled="loading || actionBusy"
+            :disabled="actionBusy || qualityPending"
+            :title="t('collectionHealth.quality.cancelHint')"
+            @click="controlQuality('cancel')"
+          >
+            {{ t('collectionHealth.quality.cancel') }}
+          </bubbleBoxTrigger>
+          <button
+            v-else-if="!cueMerge.review.value && !cueMerge.progress.value"
+            type="button"
+            class="button"
+            :disabled="loading || writeBlocked"
             @click="() => startScan()"
           >
             {{ t('collectionHealth.refresh') }}
@@ -539,7 +598,13 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
             type="button"
             class="button"
             :disabled="closeBlocked"
-            :title="closeBlocked ? cueMerge.progress.value || t('collectionHealth.busy') : ''"
+            :title="
+              closeBlocked
+                ? cueMerge.progress.value || t('collectionHealth.busy')
+                : qualityRunning
+                  ? t('collectionHealth.quality.closeHint')
+                  : ''
+            "
             @click="closeDialog"
           >
             {{ t('common.close') }}
@@ -590,7 +655,8 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
 .check-nav {
   display: flex;
   align-items: stretch;
-  gap: 16px;
+  gap: 0 12px;
+  flex-wrap: wrap;
   padding: 0 clamp(12px, 2.6vw, 28px);
   min-height: 42px;
   background: var(--bg);
@@ -767,6 +833,19 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
   justify-content: space-between;
   padding: 10px 16px;
 }
+.quality-progress {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  progress {
+    width: clamp(90px, 15vw, 200px);
+    height: 6px;
+    accent-color: var(--accent);
+  }
+}
 .footer-note {
   font-size: 11px;
   color: var(--text-weak);
@@ -792,7 +871,7 @@ const onLocate = (hit: CollectionHealthTrackHit) => {
 }
 @media (max-width: 660px) {
   .check-nav {
-    gap: 12px;
+    gap: 0 12px;
     min-height: 36px;
   }
   .check-item {

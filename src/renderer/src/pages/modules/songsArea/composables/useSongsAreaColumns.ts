@@ -5,6 +5,8 @@ import {
   isDetachedAuditionQueue
 } from '@renderer/utils/playbackQueueSnapshot'
 import { useTagFilterMembership } from '@renderer/composables/useTagFilterMembership'
+import { useCachedAudioQuality } from '@renderer/composables/useCachedAudioQuality'
+import { qualityOutcomes } from '@renderer/utils/songAudioQuality'
 import { sortSongColumns } from '@renderer/utils/songListColumnSort'
 import { filterSongColumns, filterSongsBySavedFilter } from '@renderer/utils/songListColumnFilters'
 import { clearColumnFilter, isLayoutOnlyColumnUpdate } from '@renderer/utils/songColumnFilterEdit'
@@ -122,6 +124,29 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     () => [...columnData.value, ...(params.savedFilterColumns?.value ?? [])],
     () => runtime.libraryTree.uuid
   )
+  const qualityAffectsRows = computed(
+    () =>
+      columnData.value.some(
+        (col) => col.key === 'audioQuality' && (col.filterActive || col.order)
+      ) ||
+      !!params.savedFilterColumns?.value.some(
+        (col) => col.key === 'audioQuality' && col.filterActive
+      )
+  )
+  const qualityForPath = useCachedAudioQuality(
+    () => originalSongInfoArr.value,
+    () =>
+      columnMode.value === 'default' &&
+      (qualityAffectsRows.value ||
+        columnData.value.some((col) => col.key === 'audioQuality' && col.show)),
+    () => runtime.libraryTree.uuid,
+    () => {
+      if (!qualityAffectsRows.value) return
+      const previous = songsAreaState.songInfoArr
+      applyFiltersAndSorting()
+      if (previous !== songsAreaState.songInfoArr) syncPlayingQueueToColumns()
+    }
+  )
   if (params.importSubset)
     watch([() => songsAreaState.songListUUID, params.importSubset], ([uuid], [previousUuid]) => {
       if (uuid === previousUuid) applyChangedSettings()
@@ -161,6 +186,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     const columnFilterOptions: Parameters<typeof filterSongColumns>[2] = {
       keyStyle,
       tagMembership: tagMembership.value,
+      qualityForPath,
       curatedArtists: runtime.curatedArtistFavorites
     }
     const subset = params.importSubset?.value
@@ -278,6 +304,26 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
           if (!validA) return 1
           if (!validB) return -1
           return sortedCol.order === 'asc' ? valueA - valueB : valueB - valueA
+        })
+      } else if (sortedCol.key === 'audioQuality') {
+        const direction = sortedCol.order === 'asc' ? 1 : -1
+        const ranks = new Map(
+          filtered.map((song) => {
+            const quality = qualityForPath(song.filePath)
+            return [
+              song,
+              quality === undefined
+                ? undefined
+                : qualityOutcomes.indexOf(quality?.overall ?? 'unchecked')
+            ]
+          })
+        )
+        filtered = [...filtered].sort((a, b) => {
+          const left = ranks.get(a)
+          const right = ranks.get(b)
+          if (left === undefined || right === undefined)
+            return Number(left === undefined) - Number(right === undefined)
+          return (left - right) * direction
         })
       } else if (sortedCol.key === 'neteaseDownloadStatus') {
         const getDownloadStatusRank = params.downloadStatusRank || getNeteaseDownloadStatusRank

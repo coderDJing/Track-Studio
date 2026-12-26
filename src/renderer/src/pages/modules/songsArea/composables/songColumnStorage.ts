@@ -303,6 +303,14 @@ const buildSongsAreaBaseColumns = (
       filterType: isMixtape ? undefined : 'text'
     }
   )
+  if (mode === 'default') {
+    columns.push({
+      columnName: 'collectionHealth.quality.column',
+      key: 'audioQuality',
+      show: false,
+      filterType: 'quality'
+    })
+  }
   if (IS_RC_BUILD) {
     columns.push({
       columnName: 'columns.energyConfidence',
@@ -413,6 +421,7 @@ const djLibraryMetadataFields = new Set([
 
 export const buildSavedFilterConditionColumns = (source: SavedFilterLibrary) => {
   const columns = buildSongsAreaDefaultColumns('default')
+  if (source === 'MixtapeLibrary') return columns.filter(({ key }) => key !== 'audioQuality')
   return isDjSavedFilterLibrary(source)
     ? columns.filter(({ key }) => djLibraryMetadataFields.has(key))
     : columns
@@ -421,7 +430,9 @@ export const buildSavedFilterConditionColumns = (source: SavedFilterLibrary) => 
 export const buildSavedFilterViewDefaultColumns = (
   layout: SavedFilterLayout = 'local'
 ): ISongsAreaColumn[] => {
-  const columns = buildSongsAreaDefaultColumns('default')
+  const columns = buildSongsAreaDefaultColumns('default').filter(
+    ({ key }) => key !== 'audioQuality' || layout === 'local' || layout === 'SetLibrary'
+  )
   const setView = layout === 'SetLibrary'
   const sourceColumn: ISongsAreaColumn = {
     key: 'originalPlaylistPath',

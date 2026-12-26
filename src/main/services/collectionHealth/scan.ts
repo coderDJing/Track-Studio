@@ -10,6 +10,7 @@ import type {
   CollectionHealthRemoveDuplicatesRequest,
   CollectionHealthActionFailure,
   CollectionHealthActionResponse,
+  CollectionHealthQualityRequest,
   CollectionHealthCheck,
   CollectionHealthCheckResult,
   CollectionHealthCheckStatus,
@@ -37,7 +38,8 @@ import {
 import { buildIncompleteAlbumCheck } from './albumCompleteness'
 import { enrichAlbumCompleteness } from './albumCompletenessScan'
 import type { IncompleteAlbumDecision } from './albumReleaseMatch'
-import { buildDuplicatesResult, type DuplicateScan } from './duplicates'
+import { buildDuplicatesResult, updateDuplicateQuality, type DuplicateScan } from './duplicates'
+import { QualityScan } from './qualityScan'
 import {
   addIgnore,
   addDuplicateMutes,
@@ -90,6 +92,7 @@ type Session = {
   emittedAt: number
   emitTimer: NodeJS.Timeout | null
   duplicateScan: DuplicateScan | null
+  quality: QualityScan | null
   duplicateGroupFingerprints: Map<string, string[]>
   fastChecks: {
     lowBitrate: CollectionHealthCheckResult
@@ -108,13 +111,15 @@ type Session = {
 let session: Session | null = null
 let requestSequence = 0
 let latestSnapshot: CollectionHealthSnapshot | null = null
-let snapshotSender: ((snapshot: CollectionHealthSnapshot) => void) | null = null
+type SnapshotSender = (
+  snapshot: CollectionHealthSnapshot,
+  previous: CollectionHealthSnapshot | null
+) => void
+let snapshotSender: SnapshotSender | null = null
 
 const EMIT_INTERVAL_MS = 250
 
-export const setCollectionHealthSnapshotSender = (
-  sender: ((snapshot: CollectionHealthSnapshot) => void) | null
-) => {
+export const setCollectionHealthSnapshotSender = (sender: SnapshotSender | null) => {
   snapshotSender = sender
 }
 
@@ -233,6 +238,14 @@ const buildSnapshot = (current: Session): CollectionHealthSnapshot => {
   }
   const status = probeStatus(current)
   const duplicates = current.duplicateScan?.result ?? buildEmptyCheck(status)
+  const quality = current.quality
+  if (quality && duplicates.duplicateGroups.length) {
+    duplicates.duplicateGroups = updateDuplicateQuality(
+      duplicates.duplicateGroups,
+      quality.results,
+      quality.failed
+    )
+  }
   const fast = current.fastChecks as NonNullable<Session['fastChecks']>
   return {
     requestId: current.requestId,
@@ -243,6 +256,7 @@ const buildSnapshot = (current: Session): CollectionHealthSnapshot => {
     scannedAtMs: Date.now(),
     checks: {
       lowBitrate: fast.lowBitrate,
+      quality: quality?.snapshot() ?? buildEmptyCheck('ready'),
       corrupt: current.corruptResult,
       noCover: current.noCoverResult,
       albumTags: fast.albumTags,
@@ -264,9 +278,10 @@ const emitNow = (current: Session) => {
   current.emittedAt = Date.now()
   current.revision += 1
   const snapshot = buildSnapshot(current)
+  const previous = latestSnapshot
   latestSnapshot = snapshot
   try {
-    snapshotSender?.(snapshot)
+    snapshotSender?.(snapshot, previous)
   } catch (error) {
     log.error('[collection-health] snapshot send failed', error)
   }
@@ -326,7 +341,7 @@ const nextIntegrityTrack = (current: Session): LibraryTrack | null => {
 const runIntegrityForTrack = async (current: Session, track: LibraryTrack) => {
   const runtimeKey = trackRuntimeKey(track)
   let state: IntegrityState
-  let cacheable = false
+  let cacheable: boolean
   try {
     const result = await checkLocalFileIntegrity(track.absFilePath, track.size)
     cacheable = result.cacheable
@@ -447,6 +462,7 @@ const finalizeScan = (current: Session) => {
     for (const track of current.tracks) {
       for (const check of [
         'lowBitrate',
+        'quality',
         'corrupt',
         'noCover',
         'albumTags',
@@ -507,6 +523,7 @@ export async function startCollectionHealthScan(params: {
     emittedAt: 0,
     emitTimer: null,
     duplicateScan: null,
+    quality: null,
     duplicateGroupFingerprints: new Map(),
     fastChecks: null,
     noCoverResult: null,
@@ -600,6 +617,15 @@ export async function startCollectionHealthScan(params: {
   } else {
     for (const track of created.tracks) track.albumIdentityPending = false
   }
+  created.quality = new QualityScan(created.trackByRefKey, created.ignoredKeys, (force) =>
+    scheduleEmit(created, force)
+  )
+  try {
+    await created.quality.loadCached(() => created.closed)
+  } catch (error) {
+    log.error('[collection-health] load quality cache failed', error)
+  }
+  if (created.closed || session !== created) return null
   recomputeFastChecks(created)
   recomputeDuplicates(created)
   scheduleEmit(created, true)
@@ -647,6 +673,7 @@ export function stopCollectionHealthScan(requestId?: number, clientToken?: strin
   if (clientToken !== undefined && current.clientToken !== clientToken) return false
   clearDuplicateCueReviews()
   current.albumEnrichAbort?.abort()
+  current.quality?.cancel()
   current.closed = true
   clearTimers(current)
   session = null
@@ -656,6 +683,28 @@ export function stopCollectionHealthScan(requestId?: number, clientToken?: strin
 }
 
 const touchSession = (): Session | null => (session && !session.closed ? session : null)
+
+export function controlCollectionHealthQuality(
+  params: CollectionHealthQualityRequest
+): CollectionHealthSnapshot | null {
+  const current = touchSession()
+  if (
+    !current?.quality ||
+    current.requestId !== params.requestId ||
+    latestSnapshot?.requestId !== params.requestId
+  )
+    return null
+  if (params.action === 'snapshot') return latestSnapshot
+  if (params.action === 'cancel') {
+    current.quality.cancel()
+  } else {
+    const tracks = params.tracks?.map((ref) => resolveRef(current, ref)) ?? current.tracks
+    if (!tracks.length || !tracks.every((track): track is LibraryTrack => !!track)) return null
+    current.quality.start(tracks, params.action === 'recheck')
+  }
+  scheduleEmit(current, true)
+  return latestSnapshot
+}
 
 export function setCollectionHealthIgnore(params: {
   requestId: number
@@ -682,6 +731,7 @@ export function setCollectionHealthIgnore(params: {
   current.noCoverDirty = true
   current.corruptDirty = true
   if (params.check === 'duplicates') recomputeDuplicates(current)
+  if (params.check === 'quality') current.quality?.invalidate()
   scheduleEmit(current, true)
   return latestSnapshot
 }
@@ -721,6 +771,7 @@ const removeTrackFromSession = (current: Session, runtimeKey: string) => {
   current.trackByRefKey.delete(runtimeKey)
   current.probeByRuntimeKey.delete(runtimeKey)
   current.integrityByRuntimeKey.delete(runtimeKey)
+  current.quality?.remove(runtimeKey)
   if (!track) return
   current.tracks = current.tracks.filter((item) => item !== track)
 }
@@ -894,6 +945,7 @@ export function notifyCollectionHealthTracksChanged(
 ): CollectionHealthSnapshot | null {
   const current = touchSession()
   if (!current || current.requestId !== requestId) return null
+  current.quality?.refreshRows()
   recomputeFastChecks(current)
   current.noCoverDirty = true
   current.corruptDirty = true

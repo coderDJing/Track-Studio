@@ -24,8 +24,14 @@ function parseCues(json: string): CueSet {
     [fields.hotCues, hotCues],
     [fields.memoryCues, memoryCues]
   ] as const) {
-    if (raw != null && (!Array.isArray(raw) || normalized.length !== raw.length))
-      throw Error('invalid-cues')
+    if (raw == null) continue
+    if (!Array.isArray(raw) || normalized.length !== raw.length) throw Error('invalid-cues')
+    // A missing or invalid endpoint must not silently turn a loop into a point
+    // when that copy is merged and sent to the recycle bin.
+    const loops = raw.filter(
+      (c: unknown) => c && typeof c === 'object' && 'isLoop' in c && c.isLoop
+    )
+    if (loops.length !== normalized.filter((c) => c.isLoop).length) throw Error('invalid-cues')
   }
   return { hotCues, memoryCues }
 }

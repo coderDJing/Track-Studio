@@ -1,11 +1,12 @@
 import { useDuplicateCueReview } from './useDuplicateCueReview'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { v4 as uuidV4 } from 'uuid'
 import { t, toLibraryDisplayName } from '@renderer/utils/translate'
 import confirm from '@renderer/components/confirmDialog'
 import emitter from '@renderer/utils/mitt'
 import { useRuntimeStore } from '@renderer/stores/runtime'
 import showEditMetadataDialog from '@renderer/components/editMetadataDialog'
+import { mergeQualitySnapshot } from '@shared/collectionHealth'
 import type {
   CollectionHealthAcoustIdStatus,
   CollectionHealthGenreGroup,
@@ -17,6 +18,7 @@ import type {
   CollectionHealthCoverProposal,
   CollectionHealthCoverUndoRef,
   CollectionHealthDuplicateGroup,
+  CollectionHealthQualityRequest,
   CollectionHealthSnapshot,
   CollectionHealthTrackHit,
   CollectionHealthTrackRef,
@@ -37,6 +39,7 @@ export const LOW_BITRATE_OPTIONS = [128, 160, 192, 256, 320]
 
 export const COLLECTION_HEALTH_CHECK_ORDER: CollectionHealthCheck[] = [
   'lowBitrate',
+  'quality',
   'corrupt',
   'noCover',
   'albumTags',
@@ -79,7 +82,8 @@ const acoustIdNoticeText = (status: CollectionHealthAcoustIdStatus | null | unde
 export function useCollectionHealthDialog(props: { libraryName: string }) {
   const runtime = useRuntimeStore()
 
-  const snapshot = ref<CollectionHealthSnapshot | null>(null)
+  // Revisions are immutable. Avoid creating deep proxies for every measured track.
+  const snapshot = shallowRef<CollectionHealthSnapshot | null>(null)
   const loading = ref(true)
   const actionBusy = ref(false)
   const loadError = ref('')
@@ -94,8 +98,8 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   const enabledChecks = computed<CollectionHealthCheck[]>(() => {
     if (props.libraryName === 'CuratedLibrary') return [...COLLECTION_HEALTH_CHECK_ORDER]
     if (props.libraryName === 'FilterLibrary')
-      return ['lowBitrate', 'corrupt', 'genreTags', 'duplicates']
-    return ['lowBitrate', 'corrupt', 'duplicates']
+      return ['lowBitrate', 'quality', 'corrupt', 'genreTags', 'duplicates']
+    return ['lowBitrate', 'quality', 'corrupt', 'duplicates']
   })
 
   const activeCheck = ref<CollectionHealthCheck>('lowBitrate')
@@ -112,6 +116,8 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   )
 
   const checkResult = (check: CollectionHealthCheck) => snapshot.value?.checks[check] ?? null
+  const qualityRunning = computed(() => checkResult('quality')?.status === 'working')
+  const qualityPending = ref(false)
 
   const probeTotal = computed(
     () =>
@@ -141,6 +147,36 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
 
   const checkCount = (check: CollectionHealthCheck): number => checkResult(check)?.hitCount ?? 0
 
+  let recovery: { id: number; revision: number } | undefined
+  async function refreshSnapshot(id: number, revision: number) {
+    if (recovery?.id === id) {
+      recovery.revision = Math.max(recovery.revision, revision)
+      return
+    }
+    const request = { id, revision }
+    recovery = request
+    try {
+      const full = (await window.electron.ipcRenderer.invoke('collection-health:quality', {
+        requestId: id,
+        action: 'snapshot'
+      })) as CollectionHealthSnapshot | null
+      if (disposed || recovery !== request || !full || full.qualityDelta) return
+      setSnapshot(full)
+      if (
+        request.revision > revision &&
+        requestId.value === id &&
+        (snapshot.value?.revision ?? 0) < request.revision
+      ) {
+        recovery = undefined
+        void refreshSnapshot(id, request.revision)
+      }
+    } catch (error) {
+      if (!disposed) console.error('[collection-health] could not restore quality results', error)
+    } finally {
+      if (recovery === request) recovery = undefined
+    }
+  }
+
   const setSnapshot = (next: CollectionHealthSnapshot | null) => {
     if (
       disposed ||
@@ -152,13 +188,20 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     const current = snapshot.value
     if (current?.requestId === next.requestId && (next.revision ?? 0) <= (current.revision ?? 0))
       return
-    snapshot.value = next
+    if (
+      next.qualityDelta &&
+      (current?.requestId !== next.requestId || current.revision !== next.qualityDelta.from)
+    ) {
+      void refreshSnapshot(next.requestId, next.revision ?? 0)
+      return
+    }
+    snapshot.value = mergeQualitySnapshot(current, next)
     loadError.value = ''
     loading.value = false
   }
 
   const startScan = async (options?: { forceCorruptRecheck?: boolean }) => {
-    if (disposed || actionBusy.value) return
+    if (disposed || actionBusy.value || qualityRunning.value || qualityPending.value) return
     const token = uuidV4()
     scanToken.value = token
     if (snapshot.value?.libraryName !== props.libraryName) {
@@ -273,6 +316,33 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     await confirm({ title: t('common.error'), content: [content], confirmShow: false })
   }
 
+  const controlQuality = async (
+    action: CollectionHealthQualityRequest['action'],
+    tracks?: CollectionHealthTrackRef[]
+  ) => {
+    const id = requestId.value
+    if (!id || disposed || actionBusy.value || confirmPending || qualityPending.value) return
+    if ((action === 'cancel') !== qualityRunning.value || tracks?.length === 0) return
+    const request: CollectionHealthQualityRequest = { requestId: id, action }
+    if (tracks) request.tracks = tracks.map(refOf)
+    qualityPending.value = true
+    try {
+      const next = (await window.electron.ipcRenderer.invoke(
+        'collection-health:quality',
+        request
+      )) as CollectionHealthSnapshot | null
+      if (disposed || requestId.value !== id) return
+      if (!next) await showActionFailure(t('collectionHealth.actionUnavailable'))
+      else setSnapshot(next)
+    } catch (error) {
+      if (disposed || requestId.value !== id) return
+      console.error('[collection-health] quality check failed', error)
+      await showActionFailure(t('collectionHealth.actionUnavailable'))
+    } finally {
+      qualityPending.value = false
+    }
+  }
+
   const toggleIgnore = async (
     check: CollectionHealthCheck,
     hit: CollectionHealthTrackHit,
@@ -340,7 +410,14 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
   }
 
   const editTrack = async (hit: CollectionHealthTrackHit) => {
-    if (!requestId.value || actionBusy.value || confirmPending) return
+    if (
+      !requestId.value ||
+      actionBusy.value ||
+      confirmPending ||
+      qualityRunning.value ||
+      qualityPending.value
+    )
+      return
     confirmPending = true
     let result: Awaited<ReturnType<typeof showEditMetadataDialog>>
     try {
@@ -896,6 +973,10 @@ export function useCollectionHealthDialog(props: { libraryName: string }) {
     probeDone,
     probePercent,
     probing,
+    qualityPending,
+    qualityRunning,
+    controlQuality,
+    scanQualityTracks: (tracks: CollectionHealthTrackRef[]) => controlQuality('start', tracks),
     startScan,
     recheckCorrupt: () => startScan({ forceCorruptRecheck: true }),
     toggleIgnore,
