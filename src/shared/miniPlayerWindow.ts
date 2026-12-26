@@ -171,10 +171,16 @@ export type MiniPlayerOverlayResult =
   | { type: 'confirm'; ok: boolean }
   | { type: 'export'; folderPath: string; deleteAfter: boolean }
 
+export type TooltipShortcut = {
+  title: string
+  shortcut: string
+}
+
 export type MiniPlayerTooltipPayload = {
   id: number
   title: string
   shortcut: string
+  secondaryShortcut?: TooltipShortcut
   maxWidth: number
   anchor: MiniPlayerCoverPopupAnchor
 }
@@ -204,6 +210,7 @@ export type MiniPlayerCommand =
   | { type: 'previous' }
   | { type: 'fastForward' }
   | { type: 'fastBackward' }
+  | { type: 'jumpSection'; direction: -1 | 1; target: string }
   | { type: 'playAtSeconds'; seconds: number; target: string }
   // percent 为 0-1 比例；大于 1 时按 0-100 百分比兼容
   | { type: 'seekPercent'; percent: number; target: string }

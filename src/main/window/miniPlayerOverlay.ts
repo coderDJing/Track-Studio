@@ -461,6 +461,13 @@ export const repositionMiniPlayerOverlay = (windowBounds?: Rectangle) => {
   applyOverlayBounds(windowBounds, { notify: false })
 }
 
+const parseTooltipShortcut = (value: unknown): MiniPlayerTooltipPayload['secondaryShortcut'] => {
+  if (!isRecord(value)) return undefined
+  const title = typeof value.title === 'string' ? value.title.trim() : ''
+  const shortcut = typeof value.shortcut === 'string' ? value.shortcut.trim() : ''
+  return title && shortcut ? { title, shortcut } : undefined
+}
+
 const parseTooltipPayload = (value: unknown): MiniPlayerTooltipPayload | null => {
   if (!isRecord(value)) return null
   const anchor = toAnchor(value.anchor)
@@ -469,6 +476,7 @@ const parseTooltipPayload = (value: unknown): MiniPlayerTooltipPayload | null =>
     id: Number(value.id) || 0,
     title: String(value.title || ''),
     shortcut: String(value.shortcut || ''),
+    secondaryShortcut: parseTooltipShortcut(value.secondaryShortcut),
     maxWidth: Math.max(80, Number(value.maxWidth) || 280),
     anchor
   }

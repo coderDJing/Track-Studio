@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, useAttrs, useTemplateRef } from 'vue'
 import type { PropType } from 'vue'
+import type { TooltipShortcut } from '@shared/miniPlayerWindow'
 import bubbleBox from '@renderer/components/bubbleBox.vue'
 
 defineOptions({
@@ -26,6 +27,7 @@ const props = defineProps({
     type: String,
     default: ''
   },
+  secondaryShortcut: Object as PropType<TooltipShortcut>,
   showDelay: {
     type: Number,
     default: 500
@@ -144,6 +146,7 @@ const resolvedWrapperStyle = computed(() => {
     :dom="bubbleAnchorDom || undefined"
     :title="title"
     :shortcut="shortcut"
+    :secondary-shortcut="secondaryShortcut"
     :show-delay="showDelay"
     :hide-delay="hideDelay"
     :boundary="boundary"

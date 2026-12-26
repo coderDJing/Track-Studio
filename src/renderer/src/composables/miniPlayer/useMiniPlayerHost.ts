@@ -53,6 +53,7 @@ type MiniPlayerHostActions = {
     }
   ) => Promise<void>
   exportTrackWithFolder: (folderPath: string, deleteAfter: boolean) => Promise<void>
+  jumpSection: (direction: -1 | 1) => void
   playAtSeconds: (seconds: number) => void
   seekPercent: (percent: number) => void
   setPlaybackRangeStartPercent: (value: number) => void
@@ -299,6 +300,7 @@ export function useMiniPlayerHost(params: {
     )
       return
     if (
+      command.type === 'jumpSection' ||
       command.type === 'playAtSeconds' ||
       command.type === 'seekPercent' ||
       command.type === 'savePlaybackRange'
@@ -333,6 +335,10 @@ export function useMiniPlayerHost(params: {
       case 'fastBackward':
         params.actions.fastBackward()
         break
+      case 'jumpSection':
+        if (command.direction === -1 || command.direction === 1)
+          params.actions.jumpSection(command.direction)
+        return
       case 'playAtSeconds':
         if (Number.isFinite(command.seconds)) params.actions.playAtSeconds(command.seconds)
         return

@@ -24,6 +24,7 @@ type RuntimeStoreType = ReturnType<typeof useRuntimeStore>
 interface PlayerActions {
   fastForward: () => void
   fastBackward: () => void
+  jumpSection: (direction: -1 | 1) => void
   nextSong: () => void
   previousSong: () => void
   delSong: () => void | Promise<unknown> // 支持返回 Promise 以精确维持删除防重入锁
@@ -144,13 +145,20 @@ export function usePlayerHotkeys(
       if (areHotkeysEnabled() && !isPreviewMoveActive()) volume()
       return
     }
-    if (event.shiftKey && event.code !== 'Backquote') return
     const code = /^[a-z]$/i.test(event.key) ? 'Key' + event.key.toUpperCase() : event.code
     let action: () => void
     let repeat = false
-    switch (code) {
+    switch (event.shiftKey ? `Shift+${code}` : code) {
       case 'Space':
         action = actions.togglePlayPause
+        break
+      case 'Shift+KeyD':
+      case 'Shift+ArrowRight':
+        action = () => actions.jumpSection(1)
+        break
+      case 'Shift+KeyA':
+      case 'Shift+ArrowLeft':
+        action = () => actions.jumpSection(-1)
         break
       case 'KeyD':
       case 'ArrowRight':
@@ -174,6 +182,7 @@ export function usePlayerHotkeys(
         action = actions.togglePlaybackRange
         break
       default: {
+        if (event.shiftKey && event.code !== 'Backquote') return
         if (code.startsWith('Numpad') && !/^[0-9]$/.test(event.key)) return
         const ratio = resolveSeekPercentHotkeyRatio(event)
         if (ratio === null) return

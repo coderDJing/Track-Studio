@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import emitter from '@renderer/utils/mitt'
 import { usePlayerHotkeys } from '@renderer/pages/modules/songPlayer/usePlayerHotkeys'
 import { useHorizontalBrowseHotkeys } from './horizontalBrowse/useHorizontalBrowseHotkeys'
 import { HostNode, renderer } from '../../../../tests/vueHost'
@@ -52,6 +53,7 @@ function mountHotkeys() {
     seekToPercent: vi.fn(),
     fastForward: vi.fn(),
     fastBackward: vi.fn(),
+    jumpSection: vi.fn(),
     previousSong: vi.fn(),
     nextSong: vi.fn(),
     delSong: vi.fn(),
@@ -183,18 +185,20 @@ describe('主窗口播放快捷键与控件焦点', () => {
     fire('keyup', closed, 'Space')
   })
 
-  it('浏览器模式保留快退连发、切歌防连发、区间和进度键，禁用或选歌期间不触发', () => {
+  it('浏览器模式保留快进快退连发、切歌防连发、区间和进度键，禁用或选歌期间不触发', () => {
     const { runtime, browser, state, fire } = keys
     runtime.mainWindowBrowseMode = 'browser'
     for (const repeat of [false, true]) {
-      fire('keydown', button, 'KeyA', { repeat })
-      fire('keydown', button, 'KeyW', { repeat })
-      fire('keydown', button, 'KeyR', { repeat })
+      for (const code of ['KeyA', 'KeyD', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyR']) {
+        fire('keydown', button, code, { repeat })
+      }
     }
     fire('keydown', button, 'Backquote', { shiftKey: true })
     fire('keydown', button, 'Numpad0', { key: '0' })
     fire('keydown', button, 'Numpad0', { key: 'Insert' })
-    expect(browser.fastBackward).toHaveBeenCalledTimes(2)
+    expect(browser.fastBackward).toHaveBeenCalledTimes(4)
+    expect(browser.fastForward).toHaveBeenCalledTimes(4)
+    expect(browser.jumpSection).not.toHaveBeenCalled()
     expect(browser.previousSong).toHaveBeenCalledOnce()
     expect(browser.togglePlaybackRange).toHaveBeenCalledOnce()
     expect(browser.seekToPercent.mock.calls).toEqual([[0], [1]])
@@ -205,6 +209,65 @@ describe('主窗口播放快捷键与控件焦点', () => {
     state.selectSongListDialogShow.value = true
     expect(fire('keydown', button, 'Space')).toBe(false)
     expect(browser.togglePlayPause).not.toHaveBeenCalled()
+  })
+
+  it('浏览器模式 Shift 加 A、D 或左右键逐段跳转，长按不连跳，松开再按立即生效', () => {
+    const { runtime, browser, fire } = keys
+    runtime.mainWindowBrowseMode = 'browser'
+    for (const code of ['KeyA', 'KeyD', 'ArrowLeft', 'ArrowRight', 'ArrowRight']) {
+      const init = { shiftKey: true, key: code.startsWith('Key') ? code.slice(3) : code }
+      expect(fire('keydown', button, code, init)).toBe(true)
+      expect(fire('keydown', button, code, { ...init, repeat: true })).toBe(true)
+      fire('keyup', button, code, init)
+    }
+    expect(browser.jumpSection.mock.calls).toEqual([[-1], [1], [-1], [1], [1]])
+    expect(browser.fastBackward).not.toHaveBeenCalled()
+    expect(browser.fastForward).not.toHaveBeenCalled()
+    for (const code of ['KeyW', 'KeyS', 'KeyR', 'Digit2', 'Space']) {
+      expect(fire('keydown', button, code, { shiftKey: true })).toBe(false)
+    }
+  })
+
+  it('输入、选歌、禁用、未加载波形或列表预听时不跳段', () => {
+    const { runtime, state, browser, fire } = keys
+    runtime.mainWindowBrowseMode = 'browser'
+    const jump = (target = button) => fire('keydown', target, 'ArrowRight', { shiftKey: true })
+    expect(jump(search)).toBe(false)
+    state.selectSongListDialogShow.value = true
+    expect(jump()).toBe(false)
+    state.selectSongListDialogShow.value = false
+    state.hotkeysEnabled.value = false
+    jump()
+    state.hotkeysEnabled.value = true
+    state.waveformShow.value = false
+    jump()
+    state.waveformShow.value = true
+    emitter.emit('waveform-preview:state', {
+      active: true,
+      song: { filePath: 'preview.mp3' },
+      sourceLibraryName: 'FilterLibrary',
+      sourceSongListUUID: 'preview-list'
+    })
+    jump()
+    expect(browser.jumpSection).not.toHaveBeenCalled()
+    emitter.emit('waveform-preview:state', { active: false })
+    jump()
+    expect(browser.jumpSection.mock.calls).toEqual([[1]])
+  })
+
+  it('双轨和编辑模式继续自行处理 Shift 组合键', () => {
+    const { runtime, actions, browser, fire } = keys
+    for (const mode of ['horizontal', 'edit'] as const) {
+      runtime.mainWindowBrowseMode = mode
+      fire('keydown', button, 'KeyA', { shiftKey: true })
+      fire('keydown', button, 'ArrowRight', { shiftKey: true })
+    }
+    expect(browser.jumpSection).not.toHaveBeenCalled()
+    expect(actions.onJumpBar.mock.calls).toEqual([
+      ['bottom', -1],
+      ['bottom', 1]
+    ])
+    expect(actions.onJumpEditBeats.mock.calls).toEqual([[-1], [1]])
   })
 
   it.each(modes)('%s 主动使用键盘浏览曲库树或排序时，方向键和空格留给当前控件', (mode) => {

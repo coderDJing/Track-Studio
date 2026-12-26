@@ -71,6 +71,10 @@ import {
   type MainWindowPlaybackSnapshot
 } from '@renderer/utils/mainWindowPlaybackHandoff'
 import { normalizeSongStructureAnalysis } from '@shared/songStructure'
+import {
+  resolveSectionJumpSeconds,
+  resolveSongStructureTimeline
+} from '@shared/songStructureTimeline'
 import { projectSongBeatGridMapV2ToFixedGrid } from '@shared/songBeatGridMapV2'
 import {
   endPlayerSongDrag,
@@ -450,7 +454,27 @@ const playAtSeconds = (sec: number) => {
     return
   stopWaveformPreviewForManualPlay()
   playerActions.cancelPendingNavigation()
-  playerInstance.play(Math.max(0, Number(sec) || 0))
+  keyboardPercentSeek.clear('play-at-seconds')
+  // PCM 从暂停开始播放时，下一次按键可能早于首次 timeupdate。
+  const target = Math.max(0, Number(sec) || 0)
+  playerCurrentSeconds.value = target
+  playerInstance.play(target)
+}
+
+const playerStructureTimeline = computed(() =>
+  resolveSongStructureTimeline({
+    song: runtime.playingData.playingSong,
+    durationSeconds: playerWaveformDurationSec.value
+  })
+)
+const jumpSection = (direction: -1 | 1) => {
+  const target = resolveSectionJumpSeconds(
+    playerStructureTimeline.value,
+    playerCurrentSeconds.value,
+    direction,
+    runtime.setting
+  )
+  if (target !== undefined) playAtSeconds(target)
 }
 
 // 音量控制
@@ -508,6 +532,7 @@ const togglePlaybackRange = async () => {
 const hotkeyActions = {
   fastForward: playerActions.fastForward,
   fastBackward: playerActions.fastBackward,
+  jumpSection,
   nextSong: handleUserNextSong,
   previousSong: handleUserPreviousSong,
   delSong: playerActions.delSong,
@@ -598,6 +623,7 @@ const { toggleMiniPlayer } = useMainPlayerMiniPlayer({
   actions: {
     pause: playerActions.pause,
     playAtSeconds,
+    jumpSection,
     togglePlayPause: handleUserTogglePlayPause,
     nextSong: handleUserNextSong,
     previousSong: handleUserPreviousSong,
@@ -632,6 +658,12 @@ const playerState = {
   activeMenuUUID: toRef(runtime, 'activeMenuUUID'),
   hotkeysEnabled: computed(() => !runtime.miniPlayerSession.open)
 }
+const showSectionShortcuts = computed(
+  () =>
+    runtime.mainWindowBrowseMode === 'browser' &&
+    playerState.hotkeysEnabled.value &&
+    playerStructureTimeline.value.sections.length > 0
+)
 usePlayerHotkeys(hotkeyActions, playerState, runtime)
 
 const handleGlobalPlayerShortcut = createMainPlayerGlobalShortcutHandler({
@@ -827,6 +859,7 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
         <transition name="player-controls-toggle">
           <playerControls
             :playing="isPlaying"
+            :show-section-shortcuts="showSectionShortcuts"
             :hide-playback-controls="runtime.setting.hiddenPlayControlArea"
             @pause="playerActions.pause"
             @play="handleUserPlay"
@@ -886,6 +919,8 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
         </div>
         <PlayerStructureRail
           :song="runtime.playingData.playingSong"
+          :timeline="playerStructureTimeline"
+          :show-section-shortcuts="showSectionShortcuts"
           :current-seconds="playerCurrentSeconds"
           :duration-seconds="playerWaveformDurationSec"
           @seek-play="playAtSeconds"

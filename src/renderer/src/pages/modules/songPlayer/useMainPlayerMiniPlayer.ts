@@ -19,6 +19,7 @@ import { toIpcCloneablePayload } from '@renderer/utils/ipcCloneablePayload'
 
 type MainPlayerActions = {
   pause: () => void
+  jumpSection: (direction: -1 | 1) => void
   playAtSeconds: (seconds: number) => void
   togglePlayPause: () => void
   nextSong: () => void
@@ -115,6 +116,7 @@ export function useMainPlayerMiniPlayer(params: {
         )
       },
       exportTrackWithFolder,
+      jumpSection: params.actions.jumpSection,
       playAtSeconds: params.actions.playAtSeconds,
       seekPercent,
       setPlaybackRangeStartPercent: params.actions.setPlaybackRangeStartPercent,

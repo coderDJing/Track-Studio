@@ -682,6 +682,7 @@ describe('reactive data crossing IPC boundaries', () => {
         requestLoadSong: action,
         play: action,
         actions: {
+          jumpSection: action,
           playAtSeconds: action,
           pause: action,
           togglePlayPause: action,
@@ -825,6 +826,7 @@ describe('reactive data crossing IPC boundaries', () => {
       play: action,
       actions: {
         pause: action,
+        jumpSection: action,
         playAtSeconds: action,
         togglePlayPause: action,
         nextSong: action,

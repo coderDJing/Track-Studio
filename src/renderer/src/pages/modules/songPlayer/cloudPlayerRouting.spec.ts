@@ -71,6 +71,7 @@ it('mounted player and global window events use active cloud capabilities instea
     handleMoveSong: local,
     fastForward: vi.fn(),
     fastBackward: vi.fn(),
+    jumpSection: vi.fn(),
     nextSong: vi.fn(),
     previousSong: vi.fn(),
     seekToPercent: vi.fn(),

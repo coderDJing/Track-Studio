@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { MINI_PLAYER_CHANNELS, type MiniPlayerTooltipPayload } from '@shared/miniPlayerWindow'
+import BubbleShortcutRows from './components/BubbleShortcutRows.vue'
 
 const payload = ref<MiniPlayerTooltipPayload | null>(null)
 const rootRef = ref<HTMLElement | null>(null)
@@ -59,7 +60,13 @@ onUnmounted(() => {
     class="frkb-bubble unselectable"
     :style="{ maxWidth: `${payload.maxWidth}px` }"
   >
-    <div class="frkb-bubble-row">
+    <BubbleShortcutRows
+      v-if="payload.secondaryShortcut"
+      :title="payload.title"
+      :shortcut="payload.shortcut"
+      :secondary="payload.secondaryShortcut"
+    />
+    <div v-else class="frkb-bubble-row">
       <span>{{ payload.title }}</span>
       <div v-if="payload.shortcut" class="frkb-bubble-shortcut">
         <span class="frkb-bubble-shortcut-icon" aria-hidden="true"></span>

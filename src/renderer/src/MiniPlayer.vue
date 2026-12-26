@@ -11,6 +11,7 @@ import {
   watch
 } from 'vue'
 import { formatPlayerTime } from '@shared/playerTime'
+import { resolveSongStructureTimeline } from '@shared/songStructureTimeline'
 import { qqCoverPath } from '@shared/qqMusic'
 import playerControls from '@renderer/components/playerControls.vue'
 import BpmTap from '@renderer/pages/modules/songPlayer/BpmTap.vue'
@@ -84,6 +85,13 @@ const trackKey = computed(() =>
 const isPlaying = computed(() => !!hostState.value?.isPlaying)
 const currentSeconds = computed(() => Number(hostState.value?.currentSeconds) || 0)
 const durationSeconds = computed(() => Number(hostState.value?.durationSeconds) || 0)
+const playerStructureTimeline = computed(() =>
+  resolveSongStructureTimeline({ song: song.value, durationSeconds: durationSeconds.value })
+)
+const showSectionShortcuts = computed(
+  () =>
+    runtime.mainWindowBrowseMode === 'browser' && playerStructureTimeline.value.sections.length > 0
+)
 const volume = computed(() => requestedVolume.value?.value ?? Number(hostState.value?.volume || 0))
 const waveformMode = computed(() => hostState.value?.waveformMode || 'half')
 const compactVisualWaveform = computed(() => hostState.value?.compactVisualWaveform || null)
@@ -635,6 +643,10 @@ usePlayerHotkeys(
     togglePlayPause: () => sendCommand({ type: 'togglePlayPause' }),
     fastForward: () => sendCommand({ type: 'fastForward' }),
     fastBackward: () => sendCommand({ type: 'fastBackward' }),
+    jumpSection: (direction) => {
+      const target = playbackTarget.value
+      if (target) sendCommand({ type: 'jumpSection', direction, target })
+    },
     nextSong: () => sendCommand({ type: 'next' }),
     previousSong: () => sendCommand({ type: 'previous' }),
     delSong: () => {
@@ -739,6 +751,7 @@ onUnmounted(() => {
       <div class="mini-player__controls" :style="{ flexBasis: controlsWidth }">
         <playerControls
           variant="mini"
+          :show-section-shortcuts="showSectionShortcuts"
           :mini-more-menu-open="activeOverlay?.kind === 'menu'"
           :playing="isPlaying"
           :has-prev="!!hostState?.hasPrev"
@@ -809,6 +822,8 @@ onUnmounted(() => {
         <PlayerStructureRail
           class="canNotDrag"
           :song="song || null"
+          :timeline="playerStructureTimeline"
+          :show-section-shortcuts="showSectionShortcuts"
           :current-seconds="currentSeconds"
           :duration-seconds="durationSeconds"
           @seek-play="playAtSeconds"

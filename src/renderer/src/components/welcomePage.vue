@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { sanitizePlayerGlobalShortcuts } from '@shared/playerGlobalShortcuts'
+import { sectionJumpShortcuts } from '@renderer/pages/modules/songPlayer/sectionJumpShortcuts'
 import welcomeLogoAsset from '@renderer/assets/welcomeLogo.png?asset'
 import WelcomeCreatePlaylistActions from '@renderer/components/WelcomeCreatePlaylistActions.vue'
 import { t } from '@renderer/utils/translate'
@@ -152,6 +153,11 @@ const browserShortcutRows = computed<Array<ShortcutRow & { featured?: boolean }>
     title: t('player.fastBackwardForward'),
     keys: ['A / D'],
     hint: '( ← / → )'
+  },
+  {
+    title: t('player.previousNextSection'),
+    keys: [sectionJumpShortcuts.letters],
+    hint: `( ${sectionJumpShortcuts.arrows} )`
   },
   {
     title: t('player.seekPercent'),

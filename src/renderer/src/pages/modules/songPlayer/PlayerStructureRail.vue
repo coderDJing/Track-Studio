@@ -5,7 +5,9 @@ import type { ISongInfo } from 'src/types/globals'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import type { AudioEditClip } from '@shared/audioEditTimeline'
 import { formatPlayerTime } from '@shared/playerTime'
+import { sectionJumpShortcuts } from './sectionJumpShortcuts'
 import {
+  findActiveStructureSection,
   resolveSongStructureTimeline,
   type ResolvedSongStructureTimeline
 } from '@shared/songStructureTimeline'
@@ -13,6 +15,7 @@ import {
 const props = defineProps<{
   song: ISongInfo | null
   timeline?: ResolvedSongStructureTimeline
+  showSectionShortcuts?: boolean
   currentSeconds: number
   durationSeconds: number
   audioEditClips?: readonly AudioEditClip[]
@@ -33,6 +36,11 @@ const resolvedTimeline = computed(
     })
 )
 const totalSeconds = computed(() => resolvedTimeline.value.durationSec)
+const sectionShortcut = computed(() =>
+  props.showSectionShortcuts
+    ? { title: t('player.previousNextSection'), shortcut: sectionJumpShortcuts.letters }
+    : undefined
+)
 
 const structureSections = computed(() => {
   const duration = totalSeconds.value
@@ -61,15 +69,9 @@ const structureSections = computed(() => {
   })
 })
 
-const activeSection = computed(() => {
-  const position = props.currentSeconds
-  return structureSections.value.find(
-    (section) =>
-      position >= section.startSec &&
-      (position < section.endSec ||
-        (position === totalSeconds.value && position === section.endSec))
-  )
-})
+const activeSection = computed(() =>
+  findActiveStructureSection(resolvedTimeline.value, props.currentSeconds)
+)
 </script>
 
 <template>
@@ -84,11 +86,12 @@ const activeSection = computed(() => {
       type="button"
       class="player-structure-rail__segment"
       :title="section.tooltip"
+      :secondary-shortcut="sectionShortcut"
       :aria-label="section.tooltip"
-      :aria-current="section === activeSection ? 'true' : undefined"
+      :aria-current="section.key === activeSection?.key ? 'true' : undefined"
       :class="[
         `player-structure-rail__segment--${section.kind}`,
-        { 'player-structure-rail__segment--active': section === activeSection }
+        { 'player-structure-rail__segment--active': section.key === activeSection?.key }
       ]"
       :style="section.style"
       @click.stop="emit('seek-play', section.startSec)"

@@ -143,8 +143,10 @@ const resolvePositiveSeconds = (value: unknown) => {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : 0
 }
 
+type TimedSection = Pick<SongStructureSection, 'kind' | 'startSec' | 'endSec'>
+
 const clampSectionRange = (
-  section: SongStructureSection,
+  section: TimedSection,
   durationSec: number
 ): PlaybackSectionRange | null => {
   const startSec = Math.max(0, Math.min(section.startSec, durationSec))
@@ -172,15 +174,16 @@ const mergePlaybackSectionRanges = (ranges: PlaybackSectionRange[]) => {
   return merged
 }
 
-const pickMatchingSections = (
-  sections: SongStructureSection[],
-  selectedKinds: SongStructureSectionKind[],
-  matchMode: PlaybackRangeSectionMatchMode
+export const pickPlaybackRangeSections = (
+  sections: readonly TimedSection[],
+  setting: PlaybackRangeSettingsLike
 ) => {
+  const selectedKinds = normalizePlaybackRangeSectionKinds(setting.playbackRangeSectionKinds)
+  const matchMode = normalizePlaybackRangeSectionMatchMode(setting.playbackRangeSectionMatchMode)
   const matching = sections.filter((section) => selectedKinds.includes(section.kind))
   if (matchMode === 'all') return matching
 
-  const picked: SongStructureSection[] = []
+  const picked: TimedSection[] = []
   for (const kind of selectedKinds) {
     const sectionsForKind = matching.filter((section) => section.kind === kind)
     const section =
@@ -208,10 +211,8 @@ export const resolvePlaybackSectionRangeResolution = (
     return { mode, status: 'unanalysed', ranges: [] }
   }
 
-  const selectedKinds = normalizePlaybackRangeSectionKinds(setting.playbackRangeSectionKinds)
-  const matchMode = normalizePlaybackRangeSectionMatchMode(setting.playbackRangeSectionMatchMode)
   const timelineDuration = resolvePositiveSeconds(durationSec) || structure.durationSec
-  const ranges = pickMatchingSections(structure.sections, selectedKinds, matchMode)
+  const ranges = pickPlaybackRangeSections(structure.sections, setting)
     .map((section) => clampSectionRange(section, timelineDuration))
     .filter((range): range is PlaybackSectionRange => range !== null)
 

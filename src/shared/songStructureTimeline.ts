@@ -4,7 +4,12 @@ import {
   roundAudioEditSec,
   type AudioEditClip
 } from './audioEditTimeline'
-import { sectionDisplayLabels } from './playbackRange'
+import {
+  isPlaybackSectionRangeMode,
+  pickPlaybackRangeSections,
+  sectionDisplayLabels,
+  type PlaybackRangeSettingsLike
+} from './playbackRange'
 import { projectRekordboxPhrase } from './rekordboxPhrase'
 import { resolveUsableSongStructure, type SongStructureSectionKind } from './songStructure'
 import { productSectionKind } from './songStructureEngine/sectionNames'
@@ -22,6 +27,34 @@ export type ResolvedSongStructureSection = {
 export type ResolvedSongStructureTimeline = {
   durationSec: number
   sections: ResolvedSongStructureSection[]
+}
+
+export const findActiveStructureSection = (
+  timeline: ResolvedSongStructureTimeline,
+  position: number
+) =>
+  timeline.sections.find(
+    ({ startSec, endSec }) =>
+      position >= startSec &&
+      (position < endSec || (position === timeline.durationSec && position === endSec))
+  )
+
+export const resolveSectionJumpSeconds = (
+  timeline: ResolvedSongStructureTimeline,
+  position: number,
+  direction: -1 | 1,
+  setting: PlaybackRangeSettingsLike
+): number | undefined => {
+  // 以当前高亮段的起点为准，按上一段时即使已听到段中也不重播本段。
+  const anchor = findActiveStructureSection(timeline, position)?.startSec ?? position
+  // 自动播放会合并相邻区间，手动跳转仍保留段落条上的每个落点。
+  const sections = isPlaybackSectionRangeMode(setting)
+    ? pickPlaybackRangeSections(timeline.sections, setting)
+    : timeline.sections
+  if (direction === 1) return sections.find((section) => section.startSec > anchor)?.startSec
+  for (let i = sections.length - 1; i >= 0; i--) {
+    if (sections[i].startSec < anchor) return sections[i].startSec
+  }
 }
 
 type RawStructureSection = {

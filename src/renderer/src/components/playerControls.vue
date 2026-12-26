@@ -2,6 +2,7 @@
 import { usePlayerMediaSession } from './usePlayerMediaSession'
 import { localPlayerActionsAllowed } from '@renderer/utils/activeSongListContext'
 import { usePlayerTransportButtons } from './usePlayerTransportButtons'
+import { sectionJumpShortcuts } from '@renderer/pages/modules/songPlayer/sectionJumpShortcuts'
 import { useAnchoredMenuPopover } from '@renderer/composables/useAnchoredMenuPopover'
 
 import previousSongAsset from '@renderer/assets/previousSong.svg?asset'
@@ -79,6 +80,7 @@ const props = withDefaults(
   defineProps<{
     variant?: 'main' | 'mini'
     hidePlaybackControls?: boolean
+    showSectionShortcuts?: boolean
     playing?: boolean
     miniMoreMenuOpen?: boolean
     hasPrev?: boolean
@@ -192,6 +194,16 @@ const previousSongRef = useTemplateRef('previousSongRef')
 const fastBackwardRef = useTemplateRef('fastBackwardRef')
 const playPauseRef = useTemplateRef('playPauseRef')
 const fastForwardRef = useTemplateRef('fastForwardRef')
+const previousSectionShortcut = computed(() =>
+  props.showSectionShortcuts
+    ? { title: t('player.previousSection'), shortcut: sectionJumpShortcuts.previous }
+    : undefined
+)
+const nextSectionShortcut = computed(() =>
+  props.showSectionShortcuts
+    ? { title: t('player.nextSection'), shortcut: sectionJumpShortcuts.next }
+    : undefined
+)
 const nextSongRef = useTemplateRef('nextSongRef')
 const moreButtonRef = useTemplateRef<HTMLButtonElement>('moreButtonRef')
 const moreMenuRef = useTemplateRef<HTMLDivElement>('moreMenuRef')
@@ -655,25 +667,27 @@ const hasNext = computed(() =>
           :title="hasPrev ? t('player.previous') : t('player.alreadyFirstTrack')"
           :shortcut="hasPrev ? 'W / ↑' : ''"
         />
-        <button
-          ref="fastBackwardRef"
-          type="button"
-          class="buttonIcon"
-          :aria-label="t('player.fastBackward')"
-          @pointerdown="handleFastBackward($event)"
-          @lostpointercapture="stopTransportRepeat()"
-          @keydown.enter="handleTransportButtonKeydown('fastBackward', $event)"
-          @keydown.space="handleTransportButtonKeydown('fastBackward', $event)"
-          @keyup.enter="stopTransportRepeat()"
-          @keyup.space="stopTransportRepeat()"
-          @blur="stopTransportRepeat()"
-        >
-          <img :src="fastBackward" draggable="false" />
-        </button>
+        <span ref="fastBackwardRef" class="buttonIconAnchor">
+          <button
+            type="button"
+            class="buttonIcon"
+            :aria-label="t('player.fastBackward')"
+            @pointerdown="handleFastBackward($event)"
+            @lostpointercapture="stopTransportRepeat()"
+            @keydown.enter="handleTransportButtonKeydown('fastBackward', $event)"
+            @keydown.space="handleTransportButtonKeydown('fastBackward', $event)"
+            @keyup.enter="stopTransportRepeat()"
+            @keyup.space="stopTransportRepeat()"
+            @blur="stopTransportRepeat()"
+          >
+            <img :src="fastBackward" draggable="false" />
+          </button>
+        </span>
         <bubbleBox
           :dom="fastBackwardRef || undefined"
           :title="t('player.fastBackward')"
           shortcut="A / ←"
+          :secondary-shortcut="previousSectionShortcut"
         />
         <button
           ref="playPauseRef"
@@ -690,25 +704,27 @@ const hasNext = computed(() =>
           :title="t(isPlaying ? 'player.pause' : 'player.play')"
           shortcut="Space"
         />
-        <button
-          ref="fastForwardRef"
-          type="button"
-          class="buttonIcon"
-          :aria-label="t('player.fastForward')"
-          @pointerdown="handleFastForward($event)"
-          @lostpointercapture="stopTransportRepeat()"
-          @keydown.enter="handleTransportButtonKeydown('fastForward', $event)"
-          @keydown.space="handleTransportButtonKeydown('fastForward', $event)"
-          @keyup.enter="stopTransportRepeat()"
-          @keyup.space="stopTransportRepeat()"
-          @blur="stopTransportRepeat()"
-        >
-          <img :src="fastForward" draggable="false" />
-        </button>
+        <span ref="fastForwardRef" class="buttonIconAnchor">
+          <button
+            type="button"
+            class="buttonIcon"
+            :aria-label="t('player.fastForward')"
+            @pointerdown="handleFastForward($event)"
+            @lostpointercapture="stopTransportRepeat()"
+            @keydown.enter="handleTransportButtonKeydown('fastForward', $event)"
+            @keydown.space="handleTransportButtonKeydown('fastForward', $event)"
+            @keyup.enter="stopTransportRepeat()"
+            @keyup.space="stopTransportRepeat()"
+            @blur="stopTransportRepeat()"
+          >
+            <img :src="fastForward" draggable="false" />
+          </button>
+        </span>
         <bubbleBox
           :dom="fastForwardRef || undefined"
           :title="t('player.fastForward')"
           shortcut="D / →"
+          :secondary-shortcut="nextSectionShortcut"
         />
         <span ref="nextSongRef" class="buttonIconAnchor">
           <button

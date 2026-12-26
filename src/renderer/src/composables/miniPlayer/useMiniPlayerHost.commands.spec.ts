@@ -40,6 +40,7 @@ it('rejects stale mini-player actions including changes to the songs above the c
   data.playingSongListData = [first, current]
   runtime.miniPlayerSession.open = true
   const action = vi.fn()
+  const jumpSection = vi.fn()
   const playAtSeconds = vi.fn()
   const seekPercent = vi.fn()
   const delSong = vi.fn()
@@ -76,6 +77,7 @@ it('rejects stale mini-player actions including changes to the songs above the c
           delAllAbove,
           handleMoveSong: action,
           exportTrackWithFolder: action,
+          jumpSection,
           playAtSeconds,
           seekPercent,
           setPlaybackRangeStartPercent: changeRange,
@@ -112,6 +114,7 @@ it('rejects stale mini-player actions including changes to the songs above the c
     listener(MINI_PLAYER_CHANNELS.rendererReady)()
     const playbackTarget = (send.mock.lastCall?.[1] as MiniPlayerHostState).playbackTarget
     expect(playbackTarget).toBeTruthy()
+    const jump = { type: 'jumpSection', target: playbackTarget, direction: 1 } as const
     const cue = { type: 'playAtSeconds', target: playbackTarget, seconds: 12 } as const
     const seek = { type: 'seekPercent', target: playbackTarget, percent: 0.75 } as const
     const range = {
@@ -120,6 +123,10 @@ it('rejects stale mini-player actions including changes to the songs above the c
       target: playbackTarget,
       value: 25
     } as const
+    await dispatch(jump)
+    await dispatch({ ...jump, direction: -1 })
+    await listener(MINI_PLAYER_CHANNELS.command)(undefined, { ...jump, direction: 0 })
+    expect(jumpSection.mock.calls).toEqual([[1], [-1]])
     await dispatch(cue)
     await dispatch(seek)
     await dispatch(range)
@@ -128,10 +135,12 @@ it('rejects stale mini-player actions including changes to the songs above the c
     expect(changeRange).toHaveBeenCalledExactlyOnceWith(25)
     expect(saveRange).toHaveBeenCalledOnce()
     runtime.isSwitchingSong = true
+    await dispatch(jump)
     await dispatch(cue)
     await dispatch(range)
     runtime.isSwitchingSong = false
     data.playingSong = { ...current, mixtapeItemId: 'second-entry' }
+    await dispatch(jump)
     await dispatch(cue)
     await dispatch(seek)
     await dispatch(range)
@@ -142,8 +151,10 @@ it('rejects stale mini-player actions including changes to the songs above the c
     await dispatch({ type: 'delete', target })
     await dispatch({ type: 'export', target, deleteAfter: true, folderPath: 'D:/Export' })
     expect(delSong).toHaveBeenCalledTimes(1)
+    await dispatch(jump)
     await dispatch(cue)
     await dispatch(seek)
+    expect(jumpSection).toHaveBeenCalledTimes(2)
     expect(playAtSeconds).toHaveBeenCalledTimes(1)
     expect(seekPercent).toHaveBeenCalledTimes(1)
     expect(action).not.toHaveBeenCalled()
@@ -232,6 +243,7 @@ it('enables deleteAllAbove in mini player for FilterLibrary smart playlists and 
           delAllAbove,
           handleMoveSong: action,
           exportTrackWithFolder: action,
+          jumpSection: action,
           playAtSeconds: action,
           seekPercent: action,
           setPlaybackRangeStartPercent: action,

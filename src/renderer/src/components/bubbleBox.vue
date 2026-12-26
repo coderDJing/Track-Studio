@@ -5,7 +5,12 @@ let nextFloatingTooltipId = 0
 <script setup lang="ts">
 import { onUnmounted, ref, watch, nextTick, computed, useSlots } from 'vue'
 import type { PropType } from 'vue'
-import { MINI_PLAYER_CHANNELS, type MiniPlayerTooltipPayload } from '@shared/miniPlayerWindow'
+import {
+  MINI_PLAYER_CHANNELS,
+  type MiniPlayerTooltipPayload,
+  type TooltipShortcut
+} from '@shared/miniPlayerWindow'
+import BubbleShortcutRows from './BubbleShortcutRows.vue'
 import shortcutIconAsset from '@renderer/assets/shortcutIcon.svg?asset'
 import { isOverlayAnchorVisible, OVERLAY_GAP } from '@renderer/utils/overlayLayout'
 const shortcutIcon = shortcutIconAsset
@@ -32,6 +37,7 @@ const props = defineProps({
     type: String,
     default: ''
   },
+  secondaryShortcut: Object as PropType<TooltipShortcut>,
   // 显示/隐藏延迟（毫秒）
   showDelay: {
     type: Number,
@@ -146,6 +152,7 @@ function syncFloatingTooltip() {
     id,
     title: props.title,
     shortcut: props.shortcut,
+    secondaryShortcut: props.secondaryShortcut && { ...props.secondaryShortcut },
     maxWidth: props.maxWidth,
     anchor: {
       x: Math.round(rect.left),
@@ -523,7 +530,7 @@ watch(
 )
 
 watch(
-  () => [props.title, props.shortcut, props.maxWidth] as const,
+  () => [props.title, props.shortcut, props.secondaryShortcut, props.maxWidth] as const,
   () => {
     if (!visible.value) return
     if (!slots.default && !props.title && !props.shortcut) {
@@ -584,7 +591,13 @@ onUnmounted(() => {
         @mouseleave="onBubbleMouseLeave"
       >
         <slot>
-          <div class="frkb-bubble-row">
+          <BubbleShortcutRows
+            v-if="secondaryShortcut"
+            :title="title"
+            :shortcut="shortcut"
+            :secondary="secondaryShortcut"
+          />
+          <div v-else class="frkb-bubble-row">
             <span>{{ title }}</span>
             <div v-if="shortcut" class="frkb-bubble-shortcut">
               <img :src="shortcutIcon" :draggable="false" alt="" />
