@@ -178,11 +178,13 @@ describe('USB-resident .frkb/analysis store', () => {
     await fs.mkdir(wfDir, { recursive: true })
     await fs.writeFile(path.join(wfDir, 'orphan.wf'), 'x')
     await fs.writeFile(path.join(wfDir, 'stale.tmp'), 'x')
+    for (const name of ['stale.tmp', 'orphan.wf']) await fs.utimes(path.join(wfDir, name), 1, 1)
+    await fs.writeFile(path.join(wfDir, 'active.tmp'), 'staging')
     await fs.rm(goneAudio)
 
     const verified = await verifyUsbResidentRoot(root)
     expect(verified.removed).toBe(1)
-    expect(await fs.readdir(wfDir)).toEqual([])
+    expect(await fs.readdir(wfDir)).toEqual(['active.tmp'])
     expect(
       (await loadUsbResidentEntry(keepCtx, { size: keepStat.size, mtimeMs: keepStat.mtimeMs }))
         ?.info.externalBeatGridPreference
@@ -192,4 +194,53 @@ describe('USB-resident .frkb/analysis store', () => {
     expect(cleared.removed).toBe(1)
     expect((await summarizeUsbResidentRoot(root)).count).toBe(0)
   })
+})
+
+describe('shared USB manifest publication', () => {
+  it.each(['independent', 'same-track', 'broken'] as const)(
+    'handles %s changes while a flush is pending',
+    async (kind) => {
+      const root = await makeTempUsbRoot()
+      const file = path.join(root, '.frkb/analysis/manifest.json')
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      const make = (name: string, score: number) => ({
+        relativePath: name,
+        size: 25,
+        mtimeMs: 123,
+        updatedAtMs: 3,
+        info: { filePath: '', fileName: name, energyScore: score }
+      })
+      const original = make('a.wav', 52)
+      const write = (entries: Record<string, unknown>) =>
+        fs.writeFile(file, JSON.stringify({ version: 1, entries }))
+      await write({ 'a.wav': original })
+      const ctx = buildUsbResidentContext(root, path.join(root, 'a.wav'))!
+      const external = kind === 'independent' ? 'b.wav' : 'a.wav'
+      await upsertUsbResidentEntry(ctx, original, {
+        ...original.info,
+        title: undefined,
+        artist: undefined,
+        album: undefined,
+        genre: undefined,
+        label: undefined,
+        bitrate: undefined,
+        container: undefined,
+        fileFormat: 'WAV',
+        duration: '03:00',
+        cover: null,
+        energyScore: 73
+      })
+      vi.spyOn(log, 'error').mockImplementation(() => {})
+      if (kind === 'broken') await fs.writeFile(file, '{')
+      else await write({ 'a.wav': original, [external]: make(external, 84) })
+      expect(await flushUsbResidentRoot(root)).toBe(kind === 'independent')
+      const raw = await fs.readFile(file, 'utf8')
+      if (kind === 'broken') expect(raw).toBe('{')
+      else {
+        expect(JSON.parse(raw).entries[external].info.energyScore).toBe(84)
+        if (kind === 'independent')
+          expect(JSON.parse(raw).entries['a.wav'].info.energyScore).toBe(73)
+      }
+    }
+  )
 })

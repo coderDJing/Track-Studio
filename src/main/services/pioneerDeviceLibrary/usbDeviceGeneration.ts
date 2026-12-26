@@ -59,7 +59,10 @@ export function deviceTrackRecord(row: CatalogRow) {
             ? 'ON'
             : ''
           : s(row, key)
-    const part = deviceText(value)
+    const part =
+      key === 'isrc' && /^[!-~]{12}$/.test(value)
+        ? Buffer.concat([bytesOf(0x90, 18, 0, 0, 3), Buffer.from(value, 'ascii'), bytesOf(0)])
+        : deviceText(value)
     if (!(part[0] & 1)) data = align([data])
     const offset = short(136 + data.length)
     data = Buffer.concat([data, part])

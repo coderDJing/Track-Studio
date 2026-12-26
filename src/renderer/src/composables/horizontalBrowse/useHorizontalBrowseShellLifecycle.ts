@@ -1,3 +1,4 @@
+import { registerDeckReset } from '../orderAudition'
 import { onMounted, onUnmounted } from 'vue'
 import type { Handler } from 'mitt'
 import emitter from '@renderer/utils/mitt'
@@ -46,11 +47,13 @@ export const useHorizontalBrowseShellLifecycle = (
 ) => {
   onMounted(() => {
     options.startSnapshotSync()
-    void options.resetTransport().finally(() => {
-      options.syncCrossfaderOnReset()
-      options.syncCurrentVolume()
-      options.markPlaybackHandoffReady()
-    })
+    registerDeckReset(
+      options.resetTransport().finally(() => {
+        options.syncCrossfaderOnReset()
+        options.syncCurrentVolume()
+        options.markPlaybackHandoffReady()
+      })
+    )
     options.startRenderSyncLoop(options.handleDeckLoopPlaybackTick)
     window.addEventListener('drop', options.handleGlobalDragFinish, true)
     window.addEventListener('dragend', options.handleGlobalDragFinish, true)

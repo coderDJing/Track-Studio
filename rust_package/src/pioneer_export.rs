@@ -1,10 +1,10 @@
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::fs::File;
 use std::path::Path;
 
-use binrw::BinRead;
 use rekordcrate::pdb::{
-  Header as RekordcrateHeader, PlaylistTreeNode, PlaylistTreeNodeId, Row as RekordcrateRow,
+  string::StringError, PageType, PlainPageType, PlainRow, PlaylistTreeNode, PlaylistTreeNodeId,
+  Track,
 };
 
 #[path = "pioneer_export_anlz.rs"]
@@ -144,6 +144,7 @@ pub struct PioneerPlaylistTrackDump {
   pub track_total: u32,
   /// 曲目列表
   pub tracks: Vec<PioneerPlaylistTrackRecord>,
+  pub partial: bool,
   /// 盘上 1-8 颜色表名称（键为 "1".."8"）
   pub color_names: HashMap<String, String>,
   /// 错误描述（失败时）
@@ -304,13 +305,12 @@ pub fn dump_pioneer_export_debug(
     return build_empty(normalized_path, "export.pdb not found");
   }
 
-  let bytes = match std::fs::read(pdb_path) {
-    Ok(bytes) => bytes,
-    Err(error) => return build_empty(normalized_path, format!("read export.pdb failed: {error}")),
+  let mut reader = match File::open(pdb_path) {
+    Ok(file) => file,
+    Err(error) => return build_empty(normalized_path, format!("open export.pdb failed: {error}")),
   };
-  let mut reader = Cursor::new(bytes);
 
-  let header = match RekordcrateHeader::read(&mut reader) {
+  let header = match pioneer_export_pages::header(&mut reader) {
     Ok(header) => header,
     Err(error) => {
       return build_empty(
@@ -334,42 +334,31 @@ pub fn dump_pioneer_export_debug(
   let mut tracks = Vec::new();
   let mut playlist_tree_map: HashMap<PlaylistTreeNodeId, Vec<PlaylistTreeNode>> = HashMap::new();
 
-  for table in &header.tables {
-    let pages = match header.read_pages(
-      &mut reader,
-      binrw::Endian::NATIVE,
-      (&table.first_page, &table.last_page),
-    ) {
+  for ordinal in 0..header.tables.len() {
+    let pages = match pioneer_export_pages::pages(&mut reader, &header, ordinal, None) {
       Ok(pages) => pages,
-      Err(error) => {
-        return build_empty(
-          normalized_path,
-          format!("read pages for {:?} failed: {error}", table.page_type),
-        )
-      }
+      Err(error) => return build_empty(normalized_path, error),
     };
 
     for page in pages {
-      for row_group in page.row_groups {
-        for row in row_group.present_rows() {
-          match row {
-            RekordcrateRow::PlaylistTreeNode(node) => {
-              playlist_tree_total += 1;
-              playlist_tree_map
-                .entry(node.parent_id)
-                .or_default()
-                .push(node);
-            }
-            RekordcrateRow::PlaylistEntry(entry) => {
-              playlist_entry_total += 1;
-              push_limited(&mut playlist_entries, limit, format!("{entry:?}"));
-            }
-            RekordcrateRow::Track(track) => {
-              track_total += 1;
-              push_limited(&mut tracks, limit, format!("{track:?}"));
-            }
-            _ => {}
+      for row in pioneer_export_pages::plain_rows(page) {
+        match row {
+          PlainRow::PlaylistTreeNode(node) => {
+            playlist_tree_total += 1;
+            playlist_tree_map
+              .entry(node.parent_id)
+              .or_default()
+              .push(node);
           }
+          PlainRow::PlaylistEntry(entry) => {
+            playlist_entry_total += 1;
+            push_limited(&mut playlist_entries, limit, format!("{entry:?}"));
+          }
+          PlainRow::Track(track) => {
+            track_total += 1;
+            push_limited(&mut tracks, limit, format!("{track:?}"));
+          }
+          _ => {}
         }
       }
     }
@@ -410,10 +399,6 @@ pub fn dump_pioneer_export_debug(
   }
 }
 
-fn extract_sort_order_from_debug(debug: &str) -> u32 {
-  extract_plain_u32_field(debug, "sort_order: ").unwrap_or(0)
-}
-
 #[napi]
 pub fn read_pioneer_playlist_tree(export_pdb_path: String) -> PioneerPlaylistTreeDump {
   fn build_empty(path: String, error: impl Into<String>) -> PioneerPlaylistTreeDump {
@@ -438,13 +423,12 @@ pub fn read_pioneer_playlist_tree(export_pdb_path: String) -> PioneerPlaylistTre
     return build_empty(normalized_path, "export.pdb not found");
   }
 
-  let bytes = match std::fs::read(pdb_path) {
-    Ok(bytes) => bytes,
-    Err(error) => return build_empty(normalized_path, format!("read export.pdb failed: {error}")),
+  let mut reader = match File::open(pdb_path) {
+    Ok(file) => file,
+    Err(error) => return build_empty(normalized_path, format!("open export.pdb failed: {error}")),
   };
-  let mut reader = Cursor::new(bytes);
 
-  let header = match RekordcrateHeader::read(&mut reader) {
+  let header = match pioneer_export_pages::header(&mut reader) {
     Ok(header) => header,
     Err(error) => {
       return build_empty(
@@ -456,75 +440,71 @@ pub fn read_pioneer_playlist_tree(export_pdb_path: String) -> PioneerPlaylistTre
 
   let mut nodes = Vec::new();
   let mut history_nodes = Vec::new();
+  let mut tree_errors = Vec::new();
   let mut order = 0u32;
   let mut folder_total = 0u32;
   let mut playlist_total = 0u32;
 
-  for table in &header.tables {
+  for (ordinal, table) in header.tables.iter().enumerate() {
     if !matches!(
       table.page_type,
-      rekordcrate::pdb::PageType::PlaylistTree | rekordcrate::pdb::PageType::HistoryPlaylists
+      PageType::Plain(PlainPageType::PlaylistTree | PlainPageType::HistoryPlaylists)
     ) {
       continue;
     }
 
-    let pages = match header.read_pages(
-      &mut reader,
-      binrw::Endian::NATIVE,
-      (&table.first_page, &table.last_page),
-    ) {
-      Ok(pages) => pages,
-      Err(error) => {
-        return build_empty(
-          normalized_path,
-          format!("read pages for {:?} failed: {error}", table.page_type),
-        )
-      }
-    };
+    let pages =
+      match pioneer_export_pages::pages(&mut reader, &header, ordinal, Some(&mut tree_errors)) {
+        Ok(pages) => pages,
+        Err(error) => return build_empty(normalized_path, error),
+      };
 
     for page in pages {
-      for row_group in page.row_groups {
-        for row in row_group.present_rows() {
-          if let RekordcrateRow::PlaylistTreeNode(node) = row {
-            let name = node
-              .name
-              .clone()
-              .into_string()
-              .unwrap_or_else(|_| format!("{:?}", node.name));
-            let is_folder = node.is_folder();
-            let debug_output = format!("{:?}", node);
-            let sort_order = extract_sort_order_from_debug(&debug_output);
-            if is_folder {
-              folder_total += 1;
-            } else {
-              playlist_total += 1;
-            }
-            nodes.push(PioneerPlaylistTreeNodeRecord {
-              id: node.id.0,
-              parent_id: node.parent_id.0,
+      let page_number = page.header.page_index.0;
+      for row in pioneer_export_pages::plain_rows(page) {
+        if let PlainRow::HistoryPlaylist(history) = row {
+          let id = history.id.0;
+          if let Ok(name) = history.name.into_string() {
+            history_nodes.push(PioneerPlaylistTreeNodeRecord {
+              id,
+              parent_id: 0,
               name,
-              is_folder,
-              order,
-              sort_order,
+              is_folder: false,
+              order: id,
+              sort_order: id,
             });
-            order += 1;
-          } else if let RekordcrateRow::HistoryPlaylist(history) = row {
-            if let Some((id, name)) = parse_history_playlist(&format!("{history:?}")) {
-              history_nodes.push(PioneerPlaylistTreeNodeRecord {
-                id,
-                parent_id: 0,
-                name,
-                is_folder: false,
-                order: id,
-                sort_order: id,
-              });
-            }
           }
+        } else if let PlainRow::PlaylistTreeNode(node) = row {
+          let is_folder = node.is_folder();
+          let sort_order = node.sort_order;
+          let Ok(name) = node.name.into_string() else {
+            tree_errors.push(format!(
+              "read pages for PlaylistTree failed: page={page_number} reason=decode"
+            ));
+            continue;
+          };
+          if is_folder {
+            folder_total += 1;
+          } else {
+            playlist_total += 1;
+          }
+          nodes.push(PioneerPlaylistTreeNodeRecord {
+            id: node.id.0,
+            parent_id: node.parent_id.0,
+            name,
+            is_folder,
+            order,
+            sort_order,
+          });
+          order += 1;
         }
       }
     }
   }
 
+  if nodes.is_empty() && history_nodes.is_empty() && !tree_errors.is_empty() {
+    return build_empty(normalized_path, tree_errors.join(", "));
+  }
   PioneerPlaylistTreeDump {
     export_pdb_path: normalized_path,
     node_total: nodes.len() as u32,
@@ -534,94 +514,6 @@ pub fn read_pioneer_playlist_tree(export_pdb_path: String) -> PioneerPlaylistTre
     history_nodes,
     error: None,
   }
-}
-
-fn numeric_field_start(text: &str, prefix: &str) -> Option<usize> {
-  text
-    .match_indices(prefix)
-    .find(|(index, _)| {
-      *index == 0 || {
-        let previous = text.as_bytes()[index - 1];
-        !previous.is_ascii_alphanumeric() && previous != b'_'
-      }
-    })
-    .map(|(index, _)| index + prefix.len())
-}
-
-fn extract_u32_field(text: &str, prefix: &str) -> Option<u32> {
-  let start = numeric_field_start(text, prefix)?;
-  let tail = &text[start..];
-  let end = tail.find(')')?;
-  tail[..end].trim().parse::<u32>().ok()
-}
-
-fn parse_history_playlist(debug: &str) -> Option<(u32, String)> {
-  let id = extract_u32_field(debug, "id: HistoryPlaylistId(")?;
-  let name = extract_devicesql_field(debug, "name: DeviceSQLString(\"").unwrap_or_default();
-  Some((id, name))
-}
-
-fn extract_plain_u32_field(text: &str, prefix: &str) -> Option<u32> {
-  let start = numeric_field_start(text, prefix)?;
-  let tail = &text[start..];
-  let end = tail.find([',', '}']).unwrap_or(tail.len());
-  tail[..end].trim().parse::<u32>().ok()
-}
-
-fn extract_devicesql_field(text: &str, prefix: &str) -> Option<String> {
-  let start = text.find(prefix)? + prefix.len();
-  let tail = &text[start..];
-  let mut out = String::new();
-  let mut escaped = false;
-  let chars: Vec<char> = tail.chars().collect();
-  let mut index = 0usize;
-  while index < chars.len() {
-    let ch = chars[index];
-    if escaped {
-      match ch {
-        '\\' => out.push('\\'),
-        '"' => out.push('"'),
-        'n' => out.push('\n'),
-        'r' => out.push('\r'),
-        't' => out.push('\t'),
-        'u' => {
-          if index + 1 < chars.len() && chars[index + 1] == '{' {
-            let mut end = index + 2;
-            let mut hex = String::new();
-            while end < chars.len() && chars[end] != '}' {
-              hex.push(chars[end]);
-              end += 1;
-            }
-            if end < chars.len() {
-              if let Ok(value) = u32::from_str_radix(&hex, 16) {
-                if let Some(decoded) = char::from_u32(value) {
-                  out.push(decoded);
-                }
-              }
-              index = end;
-            }
-          } else {
-            out.push(ch);
-          }
-        }
-        _ => out.push(ch),
-      }
-      escaped = false;
-      index += 1;
-      continue;
-    }
-    if ch == '\\' {
-      escaped = true;
-      index += 1;
-      continue;
-    }
-    if ch == '"' {
-      return Some(out);
-    }
-    out.push(ch);
-    index += 1;
-  }
-  Some(out)
 }
 
 #[derive(Debug, Default, Clone)]
@@ -651,120 +543,144 @@ struct ParsedTrackRow {
   year: u32,
 }
 
-fn parse_track_row(debug: &str) -> ParsedTrackRow {
-  ParsedTrackRow {
-    track_id: extract_u32_field(debug, "id: TrackId(").unwrap_or(0),
-    artwork_id: extract_u32_field(debug, "artwork_id: ArtworkId(").unwrap_or(0),
-    artist_id: extract_u32_field(debug, "artist_id: ArtistId(").unwrap_or(0),
-    album_id: extract_u32_field(debug, "album_id: AlbumId(").unwrap_or(0),
-    label_id: extract_u32_field(debug, "label_id: LabelId(").unwrap_or(0),
-    genre_id: extract_u32_field(debug, "genre_id: GenreId(").unwrap_or(0),
-    key_id: extract_u32_field(debug, "key_id: KeyId(").unwrap_or(0),
-    title: extract_devicesql_field(debug, "title: DeviceSQLString(\"").unwrap_or_default(),
-    file_name: extract_devicesql_field(debug, "filename: DeviceSQLString(\"").unwrap_or_default(),
-    file_path: extract_devicesql_field(debug, "file_path: DeviceSQLString(\"").unwrap_or_default(),
-    analyze_path: extract_devicesql_field(debug, "analyze_path: DeviceSQLString(\"")
-      .unwrap_or_default(),
-    comment: extract_devicesql_field(debug, "comment: DeviceSQLString(\"").unwrap_or_default(),
-    date_added: extract_devicesql_field(debug, "date_added: DeviceSQLString(\"")
-      .unwrap_or_default(),
-    rating: extract_plain_u32_field(debug, "rating: ")
-      .unwrap_or(0)
-      .min(5),
-    color_id: extract_color_index(debug)
-      .filter(|value| *value <= 8)
-      .unwrap_or(0),
-    bpm: extract_plain_u32_field(debug, "tempo: ")
-      .map(|value| value as f64 / 100.0)
-      .unwrap_or(0.0),
-    duration_sec: extract_plain_u32_field(debug, "duration: ").unwrap_or(0),
-    bitrate: extract_plain_u32_field(debug, "bitrate: ").unwrap_or(0),
-    sample_rate: extract_plain_u32_field(debug, "sample_rate: ").unwrap_or(0),
-    sample_depth: extract_plain_u32_field(debug, "sample_depth: ").unwrap_or(0),
-    track_number: extract_plain_u32_field(debug, "track_number: ").unwrap_or(0),
-    disc_number: extract_plain_u32_field(debug, "disc_number: ").unwrap_or(0),
-    year: extract_plain_u32_field(debug, "year: ").unwrap_or(0),
-  }
+// Convert typed values directly. Debug formatting is not a data format and
+// filenames or comments may themselves contain text resembling field names.
+fn parse_track_row(track: Track) -> Result<ParsedTrackRow, StringError> {
+  let text = track.offsets.inner;
+  Ok(ParsedTrackRow {
+    track_id: track.id.0,
+    artwork_id: track.artwork_id.0,
+    artist_id: track.artist_id.0,
+    album_id: track.album_id.0,
+    label_id: track.label_id.0,
+    genre_id: track.genre_id.0,
+    key_id: track.key_id.0,
+    title: text.title.into_string()?,
+    file_name: text.filename.into_string()?,
+    file_path: text.file_path.into_string()?,
+    analyze_path: text.analyze_path.into_string()?,
+    comment: text.comment.into_string()?,
+    date_added: text.date_added.into_string()?,
+    rating: track.rating.into(),
+    color_id: track.color as u32,
+    bpm: f64::from(track.tempo) / 100.0,
+    duration_sec: track.duration.into(),
+    bitrate: track.bitrate,
+    sample_rate: track.sample_rate,
+    sample_depth: track.sample_depth.into(),
+    track_number: track.track_number,
+    disc_number: track.disc_number.into(),
+    year: track.year.into(),
+  })
 }
 
-fn parse_playlist_entry_row(debug: &str) -> Option<(u32, u32, u32)> {
-  let entry_index = extract_plain_u32_field(debug, "entry_index: ")?;
-  let track_id = extract_u32_field(debug, "track_id: TrackId(")?;
-  let playlist_id = extract_u32_field(debug, "playlist_id: PlaylistTreeNodeId(")?;
-  Some((playlist_id, track_id, entry_index))
-}
-
+#[path = "pioneer_export_page_rows.rs"]
+mod pioneer_export_page_rows;
+#[path = "pioneer_export_pages.rs"]
+mod pioneer_export_pages;
 #[path = "pioneer_export_playlist_entries.rs"]
 mod pioneer_export_playlist_entries;
 #[path = "pioneer_export_tracks.rs"]
 mod pioneer_export_tracks;
 pub use pioneer_export_tracks::{read_pioneer_history_tracks, read_pioneer_playlist_tracks};
-fn parse_named_row(debug: &str, id_prefix: &str) -> Option<(u32, String)> {
-  let id = extract_u32_field(debug, id_prefix)?;
-  let name = extract_devicesql_field(debug, "name: DeviceSQLString(\"")?;
-  Some((id, name))
-}
 
-fn parse_artwork_row(debug: &str) -> Option<(u32, String)> {
-  let id = extract_u32_field(debug, "id: ArtworkId(")?;
-  let path = extract_devicesql_field(debug, "path: DeviceSQLString(\"")?;
-  Some((id, path))
-}
-
-fn extract_color_index(text: &str) -> Option<u32> {
-  let start = numeric_field_start(text, "color: ")?;
-  let tail = &text[start..];
-  let end = tail.find([',', '}']).unwrap_or(tail.len());
-  match tail[..end].trim() {
-    "None" => Some(0),
-    "Pink" => Some(1),
-    "Red" => Some(2),
-    "Orange" => Some(3),
-    "Yellow" => Some(4),
-    "Green" => Some(5),
-    "Aqua" => Some(6),
-    "Blue" => Some(7),
-    "Purple" => Some(8),
-    other => other.parse::<u32>().ok(),
+// This gate never consults the browse cache. The argument is the exact PDB
+// image staged by the writer, including any auxiliary tables.
+#[napi]
+pub fn validate_pioneer_export(bytes: napi::bindgen_prelude::Buffer) -> napi::Result<()> {
+  let mut reader = std::io::Cursor::new(bytes.as_ref());
+  let header = pioneer_export_pages::header(&mut reader).map_err(napi::Error::from_reason)?;
+  let mut seen = std::collections::HashSet::new();
+  let mut members = std::collections::HashSet::new();
+  for ordinal in 0..header.tables.len() {
+    let pages = pioneer_export_pages::pages(&mut reader, &header, ordinal, None)
+      .map_err(napi::Error::from_reason)?;
+    for row in pages.into_iter().flat_map(pioneer_export_pages::plain_rows) {
+      let valid = match row {
+        PlainRow::Track(track) => {
+          track.id.0 != 0 && seen.insert(track.id.0) && parse_track_row(track).is_ok()
+        }
+        PlainRow::PlaylistEntry(e) if e.playlist_id.0 > 0 => {
+          members.insert(e.track_id.0);
+          true
+        }
+        PlainRow::HistoryPlaylist(t) => t.name.into_string().is_ok(),
+        PlainRow::PlaylistTreeNode(t) => t.name.into_string().is_ok(),
+        PlainRow::Artist(t) => t.offsets.inner.name.into_string().is_ok(),
+        PlainRow::Album(t) => t.offsets.inner.name.into_string().is_ok(),
+        PlainRow::Label(t) => t.name.into_string().is_ok(),
+        PlainRow::Genre(t) => t.name.into_string().is_ok(),
+        PlainRow::Key(t) => t.name.into_string().is_ok(),
+        PlainRow::Color(t) => t.name.into_string().is_ok(),
+        PlainRow::Artwork(t) => t.path.into_string().is_ok(),
+        _ => true,
+      };
+      if !valid {
+        return Err(napi::Error::from_reason("Invalid Device Library record"));
+      }
+    }
   }
-}
-
-fn parse_color_row(debug: &str) -> Option<(u32, String)> {
-  let id = extract_color_index(debug)?;
-  if !(1..=8).contains(&id) {
-    return None;
+  if !members.is_subset(&seen) {
+    return Err(napi::Error::from_reason(
+      "Device Library has missing playlist members",
+    ));
   }
-  let name = extract_devicesql_field(debug, "name: DeviceSQLString(\"")?;
-  Some((id, name))
+  Ok(())
 }
-
 #[cfg(test)]
-mod pioneer_export_metadata_tests {
-  use super::{parse_color_row, parse_track_row};
+mod metadata_tests {
+  use super::*;
+  use binrw::BinRead;
+  use rekordcrate::pdb::{string::DeviceSQLString, ArtistId, TrackId};
+  use rekordcrate::util::ColorIndex;
+
+  fn fixture_track() -> Track {
+    let src = include_bytes!("../__test__/fixtures/usb-abb.bin");
+    Track::read(&mut std::io::Cursor::new(
+      &src[2 * 4096 + 40 + 840..3 * 4096],
+    ))
+    .unwrap()
+  }
 
   #[test]
-  fn parses_track_rating_color_and_color_table_rows() {
-    let row = parse_track_row(
-      "Track { id: TrackId(7), color: Aqua, rating: 4, title: DeviceSQLString(\"Peak\") }",
-    );
-    assert_eq!(row.rating, 4);
-    assert_eq!(row.color_id, 6);
+  fn artist_reference_is_not_original_artist_or_remixer() {
+    let mut track = fixture_track();
+    track.id = TrackId(9);
+    track.orig_artist_id = ArtistId(8);
+    track.remixer_id = ArtistId(7);
+    track.artist_id = ArtistId(42);
+    let row = parse_track_row(track.clone()).unwrap();
+    assert_eq!(row.artist_id, 42);
+    assert_eq!(row.track_id, 9);
+    track.artist_id = ArtistId(0);
+    assert_eq!(parse_track_row(track).unwrap().artist_id, 0);
+  }
 
-    let plain = parse_track_row("Track { id: TrackId(8), color: None, rating: 0 }");
-    assert_eq!(plain.rating, 0);
-    assert_eq!(plain.color_id, 0);
+  #[test]
+  fn display_text_cannot_supply_a_track_field() {
+    let mut track = fixture_track();
+    let title = "夜曲\n\"DJ\" \\ 𠮷";
+    let comment = "title: DeviceSQLString(\"spoof\"), tempo: 1, id: TrackId(22)";
+    track.offsets.inner.title = DeviceSQLString::new(title).unwrap();
+    track.offsets.inner.comment = DeviceSQLString::new(comment).unwrap();
+    track.tempo = 12825;
+    let row = parse_track_row(track).unwrap();
+    assert_eq!(row.bpm, 128.25);
+    assert_eq!(row.track_id, 1);
+    assert_eq!(row.title, title);
+    assert_eq!(row.comment, comment);
+  }
 
-    assert_eq!(
-      parse_color_row(
-        "Color { unknown1: 0, unknown2: 2, color: Red, unknown3: 0, name: DeviceSQLString(\"Peak Time\") }"
-      ),
-      Some((2, "Peak Time".to_string()))
-    );
-    assert_eq!(
-      parse_color_row(
-        "Color { unknown1: 0, unknown2: 0, color: None, unknown3: 0, name: DeviceSQLString(\"\") }"
-      ),
-      None
-    );
+  #[test]
+  fn parses_track_rating_and_color_including_unset() {
+    let mut track = fixture_track();
+    track.rating = 4;
+    track.color = ColorIndex::Aqua;
+    let row = parse_track_row(track.clone()).unwrap();
+    assert_eq!((row.rating, row.color_id), (4, 6));
+    track.rating = 0;
+    track.color = ColorIndex::None;
+    let row = parse_track_row(track).unwrap();
+    assert_eq!((row.rating, row.color_id), (0, 0));
   }
 }

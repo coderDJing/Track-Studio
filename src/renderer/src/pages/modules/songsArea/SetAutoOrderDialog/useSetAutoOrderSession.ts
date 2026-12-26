@@ -25,6 +25,7 @@ import type { SetOrderBlock } from '@shared/setOrderBlocks'
 const undoByPlaylist = new Map<string, SetAutoOrderUndo>()
 
 export function useSetAutoOrderSession(options: {
+  usb?: import('../../pioneerSongsArea/usbOrderSession').UsbOrderSession
   playlistUuid: string
   libraryTreeUuid: string
   rowHeight: number
@@ -98,7 +99,7 @@ export function useSetAutoOrderSession(options: {
     tableRows
   } = options
 
-  const undoKey = JSON.stringify([libraryTreeUuid, playlistUuid])
+  const undoKey = JSON.stringify(options.usb?.undoKey ?? [libraryTreeUuid, playlistUuid])
   const undo = shallowRef(undoByPlaylist.get(undoKey))
   let disposed = false
   let previewRequestSeq = 0
@@ -128,10 +129,12 @@ export function useSetAutoOrderSession(options: {
       | Omit<Extract<SetAutoOrderRequest, { action: 'apply' }>, 'playlistUuid'>
       | Omit<Extract<SetAutoOrderRequest, { action: 'undo' }>, 'playlistUuid'>
   ): Promise<SetAutoOrderResult> =>
-    window.electron.ipcRenderer.invoke('setList:auto-order', {
-      playlistUuid,
-      ...request
-    })
+    options.usb
+      ? options.usb.invoke({ playlistUuid, ...request })
+      : window.electron.ipcRenderer.invoke('setList:auto-order', {
+          playlistUuid,
+          ...request
+        })
 
   function captureView(selectedRow?: HTMLTableRowElement): SetAutoOrderView | undefined {
     const host = viewport.value
@@ -143,6 +146,7 @@ export function useSetAutoOrderSession(options: {
         (item) => item.offsetTop + item.offsetHeight > contentTop
       )
     return {
+      harmonyMode: harmonyMode.value,
       mode: mode.value,
       priority: priority.value,
       keepFirst: keepFirst.value,
@@ -178,7 +182,7 @@ export function useSetAutoOrderSession(options: {
 
   async function recalculateLocalPlans() {
     if (!tracks.value.length) return
-    if (tracks.value.length <= 9) {
+    if (!options.usb && tracks.value.length <= 9) {
       plans.value = buildSetAutoOrderPlans(tracks.value, blocks.value, currentOrderOptions())
       previewOrderIds.value = null
       return
@@ -222,7 +226,11 @@ export function useSetAutoOrderSession(options: {
     }
   }
 
-  async function loadPreview(message = '') {
+  async function loadPreview(message = '', preserveDraft = false) {
+    const previous = tracks.value.map((s) => s.setItemId)
+    const manual = previewOrderIds.value
+    const locks = blocks.value
+    const dirty = blocksDirty.value
     options.onResetBridge()
     const seq = ++previewRequestSeq
     let viewToRestore = captureView()
@@ -233,6 +241,9 @@ export function useSetAutoOrderSession(options: {
     try {
       const result = await invoke({
         action: 'preview',
+        ...(preserveDraft && dirty
+          ? { draftBlocks: locks.map((b) => ({ id: b.id, itemIds: [...b.itemIds] })) }
+          : {}),
         ...(isReload
           ? {
               options: {
@@ -260,11 +271,20 @@ export function useSetAutoOrderSession(options: {
         notice.value = t('playlist.setAutoOrderRestartRequired')
         return
       }
+      if (
+        preserveDraft &&
+        (previous.length !== result.tracks.length ||
+          previous.some((id, i) => id !== result.tracks[i].setItemId))
+      ) {
+        previewError.value = 'retry'
+        notice.value = t('playlist.setAutoOrderPreviewConflict')
+        return
+      }
       plans.value = result.plans
       tracks.value = result.tracks
-      blocks.value = result.blocks ?? []
-      blocksDirty.value = false
-      previewOrderIds.value = null
+      blocks.value = preserveDraft && dirty ? locks : (result.blocks ?? [])
+      blocksDirty.value = preserveDraft && dirty
+      previewOrderIds.value = preserveDraft ? manual : null
       draggingIds.value = []
       selectedIds.value = selectedIds.value.filter((id) =>
         result.tracks.some((song) => song.setItemId === id)
@@ -276,6 +296,7 @@ export function useSetAutoOrderSession(options: {
       if (!isReload) harmonyMode.value = 'auto'
       viewToRestore ??= result.savedView ?? undefined
       if (viewToRestore) {
+        harmonyMode.value = viewToRestore.harmonyMode ?? harmonyMode.value
         mode.value = viewToRestore.mode
         priority.value = isSetAutoOrderPriority(viewToRestore.priority)
           ? viewToRestore.priority
@@ -395,12 +416,19 @@ export function useSetAutoOrderSession(options: {
     let closing = false
     try {
       const result =
-        request.action === 'apply'
+        request.action === 'apply' && !options.usb
           ? await runSetCueImport<Exclude<SetAutoOrderResult, { status: 'choose-cues' }>>(
               (cueAnswer) => invoke({ ...request, view, cueAnswer })
             )
           : await invoke({ ...request, view })
       if (disposed || !result) return
+      if (result.status === 'canceled') return
+      if (result.status === 'remembered' && options.usb) {
+        closing = true
+        busy.value = false
+        finish()
+        return
+      }
       if (result.status === 'ordered' || result.status === 'restored') {
         if (result.status === 'ordered') {
           undoByPlaylist.set(undoKey, result.undo)
@@ -409,7 +437,7 @@ export function useSetAutoOrderSession(options: {
           undoByPlaylist.delete(undoKey)
           undo.value = undefined
         }
-        emitter.emit('setList/itemsChanged', { uuids: [playlistUuid] })
+        if (!options.usb) emitter.emit('setList/itemsChanged', { uuids: [playlistUuid] })
         emitter.emit('songsArea/clipboardHint', {
           message: t(
             result.status === 'ordered'

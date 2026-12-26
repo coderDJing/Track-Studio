@@ -35,6 +35,7 @@ import {
   syncCuratedLibraryLiveSync
 } from '../curatedLibrarySync/liveSync'
 import { cancelCuratedLibrarySync } from '../curatedLibrarySync/engine'
+import { seedDemoSet } from './demoSet'
 import { seedDemoAnalysis } from './demoAnalysisSeed'
 import type { LibrarySetupErrorHint } from '../../shared/librarySetup'
 
@@ -198,6 +199,7 @@ export const initializeLibraryAtPath = async (
     // 必须在 databaseDir 生效之后：缓存键要按当前库根解析，才能落到示例歌单的相对键上。
     if (initResult.samplesCreated) {
       await seedDemoAnalysis(dirPath)
+      seedDemoSet(dirPath, initResult.demoSources)
     }
     const mode = pendingSettings.fingerprintMode === 'file' ? 'file' : 'pcm'
     const list = await FingerprintStore.loadList(mode)

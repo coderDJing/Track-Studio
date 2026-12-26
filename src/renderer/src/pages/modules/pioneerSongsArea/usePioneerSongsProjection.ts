@@ -478,6 +478,7 @@ export const usePioneerSongsProjection = (params: UsePioneerSongsProjectionParam
   onScopeDispose(unsubscribeTrackAttributes)
 
   return {
+    toSongInfo,
     applyFiltersAndSorting,
     applyFiltersAndSortingMerged,
     buildSongSnapshot,

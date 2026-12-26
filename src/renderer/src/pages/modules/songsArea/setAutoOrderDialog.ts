@@ -11,7 +11,8 @@ let open = false
 export function openSetAutoOrderDialog(
   playlistUuid: string,
   playlistName: string,
-  pane: SongsAreaPaneKey
+  pane: SongsAreaPaneKey,
+  usb?: import('../pioneerSongsArea/usbOrderSession').UsbOrderSession
 ) {
   if (open) return
   open = true
@@ -40,7 +41,8 @@ export function openSetAutoOrderDialog(
     emitter.emit('songsArea/focus-song', {
       pane,
       songListUUID: playlistUuid,
-      rowKey,
+      rowKey: usb ? usb.locate(rowKey) : rowKey,
+      filePath: usb?.media().find((s) => s.setItemId === rowKey)?.filePath,
       flash: true,
       waitForListStabilize: false,
       onMiss: () =>
@@ -50,7 +52,9 @@ export function openSetAutoOrderDialog(
   const vnode = createVNode(SetAutoOrderDialog, {
     playlistUuid,
     playlistName,
-    initialSelection: [...runtime.songsAreaPanels.panes[pane].selectedSongFilePath],
+    usb,
+    pane,
+    initialSelection: usb ? [] : [...runtime.songsAreaPanels.panes[pane].selectedSongFilePath],
     onLocate,
     onClose: close
   })

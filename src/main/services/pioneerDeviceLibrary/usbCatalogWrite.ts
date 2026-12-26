@@ -59,10 +59,19 @@ export async function prepareUsbCatalog(
     changedFileCount: replacements.length
   })
   const stagedOneLibrary = path.join(stage, oneName)
+  // Read-only salvage must never become the input for a catalog rewrite.
+  let validated: Buffer | undefined
+  const validate = (bytes: Buffer) => {
+    if (bytes === validated) return
+    const native: typeof import('rust_package') = require('rust_package')
+    native.validatePioneerExport(bytes)
+    validated = bytes
+  }
   let pdbBytes: Buffer | undefined
   let ready: PreparedCatalog | undefined
   if (operation.kind === 'manage-library' || operation.kind === 'edit-tree' || unified) {
     const disk = await loadSyncDisk(root, stage, sources, proof)
+    if (disk.device && disk.pdb) validate(disk.pdb)
     if (unified && operation.kind !== 'manage-library') {
       if (disk.one && disk.device) {
         const prior = new Map(
@@ -127,6 +136,7 @@ export async function prepareUsbCatalog(
     if (hashes.get(oneName) && (!history || libraryType === 'oneLibrary' || sources.hasOneWal))
       await sources.copy(oneName, stagedOneLibrary)
   }
+  if (pdbBytes) validate(pdbBytes)
   async function finalize(replacements: UsbReplacement[]) {
     const deletions = replacements.some((item) => item.target === onePath) ? clean(oneName) : []
     if (unified) {

@@ -38,6 +38,7 @@ type UsePioneerPlaylistTracksParams = {
   selectedExternalKind: ComputedRef<ExternalLibraryKind | null>
   selectedSourceRootPath: ComputedRef<string>
   selectedLibraryType: ComputedRef<string>
+  partial?: Ref<boolean>
   originalTracks: ShallowRef<IPioneerPlaylistTrack[]>
   visibleSongs: Ref<ISongInfo[]>
   loading: Ref<boolean>
@@ -413,7 +414,7 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
                 playlistId,
                 libraryType
               )
-      ) as { tracks?: IPioneerPlaylistTrack[] }
+      ) as { partial?: boolean; tracks?: IPioneerPlaylistTrack[] }
       const tracks = Array.isArray(result?.tracks) ? result.tracks : []
       const previousById = new Map(
         params.originalTracks.value.map((track) => [track.trackId, track])
@@ -449,6 +450,8 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
       if (requestToken !== playlistTracksRequestToken) return
       if (preserveView && refreshRequested) return
 
+      if (params.partial && params.partial.value !== Boolean(result?.partial))
+        params.partial.value = Boolean(result?.partial)
       const selectedTrackIds = preserveView
         ? new Set(
             params.originalTracks.value
@@ -506,12 +509,13 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
 
       displayedSourceCacheKey = sourceCacheKey
       displayedPlaylistId = playlistId
-      setCachedRekordboxPlaylistTracks(
-        sourceCacheKey,
-        playlistId,
-        params.originalTracks.value,
-        fetchParams.revision
-      )
+      if (!result?.partial)
+        setCachedRekordboxPlaylistTracks(
+          sourceCacheKey,
+          playlistId,
+          params.originalTracks.value,
+          fetchParams.revision
+        )
       if (!hydrateRuntime || !tracks.length || externalKind) return
       if (!runtimeTracksNeeded.length) {
         await applyRuntimeTracks(params.originalTracks.value, tracksChanged)

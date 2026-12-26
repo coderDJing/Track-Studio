@@ -45,7 +45,21 @@ function readTrack(db: UsbPdbContainer, row: UsbPdbRow) {
   trackShorts.forEach((key, i) => (result[key] = db.u16(row, 76 + i * 2)))
   trackText.forEach((key, i) => {
     if (!key) return
-    const text = db.string(row, db.u16(row, 94 + i * 2))
+    const offset = db.u16(row, 94 + i * 2)
+    if (key === 'isrc') {
+      const raw = db.rawStringBytes(row, offset)
+      if (raw[0] === 0x90 && raw[4] === 3) {
+        if (
+          raw.length !== 18 ||
+          raw[17] !== 0 ||
+          !raw.subarray(5, 17).every((b) => b >= 33 && b <= 126)
+        )
+          throw new Error('ISRC 无效')
+        result[key] = raw.toString('ascii', 5, 17)
+        return
+      }
+    }
+    const text = db.string(row, offset)
     if (i >= 2 && i <= 4) {
       if (!/^\d*$/.test(text) || !Number.isSafeInteger(Number(text)))
         throw new Error('曲目更新计数无效')

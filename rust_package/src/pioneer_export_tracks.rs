@@ -1,22 +1,19 @@
 use std::collections::{HashMap, HashSet};
-use std::io::Cursor;
+use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use binrw::BinRead;
 use parking_lot::Mutex;
-use rekordcrate::pdb::{Header as RekordcrateHeader, Row as RekordcrateRow};
+use rekordcrate::pdb::{HistoryPlaylist, PageType, PlainPageType, PlainRow};
 
+use super::pioneer_export_pages::{header, pages, plain_rows, table_name};
 use super::pioneer_export_playlist_entries::{
   collect_raw_playlist_entries_by_playlist, recover_complete_raw_playlist_entries,
 };
 use super::{
-  extract_plain_u32_field, extract_u32_field, parse_artwork_row, parse_color_row,
-  parse_history_playlist, parse_named_row, parse_playlist_entry_row, parse_track_row,
-  ParsedTrackRow, PioneerPlaylistTrackDump, PioneerPlaylistTrackRecord,
+  parse_track_row, ParsedTrackRow, PioneerPlaylistTrackDump, PioneerPlaylistTrackRecord,
 };
-
 #[derive(Clone, PartialEq, Eq)]
 struct PdbIdentity {
   path: String,
@@ -26,6 +23,7 @@ struct PdbIdentity {
 
 struct CachedPdbLibrary {
   identity: PdbIdentity,
+  partial: bool,
   playlist_name_by_id: HashMap<u32, String>,
   playlist_entries_by_id: HashMap<u32, Vec<(u32, u32)>>,
   history_name_by_id: HashMap<u32, String>,
@@ -52,6 +50,7 @@ fn build_empty(
     playlist_id,
     playlist_name: String::new(),
     track_total: 0,
+    partial: false,
     tracks: Vec::new(),
     color_names: HashMap::new(),
     error: Some(error.into()),
@@ -71,17 +70,18 @@ fn read_pdb_identity(path: &Path, normalized_path: &str) -> Result<PdbIdentity, 
   })
 }
 
+fn history_name(row: &HistoryPlaylist) -> Option<(u32, String)> {
+  Some((row.id.0, row.name.clone().into_string().ok()?))
+}
+
 fn parse_pdb_library(pdb_path: &Path, identity: PdbIdentity) -> Result<CachedPdbLibrary, String> {
-  let bytes =
-    std::fs::read(pdb_path).map_err(|error| format!("read export.pdb failed: {error}"))?;
-  let mut reader = Cursor::new(bytes);
-  let header = RekordcrateHeader::read(&mut reader)
-    .map_err(|error| format!("parse export.pdb header failed: {error}"))?;
+  let mut reader =
+    File::open(pdb_path).map_err(|error| format!("open export.pdb failed: {error}"))?;
+  let header =
+    header(&mut reader).map_err(|error| format!("parse export.pdb header failed: {error}"))?;
 
   let mut playlist_name_by_id: HashMap<u32, String> = HashMap::new();
   let mut playlist_entries_by_id: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
-  let mut history_name_by_id = HashMap::new();
-  let mut history_entries_by_id: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
   let mut artist_map: HashMap<u32, String> = HashMap::new();
   let mut album_map: HashMap<u32, String> = HashMap::new();
   let mut label_map: HashMap<u32, String> = HashMap::new();
@@ -90,113 +90,140 @@ fn parse_pdb_library(pdb_path: &Path, identity: PdbIdentity) -> Result<CachedPdb
   let mut color_map: HashMap<u32, String> = HashMap::new();
   let mut artwork_map: HashMap<u32, String> = HashMap::new();
   let mut track_map: HashMap<u32, ParsedTrackRow> = HashMap::new();
+  let mut skipped_ids = HashSet::new();
+  let mut history_name_by_id = HashMap::new();
+  let mut history_entries_by_id: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
+  let mut browse_problems = Vec::new();
+  let mut ambiguous_tracks = HashSet::new();
 
-  for table in &header.tables {
-    let pages = header
-      .read_pages(
+  for ordinal in 0..header.tables.len() {
+    let previous_faults = browse_problems.len();
+    let pages = pages(&mut reader, &header, ordinal, Some(&mut browse_problems))?;
+
+    let table = &header.tables[ordinal];
+    if header.page_size == 4096
+      && table.page_type == PageType::Plain(PlainPageType::Tracks)
+      && browse_problems.len() > previous_faults
+      && browse_problems.last().is_some_and(|p| {
+        p.starts_with("read pages for Tracks ")
+          && (p.ends_with("reason=decode")
+            || p.ends_with("reason=unexpectedEnd")
+            || p.ends_with("reason=pageStructure")
+            || p.ends_with("reason=rowBoundary"))
+      })
+    {
+      super::pioneer_export_page_rows::browse_track_tail(
         &mut reader,
-        binrw::Endian::NATIVE,
-        (&table.first_page, &table.last_page),
-      )
-      .map_err(|error| format!("read pages for {:?} failed: {error}", table.page_type))?;
-
-    for page in pages {
-      for row_group in page.row_groups {
-        for row in row_group.present_rows() {
-          match row {
-            RekordcrateRow::PlaylistTreeNode(node) => {
-              let name = node
-                .name
-                .clone()
-                .into_string()
-                .unwrap_or_else(|_| format!("{:?}", node.name));
-              playlist_name_by_id.insert(node.id.0, name);
+        table,
+        &pages,
+        |id, track| {
+          let row = track.and_then(|t| parse_track_row(t).ok());
+          if let Some(row) =
+            row.filter(|t| id > 0 && t.track_id == id && t.file_path.starts_with('/'))
+          {
+            if track_map.insert(id, row).is_some() {
+              ambiguous_tracks.insert(id);
             }
-            RekordcrateRow::PlaylistEntry(entry) => {
-              let debug = format!("{entry:?}");
-              if let Some((entry_playlist_id, track_id, entry_index)) =
-                parse_playlist_entry_row(&debug)
-              {
-                if entry_playlist_id > 0 {
-                  playlist_entries_by_id
-                    .entry(entry_playlist_id)
-                    .or_default()
-                    .push((entry_index, track_id));
-                }
-              }
-            }
-            RekordcrateRow::HistoryPlaylist(history) => {
-              if let Some((id, name)) = parse_history_playlist(&format!("{history:?}")) {
-                history_name_by_id.insert(id, name);
-              }
-            }
-            RekordcrateRow::HistoryEntry(entry) => {
-              let debug = format!("{entry:?}");
-              if let (Some(id), Some(track), Some(position)) = (
-                extract_u32_field(&debug, "playlist_id: HistoryPlaylistId("),
-                extract_u32_field(&debug, "track_id: TrackId("),
-                extract_plain_u32_field(&debug, "entry_index: "),
-              ) {
-                history_entries_by_id.entry(id).or_default().push((position, track));
-              }
-            }
-            RekordcrateRow::Artist(artist) => {
-              let debug = format!("{artist:?}");
-              if let Some((id, name)) = parse_named_row(&debug, "id: ArtistId(") {
-                artist_map.insert(id, name);
-              }
-            }
-            RekordcrateRow::Album(album) => {
-              let debug = format!("{album:?}");
-              if let Some((id, name)) = parse_named_row(&debug, "id: AlbumId(") {
-                album_map.insert(id, name);
-              }
-            }
-            RekordcrateRow::Label(label) => {
-              let debug = format!("{label:?}");
-              if let Some((id, name)) = parse_named_row(&debug, "id: LabelId(") {
-                label_map.insert(id, name);
-              }
-            }
-            RekordcrateRow::Genre(genre) => {
-              let debug = format!("{genre:?}");
-              if let Some((id, name)) = parse_named_row(&debug, "id: GenreId(") {
-                genre_map.insert(id, name);
-              }
-            }
-            RekordcrateRow::Key(key) => {
-              let debug = format!("{key:?}");
-              if let Some((id, name)) = parse_named_row(&debug, "id: KeyId(") {
-                key_map.insert(id, name);
-              }
-            }
-            RekordcrateRow::Color(color) => {
-              let debug = format!("{color:?}");
-              if let Some((id, name)) = parse_color_row(&debug) {
-                color_map.insert(id, name);
-              }
-            }
-            RekordcrateRow::Track(track) => {
-              let debug = format!("{track:?}");
-              let parsed = parse_track_row(&debug);
-              if parsed.track_id > 0 {
-                track_map.insert(parsed.track_id, parsed);
-              }
-            }
-            RekordcrateRow::Artwork(artwork) => {
-              let debug = format!("{artwork:?}");
-              if let Some((id, artwork_path)) = parse_artwork_row(&debug) {
-                artwork_map.insert(id, artwork_path);
-              }
-            }
-            _ => {}
+          } else {
+            skipped_ids.insert(id);
           }
+        },
+      );
+    }
+    for page in pages {
+      let page_number = page.header.page_index.0;
+      let mut bad_text = false;
+      for row in plain_rows(page) {
+        let named = match row {
+          PlainRow::PlaylistEntry(entry) => {
+            if entry.playlist_id.0 > 0 {
+              playlist_entries_by_id
+                .entry(entry.playlist_id.0)
+                .or_default()
+                .push((entry.entry_index, entry.track_id.0));
+            }
+            continue;
+          }
+          PlainRow::Track(track) => {
+            let id = track.id.0;
+            if id == 0 {
+              continue;
+            }
+            let Ok(parsed) = parse_track_row(track) else {
+              bad_text = true;
+              skipped_ids.insert(id);
+              continue;
+            };
+            if track_map.insert(id, parsed).is_some() {
+              ambiguous_tracks.insert(id);
+            }
+            continue;
+          }
+          PlainRow::HistoryPlaylist(history) => {
+            if let Some(name) = history_name(&history) {
+              history_name_by_id.insert(name.0, name.1);
+            } else {
+              bad_text = true;
+            }
+            continue;
+          }
+          PlainRow::HistoryEntry(entry) => {
+            history_entries_by_id
+              .entry(entry.playlist_id.0)
+              .or_default()
+              .push((entry.entry_index, entry.track_id.0));
+            continue;
+          }
+          PlainRow::PlaylistTreeNode(node) => (&mut playlist_name_by_id, node.id.0, node.name),
+          PlainRow::Artist(row) => (&mut artist_map, row.id.0, row.offsets.inner.name),
+          PlainRow::Album(row) => (&mut album_map, row.id.0, row.offsets.inner.name),
+          PlainRow::Label(row) => (&mut label_map, row.id.0, row.name),
+          PlainRow::Genre(row) => (&mut genre_map, row.id.0, row.name),
+          PlainRow::Key(row) => (&mut key_map, row.id.0, row.name),
+          PlainRow::Color(row) => {
+            let id = row.color as u32;
+            if !(1..=8).contains(&id) {
+              continue;
+            }
+            (&mut color_map, id, row.name)
+          }
+          PlainRow::Artwork(row) => (&mut artwork_map, row.id.0, row.path),
+          _ => continue,
+        };
+        let (map, id, text) = named;
+        if let Ok(value) = text.into_string() {
+          map.insert(id, value);
+        } else {
+          bad_text = true;
         }
+      }
+      if bad_text {
+        let fault = format!(
+          "read pages for {} failed: page={page_number} reason=decode",
+          table_name(table.page_type)
+        );
+
+        browse_problems.push(fault);
       }
     }
   }
 
-  let mut raw_by_playlist = collect_raw_playlist_entries_by_playlist(pdb_path);
+  {
+    track_map.retain(|id, _| !ambiguous_tracks.contains(id) && !skipped_ids.contains(id));
+    if !ambiguous_tracks.is_empty() {
+      skipped_ids.extend(ambiguous_tracks);
+      browse_problems.push("read pages for Tracks failed: reason=duplicate".into());
+    }
+  }
+  // Do not let raw row recovery reintroduce a rejected membership page.
+  let mut raw_by_playlist = if browse_problems
+    .iter()
+    .any(|p| p.starts_with("read pages for PlaylistEntries "))
+  {
+    HashMap::new()
+  } else {
+    collect_raw_playlist_entries_by_playlist(pdb_path)
+  };
   let mut playlist_ids: HashSet<u32> = playlist_entries_by_id.keys().copied().collect();
   playlist_ids.extend(raw_by_playlist.keys().copied());
   for playlist_id in playlist_ids {
@@ -210,6 +237,11 @@ fn parse_pdb_library(pdb_path: &Path, identity: PdbIdentity) -> Result<CachedPdb
   }
 
   Ok(CachedPdbLibrary {
+    partial: !browse_problems.is_empty()
+      || playlist_entries_by_id
+        .values()
+        .flatten()
+        .any(|(_, id)| !track_map.contains_key(id)),
     identity,
     playlist_name_by_id,
     playlist_entries_by_id,
@@ -262,7 +294,10 @@ fn assemble_playlist_tracks(
   let (names, entries) = if is_history {
     (&library.history_name_by_id, &library.history_entries_by_id)
   } else {
-    (&library.playlist_name_by_id, &library.playlist_entries_by_id)
+    (
+      &library.playlist_name_by_id,
+      &library.playlist_entries_by_id,
+    )
   };
   let mut playlist_entries = entries.get(&playlist_id).cloned().unwrap_or_default();
   if is_history {
@@ -354,6 +389,7 @@ fn assemble_playlist_tracks(
     track_total: playlist_entries.len() as u32,
     tracks,
     color_names,
+    partial: library.partial,
     error: None,
   }
 }
@@ -373,13 +409,18 @@ pub fn read_pioneer_playlist_tracks(
   }
 
   match load_cached_pdb_library(&normalized_path) {
-    Ok(library) => assemble_playlist_tracks(&library, normalized_path, playlist_id, max_rows, false),
+    Ok(library) => {
+      assemble_playlist_tracks(&library, normalized_path, playlist_id, max_rows, false)
+    }
     Err(error) => build_empty(normalized_path, playlist_id, error),
   }
 }
 
 #[napi]
-pub fn read_pioneer_history_tracks(export_pdb_path: String, history_id: u32) -> PioneerPlaylistTrackDump {
+pub fn read_pioneer_history_tracks(
+  export_pdb_path: String,
+  history_id: u32,
+) -> PioneerPlaylistTrackDump {
   let path = export_pdb_path.trim().to_string();
   match load_cached_pdb_library(&path) {
     Ok(library) if library.history_name_by_id.contains_key(&history_id) => {

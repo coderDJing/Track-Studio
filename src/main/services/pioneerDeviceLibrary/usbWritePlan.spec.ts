@@ -117,3 +117,26 @@ describe('USB cross-library write planning', () => {
     ).toThrow('唯一对应')
   })
 })
+
+it('requires matching source order, paths and playlist name when applying a USB preview', () => {
+  const request = {
+    kind: 'reorder' as const,
+    playlistId: 10,
+    trackIds: [2, 1],
+    expectedTrackIds: [1, 2],
+    expectedPaths: ['/Contents/1.mp3', '/Contents/2.mp3'],
+    expectedPlaylistName: 'A'
+  }
+  const run = (deviceLibrary: UsbLibrarySnapshot) =>
+    planUsbWrite({ deviceLibrary }, 'deviceLibrary', request)
+  expect(run(snapshot()).deviceLibrary?.reorders[0].trackIds).toEqual([2, 1])
+  const changed = snapshot()
+  changed.tracks[0].filePath = '/Contents/replaced.mp3'
+  expect(() => run(changed)).toThrow()
+  const renamed = snapshot()
+  renamed.playlists[0].name = 'another playlist'
+  expect(() => run(renamed)).toThrow()
+  const reordered = snapshot()
+  reordered.entries[0].entryIndex = 3
+  expect(() => run(reordered)).toThrow()
+})

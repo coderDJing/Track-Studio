@@ -57,6 +57,7 @@ export const isSetAutoOrderHarmonyOption = (value: unknown): value is SetAutoOrd
 
 export type SetAutoOrderView = {
   mode: SetAutoOrderMode
+  harmonyMode?: SetAutoOrderHarmonyOption
   rowKey: string
   rowOffset: number
   scrollTop: number
@@ -72,6 +73,7 @@ export function isSetAutoOrderView(view: unknown): view is SetAutoOrderView {
   return (
     v.mode !== undefined &&
     SET_AUTO_ORDER_MODES.includes(v.mode) &&
+    (v.harmonyMode === undefined || isSetAutoOrderHarmonyOption(v.harmonyMode)) &&
     (v.priority === undefined || isSetAutoOrderPriority(v.priority)) &&
     (v.keepFirst === undefined || typeof v.keepFirst === 'boolean') &&
     (v.keepLast === undefined || typeof v.keepLast === 'boolean') &&

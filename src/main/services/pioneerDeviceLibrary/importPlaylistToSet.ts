@@ -41,15 +41,15 @@ export async function importPioneerUsbPlaylistToSet(
   const prepared = await withPioneerUsbRead(rootPath, async () => {
     const revision = await readRevision()
     if (!revision) throw new Error('Rekordbox USB library changed or was disconnected')
-    const { tracks, trackTotal, playlistName } = await loadPioneerPlaylistTracksByDrivePath(
-      rootPath,
-      playlistId,
-      libraryType,
-      { includeRuntime: false, includeMissingEntries: true }
-    )
+    const { tracks, trackTotal, playlistName, partial } =
+      await loadPioneerPlaylistTracksByDrivePath(rootPath, playlistId, libraryType, {
+        includeRuntime: false,
+        includeMissingEntries: true
+      })
     if (playlistName !== request.playlistName.trim()) {
       throw new Error('Rekordbox USB playlist changed')
     }
+    if (partial) throw new Error('Device Library 只能部分读取，请先修复曲库')
     const missing = tracks
       .filter((track) => track.fileMissing)
       .map((track) => ({ position: track.entryIndex, name: track.title || track.fileName }))

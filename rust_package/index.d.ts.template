@@ -336,6 +336,49 @@ export declare function analyzeKeyFromPcmNeural(
   channels: number,
   fastAnalysis: boolean
 ): KeyAnalysisResult
+export declare function readPioneerPlaylistTracks(
+  exportPdbPath: string,
+  playlistId: number,
+  maxRows?: number | null
+): {
+  exportPdbPath: string
+  playlistId: number
+  playlistName: string
+  trackTotal: number
+  partial: boolean
+  error?: string
+  colorNames: Record<string, string>
+  tracks: Array<{
+    playlistId: number
+    trackId: number
+    entryIndex: number
+    title: string
+    fileName: string
+    filePath: string
+    artist: string
+    album: string
+    label: string
+    genre: string
+    keyText: string
+    bpm: number
+    durationSec: number
+    bitrate: number
+    sampleRate: number
+    sampleDepth: number
+    trackNumber: number
+    discNumber: number
+    year: number
+    analyzePath: string
+    comment: string
+    dateAdded: string
+    artworkId: number
+    artworkPath: string
+    rating: number
+    colorId: number
+    colorName: string
+  }>
+}
+export declare function validatePioneerExport(bytes: Buffer): void
 export declare function dumpPioneerExportDebug(
   exportPdbPath: string,
   maxRows?: number | undefined | null

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UsbPlaylistTools from './pioneerSongsArea/UsbPlaylistTools.vue'
 import { createSongRowPlaybackLookup } from '@renderer/utils/songRowPlaybackIdentity'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 
@@ -190,11 +191,20 @@ const {
   selectedSourceRootPath,
   selectedLibraryType,
   selectedPlaylistNode,
-  canEditUsbPlaylist,
+  canEditUsbPlaylist: editableUsb,
   currentPlaybackListKey,
   selectedSourceCacheKey,
   treeNodes
 } = usePioneerPaneSource(pioneerSongsAreaState)
+const partial = ref(false)
+const canEditUsbPlaylist = computed(() => editableUsb.value && !partial.value && !savedFilter.value)
+watch(
+  currentPlaybackListKey,
+  () => {
+    partial.value = false
+  },
+  { flush: 'sync' }
+)
 const savedUsbSource = computed(() =>
   savedFilter.value?.sourceLibrary === 'PioneerUsb'
     ? getUsbSavedFilterSource(browser.value)
@@ -261,6 +271,7 @@ const getOriginPath = (song: ISongInfo) => {
 const emitPioneerSongsAreaLog = (_event: string, _payload?: Record<string, unknown>) => {}
 
 const {
+  toSongInfo,
   applyFiltersAndSorting,
   applyFiltersAndSortingMerged,
   buildSongSnapshot,
@@ -555,6 +566,7 @@ const {
   refreshFrkbAnalysisRows,
   resetPlaylistLoadIdentity
 } = usePioneerPlaylistTracks({
+  partial,
   selectedSourceCacheKey,
   currentPlaybackListKey,
   selectedPlaylistId,
@@ -619,6 +631,7 @@ const {
   deleteUsbTracks,
   deleteUsbPlaylist,
   saveUsbOrder,
+  applyAutoOrder,
   reorderUsbTracks
 } = usePioneerUsbPlaylistActions({
   runtime,
@@ -913,6 +926,31 @@ onUnmounted(() => {
 
 <template>
   <div class="songsAreaShell">
+    <UsbPlaylistTools
+      v-if="
+        editableUsb &&
+        !savedFilter &&
+        !partial &&
+        browser.usbUuid &&
+        selectedPlaylistId > 0 &&
+        (selectedLibraryType === 'deviceLibrary' || selectedLibraryType === 'oneLibrary')
+      "
+      :source="{
+        rootPath: selectedSourceRootPath,
+        usbUuid: browser.usbUuid,
+        playlistId: selectedPlaylistId,
+        libraryType: selectedLibraryType
+      }"
+      :name="selectedPlaylistNode?.name || ''"
+      :uuid="currentPlaybackListKey"
+      :pane="props.pane"
+      :rows="originalTracks"
+      :project="toSongInfo"
+      :apply="applyAutoOrder"
+      :refresh="refreshPlaylistTracks"
+      :disabled="loading || playlistMutationPending || hasActiveTrackFilters"
+    />
+    <div v-if="partial" role="status" class="usb-warning">{{ t('playlist.usbPartial') }}</div>
     <div
       v-if="savedFilter ? loading : placeholderText && (loading || !originalTracks.length)"
       class="songsAreaPlaceholder"
@@ -1023,9 +1061,9 @@ onUnmounted(() => {
     </SongListState>
     <ColumnHeaderContextMenu
       v-model="colRightClickMenuShow"
+      v-model:independent-settings="independentSettings"
       :target-event="triggeringColContextEvent"
       :columns="columnData"
-      v-model:independent-settings="independentSettings"
       :settings-hint-key="independentSettingsHint"
       :reset-settings-label-key="
         savedFilter ? 'savedFilters.resetIndependentLayout' : 'tracks.resetIndependentListSettings'
@@ -1046,42 +1084,4 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style scoped lang="scss">
-.songsAreaShell {
-  color: var(--text);
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  position: relative;
-}
-
-.songsAreaPlaceholder {
-  width: 100%;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  color: var(--text-weak);
-  font-size: 12px;
-}
-
-.songsAreaLoadingSpinner {
-  width: 10px;
-  height: 10px;
-  box-sizing: border-box;
-  border: 1.5px solid var(--border);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: songsAreaLoadingSpin 0.7s linear infinite;
-}
-
-@keyframes songsAreaLoadingSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-</style>
+<style scoped lang="scss" src="./pioneerSongsArea/pane.scss"></style>

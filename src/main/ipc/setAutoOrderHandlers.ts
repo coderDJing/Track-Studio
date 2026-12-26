@@ -79,7 +79,7 @@ const parseDurationSeconds = (duration: unknown): number | undefined => {
   return total > 0 ? total : undefined
 }
 
-const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong => {
+export const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong => {
   const tempo = summarizeSongBeatGridV2Bpm(song.beatGridMap, song.bpm)
   const durationSec = parseDurationSeconds(song.duration)
   return {
@@ -124,7 +124,7 @@ const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong =>
 const activeWorkers = new WeakMap<Electron.WebContents, { worker: Worker; cancel: () => void }>()
 const destroyedSenders = new WeakSet<Electron.WebContents>()
 
-const terminateActiveWorker = (sender: Electron.WebContents) => {
+export const terminateActiveWorker = (sender: Electron.WebContents) => {
   const current = activeWorkers.get(sender)
   if (!current) return
   activeWorkers.delete(sender)
@@ -142,7 +142,7 @@ const isValidBlockPayload = (value: unknown): value is SetOrderBlock[] =>
       (block as SetOrderBlock).itemIds.every((id) => typeof id === 'string')
   )
 
-function calculatePlans(
+export function calculatePlans(
   sender: Electron.WebContents,
   songs: SetAutoOrderSong[],
   blocks: SetOrderBlock[],
@@ -383,7 +383,7 @@ export function registerSetAutoOrderHandlers(
               payload.options?.priority ?? savedView?.priority ?? DEFAULT_SET_AUTO_ORDER_PRIORITY,
             keepFirst: payload.options?.keepFirst ?? savedView?.keepFirst ?? false,
             keepLast: payload.options?.keepLast ?? savedView?.keepLast ?? false,
-            harmonyMode: payload.options?.harmonyMode ?? 'auto'
+            harmonyMode: payload.options?.harmonyMode ?? savedView?.harmonyMode ?? 'auto'
           }
           const planBlocks =
             payload.draftBlocks !== undefined

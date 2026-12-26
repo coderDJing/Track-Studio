@@ -1,3 +1,4 @@
+import { registerOrderAudition } from './orderAudition'
 import { ref, watch } from 'vue'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import {
@@ -82,5 +83,9 @@ export const useMainWindowBrowseModeState = (
     }
   }
 
+  registerOrderAudition(async () => {
+    await switchMainWindowBrowseMode('horizontal')
+    return runtime.mainWindowBrowseMode === 'horizontal'
+  })
   return { switchMainWindowBrowseMode, isDeckModeSwitchPending }
 }

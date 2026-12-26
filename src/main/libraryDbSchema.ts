@@ -876,6 +876,7 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
       scroll_left REAL NOT NULL,
       priority TEXT NOT NULL DEFAULT 'balanced',
       keep_first INTEGER NOT NULL DEFAULT 0,
+      harmony_mode TEXT,
       keep_last INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS set_order_blocks (
@@ -890,6 +891,8 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
       ON set_order_blocks(playlist_uuid, block_id);
   `)
   const setOrderViewCols = listTableColumns(instance, 'set_auto_order_views')
+  if (!setOrderViewCols.has('harmony_mode'))
+    instance.exec('ALTER TABLE set_auto_order_views ADD COLUMN harmony_mode TEXT')
   if (!setOrderViewCols.has('priority')) {
     instance.exec(
       "ALTER TABLE set_auto_order_views ADD COLUMN priority TEXT NOT NULL DEFAULT 'balanced'"

@@ -24,7 +24,14 @@ export type PioneerUsbCue = {
 export type PioneerUsbWriteOperation =
   | { kind: 'edit-tree'; edit: UsbTreeEdit }
   | ({ kind: 'manage-library' } & Pick<UsbSyncRequest, 'action' | 'revision' | 'choices'>)
-  | { kind: 'reorder'; playlistId: number; trackIds: number[]; expectedTrackIds?: number[] }
+  | {
+      kind: 'reorder'
+      playlistId: number
+      trackIds: number[]
+      expectedTrackIds?: number[]
+      expectedPaths?: string[]
+      expectedPlaylistName?: string
+    }
   | { kind: 'add-to-playlist'; playlistId: number; trackIds: number[] }
   | {
       kind: 'remove-from-playlist'

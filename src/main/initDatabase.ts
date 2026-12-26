@@ -37,9 +37,9 @@ function resolveDemoMusicPath(fileName: string) {
 export async function initDatabaseStructure(
   dirPath: string,
   options: { createSamples?: boolean } = {}
-): Promise<{ samplesCreated: boolean }> {
+): Promise<{ samplesCreated: boolean; demoSources: import('./services/demoSet').DemoSetSource[] }> {
   const createSamples = options.createSamples === true
-  let samplesCreated = false
+  const demoSources: import('./services/demoSet').DemoSetSource[] = []
   // 优先进行核心库中文→英文的重命名/归一化，避免先创建英文目录造成并存
   try {
     await ensureEnglishCoreLibraries(dirPath)
@@ -88,22 +88,22 @@ export async function initDatabaseStructure(
       'War - Low Rider (Kyle Watson Remix).mp3'
     )
     if (fs.pathExistsSync(filterLibrarySonglistSongDemo1)) {
-      await fs.copy(
-        filterLibrarySonglistSongDemo1,
-        path.join(
-          filterLibraryPath,
-          'House',
-          'Oden & Fatzo, Poppy Baskcomb - Tell Me What You Want (Extended Mix).mp3'
-        )
+      const filePath = path.join(
+        filterLibraryPath,
+        'House',
+        path.basename(filterLibrarySonglistSongDemo1)
       )
-      samplesCreated = true
+      await fs.copy(filterLibrarySonglistSongDemo1, filePath)
+      demoSources.push({ filePath, originPlaylistUuid: 'filterLibrarySonglistDemo1' })
     }
     if (fs.pathExistsSync(filterLibrarySonglistSongDemo2)) {
-      await fs.copy(
-        filterLibrarySonglistSongDemo2,
-        path.join(filterLibraryPath, 'House', 'War - Low Rider (Kyle Watson Remix).mp3')
+      const filePath = path.join(
+        filterLibraryPath,
+        'House',
+        path.basename(filterLibrarySonglistSongDemo2)
       )
-      samplesCreated = true
+      await fs.copy(filterLibrarySonglistSongDemo2, filePath)
+      demoSources.push({ filePath, originPlaylistUuid: 'filterLibrarySonglistDemo1' })
     }
 
     await fs.ensureDir(path.join(curatedLibraryPath, 'House Nice'))
@@ -111,15 +111,13 @@ export async function initDatabaseStructure(
       'Armand Van Helden - I Want Your Soul (AVH Rework).mp3'
     )
     if (fs.pathExistsSync(curatedLibrarySonglistSongDemo1)) {
-      await fs.copy(
-        curatedLibrarySonglistSongDemo1,
-        path.join(
-          curatedLibraryPath,
-          'House Nice',
-          'Armand Van Helden - I Want Your Soul (AVH Rework).mp3'
-        )
+      const filePath = path.join(
+        curatedLibraryPath,
+        'House Nice',
+        path.basename(curatedLibrarySonglistSongDemo1)
       )
-      samplesCreated = true
+      await fs.copy(curatedLibrarySonglistSongDemo1, filePath)
+      demoSources.push({ filePath, originPlaylistUuid: 'curatedLibrarySonglistDemo1' })
     }
 
     const filterParent = findLibraryNodeByPath(
@@ -157,5 +155,5 @@ export async function initDatabaseStructure(
     }
   }
 
-  return { samplesCreated }
+  return { samplesCreated: demoSources.length > 0, demoSources }
 }

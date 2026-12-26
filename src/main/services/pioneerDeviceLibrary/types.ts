@@ -88,6 +88,7 @@ export type PioneerPlaylistTreeLoadResult = {
 }
 
 export type PioneerPlaylistTrackLoadResult = {
+  partial?: boolean
   databasePath: string
   playlistId: number
   playlistName: string

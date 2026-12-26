@@ -84,3 +84,89 @@ fn loop_at_track_end_keeps_wrapping() {
   assert!(snapshot.playing_audible);
   assert!(snapshot.current_sec >= 0.5 && snapshot.current_sec < 0.51);
 }
+
+// Feed separate channels so an active deck cannot mask a dropout on the other.
+#[test]
+fn opposite_deck_output_is_continuous_across_transport_changes() {
+  for output_rate in [44_100, 48_000, 96_000] {
+    for active in [DeckId::Top, DeckId::Bottom] {
+      let mut engine = HorizontalBrowseTransportEngine::default();
+      engine.output_sample_rate = output_rate;
+      let changed = if active == DeckId::Top {
+        DeckId::Bottom
+      } else {
+        DeckId::Top
+      };
+      for deck in [active, changed] {
+        let target = engine.deck_mut(deck);
+        target.file_path = Some(format!("{deck:?}.wav"));
+        target.loaded_file_path = target.file_path.clone();
+        target.fully_decoded_file_path = target.file_path.clone();
+        target.duration_sec = if deck == active { 2.0 } else { 0.22 };
+        target.playing = true;
+        target.last_observed_at_ms = -1.0;
+        target.sample_rate = 44_100;
+        target.channels = 2;
+        target.master_tempo_enabled = false;
+        target.pcm_data = Arc::new(
+          (0..88_200)
+            .flat_map(|i| {
+              let x = 0.2 * (i as f32 * 0.062).sin();
+              if deck == DeckId::Top {
+                [x, 0.0]
+              } else {
+                [0.0, x]
+              }
+            })
+            .collect(),
+        );
+      }
+      let mut last = 0.0_f32;
+      let mut max_step = 0.0_f32;
+      let mut heard_changed = false;
+      let channel = usize::from(active == DeckId::Bottom);
+      for block in 0..128 {
+        let now = 1000.0 * block as f64 * 256.0 / output_rate as f64;
+        match block {
+          12 => {
+            engine.set_playing(changed, now, false);
+          }
+          18 => {
+            engine.seek(changed, now, 0.02);
+          }
+          24 => {
+            engine.set_playing(changed, now, true);
+          }
+          36 => {
+            engine.seek(changed, now, 0.18);
+          }
+          _ => {}
+        }
+        let mut buffer = [0.0_f32; 512];
+        engine.render_output_buffer(&mut buffer, 2);
+        let mut power = 0.0;
+        for frame in buffer.chunks_exact(2) {
+          assert!(frame.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+          heard_changed |= frame[1 - channel].abs() > 0.005;
+          let x = frame[channel];
+          power += x * x;
+          if block > 2 {
+            max_step = max_step.max((x - last).abs());
+          }
+          last = x;
+        }
+        if block > 2 {
+          assert!(
+            power > 0.001,
+            "silent at {output_rate} {active:?} block {block}"
+          );
+        }
+      }
+      assert!(heard_changed);
+      assert!(
+        max_step < 0.04,
+        "discontinuity {max_step} at {output_rate} {active:?}"
+      );
+    }
+  }
+}

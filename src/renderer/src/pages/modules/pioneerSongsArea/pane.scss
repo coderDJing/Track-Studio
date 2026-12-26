@@ -1,0 +1,41 @@
+.usb-warning {
+  color: var(--warning-text);
+  padding: 4px 10px;
+}
+.songsAreaShell {
+  color: var(--text);
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
+}
+
+.songsAreaPlaceholder {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--text-weak);
+  font-size: 12px;
+}
+
+.songsAreaLoadingSpinner {
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: songsAreaLoadingSpin 0.7s linear infinite;
+}
+
+@keyframes songsAreaLoadingSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}

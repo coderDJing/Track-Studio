@@ -111,11 +111,11 @@ const ensureWindowsFfmpegNativeDeps = async (repoRoot) => {
   const includeDir = path.join(nativeFfmpegDir, 'include')
   const libDir = path.join(nativeFfmpegDir, 'lib')
 
-  const requiredHeaders = ['libavcodec', 'libavformat', 'libavutil', 'libswresample'].map(
-    (name) => path.join(includeDir, name)
+  const requiredHeaders = ['libavcodec', 'libavformat', 'libavutil', 'libswresample'].map((name) =>
+    path.join(includeDir, name)
   )
-  const requiredLibs = ['avcodec.lib', 'avformat.lib', 'avutil.lib', 'swresample.lib'].map(
-    (name) => path.join(libDir, name)
+  const requiredLibs = ['avcodec.lib', 'avformat.lib', 'avutil.lib', 'swresample.lib'].map((name) =>
+    path.join(libDir, name)
   )
   const allRequired = [...requiredHeaders, ...requiredLibs]
   if (allRequired.every((filePath) => fs.existsSync(filePath))) return false
@@ -143,7 +143,9 @@ const ensureWindowsFfmpegNativeDeps = async (repoRoot) => {
   const release = await releaseResponse.json()
   const assets = Array.isArray(release?.assets) ? release.assets : []
   const preferredAsset =
-    assets.find((asset) => /^ffmpeg-N-.*-win64-gpl-shared.*\.zip$/i.test(String(asset?.name || ''))) ||
+    assets.find((asset) =>
+      /^ffmpeg-N-.*-win64-gpl-shared.*\.zip$/i.test(String(asset?.name || ''))
+    ) ||
     assets.find((asset) => /^ffmpeg-.*-win64-gpl-shared.*\.zip$/i.test(String(asset?.name || '')))
   if (!preferredAsset?.browser_download_url || !preferredAsset?.name) {
     throw new Error('[frkb-native] win64-gpl-shared ffmpeg asset not found in latest BtbN release')
@@ -198,7 +200,11 @@ const ensureWindowsFfmpegNativeDeps = async (repoRoot) => {
   fs.mkdirSync(extractDir, { recursive: true })
   const extractResult = spawnSync(
     'pwsh',
-    ['-NoProfile', '-Command', `Expand-Archive -Path '${archivePath}' -DestinationPath '${extractDir}' -Force`],
+    [
+      '-NoProfile',
+      '-Command',
+      `Expand-Archive -Path '${archivePath}' -DestinationPath '${extractDir}' -Force`
+    ],
     { stdio: 'pipe', windowsHide: true }
   )
   if ((extractResult.status ?? 1) !== 0) {
@@ -477,6 +483,11 @@ if (needsBuild) {
 
   const buildResult = spawnSync('cargo', cargoArgs, {
     cwd: repoRoot,
+    // Darwin's linker can produce a misaligned LINKEDIT string pool when stripping N-API symbols.
+    env:
+      process.platform === 'darwin' && isReleaseBuild
+        ? { ...process.env, CARGO_PROFILE_RELEASE_STRIP: 'none' }
+        : process.env,
     stdio: 'inherit',
     windowsHide: false
   })

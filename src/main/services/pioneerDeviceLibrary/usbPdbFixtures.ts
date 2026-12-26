@@ -160,6 +160,8 @@ export const pdbFixture = (tables: PdbFixtureTable[]): Buffer => {
     bytes.writeUInt32LE(table.dataPages[0] ?? table.candidate, indexStart + 12)
     bytes.writeUInt32LE(3, indexStart + 16)
     bytes[indexStart + 27] = 0x64
+    bytes.writeUInt16LE(1004, indexStart + 36)
+    bytes.writeUInt32LE(0x03ffffff, indexStart + 48)
     bytes.writeUInt32LE(table.index, indexStart + HEADER_SIZE)
     bytes.writeUInt32LE(table.dataPages[0] ?? 0x03ffffff, indexStart + HEADER_SIZE + 4)
     let rowIndex = 0

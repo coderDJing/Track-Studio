@@ -9,6 +9,10 @@ import {
   useTemplateRef,
   watch
 } from 'vue'
+import confirm from '@renderer/components/confirmDialog'
+import OrderJourney from './SetAutoOrderDialog/OrderJourney.vue'
+import WaveformPreviewCell from './SongListRows/WaveformPreviewCell.vue'
+import { useOrderMedia } from './SetAutoOrderDialog/useOrderMedia'
 import hotkeys from 'hotkeys-js'
 import { useFixedVirtualList } from '@renderer/components/customFileSelector/useFixedVirtualList'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -42,6 +46,8 @@ import { useSetAutoOrderSession } from './SetAutoOrderDialog/useSetAutoOrderSess
 const props = defineProps<{
   playlistUuid: string
   playlistName: string
+  usb?: import('../pioneerSongsArea/usbOrderSession').UsbOrderSession
+  pane?: import('@renderer/stores/runtime').SongsAreaPaneKey
   initialSelection?: string[]
 }>()
 const emit = defineEmits<{ close: []; locate: [rowKey: string] }>()
@@ -234,7 +240,9 @@ const bottomSpacer = computed(
 const changed = computed(
   () =>
     (!bridgeOpen.value || (!!bridge.value && !bridge.value.plan.issue)) &&
-    (blocksDirty.value || preview.value.some(({ index }, position) => index !== position))
+    (!!props.usb ||
+      blocksDirty.value ||
+      preview.value.some(({ index }, position) => index !== position))
 )
 const hasUnsavedManualEdits = computed(() => blocksDirty.value || previewOrderIds.value !== null)
 const applyDisabledHint = computed(() => {
@@ -285,6 +293,7 @@ const {
   chooseHarmonyMode,
   disposeSession
 } = useSetAutoOrderSession({
+  usb: props.usb,
   playlistUuid: props.playlistUuid,
   libraryTreeUuid: runtime.libraryTree.uuid,
   rowHeight,
@@ -433,7 +442,7 @@ function onPanelKeydown(event: KeyboardEvent) {
     keepTabWithinDialog(event)
     return
   }
-  if (event.defaultPrevented || event.isComposing || busy.value || loading.value) return
+  if (event.defaultPrevented || event.isComposing || blocked.value) return
   const mod = event.ctrlKey || event.metaKey
   if (mod && !event.altKey && !event.shiftKey && event.key === 'Enter') {
     if (changed.value && !previewError.value) {
@@ -519,7 +528,59 @@ function onPanelKeydown(event: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
+const {
+  bindings,
+  media,
+  suspended,
+  analyzing,
+  switching,
+  missing,
+  pair,
+  pairIndex,
+  audition,
+  analyze
+} = useOrderMedia(props, preview, visibleRows, selectedIds, notice, () => loadPreview('', true))
+const blocked = computed(() => busy.value || loading.value || switching.value || analyzing.value)
+async function chooseEnergyMode(next: SetAutoOrderMode) {
+  if (next === 'steady' || (plans.value?.comparableEnergyCount ?? 0) >= 2 || !missing.value.length)
+    return chooseMode(next)
+  if (blocked.value || confirmingDiscard.value) return
+  confirmingDiscard.value = true
+  let approved: boolean
+  try {
+    approved =
+      (await confirm({
+        title: t('playlist.orderEnergy'),
+        content: [
+          t('playlist.orderEnergyPrompt', { mode: t('playlist.setAutoOrderModes.' + next) })
+        ],
+        confirmText: t('playlist.orderAnalyze', { count: missing.value.length }),
+        cancelText: t('common.cancel'),
+        confirmOnEnter: false
+      })) === 'confirm'
+  } finally {
+    confirmingDiscard.value = false
+  }
+  if (!approved || !dialogVisible.value) return
+  await analyze()
+  if (analyzing.value) pendingMode = next
+  else if ((plans.value?.comparableEnergyCount ?? 0) >= 2) await chooseMode(next)
+}
+let pendingMode: SetAutoOrderMode | undefined
+watch(analyzing, (inProgress) => {
+  if (inProgress || !pendingMode) return
+  const next = pendingMode
+  pendingMode = undefined
+  if ((plans.value?.comparableEnergyCount ?? 0) >= 2) void chooseMode(next)
+})
+function locateCurve(i: number) {
+  const song = preview.value[i]?.song
+  if (!song || blocked.value) return
+  selectedIds.value = [song.setItemId]
+  selectionAnchor.value = selectionFocus.value = i
+  scrollPositionIntoView(i)
+}
+function activateDialog() {
   utils.setHotkeysScpoe(scope)
   hotkeys('esc', scope, (event) => {
     if (
@@ -536,17 +597,41 @@ onMounted(() => {
     return false
   })
   panel.value?.focus()
+}
+watch(suspended, async (minimized) => {
+  if (minimized) {
+    utils.delHotkeysScope(scope)
+    runtime.openConfirmDialogCount--
+  } else {
+    runtime.openConfirmDialogCount++
+    await nextTick()
+    activateDialog()
+    syncViewportMetrics()
+  }
+})
+onMounted(() => {
+  activateDialog()
   void loadPreview()
 })
 
 onUnmounted(() => {
   disposeSession()
-  utils.delHotkeysScope(scope)
+  if (suspended.value) runtime.openConfirmDialogCount++
+  else utils.delHotkeysScope(scope)
 })
 </script>
 
 <template>
+  <button
+    v-if="suspended"
+    class="button button--primary order-resume"
+    type="button"
+    @click="suspended = false"
+  >
+    {{ t('playlist.orderReturn') }}
+  </button>
   <div
+    v-show="!suspended"
     class="dialog unselectable"
     :class="{ 'dialog-visible': dialogVisible }"
     @pointerdown.self.prevent="panel?.focus({ preventScroll: true })"
@@ -557,7 +642,7 @@ onUnmounted(() => {
       class="inner set-auto-order-dialog"
       role="dialog"
       aria-modal="true"
-      :inert="confirmingDiscard"
+      :inert="confirmingDiscard || switching"
       aria-labelledby="set-auto-order-title"
       tabindex="-1"
       @keydown="onPanelKeydown"
@@ -573,8 +658,8 @@ onUnmounted(() => {
           :keep-first="keepFirst"
           :keep-last="keepLast"
           :harmony-mode="harmonyMode"
-          :disabled="busy || loading || bridgeOpen"
-          @choose-mode="chooseMode"
+          :disabled="blocked || bridgeOpen"
+          @choose-mode="chooseEnergyMode"
           @choose-priority="choosePriority"
           @choose-keep-first="chooseKeepFirst"
           @choose-keep-last="chooseKeepLast"
@@ -592,12 +677,13 @@ onUnmounted(() => {
         />
         <div v-else class="set-auto-order-tools">
           <bubbleBoxTrigger
+            v-if="!usb"
             tag="button"
             wrapper-tag="span"
             type="button"
             class="button button--compact"
             :title="t('playlist.setBridge.hint')"
-            :disabled="busy || loading || !selectedIds.length || !!previewError"
+            :disabled="blocked || !selectedIds.length || !!previewError"
             @click="openBridge"
           >
             {{ t('playlist.setBridge.title') }}
@@ -607,12 +693,47 @@ onUnmounted(() => {
             :class="{ 'set-auto-order-selection-hint': Boolean(selectionHint) }"
             :role="selectionHint ? 'status' : 'note'"
           >
-            {{ selectionHint || t('playlist.setAutoOrderDragLockGuide') }}
+            {{
+              selectionHint ||
+              t(
+                playlistUuid === 'setLibraryDemo1'
+                  ? 'playlist.orderDemoGuide'
+                  : 'playlist.setAutoOrderDragLockGuide'
+              )
+            }}
           </p>
         </div>
 
+        <div v-if="preview.length && !previewError && !bridgeOpen" class="order-summary">
+          <OrderJourney :preview="preview" :index="Math.max(0, pairIndex)" @locate="locateCurve" />
+          <button
+            v-if="missing.length || analyzing"
+            type="button"
+            class="button button--compact"
+            :disabled="blocked"
+            @click="analyze"
+          >
+            {{
+              analyzing
+                ? t('playlist.orderAnalyzing')
+                : t('playlist.orderAnalyze', { count: missing.length })
+            }}
+          </button>
+          <bubbleBoxTrigger
+            tag="button"
+            wrapper-tag="span"
+            type="button"
+            class="button button--compact"
+            :disabled="blocked || pair.length !== 2"
+            :title="t('playlist.orderDeckHint')"
+            @click="audition"
+          >
+            {{ t('playlist.orderDeck', { a: pairIndex + 1, b: pairIndex + 2 }) }}
+          </bubbleBoxTrigger>
+        </div>
         <div
           :ref="bindViewport"
+          :inert="analyzing"
           class="set-auto-order-preview"
           :class="{
             'is-bridging': bridgeOpen,
@@ -637,6 +758,7 @@ onUnmounted(() => {
             <colgroup>
               <col class="set-auto-order-index" />
               <col />
+              <col style="width: 128px" />
               <col class="set-auto-order-number" />
               <col class="set-auto-order-number" />
               <col class="set-auto-order-energy" />
@@ -649,6 +771,7 @@ onUnmounted(() => {
               <tr>
                 <th scope="col">#</th>
                 <th scope="col">{{ t('columns.title') }}</th>
+                <th scope="col">{{ t('columns.waveformPreview') }}</th>
                 <th scope="col">BPM</th>
                 <th scope="col">{{ t('columns.key') }}</th>
                 <th scope="col">{{ t('columns.energy') }}</th>
@@ -673,7 +796,7 @@ onUnmounted(() => {
             </thead>
             <tbody ref="rowsBody" :class="{ 'is-ghost-dragging': ghostTransitionActive }">
               <tr v-if="virtual && offsetTop" aria-hidden="true" class="set-order-spacer">
-                <td colspan="9" :style="{ height: offsetTop + 'px' }" />
+                <td colspan="10" :style="{ height: offsetTop + 'px' }" />
               </tr>
               <template
                 v-for="{
@@ -698,7 +821,7 @@ onUnmounted(() => {
                     'is-block-mid': blockEdge === 'mid'
                   }"
                 >
-                  <td colspan="9">{{ hint }}</td>
+                  <td colspan="10">{{ hint }}</td>
                 </tr>
                 <tr
                   v-else
@@ -756,6 +879,21 @@ onUnmounted(() => {
                     >
                       {{ song.artist }}
                     </bubbleBoxTrigger>
+                  </td>
+                  <td
+                    class="order-wave"
+                    @click.stop
+                    @dblclick.stop
+                    @mousedown.stop
+                    @dragstart.stop.prevent
+                  >
+                    <WaveformPreviewCell
+                      v-if="media.has(song.setItemId)"
+                      v-bind="bindings"
+                      :song="media.get(song.setItemId)!"
+                      :row-key="song.setItemId"
+                    />
+                    <span v-else>—</span>
                   </td>
                   <td>
                     <bubbleBoxTrigger
@@ -859,7 +997,7 @@ onUnmounted(() => {
                 </tr>
               </template>
               <tr v-if="virtual && bottomSpacer > 0" aria-hidden="true" class="set-order-spacer">
-                <td colspan="9" :style="{ height: bottomSpacer + 'px' }" />
+                <td colspan="10" :style="{ height: bottomSpacer + 'px' }" />
               </tr>
             </tbody>
           </table>
@@ -895,7 +1033,7 @@ onUnmounted(() => {
           v-if="undo"
           type="button"
           class="button set-auto-order-undo"
-          :disabled="loading || busy"
+          :disabled="blocked"
           @click="restore"
         >
           {{ t('playlist.undoSetAutoOrder') }}
@@ -916,13 +1054,13 @@ onUnmounted(() => {
           <button
             type="button"
             class="button button--primary"
-            :disabled="loading || busy || !changed"
+            :disabled="blocked || !changed"
             @click="apply"
           >
             {{
               addedCount
                 ? t('playlist.setBridge.apply', { count: addedCount })
-                : t('playlist.setAutoOrderApply')
+                : t(usb ? 'playlist.usbApply' : 'playlist.setAutoOrderApply')
             }}
           </button>
         </bubbleBoxTrigger>

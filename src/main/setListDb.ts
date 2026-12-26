@@ -7,6 +7,7 @@ import { log } from './log'
 import {
   DEFAULT_SET_AUTO_ORDER_PRIORITY,
   isSetAutoOrderPriority,
+  isSetAutoOrderHarmonyOption,
   isSetAutoOrderView,
   type SetAutoOrderView
 } from '../shared/setAutoOrder'
@@ -23,7 +24,7 @@ export function loadSetAutoOrderView(playlistUuid: string): SetAutoOrderView | n
     .prepare(
       `SELECT mode, row_key AS rowKey, row_offset AS rowOffset,
     scroll_top AS scrollTop, scroll_left AS scrollLeft,
-    priority, keep_first AS keepFirst, keep_last AS keepLast
+    harmony_mode AS harmonyMode, priority, keep_first AS keepFirst, keep_last AS keepLast
     FROM set_auto_order_views
     WHERE playlist_uuid = ?`
     )
@@ -37,6 +38,7 @@ export function loadSetAutoOrderView(playlistUuid: string): SetAutoOrderView | n
   if (!row) return null
   const candidate: SetAutoOrderView = {
     mode: row.mode,
+    ...(isSetAutoOrderHarmonyOption(row.harmonyMode) ? { harmonyMode: row.harmonyMode } : {}),
     rowKey: row.rowKey,
     rowOffset: row.rowOffset,
     scrollTop: row.scrollTop,
@@ -57,11 +59,11 @@ export function storeSetAutoOrderView(playlistUuid: string, view: SetAutoOrderVi
   const keepFirst = view.keepFirst ? 1 : 0
   const keepLast = view.keepLast ? 1 : 0
   db.prepare(
-    `INSERT INTO set_auto_order_views (playlist_uuid, mode, row_key, row_offset, scroll_top, scroll_left, priority, keep_first, keep_last)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(playlist_uuid) DO UPDATE SET
+    `INSERT INTO set_auto_order_views (playlist_uuid, mode, row_key, row_offset, scroll_top, scroll_left, priority, keep_first, keep_last, harmony_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(playlist_uuid) DO UPDATE SET
     mode = excluded.mode, row_key = excluded.row_key, row_offset = excluded.row_offset,
     scroll_top = excluded.scroll_top, scroll_left = excluded.scroll_left,
-    priority = excluded.priority, keep_first = excluded.keep_first, keep_last = excluded.keep_last`
+    priority = excluded.priority, keep_first = excluded.keep_first, keep_last = excluded.keep_last, harmony_mode=excluded.harmony_mode`
   ).run(
     playlistUuid,
     view.mode,
@@ -71,7 +73,8 @@ export function storeSetAutoOrderView(playlistUuid: string, view: SetAutoOrderVi
     view.scrollLeft,
     priority,
     keepFirst,
-    keepLast
+    keepLast,
+    view.harmonyMode ?? null
   )
 }
 

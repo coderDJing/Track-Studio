@@ -116,6 +116,7 @@ type RustPioneerPlaylistTrackRecord = {
 }
 
 type RustPioneerPlaylistTrackDump = {
+  partial?: boolean
   exportPdbPath?: string
   export_pdb_path?: string
   playlistId?: number
@@ -254,6 +255,7 @@ const normalizePioneerPlaylistTrackDump = (
     ).trim(),
     playlistId: Number(result?.playlistId ?? result?.playlist_id) || playlistId,
     playlistName: String(result?.playlistName ?? result?.playlist_name ?? '').trim(),
+    partial: result.partial === true,
     trackTotal: Number(result?.trackTotal ?? result?.track_total) || tracks.length,
     tracks,
     colorNames
@@ -559,6 +561,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
   databasePath: string
   playlistId: number
   playlistName: string
+  partial?: boolean
   trackTotal: number
   tracks: IPioneerPlaylistTrack[]
   colorNames?: Record<number, string>
@@ -653,6 +656,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
               databasePath,
               childPlaylistId
             )
+            if (childDump?.error || childDump?.partial) loaded.partial = true
             if (childDump?.error) continue
             const childLoaded = normalizePioneerPlaylistTrackDump(
               childDump,
@@ -677,6 +681,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
             databasePath,
             playlistId: safePlaylistId,
             playlistName: folderNode.name || loaded.playlistName,
+            partial: loaded.partial,
             trackTotal: aggregatedTracks.length,
             tracks: aggregatedTracks,
             colorNames: mergedColorNames
@@ -688,6 +693,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
     // An independent library may legitimately contain additional members.
     if (
       historyId === null &&
+      !loaded.partial &&
       probe.oneLibraryDbPath &&
       (await canUseSynchronizedCompanion(rootPath))
     ) {
@@ -793,6 +799,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
     databasePath: loaded.databasePath,
     playlistId: historyId === null ? Number(loaded.playlistId) || safePlaylistId : safePlaylistId,
     playlistName,
+    partial: loaded.partial,
     trackTotal: Number(loaded.trackTotal) || tracksWithRuntime.length,
     tracks: tracksWithRuntime,
     ...(loaded.colorNames ? { colorNames: loaded.colorNames } : {})

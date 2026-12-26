@@ -306,6 +306,42 @@ export const usePioneerUsbPlaylistActions = (params: {
       context
     )
   }
+  const applyAutoOrder: import('./usbOrderSession').ApplyUsbOrder = async (
+    source,
+    name,
+    expectedTrackIds,
+    expectedPaths,
+    trackIds
+  ) => {
+    const context = captureContext()
+    if (
+      disposed ||
+      !context ||
+      !sameRendererFilePath(context.rootPath, source.rootPath) ||
+      context.usbUuid !== source.usbUuid ||
+      context.playlistId !== source.playlistId ||
+      context.libraryType !== source.libraryType ||
+      context.playlistName !== name
+    )
+      return false
+    try {
+      return await runOperation(
+        {
+          kind: 'reorder',
+          playlistId: source.playlistId,
+          expectedPlaylistName: name,
+          expectedTrackIds,
+          expectedPaths,
+          trackIds
+        },
+        t('pioneerUsb.reorder') + ' · ' + name,
+        context
+      )
+    } catch (error) {
+      await showPioneerUsbWriteError(error)
+      return false
+    }
+  }
   const saveUsbOrder = async (orderedSongs: ISongInfo[]) => {
     const context = captureContext()
     if (!context) return
@@ -360,6 +396,7 @@ export const usePioneerUsbPlaylistActions = (params: {
     removeUsbTracks: (songs: ISongInfo[]) => editSelectedTracks('remove-from-playlist', songs),
     deleteUsbTracks: (songs: ISongInfo[]) => editSelectedTracks('delete-tracks', songs),
     deleteUsbPlaylist,
+    applyAutoOrder,
     saveUsbOrder,
     reorderUsbTracks
   }

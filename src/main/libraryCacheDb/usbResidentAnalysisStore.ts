@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+import { readUsbText, publishUsbText } from './usbCheckedFile'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -59,6 +61,8 @@ type UsbResidentManifestFile = {
 type RootMemoryState = {
   rootPath: string
   entries: Map<string, UsbResidentManifestEntry>
+  baseline: Map<string, UsbResidentManifestEntry>
+  device: string
   diskStamp: string | null
   loaded: boolean
   dirty: boolean
@@ -95,7 +99,7 @@ const getWaveformsDir = (rootPath: string) =>
   path.join(getAnalysisDir(rootPath), WAVEFORMS_DIR_NAME)
 
 const buildWaveformFileName = (lookupKey: string) =>
-  `${createHash('sha256').update(lookupKey).digest('hex').slice(0, 32)}.wf`
+  `${createHash('sha256').update(lookupKey).update(randomUUID()).digest('hex').slice(0, 32)}.wf`
 
 const hideDirOnWindows = async (dirPath: string) => {
   if (process.platform !== 'win32') return
@@ -116,17 +120,7 @@ const writeAtomicFile = async (targetPath: string, payload: Buffer | string) => 
   const tmpPath = `${targetPath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
   try {
     await fs.writeFile(tmpPath, payload)
-    try {
-      await fs.rename(tmpPath, targetPath)
-    } catch (renameError) {
-      const code = (renameError as NodeJS.ErrnoException)?.code
-      if (code === 'EEXIST' || code === 'EPERM') {
-        await fs.rm(targetPath, { force: true })
-        await fs.rename(tmpPath, targetPath)
-      } else {
-        throw renameError
-      }
-    }
+    await fs.rename(tmpPath, targetPath)
   } catch (error) {
     await fs.rm(tmpPath, { force: true }).catch(() => {})
     throw error
@@ -141,6 +135,8 @@ const getOrCreateRootState = (rootPath: string): RootMemoryState => {
     state = {
       rootPath: resolvedRoot,
       entries: new Map(),
+      baseline: new Map(),
+      device: '',
       diskStamp: null,
       loaded: false,
       dirty: false,
@@ -225,7 +221,9 @@ const parseManifestEntries = (raw: string): Map<string, UsbResidentManifestEntry
     ) {
       throw new Error('Invalid USB analysis entry')
     }
+    if (map.has(lookupKey)) throw new Error('Duplicate USB analysis entry')
     map.set(lookupKey, {
+      ...item,
       relativePath,
       size,
       mtimeMs,
@@ -235,29 +233,41 @@ const parseManifestEntries = (raw: string): Map<string, UsbResidentManifestEntry
       typeof item.waveform.fileName === 'string' &&
       item.waveform.version === MIXXX_WAVEFORM_CACHE_VERSION
         ? { waveform: item.waveform }
-        : {})
+        : { waveform: undefined })
     })
   }
   return map
 }
 
 // 无法核对清单时保留已有文件，禁止以空表或上次挂载的内容覆盖、清理当前设备。
+const deviceKey = async (root: string) => {
+  const { dev, ino } = await fs.stat(root)
+  return dev + ':' + ino
+}
 const ensureLoaded = async (state: RootMemoryState): Promise<boolean> => {
-  if (state.dirty) return true
   const manifestPath = getManifestPath(state.rootPath)
   let stamp: string | null = null
   try {
-    const stat = await fs.stat(manifestPath)
-    stamp = `${stat.size}:${Math.round(stat.mtimeMs)}`
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-      reportCaughtError('usb-analysis:stat-manifest', error)
-      return false
+    const device = await deviceKey(state.rootPath)
+    if (state.dirty) return state.device === device
+    if (state.device !== device) state.loaded = false
+    state.device = device
+    let stat
+    try {
+      stat = await fs.stat(manifestPath)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
+    if (stat) stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+  } catch (error) {
+    reportCaughtError('usb-analysis:stat-manifest', error)
+    return false
   }
+  if (state.dirty) return true
   if (state.loaded && stamp === state.diskStamp) return true
   if (!stamp) {
     state.entries.clear()
+    state.baseline.clear()
     state.diskStamp = null
     state.loaded = true
     return true
@@ -266,6 +276,7 @@ const ensureLoaded = async (state: RootMemoryState): Promise<boolean> => {
     const raw = await fs.readFile(manifestPath, 'utf8')
     const entries = parseManifestEntries(raw)
     if (state.dirty) return true
+    state.baseline = new Map(entries)
     state.entries = entries
     state.diskStamp = stamp
     state.loaded = true
@@ -279,32 +290,62 @@ const ensureLoaded = async (state: RootMemoryState): Promise<boolean> => {
   return true
 }
 
+// Compare each changed key with the last confirmed disk image. Concurrent changes to
+// other tracks survive. A same-track conflict is reported, never silently overwritten.
 const persistManifestNow = async (state: RootMemoryState): Promise<boolean> => {
   if (!state.dirty) return true
-  state.dirty = false
   const manifestPath = getManifestPath(state.rootPath)
+  const pending = new Map(state.entries)
+  const check = async () => {
+    if (!state.device || (await deviceKey(state.rootPath)) !== state.device)
+      throw new Error('USB device changed')
+  }
   try {
-    if (state.entries.size === 0) {
-      await fs.rm(manifestPath, { force: true })
-      await fs.rmdir(getWaveformsDir(state.rootPath)).catch(() => {})
-      await fs.rmdir(getAnalysisDir(state.rootPath)).catch(() => {})
-      state.diskStamp = null
-      return true
+    await check()
+    const before = await readUsbText(manifestPath)
+    if (before === null && state.baseline.size) throw new Error('USB manifest removed externally')
+    const disk =
+      before === null ? new Map<string, UsbResidentManifestEntry>() : parseManifestEntries(before)
+    let conflict = false
+    let modified = false
+    for (const key of new Set([...pending.keys(), ...state.baseline.keys()])) {
+      const old = state.baseline.get(key)
+      const local = pending.get(key)
+      if (local === old) continue
+      if (!isDeepStrictEqual(old, disk.get(key))) {
+        conflict = true
+        continue
+      }
+      modified = true
+      if (local) disk.set(key, local)
+      else disk.delete(key)
     }
-    await ensureAnalysisDirs(state.rootPath, false)
-    const entriesObj: Record<string, UsbResidentManifestEntry> = {}
-    for (const [key, value] of state.entries) entriesObj[key] = value
+    if (modified && disk.size) await ensureAnalysisDirs(state.rootPath, false)
     const payload: UsbResidentManifestFile = {
+      ...(before ? (JSON.parse(before) as UsbResidentManifestFile) : {}),
       version: MANIFEST_VERSION,
       updatedAtMs: Date.now(),
-      entries: entriesObj
+      entries: Object.fromEntries(disk)
     }
-    await writeAtomicFile(manifestPath, JSON.stringify(payload))
-    const stat = await fs.stat(manifestPath).catch(() => null)
-    state.diskStamp = stat ? `${stat.size}:${Math.round(stat.mtimeMs)}` : null
-    return true
+    const next = disk.size ? JSON.stringify(payload) : null
+    if (modified) await publishUsbText(manifestPath, before, next, check)
+    // Mutations can arrive while the temporary file is being written.
+    const current = new Map(disk)
+    let dirty = false
+    for (const key of new Set([...pending.keys(), ...state.entries.keys()])) {
+      const updated = state.entries.get(key)
+      if (updated === pending.get(key)) continue
+      dirty = true
+      if (updated) current.set(key, updated)
+      else current.delete(key)
+    }
+    state.entries = current
+    state.baseline = disk
+    state.loaded = false
+    state.dirty = dirty
+    if (conflict) log.error('[usb-analysis] conflicting track changes retained on device')
+    return !conflict
   } catch (error) {
-    state.dirty = true
     log.error('[usb-analysis] persist manifest failed', { rootPath: state.rootPath, error })
     return false
   }
@@ -343,13 +384,6 @@ export async function flushAndEvictUsbResidentRoot(rootPath: string) {
   const key = normalizeRootKey(rootPath)
   await flushUsbResidentRoot(rootPath)
   rootsByKey.delete(key)
-}
-
-const deleteWaveformFile = async (rootPath: string, fileName: string | undefined) => {
-  if (!fileName) return
-  await fs
-    .rm(path.join(getWaveformsDir(rootPath), path.basename(fileName)), { force: true })
-    .catch((error) => reportFileError('usb-analysis:delete-waveform', error))
 }
 
 const toCacheEntry = (
@@ -394,7 +428,6 @@ export async function loadUsbResidentEntry(
   if (!item) return null
   if (stat && !isSameUsbTrackStat(item, stat)) {
     state.entries.delete(lookupKey)
-    void deleteWaveformFile(state.rootPath, item.waveform?.fileName)
     scheduleManifestFlush(state)
     return null
   }
@@ -436,8 +469,10 @@ export async function loadUsbResidentWaveform(
     )
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-      item.waveform = undefined
-      scheduleManifestFlush(state)
+      if (state.entries.get(lookupKey) === item) {
+        state.entries.set(lookupKey, { ...item, waveform: undefined })
+        scheduleManifestFlush(state)
+      }
     } else {
       reportCaughtError('usb-analysis:read-waveform', error)
     }
@@ -479,9 +514,6 @@ export async function upsertUsbResidentEntry(
     nextInfo = decision.info
   }
   const statChanged = Boolean(existing && !isSameUsbTrackStat(existing, stat))
-  if (statChanged && existing?.waveform) {
-    void deleteWaveformFile(state.rootPath, existing.waveform.fileName)
-  }
   state.entries.set(lookupKey, {
     relativePath: context.relativePath.replace(/\\/g, '/').replace(/^\/+/, ''),
     size: stat.size,
@@ -518,6 +550,7 @@ export async function upsertUsbResidentWaveform(
   const fileName = buildWaveformFileName(lookupKey)
   try {
     await enqueueRootWrite(state, async () => {
+      if (state.device !== (await deviceKey(state.rootPath))) throw new Error('USB device changed')
       await ensureAnalysisDirs(state.rootPath, true)
       await writeAtomicFile(path.join(getWaveformsDir(state.rootPath), fileName), encoded.payload)
     })
@@ -574,9 +607,6 @@ export async function clearUsbResidentEntryForReanalysis(
   )
   if (fields.beatGrid) stripped.externalBeatGridPreference = 'frkb-manual'
   if (clearWaveform) stripped.externalWaveformPreference = 'frkb-manual'
-  if (clearWaveform || !validExisting) {
-    await deleteWaveformFile(state.rootPath, existing?.waveform?.fileName)
-  }
   state.entries.set(lookupKey, {
     relativePath: context.relativePath.replace(/\\/g, '/').replace(/^\/+/, ''),
     size: stat.size,
@@ -597,7 +627,6 @@ export async function removeUsbResidentEntry(context: ExternalAnalysisContext): 
   const existing = state.entries.get(lookupKey)
   if (!existing) return true
   state.entries.delete(lookupKey)
-  await deleteWaveformFile(state.rootPath, existing.waveform?.fileName)
   scheduleManifestFlush(state)
   return true
 }
@@ -620,7 +649,6 @@ export async function removeUsbResidentEntriesByKeys(rootPath: string, lookupKey
     if (!item) continue
     state.entries.delete(key)
     removed += 1
-    await deleteWaveformFile(state.rootPath, item.waveform?.fileName)
   }
   if (removed > 0) scheduleManifestFlush(state)
   return removed
@@ -661,32 +689,40 @@ export async function verifyUsbResidentRoot(rootPath: string): Promise<{
   ) {
     return { removed: 0, removedFilePaths: [] }
   }
-  // 顺手清理孤立 .wf 与中断残留 .tmp 文件
-  const waveformsDir = getWaveformsDir(state.rootPath)
-  const wfFiles = await fs.readdir(waveformsDir).catch((error) => {
-    reportFileError('usb-analysis:list-waveforms', error)
-    return []
-  })
-  for (const name of wfFiles) {
-    if (name.endsWith('.tmp') || !validWaveformFiles.has(name.toLowerCase())) {
-      await fs
-        .rm(path.join(waveformsDir, name), { force: true })
-        .catch((error) => reportFileError('usb-analysis:prune-waveform', error))
+  if (!(await flushUsbResidentRoot(state.rootPath)) || !(await ensureLoaded(state)))
+    return { removed: 0, removedFilePaths: [] }
+  for (const entry of state.entries.values()) {
+    if (entry.waveform) validWaveformFiles.add(path.basename(entry.waveform.fileName).toLowerCase())
+  }
+  // Another writer may still be staging a waveform or manifest. Only collect
+  // abandoned files after a grace period, using the re-read reference set.
+  const cutoff = Date.now() - 3600_000
+  for (const directory of [getWaveformsDir(state.rootPath), getAnalysisDir(state.rootPath)]) {
+    const names = await fs.readdir(directory).catch((error) => {
+      reportFileError('usb-analysis:list-cache', error)
+      return []
+    })
+    for (const name of names) {
+      if (
+        !name.endsWith('.tmp') &&
+        !(
+          directory === getWaveformsDir(state.rootPath) &&
+          name.endsWith('.wf') &&
+          !validWaveformFiles.has(name.toLowerCase())
+        )
+      )
+        continue
+      const file = path.join(directory, name)
+      try {
+        const info = await fs.lstat(file)
+        if (!info.isFile() || info.mtimeMs >= cutoff) continue
+        if (state.dirty || state.device !== (await deviceKey(state.rootPath))) break
+        await fs.rm(file, { force: true })
+      } catch (error) {
+        reportFileError('usb-analysis:prune-cache', error)
+      }
     }
   }
-  const analysisDir = getAnalysisDir(state.rootPath)
-  const rootFiles = await fs.readdir(analysisDir).catch((error) => {
-    reportFileError('usb-analysis:list-analysis', error)
-    return []
-  })
-  for (const name of rootFiles) {
-    if (name.endsWith('.tmp')) {
-      await fs
-        .rm(path.join(analysisDir, name), { force: true })
-        .catch((error) => reportFileError('usb-analysis:prune-temp', error))
-    }
-  }
-  await flushUsbResidentRoot(state.rootPath)
   return { removed: removedKeys.length, removedFilePaths }
 }
 
@@ -718,8 +754,7 @@ export async function clearUsbResidentRoot(rootPath: string): Promise<{
     clearTimeout(state.flushTimer)
     state.flushTimer = null
   }
-  state.dirty = false
-  if (!(await ensureLoaded(state))) {
+  if (!(await flushUsbResidentRoot(rootPath)) || !(await ensureLoaded(state))) {
     return { ok: false, removed: 0, removedFilePaths: [], error: 'usb-manifest-unavailable' }
   }
   const removed = state.entries.size
@@ -728,7 +763,29 @@ export async function clearUsbResidentRoot(rootPath: string): Promise<{
   )
   try {
     await enqueueRootWrite(state, async () => {
-      await fs.rm(getAnalysisDir(state.rootPath), { recursive: true, force: true })
+      const file = getManifestPath(state.rootPath)
+      const before = await readUsbText(file)
+      const entries = before === null ? new Map() : parseManifestEntries(before)
+      const check = async () => {
+        if (
+          state.device !== (await deviceKey(rootPath)) ||
+          state.dirty ||
+          !isDeepStrictEqual(state.baseline, entries)
+        )
+          throw new Error('USB analysis changed')
+      }
+      await check()
+      await publishUsbText(file, before, null, check)
+      // Shared metadata and files created by other processes do not belong to this clear.
+      for (const entry of state.baseline.values()) {
+        const name = entry.waveform?.fileName
+        if (name && path.basename(name) === name && name.endsWith('.wf')) {
+          await check()
+          if ((await readUsbText(file)) !== null) throw new Error('USB analysis changed')
+          await fs.rm(path.join(getWaveformsDir(rootPath), name), { force: true })
+        }
+      }
+      await check()
     })
   } catch (error) {
     state.loaded = false
@@ -742,6 +799,7 @@ export async function clearUsbResidentRoot(rootPath: string): Promise<{
     }
   }
   state.entries.clear()
+  state.baseline.clear()
   state.diskStamp = null
   return { ok: true, removed, removedFilePaths }
 }

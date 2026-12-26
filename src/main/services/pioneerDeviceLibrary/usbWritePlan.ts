@@ -107,6 +107,18 @@ export const planUsbWrite = (
   }
   if ('playlistId' in operation) {
     const node = requirePlaylist(source, operation.playlistId)
+    if (operation.kind === 'reorder' && operation.expectedPaths) {
+      const expected = operation.expectedTrackIds
+      const paths = operation.expectedPaths
+      if (
+        !expected ||
+        operation.expectedPlaylistName !== node.name ||
+        !Array.isArray(paths) ||
+        paths.length !== expected.length ||
+        expected.some((id, i) => usbPathKey(requireTrack(id).filePath) !== usbPathKey(paths[i]))
+      )
+        throw new Error('歌单或音频路径已变化，请重新排歌')
+    }
     if (node.isFolder && operation.kind !== 'delete-playlist') throw new Error('请选择普通歌单')
   }
   for (const type of Object.keys(snapshots) as PioneerUsbLibraryType[]) {
