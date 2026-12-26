@@ -422,6 +422,17 @@ const djLibraryMetadataFields = new Set([
 export const buildSavedFilterConditionColumns = (source: SavedFilterLibrary) => {
   const columns = buildSongsAreaDefaultColumns('default')
   if (source === 'MixtapeLibrary') return columns.filter(({ key }) => key !== 'audioQuality')
+  if (source === 'CuratedLibrary' || source === 'FilterLibrary') {
+    // 打点状态仅用于智能歌单条件，不加入列表布局或表头菜单。
+    const tags = columns.findIndex(({ key }) => key === 'myTags')
+    columns.splice(tags + 1, 0, {
+      columnName: 'savedFilters.noCues',
+      key: 'noCues',
+      filterType: 'noCues',
+      show: false,
+      width: 0
+    })
+  }
   return isDjSavedFilterLibrary(source)
     ? columns.filter(({ key }) => djLibraryMetadataFields.has(key))
     : columns

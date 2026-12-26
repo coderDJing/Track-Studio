@@ -1,8 +1,9 @@
-import { onBeforeUnmount, reactive, watch, type ComputedRef, type Ref } from 'vue'
+import { computed, onScopeDispose, reactive, watch, type ComputedRef, type Ref } from 'vue'
 import {
   applySavedColumnFilters,
   flattenSavedFilterFilters,
   getSavedFilterGroups,
+  hasCueFilter,
   isLocalSavedFilterLibrary,
   resolveSavedFilterTargets,
   type SavedFilterLibrary,
@@ -10,13 +11,14 @@ import {
   type SavedSongFilter
 } from '@renderer/stores/savedSongFilters'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
-import { buildSongsAreaDefaultColumns } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
+import { buildSavedFilterConditionColumns } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
 import { tagColumnRevision, tagRevision } from '@renderer/composables/playerTags'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { libraryTreeTrackCountMap } from '@renderer/utils/libraryTreeSort'
 import emitter from '@renderer/utils/mitt'
 
 const DEBOUNCE_MS = 450
+type CountScope = 'all' | 'cues'
 
 type BatchCountSource = {
   uuid: string
@@ -42,26 +44,26 @@ export function useSavedFilterTrackCounts(options: {
 }) {
   const { runtime, sourceLibrary, expanded, entries, scopeOptions, missingScopeCounts } = options
   const counts = reactive<Record<string, number>>({})
-  const baseColumns = buildSongsAreaDefaultColumns('default')
+  const cueEntries = computed(() => entries.value.filter(hasCueFilter))
 
   let timer: ReturnType<typeof setTimeout> | null = null
-  let running = false
-  let rerunQueued = false
+  let running: CountScope | undefined
+  let pending: CountScope | undefined
   let disposed = false
-  let requestSeq = 0
 
-  function buildPayload() {
+  function buildPayload(request: CountScope) {
     const library = sourceLibrary()
     if (!isLocalSavedFilterLibrary(library)) return null
     const scope = scopeOptions.value
     if (!scope || !entries.value.length) return null
 
+    const baseColumns = buildSavedFilterConditionColumns(library)
     const isSet = library === 'SetLibrary'
     const isMixtape = library === 'MixtapeLibrary'
     const sourcesByUuid = new Map<string, BatchCountSource>()
     const items: BatchCountItem[] = []
 
-    for (const entry of entries.value) {
+    for (const entry of request === 'cues' ? cueEntries.value : entries.value) {
       if ((missingScopeCounts.value.get(entry.id) ?? 0) > 0) continue
       const selected = resolveSavedFilterTargets(entry.targets, scope)
       const sourceUuids: string[] = []
@@ -115,22 +117,19 @@ export function useSavedFilterTrackCounts(options: {
   }
 
   async function runCount() {
-    if (disposed || !expanded.value) return
-    if (running) {
-      rerunQueued = true
-      return
-    }
-    const payload = buildPayload()
+    if (disposed || !expanded.value || running || !pending) return
+    const request = pending
+    pending = undefined
+    const payload = buildPayload(request)
     if (!payload) return
 
-    running = true
-    const seq = ++requestSeq
+    running = request
     try {
       const result = (await window.electron.ipcRenderer.invoke(
         'saved-filter:batch-count',
         payload
       )) as { counts?: Record<string, number> } | null
-      if (disposed || seq !== requestSeq) return
+      if (disposed || !expanded.value || pending) return
       if (result?.counts && typeof result.counts === 'object') {
         for (const [id, count] of Object.entries(result.counts)) {
           if (typeof count === 'number' && Number.isFinite(count) && counts[id] !== count) {
@@ -141,17 +140,16 @@ export function useSavedFilterTrackCounts(options: {
     } catch {
       // 计数失败时静默保留旧值，不打扰用户操作
     } finally {
-      running = false
-      if (rerunQueued && !disposed && expanded.value) {
-        rerunQueued = false
-        scheduleCount()
-      }
+      running = undefined
+      if (pending && !timer) void runCount()
     }
   }
 
-  function scheduleCount(delayMs = DEBOUNCE_MS) {
+  function scheduleCount(delayMs = DEBOUNCE_MS, request: CountScope = 'all') {
     if (disposed || !expanded.value) return
     if (!isLocalSavedFilterLibrary(sourceLibrary())) return
+    // 打点事件只需重算相关规则，不能覆盖尚未完成的全量计数。
+    pending = running === 'all' || pending === 'all' ? 'all' : request
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
       timer = null
@@ -173,10 +171,32 @@ export function useSavedFilterTrackCounts(options: {
     (hasQualityRules, _, onCleanup) => {
       if (!hasQualityRules) return
       const stop = window.electron.ipcRenderer.on('audio:quality:changed', () => {
-        if (running) rerunQueued = true
-        else if (!timer) scheduleCount(1200)
+        if (timer || running) pending = 'all'
+        else scheduleCount(1200)
       })
       onCleanup(stop)
+    },
+    { immediate: true }
+  )
+
+  watch(
+    () => expanded.value && cueEntries.value.length > 0,
+    (enabled, _, onCleanup) => {
+      if (!enabled) return
+      const onCuesChanged = (
+        _event: unknown,
+        payload?: { filePath?: string; setItemId?: string; usbScope?: unknown }
+      ) => {
+        if (!payload?.filePath || payload.setItemId || payload.usbScope) return
+        scheduleCount(DEBOUNCE_MS, 'cues')
+      }
+      const ipc = window.electron.ipcRenderer
+      const offHot = ipc.on('song-hot-cues-updated', onCuesChanged)
+      const offMemory = ipc.on('song-memory-cues-updated', onCuesChanged)
+      onCleanup(() => {
+        offHot()
+        offMemory()
+      })
     },
     { immediate: true }
   )
@@ -201,9 +221,8 @@ export function useSavedFilterTrackCounts(options: {
   emitter.on('playlistContentChanged', onContentChanged)
   emitter.on('songsRemoved', onContentChanged)
 
-  onBeforeUnmount(() => {
+  onScopeDispose(() => {
     disposed = true
-    requestSeq += 1
     if (timer) {
       clearTimeout(timer)
       timer = null

@@ -31,6 +31,7 @@ export type ColumnFilterFieldsProps = {
 }
 
 export type ColumnFilterPayload =
+  | { type: 'noCues'; negated?: boolean }
   | { type: 'text'; text: string; excludeText: string; curatedOnly: boolean; negated?: boolean }
   | { type: 'duration'; op: FilterOp; duration: string; durationTo?: string; negated?: boolean }
   | {
@@ -129,6 +130,10 @@ export function applyColumnFilter(
   const next = clearColumnFilter(column)
   const negated = payload.negated || undefined
   switch (payload.type) {
+    case 'noCues':
+      next.filterActive = true
+      next.filterNegated = negated
+      break
     case 'tags':
       next.filterActive = payload.tags.length > 0
       next.filterValue = next.filterActive ? JSON.stringify(payload.tags) : undefined
@@ -227,6 +232,9 @@ function polarityPrefix(column: ISongsAreaColumn) {
 }
 
 export function describeColumnFilter(column: ISongsAreaColumn, style: 'Classic' | 'Camelot') {
+  if (column.filterType === 'noCues') {
+    return t(column.filterNegated ? 'savedFilters.hasCues' : 'savedFilters.noCues')
+  }
   const prefix = polarityPrefix(column)
   if (column.filterType === 'quality')
     return prefix + qualityConditionLabel(column.filterValue || '')

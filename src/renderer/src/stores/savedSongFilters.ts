@@ -224,6 +224,14 @@ export function flattenSavedFilterFilters(
   return getSavedFilterGroups(query).flatMap((group) => group.filters)
 }
 
+export function hasCueFilter(
+  query: Pick<SavedFilterQuery, 'filters' | 'groups'> | undefined | null
+) {
+  return flattenSavedFilterFilters(query).some(
+    ({ key, filterActive }) => key === 'noCues' && filterActive
+  )
+}
+
 export function buildSavedFilterQueryPayload(
   scope: SavedFilterScope,
   groups: SavedFilterRuleGroup[]

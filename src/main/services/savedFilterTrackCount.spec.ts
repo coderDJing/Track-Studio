@@ -10,12 +10,10 @@ vi.mock('../curatedArtistLibrary', () => ({
   getCuratedArtistLibrarySnapshot: () => ({ artists: [] })
 }))
 vi.mock('../mixtapeDb', () => ({ listMixtapeItems: () => [] }))
-const mock = vi.hoisted(() => ({ loadSet: vi.fn(), open: vi.fn() }))
+const mock = vi.hoisted(() => ({ loadSet: vi.fn(), open: vi.fn(), fastLoad: vi.fn() }))
 vi.mock('../ipc/setListHandlers', () => ({ loadSetPlaylistSongs: mock.loadSet }))
 vi.mock('./audioQualityDetection/cache', () => ({ readQualitySummaries: vi.fn() }))
-vi.mock('./globalSongSearch', () => ({
-  default: { getPlaylistFastLoad: async () => ({ hit: false, items: [] }) }
-}))
+vi.mock('./globalSongSearch', () => ({ default: { getPlaylistFastLoad: mock.fastLoad } }))
 vi.mock('./playlistViewSnapshotService', () => ({
   openPlaylistViewFast: mock.open
 }))
@@ -50,6 +48,52 @@ const col = (overrides: Partial<ISongsAreaColumn> & { key: string }): ISongsArea
   width: 100,
   filterActive: true,
   ...overrides
+})
+
+it('requires a current snapshot only for sources used by cue rules in any group', async () => {
+  const pending = song({ filePath: '/lib/a.mp3' })
+  const other = song({ filePath: '/lib/other.mp3' })
+  mock.open.mockImplementation(({ songListUUID, requireVerified }) => {
+    if (songListUUID === 'other') return { hit: true, items: [other] }
+    return { hit: !requireVerified, items: [pending] }
+  })
+  mock.fastLoad.mockResolvedValueOnce({
+    hit: true,
+    items: [
+      { ...pending, memoryCues: [{ sec: 0, isLoop: true, loopEndSec: 8 }] },
+      song({ filePath: '/lib/b.mp3', hotCues: [{ slot: 1, sec: 0 }] }),
+      song({ filePath: '/lib/c.mp3' })
+    ]
+  })
+  const noCues = col({ key: 'noCues', filterType: 'noCues', show: false })
+  const result = await batchCountSavedFilters({
+    sourceLibrary: 'CuratedLibrary',
+    sources: ['shared', 'other'].map((uuid) => ({ uuid, path: '/lib/' + uuid })),
+    items: [
+      { id: 'all', sourceUuids: ['shared', 'other'], groupColumns: [] },
+      {
+        id: 'pending',
+        sourceUuids: ['shared'],
+        groupColumns: [
+          [col({ key: 'title', filterType: 'text', filterValue: 'Missing' })],
+          [noCues]
+        ]
+      },
+      {
+        id: 'marked',
+        sourceUuids: ['shared'],
+        groupColumns: [[{ ...noCues, filterNegated: true }]]
+      }
+    ]
+  })
+  expect(mock.open).toHaveBeenCalledWith(
+    expect.objectContaining({ songListUUID: 'shared', requireVerified: true })
+  )
+  expect(mock.open).toHaveBeenCalledWith(
+    expect.objectContaining({ songListUUID: 'other', requireVerified: false })
+  )
+  expect(mock.fastLoad.mock.calls).toEqual([['shared']])
+  expect(result.counts).toEqual({ all: 4, pending: 1, marked: 2 })
 })
 
 describe('computeSavedFilterCountsFromSourceMap', () => {

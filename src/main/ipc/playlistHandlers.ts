@@ -311,7 +311,12 @@ export function registerPlaylistHandlers() {
     'playlist:fast-open',
     (
       _e,
-      payload: { songListUUID?: string; songListPath?: string; expectedTrackCount?: number }
+      payload: {
+        songListUUID?: string
+        songListPath?: string
+        expectedTrackCount?: number
+        requireVerified?: boolean
+      }
     ) => {
       const songListUUID = String(payload?.songListUUID || '').trim()
       if (!songListUUID) {
@@ -330,7 +335,8 @@ export function registerPlaylistHandlers() {
       const result = openPlaylistViewFast({
         songListUUID,
         songListPath,
-        expectedTrackCount: payload?.expectedTrackCount
+        expectedTrackCount: payload?.expectedTrackCount,
+        requireVerified: payload?.requireVerified === true
       })
       // 只累计命中率与未命中原因（内存计数器）；这条路径正常是个位数毫秒，不会写日志。
       recordPlaylistOpenPath({

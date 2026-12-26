@@ -15,7 +15,11 @@ import {
   normalizeSavedFilterGroups,
   useSavedSongFiltersStore
 } from '@renderer/stores/savedSongFilters'
-import { buildSavedFilterConditionColumns } from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
+import {
+  buildSavedFilterConditionColumns,
+  buildSavedFilterViewDefaultColumns,
+  buildSongsAreaDefaultColumns
+} from '@renderer/pages/modules/songsArea/composables/songColumnStorage'
 import type { ISongInfo, ISongsAreaColumn } from 'src/types/globals'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -161,6 +165,52 @@ it('ANDs conditions inside a group and ORs groups with de-duplication', () => {
     'c.wav',
     'b.wav'
   ])
+})
+
+it('offers cue state only as a smart playlist rule for local tracks', () => {
+  const isCueRule = (column: ISongsAreaColumn) => column.key === 'noCues'
+  for (const library of ['CuratedLibrary', 'FilterLibrary'] as const) {
+    expect(buildSavedFilterConditionColumns(library).filter(isCueRule)).toHaveLength(1)
+  }
+  for (const library of ['SetLibrary', 'MixtapeLibrary', 'PioneerUsb', 'SeratoLibrary'] as const) {
+    expect(buildSavedFilterConditionColumns(library).some(isCueRule)).toBe(false)
+  }
+  expect(buildSavedFilterViewDefaultColumns().some(isCueRule)).toBe(false)
+  expect(buildSongsAreaDefaultColumns('default').some(isCueRule)).toBe(false)
+})
+
+it('matches valid cues and saved loops of any origin, including zero seconds, after saving', () => {
+  const defaults = buildSavedFilterConditionColumns('CuratedLibrary')
+  const cueRule = defaults.find(({ key }) => key === 'noCues')!
+  const songs: ISongInfo[] = [
+    rows[0],
+    { ...rows[1], hotCues: [], memoryCues: [] },
+    { ...rows[2], hotCues: [{ slot: -1, sec: 0 }], memoryCues: [{ sec: NaN }] },
+    { ...rows[3], hotCues: [{ slot: 0, sec: 0, source: 'rekordbox' }] },
+    { ...rows[4], memoryCues: [{ sec: 0, source: 'frkb-template' }] },
+    { ...rows[5], hotCues: [{ slot: 3, sec: 1, isLoop: true, loopEndSec: 5 }] },
+    { ...rows[6], memoryCues: [{ sec: 2, isLoop: true, loopEndSec: 10 }] }
+  ]
+  for (const negated of [false, true]) {
+    const active = applyColumnFilter(cueRule, { type: 'noCues', negated })
+    const filters = JSON.parse(JSON.stringify(captureColumnFilters([active])))
+    expect(filterSongsBySavedFilter(songs, { filters }, defaults)).toEqual(
+      negated ? songs.slice(3) : songs.slice(0, 3)
+    )
+  }
+})
+
+it('combines missing cues and unchecked quality only after measurements load', () => {
+  const defaults = buildSavedFilterConditionColumns('CuratedLibrary')
+  const songs = [rows[0], rows[1], { ...rows[2], memoryCues: [{ sec: 0 }] }]
+  const filters = [
+    { key: 'noCues', filterActive: true },
+    { key: 'audioQuality', filterActive: true, filterValue: 'unchecked' }
+  ]
+  const matched = filterSongsBySavedFilter(songs, { filters }, defaults, {
+    qualityForPath: (path) => (path === rows[1].filePath ? undefined : null)
+  })
+  expect(matched).toEqual([rows[0]])
 })
 
 it('supports per-condition negation and relative added dates', () => {

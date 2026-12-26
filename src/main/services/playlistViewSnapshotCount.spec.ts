@@ -137,7 +137,17 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('playlist snapshot count conflicts', () => {
+describe('playlist snapshot validity', () => {
+  it('skips invalidated snapshots for cue rules even when the track count is unchanged', () => {
+    const query = { songListUUID: 'cue-playlist', songListPath: listRoot, expectedTrackCount: 1001 }
+    const stale = { ...mocks.load(), verifiedAtMs: 0 }
+    mocks.load.mockReturnValueOnce(stale).mockReturnValueOnce(stale)
+    expect(openPlaylistViewFast({ ...query, requireVerified: true }).hit).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(openPlaylistViewFast(query).hit).toBe(true)
+    expect(openPlaylistViewFast({ ...query, requireVerified: true }).hit).toBe(true)
+  })
+
   it('rejects a 1001-item snapshot for a known 1916-track directory without duplicating scans', () => {
     const result = openPlaylistViewFast({
       songListUUID: 'conflicting-playlist',

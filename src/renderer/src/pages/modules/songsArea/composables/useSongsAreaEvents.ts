@@ -799,10 +799,18 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     applySongGridUpdates(payloads)
   }
 
-  const patchCueTargets = (path: string, patch: SongPatchFn, setItemId?: string) => {
+  const patchCueTargets = (
+    path: string,
+    field: 'hotCues' | 'memoryCues',
+    patch: SongPatchFn,
+    setItemId?: string
+  ) => {
     const patchList = (songs: ISongInfo[]) =>
       patchSongListByPath(songs, path, patch, normalizePath, setItemId)
-    if (patchList(originalSongInfoArr.value)) triggerRef(originalSongInfoArr)
+    if (patchList(originalSongInfoArr.value)) {
+      triggerRef(originalSongInfoArr)
+      scheduleApplyIfNeeded([field])
+    }
     patchList(songsAreaState.songInfoArr)
     patchPlayingSongByPath(path, patch)
     if (runtime.playingData.playingSongListData !== songsAreaState.songInfoArr)
@@ -832,7 +840,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
       }
     }
 
-    patchCueTargets(normalizedTargetPath, applyHotCuePatch, payload.setItemId)
+    patchCueTargets(normalizedTargetPath, 'hotCues', applyHotCuePatch, payload.setItemId)
   }
 
   const onSongMemoryCuesUpdated = (
@@ -857,7 +865,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
       }
     }
 
-    patchCueTargets(normalizedTargetPath, applyMemoryCuePatch, payload.setItemId)
+    patchCueTargets(normalizedTargetPath, 'memoryCues', applyMemoryCuePatch, payload.setItemId)
   }
 
   const applyTrackAttributeUpdates = (updates: TrackAttributeUpdateBroadcastItem[]) => {

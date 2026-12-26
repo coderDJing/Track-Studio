@@ -153,7 +153,7 @@ function conditionsOf(groupIndex: number) {
     .filter((column) => column.filterActive)
     .map((column) => ({
       key: column.key,
-      label: t(column.columnName),
+      label: t(column.filterType === 'noCues' ? 'savedFilters.cueStatus' : column.columnName),
       value: describeColumnFilter(column, keyStyle.value)
     }))
 }
@@ -214,6 +214,7 @@ function toggleCondition(groupIndex: number, key: string) {
 }
 
 async function addCondition(groupIndex: number, key: string) {
+  if (key === 'noCues') changeCondition(groupIndex, key, { type: 'noCues' })
   toggleCondition(groupIndex, key)
   await nextTick()
   const groupEl = dialog.value?.querySelectorAll('.saved-filter-editor__group')[groupIndex]

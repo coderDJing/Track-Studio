@@ -25,7 +25,11 @@ import { compareTrackAttributeForSort } from '@shared/trackAttributes'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { getSongListFieldRawValue } from '@renderer/utils/songListFieldDisplay'
 import { filterSongsByPlaylistSearch } from '@renderer/utils/playlistSongSearch'
-import { getSavedFilterTrackKey, type SavedSongFilter } from '@renderer/stores/savedSongFilters'
+import {
+  getSavedFilterTrackKey,
+  hasCueFilter,
+  type SavedSongFilter
+} from '@renderer/stores/savedSongFilters'
 import { usePlaylistColumnSettings } from './usePlaylistColumnSettings'
 import { visibleSetItems } from './setItemRemoval'
 import { getNeteaseDownloadStatusRank } from '@renderer/utils/neteaseDownloadStatus'
@@ -52,6 +56,7 @@ interface UseSongsAreaColumnsParams {
 
 export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
   const { runtime, songsAreaState, originalSongInfoArr } = params
+  const filtersByCues = computed(() => hasCueFilter(params.savedFilterQuery?.value))
   const harmonicReferenceKey = useHarmonicReferenceKey(runtime)
   const compatibleKeyFilterActive = computed(
     () => songsAreaState.compatibleKeyOnly && runtime.mainWindowBrowseMode !== 'browser'
@@ -154,12 +159,17 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
   watch(tagMembership, applyChangedSettings)
   function applyChangedSettings() {
     applyFiltersAndSorting()
-    const visible = new Set(songsAreaState.songInfoArr.map(getSongSelectionKey))
+    trimHiddenSelection()
+    syncPlayingQueueToColumns()
+  }
+
+  function trimHiddenSelection() {
     const selected = songsAreaState.selectedSongFilePath
+    if (!selected.length) return
+    const visible = new Set(songsAreaState.songInfoArr.map(getSongSelectionKey))
     if (selected.some((key) => !visible.has(key))) {
       songsAreaState.selectedSongFilePath = selected.filter((key) => visible.has(key))
     }
-    syncPlayingQueueToColumns()
   }
 
   function getSongSelectionKey(song: ISongInfo) {
@@ -179,6 +189,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
       return
     }
     songsAreaState.songInfoArr = songs
+    if (filtersByCues.value) trimHiddenSelection()
   }
 
   function applyFiltersAndSorting() {
@@ -375,6 +386,9 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
 
   const shouldApplyFiltersAndSortingForSongChange = (fields: string[]) => {
     if (!Array.isArray(fields) || fields.length === 0) return false
+    const isCueField = (field: string) => field === 'hotCues' || field === 'memoryCues'
+    if (fields.every(isCueField)) return filtersByCues.value
+    if (filtersByCues.value && fields.some(isCueField)) return true
     if (songsAreaState.searchQuery.trim()) return true
     if (compatibleKeyFilterActive.value && fields.includes('key')) return true
     if (columnMode.value === 'mixtape') return false
@@ -458,11 +472,7 @@ export function useSongsAreaColumns(params: UseSongsAreaColumnsParams) {
     if (active !== wasActive) {
       songsAreaState.selectedSongFilePath.length = 0
     } else {
-      const visibleKeys = new Set(songsAreaState.songInfoArr.map(getSongSelectionKey))
-      const selected = songsAreaState.selectedSongFilePath
-      if (selected.some((key) => !visibleKeys.has(key))) {
-        songsAreaState.selectedSongFilePath = selected.filter((key) => visibleKeys.has(key))
-      }
+      trimHiddenSelection()
     }
   })
 

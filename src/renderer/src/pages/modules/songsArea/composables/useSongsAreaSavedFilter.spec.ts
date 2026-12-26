@@ -581,6 +581,75 @@ it('drops an old source response even when the smart playlist scope changes away
   }
 })
 
+it('verifies stale sources on open when a later rule group uses cue state', async () => {
+  setActivePinia(createPinia())
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
+  const invoke = vi.fn(async (channel: string, payload: { requireVerified?: boolean }) => {
+    if (channel === 'playlist:fast-open') {
+      return { hit: !payload.requireVerified, items: [{ filePath: 'stale.wav' }] }
+    }
+    if (channel === 'song-search:playlist-fast-load') {
+      return {
+        hit: true,
+        items: [
+          { filePath: 'ready.wav', hotCues: [{ slot: 0, sec: 1 }] },
+          { filePath: 'pending.wav' }
+        ]
+      }
+    }
+    throw new Error(channel)
+  })
+  vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+  const scope = effectScope()
+  try {
+    const runtime = useRuntimeStore()
+    runtime.libraryTree = {
+      uuid: 'library-id',
+      type: 'root',
+      dirName: 'library',
+      children: [
+        {
+          uuid: 'curated',
+          type: 'library',
+          dirName: 'CuratedLibrary',
+          children: [{ uuid: 'disco', type: 'songList', dirName: 'Disco' }]
+        }
+      ]
+    }
+    const state = runtime.songsAreaPanels.panes.single
+    const filters = titleCondition('Avenue')
+    const entry = useSavedSongFiltersStore().save('library-id', 'CuratedLibrary', 'Pending', {
+      scope: 'library',
+      targets: [],
+      filters,
+      groups: [{ filters }, { filters: [{ key: 'noCues', filterActive: true }] }]
+    })
+    state.songListUUID = entry.id
+    const pane = scope.run(() => useSavedFilterPane(runtime, state))!
+    const rows = (await pane.load(() => true))!
+    expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
+      'playlist:fast-open',
+      'song-search:playlist-fast-load'
+    ])
+    const columns = scope.run(() =>
+      useSongsAreaColumns({
+        runtime,
+        songsAreaState: state,
+        originalSongInfoArr: shallowRef(rows),
+        shouldPersistToLocalStorage: () => false,
+        savedFilterQuery: pane.query,
+        savedFilterColumns: pane.definitionColumns
+      })
+    )!
+    columns.applyFiltersAndSorting()
+    expect(state.songInfoArr.map((song) => song.filePath)).toEqual(['pending.wav'])
+    expect(columns.columnData.value.some(({ key }) => key === 'noCues')).toBe(false)
+  } finally {
+    scope.stop()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('uses playlist:fast-open snapshots only for display loads and rejects count mismatches', async () => {
   const invoke = vi.fn(async (channel: string, payload?: { songListUUID?: string }) => {
     if (channel === 'playlist:fast-open') {

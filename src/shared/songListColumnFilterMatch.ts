@@ -2,6 +2,8 @@ import type { ISongInfo, ISongsAreaColumn } from '../types/globals'
 import type { CollectionHealthQuality } from './collectionHealth'
 import { normalizeCamelotKey, parseSelectedKeyFilter, getKeyDisplayText } from './keyDisplay'
 import { normalizeArtistName, splitArtistNames } from './artistNames'
+import { hasSongHotCues } from './hotCues'
+import { hasSongMemoryCues } from './memoryCues'
 import { resolveSongBeatGridV2BpmFilterValues } from './songBeatGridMapV2'
 import { matchTimestampByDateFilter, normalizeAddedAtMs } from './songAddedAt'
 import { parseSongDurationSeconds } from './songDuration'
@@ -165,6 +167,13 @@ export function filterSongColumnsShared(
             : quality.overall === value ||
               quality.checks.some((check) => check.verdict === 'fail' && check.kind === value)
         return col.filterNegated ? !matches : matches
+      })
+      continue
+    }
+    if (col.filterType === 'noCues') {
+      filtered = before.filter((song) => {
+        const hasCues = hasSongHotCues(song.hotCues) || hasSongMemoryCues(song.memoryCues)
+        return col.filterNegated ? hasCues : !hasCues
       })
       continue
     }

@@ -131,6 +131,9 @@ const compareMemoryCue = (left: ISongMemoryCue, right: ISongMemoryCue) => {
   return left.sec - right.sec
 }
 
+export const hasSongMemoryCues = (value: unknown) =>
+  Array.isArray(value) && value.some((cue) => buildNormalizedSongMemoryCue(cue) !== null)
+
 export const normalizeSongMemoryCues = (value: unknown, durationSec?: number): ISongMemoryCue[] => {
   if (!Array.isArray(value)) return []
   const normalized: ISongMemoryCue[] = []

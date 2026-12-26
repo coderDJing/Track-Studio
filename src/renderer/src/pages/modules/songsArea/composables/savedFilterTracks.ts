@@ -11,7 +11,10 @@ import { loadMixtapePlaylistSongs } from '@renderer/components/libraryItem/libra
 import type { SavedFilterLibrary } from '@renderer/stores/savedSongFilters'
 
 export type SavedFilterSource = { uuid: string; path: string; projectLabel?: string }
-export type LoadSavedFilterTracksOptions = { allowViewSnapshot?: boolean }
+export type LoadSavedFilterTracksOptions = {
+  allowViewSnapshot?: boolean
+  requireVerified?: boolean
+}
 type SourceResult = { scanData?: ISongInfo[]; songListUUID?: string }
 
 function requireScanData(result: SourceResult | null, uuid: string): ISongInfo[] {
@@ -36,15 +39,16 @@ const isReusableTrack = (song: ISongInfo) =>
 async function loadLocalSavedFilterSource(
   { uuid, path }: SavedFilterSource,
   isCurrent: () => boolean,
-  allowViewSnapshot: boolean
+  options?: LoadSavedFilterTracksOptions
 ) {
-  if (allowViewSnapshot) {
+  if (options?.allowViewSnapshot) {
     try {
       const knownTrackCount = libraryTreeTrackCountMap[uuid]
       const snapshot = (await window.electron.ipcRenderer.invoke('playlist:fast-open', {
         songListUUID: uuid,
         songListPath: path,
-        expectedTrackCount: knownTrackCount
+        expectedTrackCount: knownTrackCount,
+        requireVerified: options.requireVerified
       })) as { hit?: boolean; items?: ISongInfo[] } | null
       if (!isCurrent()) return []
       const snapshotCountMatches =
@@ -74,7 +78,6 @@ export async function loadSavedFilterTracks(
 ): Promise<ISongInfo[]> {
   const isSet = sourceLibrary === 'SetLibrary'
   const isMixtape = sourceLibrary === 'MixtapeLibrary'
-  const allowViewSnapshot = options?.allowViewSnapshot === true
   const results: ISongInfo[][] = new Array(sources.length)
   let index = 0
   const worker = async () => {
@@ -86,7 +89,7 @@ export async function loadSavedFilterTracks(
         ? await loadSavedSetSource(uuid)
         : isMixtape
           ? await loadMixtapePlaylistSongs(uuid, true)
-          : await loadLocalSavedFilterSource(source, isCurrent, allowViewSnapshot)
+          : await loadLocalSavedFilterSource(source, isCurrent, options)
       if (!isCurrent()) return
       const originalPlaylistPath =
         source.projectLabel ??

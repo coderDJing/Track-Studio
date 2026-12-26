@@ -96,6 +96,9 @@ const buildNormalizedSongHotCue = (value: unknown, durationSec?: number): ISongH
   }
 }
 
+export const hasSongHotCues = (value: unknown) =>
+  Array.isArray(value) && value.some((cue) => buildNormalizedSongHotCue(cue) !== null)
+
 export const normalizeSongHotCues = (value: unknown, durationSec?: number): ISongHotCue[] => {
   if (!Array.isArray(value)) return []
   const normalizedBySlot = new Map<number, ISongHotCue>()

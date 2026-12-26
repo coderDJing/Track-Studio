@@ -5,6 +5,7 @@ import {
   applySavedColumnFilters,
   flattenSavedFilterFilters,
   getSavedFilterScopeOptions,
+  hasCueFilter,
   isSavedSongFilterUuid,
   resolveSavedFilterTargets,
   useSavedSongFiltersStore
@@ -12,7 +13,7 @@ import {
 import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
 import { t } from '@renderer/utils/translate'
-import { buildSongsAreaDefaultColumns } from './songColumnStorage'
+import { buildSavedFilterConditionColumns } from './songColumnStorage'
 import { loadSavedFilterTracks, type SavedFilterSource } from './savedFilterTracks'
 
 export function useSavedFilterPane(
@@ -24,10 +25,15 @@ export function useSavedFilterPane(
   const query = computed(() =>
     active.value ? store.get(runtime.libraryTree.uuid, pane.songListUUID) : undefined
   )
-  const baseColumns = buildSongsAreaDefaultColumns('default')
-  const definitionColumns = computed(() =>
-    applySavedColumnFilters(baseColumns, flattenSavedFilterFilters(query.value))
-  )
+  const definitionColumns = computed(() => {
+    const entry = query.value
+    if (!entry) return []
+    return applySavedColumnFilters(
+      buildSavedFilterConditionColumns(entry.sourceLibrary),
+      flattenSavedFilterFilters(entry),
+      false
+    )
+  })
   const loadError = ref(false)
   const sourceChanging = ref(false)
   const scopeOptions = computed(() =>
@@ -107,7 +113,8 @@ export function useSavedFilterPane(
     const valid = () => isCurrent() && sourceRevision.value === revisionAtStart
     try {
       const tracks = await loadSavedFilterTracks(sources.value, valid, sourceLibrary, {
-        allowViewSnapshot: true
+        allowViewSnapshot: true,
+        requireVerified: hasCueFilter(query.value)
       })
       if (!valid()) return null
       loadError.value = false

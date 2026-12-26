@@ -89,6 +89,12 @@ const polarityLabels = computed(() => {
   if (props.type === 'quality') {
     return { match: t('filters.polarityFits'), exclude: t('collectionHealth.quality.exclude') }
   }
+  if (props.type === 'noCues') {
+    return {
+      match: t('savedFilters.noCues'),
+      exclude: t('savedFilters.hasCues')
+    }
+  }
   if (props.type === 'text') {
     return {
       match: t('filters.polarityContains'),
@@ -290,6 +296,7 @@ function getPayload(): ColumnFieldPayload {
   const withNegation = <T extends object>(payload: T) =>
     ({ ...payload, negated: negated.value || undefined }) as T & { negated?: boolean }
   if (props.type === 'quality') return withNegation({ type: 'quality', value: text.value })
+  if (props.type === 'noCues') return withNegation({ type: 'noCues' })
   if (props.type === 'tags') return withNegation({ type: 'tags', tags: parseTagFilter(text.value) })
   if (props.type === 'color') {
     return withNegation({
@@ -427,6 +434,7 @@ defineExpose({
     </div>
     <div
       v-if="
+        props.type !== 'noCues' &&
         props.type !== 'text' &&
         props.type !== 'tags' &&
         props.type !== 'quality' &&
@@ -680,7 +688,7 @@ defineExpose({
         <DateTimePicker v-else v-model="dateValue" clearable />
       </template>
     </template>
-    <template v-else>
+    <template v-else-if="props.type === 'number' || props.type === 'bpm'">
       <div v-if="op === 'between'" class="filter-range">
         <label class="filter-field">
           <span class="filter-label">{{ t('filters.rangeFrom') }}</span>

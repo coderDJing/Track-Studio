@@ -126,13 +126,15 @@ const mapMixtapeItemToSongInfo = (
 }
 
 async function loadLocalPlaylistSongsFast(
-  source: SavedFilterBatchCountSource
+  source: SavedFilterBatchCountSource,
+  requireVerified: boolean
 ): Promise<ISongInfo[]> {
   try {
     const fastOpen = openPlaylistViewFast({
       songListUUID: source.uuid,
       songListPath: source.path,
-      expectedTrackCount: source.expectedTrackCount
+      expectedTrackCount: source.expectedTrackCount,
+      requireVerified
     })
     const countMatches =
       typeof source.expectedTrackCount !== 'number' ||
@@ -168,7 +170,8 @@ async function loadLocalPlaylistSongsFast(
 
 async function loadSourceSongs(
   source: SavedFilterBatchCountSource,
-  sourceLibrary: LocalSavedFilterLibraryKind
+  sourceLibrary: LocalSavedFilterLibraryKind,
+  requireVerified: boolean
 ): Promise<ISongInfo[]> {
   if (sourceLibrary === 'SetLibrary') {
     const { scanData } = await loadSetPlaylistSongs(source.uuid, false)
@@ -188,7 +191,7 @@ async function loadSourceSongs(
     }
     return songs
   }
-  const rows = await loadLocalPlaylistSongsFast(source)
+  const rows = await loadLocalPlaylistSongsFast(source, requireVerified)
   return rows.filter(isReusableTrack).map((song) => ({
     ...song,
     originalPlaylistPath: source.displayPath ?? song.originalPlaylistPath
@@ -252,9 +255,16 @@ export async function batchCountSavedFilters(
   if (!items.length) return { counts: {} }
 
   const neededSourceUuids = new Set<string>()
+  // 打点写入会使该歌单的快照失效，后台核对完成前不能用旧点位计算数量。
+  const cueSourceUuids = new Set<string>()
   for (const item of items) {
+    const needsCues = (item.groupColumns || []).some((group) =>
+      group.some((col) => col.filterActive && col.filterType === 'noCues')
+    )
     for (const uuid of item.sourceUuids || []) {
-      if (uuid) neededSourceUuids.add(uuid)
+      if (!uuid) continue
+      neededSourceUuids.add(uuid)
+      if (needsCues) cueSourceUuids.add(uuid)
     }
   }
 
@@ -273,7 +283,11 @@ export async function batchCountSavedFilters(
   const worker = async () => {
     while (cursor < uniqueSources.length) {
       const source = uniqueSources[cursor++]
-      const songs = await loadSourceSongs(source, payload.sourceLibrary)
+      const songs = await loadSourceSongs(
+        source,
+        payload.sourceLibrary,
+        cueSourceUuids.has(source.uuid)
+      )
       songsBySourceUuid.set(source.uuid, songs)
     }
   }

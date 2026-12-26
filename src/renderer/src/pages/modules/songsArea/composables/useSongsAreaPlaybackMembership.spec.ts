@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IpcRendererEvent } from 'electron'
 import type { ISongInfo } from 'src/types/globals'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import { useSavedSongFiltersStore } from '@renderer/stores/savedSongFilters'
 import emitter from '@renderer/utils/mitt'
 import { useHorizontalBrowseDeckSourceState } from '@renderer/composables/horizontalBrowse/useHorizontalBrowseDeckSourceState'
 import { useSongsAreaColumns } from './useSongsAreaColumns'
 import { useSongsAreaEvents } from './useSongsAreaEvents'
+import { useSavedFilterPane } from './useSavedFilterPane'
 import { useSongsLoader } from './useSongsLoader'
 import {
   removeExternalPlaylistSongs,
@@ -55,12 +57,12 @@ const makeSong = (index: number, key = 'Am'): ISongInfo => ({
 })
 
 const scopes: ReturnType<typeof effectScope>[] = []
-const setup = () => {
+const setup = (songListUUID = 'playlist') => {
   const runtime = useRuntimeStore()
   runtime.setting.platform = 'win32'
   runtime.mainWindowBrowseMode = 'horizontal'
   const state = runtime.songsAreaPanels.panes.single
-  state.songListUUID = 'playlist'
+  state.songListUUID = songListUUID
   const initial = Array.from({ length: 16 }, (_, index) => makeSong(index))
   const original = shallowRef(initial)
   runtime.horizontalBrowseDecks.topSong = initial[0]
@@ -71,10 +73,13 @@ const setup = () => {
   const openSongList = vi.fn(async () => {})
   const isSongListRequesting = ref(false)
   const columns = scope.run(() => {
+    const savedFilter = useSavedFilterPane(runtime, state)
     const columns = useSongsAreaColumns({
       runtime,
       songsAreaState: state,
       originalSongInfoArr: original,
+      savedFilterQuery: savedFilter.query,
+      savedFilterColumns: savedFilter.definitionColumns,
       shouldPersistToLocalStorage: () => false
     })
     useSongsAreaEvents({
@@ -102,7 +107,7 @@ const setup = () => {
 beforeEach(() => {
   libraryUtilsMock.nodeType = 'songList'
   setActivePinia(createPinia())
-  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
   vi.stubGlobal('window', {
     electron: { ipcRenderer: { on: vi.fn(), removeListener: vi.fn() } }
   })
@@ -114,6 +119,121 @@ afterEach(() => {
   scopes.splice(0).forEach((scope) => scope.stop())
   emitter.all.clear()
   vi.unstubAllGlobals()
+})
+
+describe('live cue changes in smart playlists', () => {
+  function cueEvents() {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
+    const send = (channel: string, payload: Partial<ISongInfo>) => {
+      const handler = vi
+        .mocked(window.electron.ipcRenderer.on)
+        .mock.calls.find(([name]) => name === channel)?.[1]
+      expect(handler).toBeTypeOf('function')
+      handler?.({} as IpcRendererEvent, payload)
+    }
+    return {
+      frames,
+      flushFrame() {
+        expect(frames).toHaveLength(1)
+        frames.shift()?.(0)
+      },
+      hot: (filePath: string, hotCues: ISongInfo['hotCues']) =>
+        send('song-hot-cues-updated', { filePath, hotCues }),
+      memory: (filePath: string, memoryCues: ISongInfo['memoryCues']) =>
+        send('song-memory-cues-updated', { filePath, memoryCues })
+    }
+  }
+
+  it('merges cue writes and undo without reloading sources or interrupting playback', async () => {
+    const byTitle = [{ key: 'title', filterActive: true, filterValue: '15' }]
+    const rule = useSavedSongFiltersStore().save(
+      useRuntimeStore().libraryTree.uuid,
+      'CuratedLibrary',
+      'Pending',
+      {
+        scope: 'library',
+        targets: [],
+        filters: byTitle,
+        groups: [{ filters: byTitle }, { filters: [{ key: 'noCues', filterActive: true }] }]
+      }
+    )
+    const { runtime, state, original, openSongList } = setup(rule.id)
+    await nextTick()
+    const { frames, flushFrame, hot, memory } = cueEvents()
+    const sourceRows = original.value
+    const queue = state.songInfoArr
+    const [playing, second, kept] = queue
+    const byOtherRule = queue[15]
+    state.selectedSongFilePath = [playing.filePath, kept.filePath, byOtherRule.filePath]
+    state.scrollTop = 90
+    runtime.playingData.playingSongListUUID = rule.id
+    runtime.playingData.playingSongListData = queue
+    runtime.playingData.playingSong = playing
+    const hotCues = [{ slot: 0, sec: 0 }]
+    hot(playing.filePath, hotCues)
+    memory(second.filePath, [{ sec: 5, isLoop: true, loopEndSec: 10 }])
+    hot(byOtherRule.filePath, hotCues)
+    flushFrame()
+    await nextTick()
+    expect(state.totalSongCount).toBe(14)
+    expect(state.songInfoArr[0]).toBe(kept)
+    expect(state.songInfoArr.at(-1)?.filePath).toBe(byOtherRule.filePath)
+    expect(state.selectedSongFilePath).toEqual([kept.filePath, byOtherRule.filePath])
+    expect(state.scrollTop).toBe(90)
+    expect(runtime.playingData.playingSong?.filePath).toBe(playing.filePath)
+    expect(runtime.playingData.playingSongListData).toBe(queue)
+    expect(original.value).toBe(sourceRows)
+    expect(sourceRows).toHaveLength(16)
+    hot(playing.filePath, hotCues)
+    expect(frames).toHaveLength(0)
+    hot(playing.filePath, [])
+    memory(second.filePath, [])
+    flushFrame()
+    expect(state.totalSongCount).toBe(16)
+    expect(state.songInfoArr.slice(0, 2).map((song) => song.filePath)).toEqual([
+      playing.filePath,
+      second.filePath
+    ])
+    expect(openSongList).toHaveBeenCalledTimes(1)
+  })
+
+  it('adds hidden tracks to a negated rule and removes them only after the last cue is cleared', () => {
+    const rule = useSavedSongFiltersStore().save(
+      useRuntimeStore().libraryTree.uuid,
+      'FilterLibrary',
+      'With cues',
+      {
+        scope: 'library',
+        targets: [],
+        filters: [{ key: 'noCues', filterActive: true, filterNegated: true }]
+      }
+    )
+    const { state, original } = setup(rule.id)
+    const { flushFrame, hot, memory } = cueEvents()
+    const path = original.value[0].filePath
+    expect(state.songInfoArr).toHaveLength(0)
+    memory(path, [{ sec: 4 }])
+    flushFrame()
+    expect(state.songInfoArr[0].filePath).toBe(path)
+    hot(path, [{ slot: 0, sec: 8 }])
+    memory(path, [])
+    flushFrame()
+    expect(state.songInfoArr[0].filePath).toBe(path)
+    hot(path, [])
+    flushFrame()
+    expect(state.songInfoArr).toHaveLength(0)
+  })
+
+  it('patches an ordinary playlist without reapplying its text search', async () => {
+    const { state } = setup()
+    state.searchQuery = '15'
+    await nextTick()
+    const { frames, memory } = cueEvents()
+    memory(state.songInfoArr[0].filePath, [{ sec: 1 }])
+    expect(state.songInfoArr[0].memoryCues?.[0].sec).toBe(1)
+    expect(frames).toHaveLength(0)
+  })
 })
 
 describe('playlist membership is independent of playback queue snapshots', () => {

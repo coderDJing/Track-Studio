@@ -177,6 +177,7 @@ export function openPlaylistViewFast(input: {
   songListUUID: string
   songListPath?: string
   expectedTrackCount?: number
+  requireVerified?: boolean
 }): PlaylistFastOpenResult {
   const startedAt = Date.now()
   const uuid = normalizeUuid(input?.songListUUID)
@@ -193,6 +194,8 @@ export function openPlaylistViewFast(input: {
 
   const snapshot = loadPlaylistViewSnapshot(uuid)
   if (!snapshot) return miss()
+  // 点位修改不改变曲目数。依赖点位的智能歌单不能先使用已标记失效的内容。
+  if (input.requireVerified && !snapshot.verifiedAtMs) return miss()
   // itemCount 与 items 长度不一致说明这行写坏了，宁可当没命中重扫一次。
   if (snapshot.itemCount !== snapshot.items.length) return miss()
   // 已知目录计数和旧快照冲突时直接交给前台磁盘核对，不再同时排一轮后台扫描。
