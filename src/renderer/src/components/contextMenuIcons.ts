@@ -175,6 +175,7 @@ const actions = {
   'pioneer.importArtistsToCurated': 'artist',
   'pioneer.importWholeLibraryArtistsToCurated': 'artist',
   'pioneerUsb.manage': 'sync',
+  'usbCleanup.title': 'scan',
   'pioneerUsb.clearFrkbAnalysis': 'trash',
   'pioneer.viewHistory': 'clock',
   'qqMusic.login': 'login',

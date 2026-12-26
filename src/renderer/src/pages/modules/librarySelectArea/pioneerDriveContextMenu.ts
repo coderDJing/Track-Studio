@@ -41,7 +41,9 @@ export function showPioneerDriveContextMenu(
   }
   return rightClickMenu({
     menuArr: [
-      ...(drive.libraryType === 'engineLibrary' ? [] : [[syncItem]]),
+      ...(drive.libraryType === 'engineLibrary'
+        ? []
+        : [[syncItem, buildSourceBusyMenuItem('usbCleanup.title', sourceBusy, readingReason)]]),
       [buildSourceBusyMenuItem('pioneer.viewHistory', sourceBusy, readingReason)],
       [importArtistsItem],
       [buildSourceBusyMenuItem('similarTracks.menu', sourceBusy, readingReason)],

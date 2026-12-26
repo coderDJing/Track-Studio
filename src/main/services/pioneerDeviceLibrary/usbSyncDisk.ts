@@ -25,7 +25,11 @@ import { deviceMergeView, sameSyncContent } from './usbSyncComparison'
 import { TruncatedDeviceDatabase } from './usbPdbContainer'
 import { DamagedOneLibrary } from './usbOneLibraryConnection'
 import { readDeviceCatalog } from './usbDeviceCatalog'
-import { generateDevice, generateDeviceExtension } from './usbDeviceGeneration'
+import {
+  appendExtensionTracks,
+  generateDevice,
+  generateDeviceExtension
+} from './usbDeviceGeneration'
 import { patchDeviceCatalog } from './usbCatalogPatch'
 import { initialUsbMerge } from './usbInitialMerge'
 import { reconcileUsbCatalog, synchronizedCatalogs } from './usbReconcile'
@@ -381,6 +385,8 @@ export async function stageSyncCatalog(
       bytes = generated.device
       if (!ext || action === 'merge') ext = generated.extended
     } else {
+      if (ext && catalog.content.length > device.content.length)
+        ext = appendExtensionTracks(ext, device, catalog)
       if (!ext && target === 'both') ext = generateDeviceExtension(catalog)
       if (!synchronizedCatalogs(device, catalog)) bytes = patchDeviceCatalog(bytes, device, catalog)
     }

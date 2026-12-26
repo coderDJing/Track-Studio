@@ -13,6 +13,32 @@ import {
 export type UsbSnapshotMap = Partial<Record<PioneerUsbLibraryType, UsbLibrarySnapshot>>
 export type UsbMutationMap = Partial<Record<PioneerUsbLibraryType, UsbLibraryMutation>>
 
+/** Internal cleanup only. Independent catalogs need not use the same IDs. */
+export function planCleanupUnassigned(snapshots: UsbSnapshotMap, paths: ReadonlySet<string>) {
+  const result: UsbMutationMap = {}
+  const matched = new Set<string>()
+  for (const type of ['deviceLibrary', 'oneLibrary'] as const) {
+    const catalog = snapshots[type]
+    if (!catalog) continue
+    const mutation = emptyUsbMutation()
+    const seen = new Set<string>()
+    const used = new Set(catalog.entries.map((row) => row.trackId))
+    for (const id of catalog.protectedTrackIds ?? []) used.add(id)
+    for (const track of catalog.tracks) {
+      const key = usbPathKey(track.filePath)
+      if (!paths.has(key)) continue
+      if (used.has(track.id) || seen.has(key))
+        throw new Error('曲目已有引用或归属不明确，请重新扫描')
+      matched.add(key)
+      seen.add(key)
+      mutation.deleteTrackIds.push(track.id)
+    }
+    if (mutation.deleteTrackIds.length) result[type] = mutation
+  }
+  if (!matched.size || matched.size !== paths.size) throw new Error('设备曲目已变化，请重新扫描')
+  return result
+}
+
 export const usbPathKey = (value: string): string => {
   const parts = value.replace(/\\/g, '/').split('/').filter(Boolean)
   if (parts.some((part) => part === '..' || part === '.')) throw new Error('设备路径包含非法目录')

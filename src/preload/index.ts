@@ -81,6 +81,15 @@ const exactInvokeChannels = new Set([
   'mixtape:suggest-next-tracks',
   'mixtape:store-mashup-part',
   'pioneer-device-library:import-history',
+  'pioneer-device-library:cleanup-scan',
+  'pioneer-device-library:cleanup-cancel',
+  'pioneer-device-library:cleanup-prepare',
+  'pioneer-device-library:cleanup-apply',
+  'pioneer-device-library:cleanup-add',
+  'pioneer-device-library:cleanup-resolve',
+  'pioneer-device-library:cleanup-waveform',
+  'pioneer-device-library:cleanup-artwork-preview',
+  'pioneer-device-library:cleanup-artwork-apply',
   'pioneer-device-library:order-plan',
   'pioneer-device-library:order-prefs',
   'pioneer-device-library:health-probe',
@@ -230,6 +239,7 @@ const exactSendTransportChannels = new Set(['horizontal-browse-transport:set-pla
 
 const exactListenChannels = new Set([
   'pioneer-device-library:inspect-sync-progress',
+  'pioneer-device-library:cleanup-progress',
   'setList:preflight-progress',
   'icloud:copy-progress',
   'icloud:download-progress',

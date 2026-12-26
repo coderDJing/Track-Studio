@@ -2,7 +2,7 @@ import { orderedUsbEntries, resolveUsbRemoval, usbMemberPermutation } from './us
 import { UsbPdbContainer, type UsbPdbRow } from './usbPdbContainer'
 import { isKnownUsbPdbSettingsTable, readUsbPdbExportMetadata } from './usbPdbSettings'
 import { pruneUsbPdbBankTracks, readUsbPdbBanks } from './usbPdbBanks'
-import { deviceText } from './usbDeviceGeneration'
+import { checkExtensionTracks, deviceText } from './usbDeviceGeneration'
 import { resolvePioneerUsbKeyAssignment, type UsbKeyTableRow } from './usbKeyResolution'
 import { upsertFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
 import { DJ_USB_MAX_COMMENT_LENGTH } from '../../../shared/djFrkbCommentTags'
@@ -586,13 +586,22 @@ export class UsbPdbEditor {
 }
 
 /** Tag associations are ext type 4, as documented by Deep Symmetry's Kaitai schema. */
-export const pruneUsbPdbExtTracks = (bytes: Buffer, deletedIds: number[]): Buffer => {
+export const pruneUsbPdbExtTracks = (
+  bytes: Buffer,
+  deletedIds: number[],
+  originalIds?: number[]
+): Buffer => {
   const deleted = uniqueIds(deletedIds, 'deleted tracks')
   if (!deleted.size) return Buffer.from(bytes)
   const db = new UsbPdbContainer(bytes)
   for (const type of db.tableTypes()) {
     const rows = db.rows(type)
     if (type === 3 || type === 4 || !rows.length) continue
+    if (type === 6 && originalIds) {
+      for (const row of checkExtensionTracks(db, originalIds))
+        if (deleted.has(db.u32(row, 24))) db.deleteRow(row)
+      continue
+    }
     // The only observed standalone ext type 7 row has no track associations.
     // Accept its documented shape, but reject different layouts and all other
     // populated unknown tables, whose references cannot safely be rewritten.

@@ -19,13 +19,15 @@ import { toIpcCloneablePayload } from '@renderer/utils/ipcCloneablePayload'
 export const writeHorizontalBrowseBeatGrid = (
   filePath: string,
   beatGridMap: SongBeatGridMapV2 | null,
-  rebuildWaveform: boolean
+  rebuildWaveform: boolean,
+  timeBasisOffsetMs?: number
 ) =>
   window.electron.ipcRenderer.invoke(
     'mixtape:update-grid-definition',
     toIpcCloneablePayload({
       filePath,
       beatGridMap,
+      ...(timeBasisOffsetMs !== undefined ? { timeBasisOffsetMs } : {}),
       enqueueAnalysis: !rebuildWaveform,
       rebuildWaveform
     })

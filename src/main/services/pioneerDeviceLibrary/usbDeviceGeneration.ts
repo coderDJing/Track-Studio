@@ -158,6 +158,39 @@ const extRow = (kind: number, id: number, offsets: number[]) =>
     [words(kind, 0, 0, 0, 0, 0, id), bytesOf(3, ...offsets), Buffer.alloc(offsets.length, 3)],
     12
   )
+const extensionTrack = (id: number) => extRow(0x6e0, id, [33, 34, 35, 36])
+
+// Only accept the exact, empty track-extension layout emitted below, with
+// one row per original track. Unknown payloads may carry player metadata.
+export function checkExtensionTracks(db: UsbPdbContainer, originalIds: readonly number[]) {
+  const rows = db.rows(6)
+  if (!rows.length) return rows
+  const remaining = new Set(originalIds)
+  for (const row of rows) {
+    const id = db.u32(row, 24)
+    const record = extensionTrack(id)
+    if (
+      !remaining.delete(id) ||
+      row.end - row.offset !== record.length ||
+      (db.u32(row, 0) & 0x1fffff) !== record.readUInt32LE(0) ||
+      !record.subarray(4).every((value, index) => db.u8(row, index + 4) === value)
+    )
+      throw new Error('扩展库曲目含未知信息，已停止写入')
+  }
+  if (remaining.size) throw new Error('扩展库曲目与主库不匹配')
+  return rows
+}
+export function appendExtensionTracks(bytes: Buffer, before: UsbCatalog, after: UsbCatalog) {
+  const db = new UsbPdbContainer(bytes)
+  const original = before.content.map((row) => n(row, 'content_id'))
+  if (!checkExtensionTracks(db, original).length) return bytes
+  const known = new Set(original)
+  const ids = after.content.map((row) => n(row, 'content_id'))
+  for (const id of ids) if (!known.has(id)) db.appendRow(6, extensionTrack(id), true)
+  const result = db.toBuffer()
+  checkExtensionTracks(new UsbPdbContainer(result), ids)
+  return result
+}
 export function generateDeviceExtension(c: UsbCatalog) {
   const db = seed(true)
   for (const r of c.myTag) {
@@ -178,8 +211,7 @@ export function generateDeviceExtension(c: UsbCatalog) {
   }
   for (const r of c.myTag_content)
     db.appendRow(4, words(0, n(r, 'content_id'), n(r, 'myTag_id'), 3))
-  for (const r of c.content)
-    db.appendRow(6, extRow(0x6e0, n(r, 'content_id'), [33, 34, 35, 36]), true)
+  for (const r of c.content) db.appendRow(6, extensionTrack(n(r, 'content_id')), true)
   const owner = n(c.property[0], 'myTagMasterDBID')
   if (owner) db.appendRow(7, extRow(0x700, owner, [34, 35, 36, 37, 38]), true)
   return db.toBuffer()

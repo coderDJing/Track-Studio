@@ -38,7 +38,12 @@ import {
   readUsbMpegCueIndex,
   type UsbMpegCueLocator
 } from './usbMpegCueLocator'
-import { planUsbWrite, usbPathKey, type UsbSnapshotMap } from './usbWritePlan'
+import {
+  planCleanupUnassigned,
+  planUsbWrite,
+  usbPathKey,
+  type UsbSnapshotMap
+} from './usbWritePlan'
 import {
   assertUsbFileContainment,
   commitUsbFiles,
@@ -86,7 +91,7 @@ const rootRevisions = new Map<string, number>()
 const execFileAsync = promisify(execFile)
 const keyOfRoot = (root: string) => realpathSync(root).toLowerCase()
 
-const cleanupUsbStage = async (stage: string): Promise<void> => {
+export const cleanupUsbStage = async (stage: string): Promise<void> => {
   const resolved = path.resolve(stage)
   if (
     path.dirname(resolved) !== path.resolve(os.tmpdir()) ||
@@ -101,7 +106,7 @@ const cleanupUsbStage = async (stage: string): Promise<void> => {
   }
 }
 
-const assertEditorClosed = async (engine: boolean) => {
+export const assertEditorClosed = async (engine: boolean) => {
   const editor = engine ? 'Engine DJ' : 'rekordbox'
   const message = `请先关闭 ${editor}，再写入 U 盘`
   if (process.platform === 'win32') {
@@ -118,9 +123,8 @@ const assertEditorClosed = async (engine: boolean) => {
   } else throw new Error('U 盘写入仅支持 Windows 和 macOS')
 }
 
-const assertUsbRoot = async (
-  rootPath: string,
-  engine: boolean
+export const readUsbRootIdentity = async (
+  rootPath: string
 ): Promise<{ root: string; deviceIdentity: string }> => {
   if (!path.isAbsolute(rootPath)) throw new Error('U 盘根目录必须为绝对路径')
   const root = await fs.realpath(rootPath)
@@ -132,8 +136,13 @@ const assertUsbRoot = async (
           identity: String((await fs.stat(root)).dev)
         }
   if (!device.eligible || !device.identity) throw new Error('写入目标必须是已检测到的 USB 设备')
-  await assertEditorClosed(engine)
   return { root, deviceIdentity: device.identity }
+}
+
+export const assertUsbRoot = async (rootPath: string, engine: boolean) => {
+  const drive = await readUsbRootIdentity(rootPath)
+  await assertEditorClosed(engine)
+  return drive
 }
 
 const validateRequest = (request: PioneerUsbWriteRequest) => {
@@ -461,7 +470,8 @@ export const prepareUsbWriteFiles = async (
   request: PioneerUsbWriteRequest,
   owner = 0,
   resolveOperation?: UsbWriteOperationResolver,
-  engineSong?: EngineSongChange
+  engineSong?: EngineSongChange,
+  cleanupPaths?: ReadonlySet<string>
 ): Promise<PreparedWrite> => {
   validateRequest(request)
   if (request.libraryType !== 'engineLibrary') await usbRecovery()?.guard(root)
@@ -540,7 +550,8 @@ export const prepareUsbWriteFiles = async (
     }
     const selected = snapshots[request.libraryType]
     if (!selected) throw new Error('所选曲库不存在')
-    const active: UsbSnapshotMap = unified ? snapshots : { [request.libraryType]: selected }
+    const active: UsbSnapshotMap =
+      unified || cleanupPaths ? snapshots : { [request.libraryType]: selected }
     const action = request.operation
     if (action.kind === 'shift-grid' || action.kind === 'set-cues') {
       const track = selected.tracks.find((t) => t.id === action.trackId)
@@ -571,7 +582,9 @@ export const prepareUsbWriteFiles = async (
         }
       }
     }
-    const mutations = planUsbWrite(active, request.libraryType, request.operation, unified)
+    const mutations = cleanupPaths
+      ? planCleanupUnassigned(active, cleanupPaths)
+      : planUsbWrite(active, request.libraryType, request.operation, unified)
     if (action.kind === 'set-key') {
       const pdbKeys = pdb && mutations.deviceLibrary ? pdb.readKeys() : undefined
       const oneKeys = mutations.oneLibrary ? readUsbOneLibraryKeys(stagedOneLibrary) : undefined
@@ -617,7 +630,11 @@ export const prepareUsbWriteFiles = async (
       if (mutations.deviceLibrary.deleteTrackIds.length && expected.get(extPath)) {
         await addReplacement(
           extPath,
-          pruneUsbPdbExtTracks(await fs.readFile(extPath), mutations.deviceLibrary.deleteTrackIds)
+          pruneUsbPdbExtTracks(
+            await fs.readFile(extPath),
+            mutations.deviceLibrary.deleteTrackIds,
+            cleanupPaths ? snapshots.deviceLibrary?.tracks.map((track) => track.id) : undefined
+          )
         )
       }
     }
@@ -717,13 +734,17 @@ export const prepareUsbWriteFiles = async (
         }
       }
     }
-    const deletion = await deleteCandidates(
-      root,
-      removed,
-      retained,
-      Object.values(snapshots).flatMap((snapshot) => snapshot?.protectedArtworkPaths || []),
-      remember
-    )
+    // Space cleanup deletes only explicitly selected files, after publishing
+    // both catalogs. Never stage, copy or fingerprint the audio here.
+    const deletion = cleanupPaths
+      ? { files: [] as string[], preserved: 0 }
+      : await deleteCandidates(
+          root,
+          removed,
+          retained,
+          Object.values(snapshots).flatMap((snapshot) => snapshot?.protectedArtworkPaths || []),
+          remember
+        )
     const deletions = [...deletion.files, ...(await finalize(replacements))]
     return await finish(replacements, deletions, {
       libraries: Object.keys(active) as PioneerUsbLibraryType[],

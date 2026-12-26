@@ -792,6 +792,7 @@ export function registerMixtapeHandlers() {
       payload: {
         filePath?: string
         beatGridMap?: SongBeatGridMapV2 | null
+        timeBasisOffsetMs?: number
         enqueueAnalysis?: boolean
         rebuildWaveform?: boolean
       }
@@ -804,11 +805,19 @@ export function registerMixtapeHandlers() {
       if (!filePath || !hasBeatGridMapInput) {
         return { updated: 0 }
       }
+      // USB copies keep native PQTZ positions. The player applies the offset to source-time Cues.
+      const offset = payload.timeBasisOffsetMs
+      const hasCopiedOffset =
+        nextBeatGridMap?.source === 'rekordbox' &&
+        typeof offset === 'number' &&
+        Number.isFinite(offset) &&
+        offset >= 0
       await persistAndBroadcastSharedGridBatch(
         [
           {
             filePath,
             beatGridMap: nextBeatGridMap ?? null,
+            ...(hasCopiedOffset ? { timeBasisOffsetMs: offset } : {}),
             beatGridAlgorithmVersion: CURRENT_BEAT_GRID_ALGORITHM_VERSION
           }
         ],

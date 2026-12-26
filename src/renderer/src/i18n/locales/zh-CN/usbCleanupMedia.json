@@ -1,0 +1,24 @@
+{
+  "usbCleanupMedia": {
+    "select": "请先勾选音频文件",
+    "onlyAssigned": "请选择同一曲库的未归类曲目，或仅选择带可恢复分析数据的孤立音频。",
+    "keepOriginal": "整理已勾选的 {count} 首音频，保留 U 盘原文件。",
+    "chooseTrack": "双击曲目试听",
+    "seek": "点击波形从此处试听",
+    "noWaveform": "无法载入波形，仍可点击此处尝试试听。",
+    "unavailable": "暂无波形",
+    "playFailed": "试听失败，请检查文件与设备。",
+    "count": "{count} 首",
+    "add": "加入 U 盘歌单",
+    "addToSet": "加入 SET",
+    "recover": "找回到新歌单",
+    "existing": "已有歌单",
+    "search": "搜索 U 盘歌单",
+    "noMatches": "没有匹配的歌单",
+    "stale": "曲目已发生变化，请重新扫描后再操作。",
+    "copied": "已复制 {count} 首曲目，保留了 U 盘原文件。",
+    "partial": "已复制 {copied} / {total} 首曲目。请检查目标歌单和剩余空间，U 盘原文件已保留。",
+    "metadataFailed": "已复制 {count} 首曲目，部分 Cue、拍网或分析数据未能写入。请在目标歌单中核对。",
+    "failed": "整理曲目失败"
+  }
+}

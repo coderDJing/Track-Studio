@@ -190,7 +190,7 @@ export function resolveUsbResidentContextByFilePath(
   return bestRoot ? buildUsbResidentContext(bestRoot, resolvedFile) : null
 }
 
-const parseManifestEntries = (raw: string): Map<string, UsbResidentManifestEntry> => {
+export const parseManifestEntries = (raw: string): Map<string, UsbResidentManifestEntry> => {
   const map = new Map<string, UsbResidentManifestEntry>()
   const parsed = JSON.parse(raw) as Partial<UsbResidentManifestFile>
   if (
@@ -358,6 +358,19 @@ const enqueueRootWrite = <T>(state: RootMemoryState, task: () => Promise<T>): Pr
     () => undefined
   )
   return next
+}
+
+/** Serialize a selective disk edit with pending analysis writes. */
+export function withUsbManifestCleanup<T>(root: string, edit: () => Promise<T>): Promise<T> {
+  const state = getOrCreateRootState(root)
+  return enqueueRootWrite(state, async () => {
+    if (state.dirty) throw new Error('分析缓存正在更新，请稍后重新扫描')
+    try {
+      return await edit()
+    } finally {
+      state.loaded = false
+    }
+  })
 }
 
 const scheduleManifestFlush = (state: RootMemoryState) => {

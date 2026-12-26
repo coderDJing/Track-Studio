@@ -600,6 +600,9 @@ describe('rekordbox USB menu', () => {
         menuName: 'pioneerUsb.manage',
         labelKey: 'pioneerUsb.' + label
       })
+      expect(menu.mock.lastCall?.[0].menuArr.flat()).toContainEqual(
+        expect.objectContaining({ menuName: 'usbCleanup.title' })
+      )
     }
   })
 
@@ -615,6 +618,9 @@ describe('rekordbox USB menu', () => {
     )
     expect(menu.mock.lastCall?.[0].menuArr.flat()).not.toContainEqual(
       expect.objectContaining({ menuName: 'pioneerUsb.manage' })
+    )
+    expect(menu.mock.lastCall?.[0].menuArr.flat()).not.toContainEqual(
+      expect.objectContaining({ menuName: 'usbCleanup.title' })
     )
   })
 })

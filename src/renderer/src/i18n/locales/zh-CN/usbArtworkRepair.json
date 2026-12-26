@@ -1,0 +1,30 @@
+{
+  "usbArtworkRepair": {
+    "title": "修复封面",
+    "hint": "清理会保留这些项目。可单独修复缺失的封面。",
+    "groups": "缺少封面 · {count} 组",
+    "instructions": "先预览，再手动勾选。仅补齐缺失的 JPEG，不覆盖已有文件，不修改音频或曲库。",
+    "search": "搜索歌名、艺术家或路径",
+    "chooseFirst": "请勾选要修复的封面",
+    "loading": "正在读取封面",
+    "previewFailed": "读取封面失败",
+    "missing": "没有可用的内嵌封面，请选择本地图片。",
+    "invalid": "无法使用这张图片，请选择其他图片。",
+    "conflict": "共用封面的曲目内嵌图片不同，请手动选择。",
+    "embedded": "音频内嵌封面",
+    "file": "本地图片",
+    "fileTypes": "本地 JPEG 或 PNG",
+    "chooseImage": "选择图片",
+    "shared": "这张图片将用于全部 {count} 首关联曲目。",
+    "targets": "将新建 {count} 个文件",
+    "missingPaths": "缺失的封面路径 · {count} 项",
+    "summary": "已选 {count} 组封面 · 将新建 {files} 个文件",
+    "back": "返回",
+    "confirm": "确认修复",
+    "writing": "正在写入封面",
+    "checking": "正在复查封面",
+    "failed": "修复未完成，请核对复查结果",
+    "done": "已修复并复查 {count} 组封面，共新建 {files} 个文件",
+    "notVerified": "未能确认所有封面均已修复，请重新扫描。"
+  }
+}

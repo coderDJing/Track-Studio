@@ -113,6 +113,9 @@ export function patchDeviceCatalog(bytes: Buffer, before: UsbCatalog, after: Usb
   }
   const tracks = catalogIndex(after.content, 'content_id')
   const previousTracks = catalogIndex(before.content, 'content_id')
+  // Cleanup can reconnect existing audio to its original ANLZ bundle.
+  // Append after walking existing rows so their physical offsets stay valid.
+  const additions = [...tracks].filter(([id]) => !previousTracks.has(id))
   for (const row of db.rows(0)) {
     const track = tracks.get(db.u32(row, 0x48))
     if (!track) throw new Error('更新时曲目编号发生变化')
@@ -137,6 +140,10 @@ export function patchDeviceCatalog(bytes: Buffer, before: UsbCatalog, after: Usb
       db.deleteRow(row)
       db.appendRow(0, record, true)
     }
+  }
+  if (additions.length) {
+    for (const [, row] of additions) db.appendRow(0, deviceTrackRecord(row), true)
+    for (const row of db.rows(19)) db.patchU32(row, 4, tracks.size)
   }
   return db.toBuffer()
 }

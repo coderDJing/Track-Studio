@@ -16,6 +16,7 @@ import {
   EXTERNAL_COLLECTION_PLAYLIST_ID
 } from '@shared/djLibraryCollection'
 import { openUsbSync } from './openUsbSync'
+import { openUsbCleanup } from './usbCleanup/openUsbCleanup'
 import {
   buildSourceBusyMenuItem,
   clearPioneerDriveFrkbAnalysis,
@@ -195,6 +196,8 @@ export function useRekordboxSourceMenuActions(params: UseRekordboxSourceMenuActi
     )
     if (result === 'cancel') return
     if (result.menuName === 'pioneerUsb.manage') return openUsbSync(item, refreshPioneerDriveIcons)
+    if (result.menuName === 'usbCleanup.title')
+      return openUsbCleanup(item, refreshPioneerDriveIcons)
     if (result.menuName === 'pioneer.viewHistory') {
       await openPioneerDriveHistory(runtime, item, () => loadPioneerDriveTreeForMenu(item))
       return

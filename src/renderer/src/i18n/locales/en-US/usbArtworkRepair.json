@@ -1,0 +1,30 @@
+{
+  "usbArtworkRepair": {
+    "title": "Repair artwork",
+    "hint": "Cleanup leaves these items untouched. Missing artwork can be repaired separately.",
+    "groups": "Missing artwork × {count}",
+    "instructions": "Preview and select the artwork to restore. Only missing JPEGs will be created. Existing files, audio and libraries stay unchanged.",
+    "search": "Search title, artist or path",
+    "chooseFirst": "Select the artwork to repair",
+    "loading": "Loading artwork",
+    "previewFailed": "Unable to read artwork",
+    "missing": "No usable embedded artwork. Choose a local image.",
+    "invalid": "This image cannot be used. Choose a different image.",
+    "conflict": "These tracks contain different images. Choose one for all linked tracks.",
+    "embedded": "Embedded artwork",
+    "file": "Local image",
+    "fileTypes": "Local JPEG or PNG",
+    "chooseImage": "Choose image",
+    "shared": "All {count} linked tracks will use this artwork.",
+    "targets": "Files to create × {count}",
+    "missingPaths": "Missing artwork paths × {count}",
+    "summary": "Selected covers × {count} · Files to create × {files}",
+    "back": "Back",
+    "confirm": "Confirm repair",
+    "writing": "Writing artwork",
+    "checking": "Checking repaired artwork",
+    "failed": "Repair incomplete. Review the new scan.",
+    "done": "Artwork repaired and verified × {count} · Files created × {files}",
+    "notVerified": "Could not verify all repairs. Scan the drive again."
+  }
+}

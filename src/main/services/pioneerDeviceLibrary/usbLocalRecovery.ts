@@ -99,6 +99,10 @@ export class UsbRecoveryStore {
   }
 
   constructor(private readonly storage: string) {}
+  /** Completed operations are local, never part of free space on the stick. */
+  cleanupDirectory(uuid: string) {
+    return this.directory(uuid)
+  }
   private directory(uuid: string) {
     return path.join(this.storage, hash(uuid))
   }

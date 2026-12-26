@@ -1,0 +1,24 @@
+{
+  "usbCleanupMedia": {
+    "select": "Select audio files first.",
+    "onlyAssigned": "Select unassigned tracks from the same library or only unlisted audio with recoverable analysis data.",
+    "keepOriginal": "Organize all {count} selected tracks. Keep the original files on the USB drive.",
+    "chooseTrack": "Double-click a track to listen",
+    "seek": "Click the waveform to listen from this point.",
+    "noWaveform": "Waveform unavailable. Click here to try playing the track.",
+    "unavailable": "No waveform",
+    "playFailed": "Playback failed. Check the file and drive.",
+    "count": "{count} tracks",
+    "add": "Add to USB playlist",
+    "addToSet": "Add to SET",
+    "recover": "Recover to new playlist",
+    "existing": "Existing playlist",
+    "search": "Search USB playlists",
+    "noMatches": "No matching playlist",
+    "stale": "The tracks have changed. Scan again to continue.",
+    "copied": "Copied {count} tracks. The original files remain on the USB drive.",
+    "partial": "Copied {copied} of {total} tracks. Check the destination playlist and free space. The original files remain on the USB drive.",
+    "metadataFailed": "Copied {count} tracks. Some cues, beat grids or analysis data could not be saved. Check the destination playlist.",
+    "failed": "Could not organize tracks"
+  }
+}
