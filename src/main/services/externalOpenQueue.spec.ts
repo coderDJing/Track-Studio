@@ -2,6 +2,7 @@ import path from 'node:path'
 import type { WebContents } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
+  hasPendingExternalAudioFiles,
   markExternalOpenRendererNotReady,
   markExternalOpenRendererReady,
   queueExternalAudioFiles
@@ -42,6 +43,7 @@ it('retains a failed delivery until the next renderer is ready', () => {
   markExternalOpenRendererReady()
   queueExternalAudioFiles(['one.wav'])
   vi.runAllTimers()
+  expect(hasPendingExternalAudioFiles()).toBe(true)
   queueExternalAudioFiles(['one.wav', 'two.wav'])
   vi.runAllTimers()
   markExternalOpenRendererReady()
@@ -49,6 +51,22 @@ it('retains a failed delivery until the next renderer is ready', () => {
   expect(contents.send).toHaveBeenLastCalledWith('external-open/imported', {
     paths: [path.resolve('one.wav'), path.resolve('two.wav')]
   })
+  expect(hasPendingExternalAudioFiles()).toBe(false)
+})
+
+it('keeps a Finder selection pending from the first event until the renderer receives it', () => {
+  queueExternalAudioFiles(['unrelated.txt'])
+  expect(hasPendingExternalAudioFiles()).toBe(false)
+  queueExternalAudioFiles(['one.wav'])
+  expect(hasPendingExternalAudioFiles()).toBe(true)
+  queueExternalAudioFiles(['two.wav', 'one.wav'])
+  vi.runAllTimers()
+  expect(hasPendingExternalAudioFiles()).toBe(true)
+  markExternalOpenRendererReady()
+  expect(contents.send).toHaveBeenCalledExactlyOnceWith('external-open/imported', {
+    paths: [path.resolve('one.wav'), path.resolve('two.wav')]
+  })
+  expect(hasPendingExternalAudioFiles()).toBe(false)
 })
 
 it('groups per-file OS notifications in arrival order and separates a later open', () => {

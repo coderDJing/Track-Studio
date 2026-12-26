@@ -46,6 +46,7 @@ import { PRODUCT_DISPLAY_NAME } from '@shared/productBrand'
 import { loadLayoutConfigSync } from './layoutConfig'
 import { resolveBundledFfmpegPath, ensureExecutableOnMac } from './ffmpeg'
 import {
+  hasPendingExternalAudioFiles,
   markExternalOpenRendererNotReady,
   markExternalOpenRendererReady,
   processExternalOpenQueue,
@@ -594,8 +595,7 @@ app.whenReady().then(async () => {
     }
     return
   }
-  // 旧版包名 FRKB.app 升级后先退出并由后台脚本改名为 Track Studio.app，再重新启动。
-  if (beginMacBundleRenameMigrationIfNeeded()) {
+  if (beginMacBundleRenameMigrationIfNeeded(hasPendingExternalAudioFiles())) {
     app.exit(0)
     return
   }

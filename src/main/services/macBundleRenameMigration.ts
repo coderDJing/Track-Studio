@@ -25,18 +25,21 @@ export interface MacBundleRenamePlanOptions {
   isPackaged: boolean
   execPath: string
   args: string[]
+  hasPendingOpenFiles: boolean
   exists: (targetPath: string) => boolean
   isWritableDirectory: (targetPath: string) => boolean
 }
 
 /**
  * 判断当前是否从旧包名 FRKB.app 运行且具备原地改名条件。
- * 只处理正式 macOS 包；带业务参数启动时跳过，避免打断外部打开文件。
+ * Finder 冷启动通过 open-file 事件传文件，argv 可能为空。文件还在内存队列中时，
+ * 推迟到下次普通启动再改名，避免重启丢失本次打开请求。
  */
 export const planMacBundleRename = (
   options: MacBundleRenamePlanOptions
 ): MacBundleRenamePlan | null => {
   if (options.platform !== 'darwin' || !options.isPackaged) return null
+  if (options.hasPendingOpenFiles) return null
   if (options.args.some((arg) => !arg.startsWith('-psn_'))) return null
 
   const sourceBundlePath = resolveMacBundlePathFromExecutable(options.execPath)
@@ -102,7 +105,7 @@ const isWritableDirectory = (targetPath: string): boolean => {
  * 旧版更新到新版后，若仍从 FRKB.app 运行，则退出自身，交由脱离进程把应用包
  * 改名为 Track Studio.app 后重新启动。返回 true 表示调用方应立即退出。
  */
-export const beginMacBundleRenameMigrationIfNeeded = (): boolean => {
+export const beginMacBundleRenameMigrationIfNeeded = (hasPendingOpenFiles: boolean): boolean => {
   if (process.platform !== 'darwin' || !app.isPackaged) return false
   if (process.env[MAC_BUNDLE_MIGRATION_SKIP_ENV] === '1') return false
   const plan = planMacBundleRename({
@@ -110,6 +113,7 @@ export const beginMacBundleRenameMigrationIfNeeded = (): boolean => {
     isPackaged: app.isPackaged,
     execPath: process.execPath,
     args: process.argv.slice(1),
+    hasPendingOpenFiles,
     exists: pathExists,
     isWritableDirectory
   })

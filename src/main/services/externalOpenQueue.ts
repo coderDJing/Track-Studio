@@ -64,6 +64,10 @@ export function markExternalOpenRendererNotReady(): void {
   externalOpenRendererReady = false
 }
 
+export function hasPendingExternalAudioFiles(): boolean {
+  return externalOpenQueue.length > 0
+}
+
 export function markExternalOpenRendererReady(sender?: WebContents): void {
   const wc = getMainWindowWebContents()
   if (!wc) {
@@ -88,7 +92,7 @@ export function queueExternalAudioFiles(paths: string[], directory = process.cwd
 
 export function processExternalOpenQueue(): void {
   const wc = getMainWindowWebContents()
-  if (deliveryTimer || !wc || !externalOpenRendererReady || !externalOpenQueue.length) return
+  if (deliveryTimer || !wc || !externalOpenRendererReady || !hasPendingExternalAudioFiles()) return
   try {
     wc.send('external-open/imported', { paths: [...externalOpenQueue] })
     externalOpenQueue.length = 0

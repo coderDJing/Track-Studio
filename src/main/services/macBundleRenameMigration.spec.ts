@@ -19,6 +19,15 @@ vi.mock('../log', () => ({
 
 const legacyExecPath = '/Applications/FRKB.app/Contents/MacOS/Track Studio'
 const brandedExecPath = '/Applications/Track Studio.app/Contents/MacOS/Track Studio'
+const legacyLaunch = {
+  platform: 'darwin' as const,
+  isPackaged: true,
+  execPath: legacyExecPath,
+  args: [],
+  hasPendingOpenFiles: false,
+  exists: () => false,
+  isWritableDirectory: () => true
+}
 
 describe('macBundleRenameMigration', () => {
   it('resolves bundle root from executable path', () => {
@@ -26,14 +35,7 @@ describe('macBundleRenameMigration', () => {
   })
 
   it('renames legacy FRKB.app when target does not exist and parent is writable', () => {
-    const plan = planMacBundleRename({
-      platform: 'darwin',
-      isPackaged: true,
-      execPath: legacyExecPath,
-      args: [],
-      exists: () => false,
-      isWritableDirectory: () => true
-    })
+    const plan = planMacBundleRename(legacyLaunch)
     expect(plan).toEqual({
       sourceBundlePath: '/Applications/FRKB.app',
       targetBundlePath: `/Applications/${MAC_BRANDED_BUNDLE_NAME}`
@@ -42,55 +44,36 @@ describe('macBundleRenameMigration', () => {
 
   it('skips when target bundle already exists', () => {
     const plan = planMacBundleRename({
-      platform: 'darwin',
-      isPackaged: true,
-      execPath: legacyExecPath,
-      args: [],
-      exists: (target) => target.endsWith(MAC_BRANDED_BUNDLE_NAME),
-      isWritableDirectory: () => true
+      ...legacyLaunch,
+      exists: (target) => target.endsWith(MAC_BRANDED_BUNDLE_NAME)
     })
     expect(plan).toBeNull()
   })
 
   it('skips when launched with external arguments', () => {
     const plan = planMacBundleRename({
-      platform: 'darwin',
-      isPackaged: true,
-      execPath: legacyExecPath,
-      args: ['/Users/demo/song.mp3'],
-      exists: () => false,
-      isWritableDirectory: () => true
+      ...legacyLaunch,
+      args: ['/Users/demo/song.mp3']
     })
     expect(plan).toBeNull()
   })
 
-  it('allows macOS process serial number argument', () => {
-    const plan = planMacBundleRename({
-      platform: 'darwin',
-      isPackaged: true,
-      execPath: legacyExecPath,
-      args: ['-psn_0_12345'],
-      exists: () => false,
-      isWritableDirectory: () => true
-    })
-    expect(plan).not.toBeNull()
-  })
+  it.each([{ args: [] }, { args: ['-psn_0_12345'] }])(
+    'defers a Finder open-file launch with argv $args until an ordinary launch',
+    ({ args }) => {
+      const launch = { ...legacyLaunch, args }
+      expect(planMacBundleRename({ ...launch, hasPendingOpenFiles: true })).toBeNull()
+      expect(planMacBundleRename(launch)).not.toBeNull()
+    }
+  )
 
   it('skips non-mac, non-packaged, read-only volume and unwritable parent', () => {
-    const base = {
-      platform: 'darwin' as NodeJS.Platform,
-      isPackaged: true,
-      execPath: legacyExecPath,
-      args: [],
-      exists: () => false,
-      isWritableDirectory: () => true
-    }
-    expect(planMacBundleRename({ ...base, platform: 'win32' })).toBeNull()
-    expect(planMacBundleRename({ ...base, isPackaged: false })).toBeNull()
-    expect(planMacBundleRename({ ...base, isWritableDirectory: () => false })).toBeNull()
+    expect(planMacBundleRename({ ...legacyLaunch, platform: 'win32' })).toBeNull()
+    expect(planMacBundleRename({ ...legacyLaunch, isPackaged: false })).toBeNull()
+    expect(planMacBundleRename({ ...legacyLaunch, isWritableDirectory: () => false })).toBeNull()
     expect(
       planMacBundleRename({
-        ...base,
+        ...legacyLaunch,
         execPath: `/Volumes/Track Studio/${MAC_LEGACY_BUNDLE_NAME}/Contents/MacOS/Track Studio`
       })
     ).toBeNull()

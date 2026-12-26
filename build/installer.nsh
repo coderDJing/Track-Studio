@@ -11,42 +11,38 @@
 !define TRACK_STUDIO_INSTALLER_UI "${__FILEDIR__}\..\dist\installer-ui\TrackStudioInstallerUi.exe"
 !define TRACK_STUDIO_UNINSTALLER_FILENAME "Uninstall Track Studio.exe"
 
-; “打开方式”注册只写 Applications\FRKB.exe 与 SupportedTypes / OpenWithProgids，
-; 不写 Software\Classes\.<ext> 默认 ProgID，避免覆盖用户原有默认程序。
-; 同时清理旧版 electron-builder fileAssociations 写入的默认值。
+; 旧安装器曾把这两个 ProgID 写入机器级扩展名默认值。用户也可能在
+; “始终使用”中主动选过它们，因此要保留打开命令，不能改写个人关联。
 !define TRACK_STUDIO_LEGACY_PROGID_NEW "Track Studio Audio"
 !define TRACK_STUDIO_LEGACY_PROGID_OLD "FRKB Audio"
 
 !macro TrackStudioRegisterOpenWithType EXT
-  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe\SupportedTypes" ".${EXT}" ""
-  ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\.${EXT}" ""
-  StrCmp $R0 "${TRACK_STUDIO_LEGACY_PROGID_NEW}" 0 track_studio_keep_legacy_new_${EXT}
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" ""
-track_studio_keep_legacy_new_${EXT}:
-  StrCmp $R0 "${TRACK_STUDIO_LEGACY_PROGID_OLD}" 0 track_studio_keep_legacy_old_${EXT}
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" ""
-track_studio_keep_legacy_old_${EXT}:
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "${TRACK_STUDIO_LEGACY_PROGID_NEW}"
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "${TRACK_STUDIO_LEGACY_PROGID_OLD}"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}\SupportedTypes" ".${EXT}" ""
+  ; 仅清理旧版 perMachine 安装留下的默认值，其他播放器的关联保持原样。
+  ReadRegStr $R0 HKLM "Software\Classes\.${EXT}" ""
+  ${If} $R0 == "${TRACK_STUDIO_LEGACY_PROGID_NEW}"
+  ${OrIf} $R0 == "${TRACK_STUDIO_LEGACY_PROGID_OLD}"
+    DeleteRegValue HKLM "Software\Classes\.${EXT}" ""
+  ${EndIf}
+  DeleteRegValue HKLM "Software\Classes\.${EXT}\OpenWithProgids" "${TRACK_STUDIO_LEGACY_PROGID_NEW}"
+  DeleteRegValue HKLM "Software\Classes\.${EXT}\OpenWithProgids" "${TRACK_STUDIO_LEGACY_PROGID_OLD}"
 !macroend
 
-!macro TrackStudioCleanupOpenWithType EXT
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe\SupportedTypes" ".${EXT}"
-  ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\.${EXT}" ""
-  StrCmp $R0 "${TRACK_STUDIO_LEGACY_PROGID_NEW}" 0 track_studio_cleanup_keep_new_${EXT}
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" ""
-track_studio_cleanup_keep_new_${EXT}:
-  StrCmp $R0 "${TRACK_STUDIO_LEGACY_PROGID_OLD}" 0 track_studio_cleanup_keep_old_${EXT}
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" ""
-track_studio_cleanup_keep_old_${EXT}:
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "${TRACK_STUDIO_LEGACY_PROGID_NEW}"
-  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}\OpenWithProgids" "${TRACK_STUDIO_LEGACY_PROGID_OLD}"
+!macro TrackStudioRegisterOpenCommand KEY
+  WriteRegStr SHELL_CONTEXT "Software\Classes\${KEY}\DefaultIcon" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME},0"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\${KEY}\shell\open\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+!macroend
+
+!macro TrackStudioRegisterLegacyProgID PROGID
+  WriteRegStr SHELL_CONTEXT "Software\Classes\${PROGID}" "" "Track Studio Audio"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\${PROGID}\shell" "" "open"
+  !insertmacro TrackStudioRegisterOpenCommand "${PROGID}"
 !macroend
 
 !macro TrackStudioRegisterOpenWith
-  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe" "FriendlyAppName" "Track Studio"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe\DefaultIcon" "" "$INSTDIR\FRKB.exe,0"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe\shell\open\command" "" '"$INSTDIR\FRKB.exe" "%1"'
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}" "FriendlyAppName" "Track Studio"
+  !insertmacro TrackStudioRegisterOpenCommand "Applications\${APP_EXECUTABLE_FILENAME}"
+  Push $R0
   !insertmacro TrackStudioRegisterOpenWithType "mp3"
   !insertmacro TrackStudioRegisterOpenWithType "wav"
   !insertmacro TrackStudioRegisterOpenWithType "flac"
@@ -66,31 +62,16 @@ track_studio_cleanup_keep_old_${EXT}:
   !insertmacro TrackStudioRegisterOpenWithType "tak"
   !insertmacro TrackStudioRegisterOpenWithType "tta"
   !insertmacro TrackStudioRegisterOpenWithType "wv"
-  DeleteRegKey SHELL_CONTEXT "Software\Classes\${TRACK_STUDIO_LEGACY_PROGID_NEW}"
-  DeleteRegKey SHELL_CONTEXT "Software\Classes\${TRACK_STUDIO_LEGACY_PROGID_OLD}"
+  Pop $R0
+  ; 覆盖安装时旧卸载器可能已删除 ProgID。重建命令也能让未登录用户的选择继续生效。
+  !insertmacro TrackStudioRegisterLegacyProgID "${TRACK_STUDIO_LEGACY_PROGID_NEW}"
+  !insertmacro TrackStudioRegisterLegacyProgID "${TRACK_STUDIO_LEGACY_PROGID_OLD}"
+  ; SHCNE_ASSOCCHANGED 必须在所有关联写入之后发送，创建快捷方式时的通知早于此处。
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0) v'
 !macroend
 
 !macro TrackStudioCleanupOpenWith
-  !insertmacro TrackStudioCleanupOpenWithType "mp3"
-  !insertmacro TrackStudioCleanupOpenWithType "wav"
-  !insertmacro TrackStudioCleanupOpenWithType "flac"
-  !insertmacro TrackStudioCleanupOpenWithType "aif"
-  !insertmacro TrackStudioCleanupOpenWithType "aiff"
-  !insertmacro TrackStudioCleanupOpenWithType "ogg"
-  !insertmacro TrackStudioCleanupOpenWithType "opus"
-  !insertmacro TrackStudioCleanupOpenWithType "aac"
-  !insertmacro TrackStudioCleanupOpenWithType "m4a"
-  !insertmacro TrackStudioCleanupOpenWithType "mp4"
-  !insertmacro TrackStudioCleanupOpenWithType "wma"
-  !insertmacro TrackStudioCleanupOpenWithType "ac3"
-  !insertmacro TrackStudioCleanupOpenWithType "dts"
-  !insertmacro TrackStudioCleanupOpenWithType "mka"
-  !insertmacro TrackStudioCleanupOpenWithType "webm"
-  !insertmacro TrackStudioCleanupOpenWithType "ape"
-  !insertmacro TrackStudioCleanupOpenWithType "tak"
-  !insertmacro TrackStudioCleanupOpenWithType "tta"
-  !insertmacro TrackStudioCleanupOpenWithType "wv"
-  DeleteRegKey SHELL_CONTEXT "Software\Classes\Applications\FRKB.exe"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}"
   DeleteRegKey SHELL_CONTEXT "Software\Classes\${TRACK_STUDIO_LEGACY_PROGID_NEW}"
   DeleteRegKey SHELL_CONTEXT "Software\Classes\${TRACK_STUDIO_LEGACY_PROGID_OLD}"
 !macroend
@@ -666,7 +647,9 @@ done_users:
 !macroend
 
 !macro customUnInstall
-  !insertmacro TrackStudioCleanupOpenWith
+  ${IfNot} ${isUpdated}
+    !insertmacro TrackStudioCleanupOpenWith
+  ${EndIf}
   !insertmacro FrkbDeleteMenusForRoot HKCU "Software\Classes" hkcu
   !insertmacro FrkbDeleteMenusAllUsers
 !macroend
