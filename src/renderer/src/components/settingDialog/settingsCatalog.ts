@@ -230,13 +230,34 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     id: 'fastForwardTime',
     page: 'player',
     labelKey: 'player.fastForwardTime',
-    aliases: ['快进', '前进秒数', 'fast forward']
+    aliases: [
+      '快进',
+      '快进时长',
+      '前进秒数',
+      '按小节快进',
+      '小节跳转',
+      'fast forward',
+      'forward time',
+      'beat jump',
+      'bars'
+    ]
   },
   {
     id: 'fastBackwardTime',
     page: 'player',
     labelKey: 'player.fastBackwardTime',
-    aliases: ['快退', '后退秒数', 'rewind', 'fast backward']
+    aliases: [
+      '快退',
+      '快退时长',
+      '后退秒数',
+      '按小节快退',
+      '小节跳转',
+      'rewind',
+      'rewind time',
+      'fast backward',
+      'beat jump',
+      'bars'
+    ]
   },
   {
     id: 'waveformMode',

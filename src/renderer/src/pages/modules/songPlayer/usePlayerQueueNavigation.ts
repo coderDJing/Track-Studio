@@ -6,6 +6,9 @@ import {
   isNeteasePendingSetSong
 } from '@renderer/utils/neteaseLocalFiles'
 import emitter from '@renderer/utils/mitt'
+import { t } from '@renderer/utils/translate'
+import { resolvePlaybackBarJumpSeconds } from '@shared/playbackBarJump'
+import { resolvePlaybackSeekStep } from '@shared/playbackSeek'
 import { prepareCloudTransition } from '@renderer/utils/icloudPlayback'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
@@ -25,44 +28,42 @@ export function usePlayerQueueNavigation({
   isInternalSongChange: Ref<boolean>
   requestLoadSong: (path: string) => void
 }) {
-  const fastForward = () => {
+  const seekByStep = (direction: -1 | 1) => {
     const player = audioPlayer.value
-    if (!player) return
+    if (!player || runtime.isSwitchingSong || !runtime.playerReady) return
 
-    if (runtime.isSwitchingSong || !runtime.playerReady) {
+    const step = resolvePlaybackSeekStep(runtime.setting, direction)
+    const duration = player.getDuration()
+    // 秒数快退只依赖当前进度，流媒体尚未提供总时长时仍可使用。
+    if ((direction > 0 || step.unit === 'bars') && (!Number.isFinite(duration) || duration <= 0))
+      return
+    const current = player.getCurrentTime()
+    const delta = direction * step.value
+    const target =
+      step.unit === 'bars'
+        ? resolvePlaybackBarJumpSeconds(runtime.playingData.playingSong, current, delta, duration)
+        : Math.max(0, current + delta)
+    if (target === undefined) {
+      if (runtime.miniPlayerSession.open) emitter.emit('player/barJumpUnavailable')
+      else emitter.emit('songsArea/clipboardHint', { message: t('player.barJumpUnavailable') })
       return
     }
-
-    const duration = player.getDuration()
-    if (!duration || Number.isNaN(duration)) return
-
-    const skipAmount = runtime.setting.fastForwardTime
-
-    const endTime = duration
-    const currentTime = player.getCurrentTime()
-    const targetTime = currentTime + skipAmount
-
-    const epsilon = 0.01
-
-    if (targetTime >= endTime - epsilon) {
+    if (direction > 0 && target >= duration - 0.01) {
       if (runtime.setting.autoPlayNextSong && findAdjacentSong(1)) {
         runtime.playerReady = false
         runtime.isSwitchingSong = true
         nextSong()
       } else {
-        player.seek(endTime, true)
+        player.seek(duration, true)
         player.pause()
       }
       return
     }
-
-    player.skip(skipAmount, true)
+    player.seek(target, true)
   }
 
-  const fastBackward = () => {
-    if (runtime.isSwitchingSong || !runtime.playerReady) return
-    audioPlayer.value?.skip(runtime.setting.fastBackwardTime, true)
-  }
+  const fastForward = () => seekByStep(1)
+  const fastBackward = () => seekByStep(-1)
 
   const findAdjacentSong = (direction: 1 | -1) =>
     adjacentPlayableSong(

@@ -2,6 +2,7 @@ import { ILayoutConfig, ISettingConfig } from 'src/types/globals'
 import { defaultLayoutConfig } from './layoutConfigDefaults'
 import { DEFAULT_BROWSER_PLAYER_RIGHT_TRACK_INFO } from '../shared/browserPlayerRightTrackInfo'
 import { DEFAULT_PLAYER_GLOBAL_SHORTCUTS } from '../shared/playerGlobalShortcuts'
+import { DEFAULT_PLAYBACK_SEEK } from '../shared/playbackSeek'
 
 let songFingerprintList: string[] = [] //声音指纹列表（基于音频内容哈希）
 let databaseDir: string = '' //数据库目录
@@ -64,8 +65,7 @@ let settingConfig: ISettingConfig = {
   playbackRangeSectionKinds: ['lift', 'drop'],
   playbackRangeSectionMatchMode: 'all' as const,
   playbackRangeSectionPreRollBars: 0 as const,
-  fastForwardTime: 10,
-  fastBackwardTime: -5,
+  ...DEFAULT_PLAYBACK_SEEK,
   autoScrollToCurrentSong: true,
   enablePlaybackRange: false,
   recentDialogSelectedSongListMaxCount: 10,

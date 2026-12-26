@@ -331,9 +331,23 @@ const handleHostState = (_event: unknown, payload: MiniPlayerHostState) => {
   }
 }
 
+const barJumpHint = ref(false)
+let barJumpHintTimer: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => hostState.value?.playbackTarget,
+  () => {
+    barJumpHint.value = false
+  }
+)
+
 const handlePlayhead = (_event: unknown, payload: MiniPlayerPlayhead) => {
   const next = playbackState.receivePlayhead(hostState.value, payload)
   if (!next) return
+  if (payload.barJumpUnavailable) {
+    barJumpHint.value = true
+    clearTimeout(barJumpHintTimer)
+    barJumpHintTimer = setTimeout(() => (barJumpHint.value = false), 2000)
+  }
   applyVolumeAcknowledgment(next)
   hostState.value = next
   notePlaybackUpdate(next, {
@@ -694,6 +708,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  clearTimeout(barJumpHintTimer)
   window.removeEventListener('focus', handleRendererFocus)
   window.removeEventListener('blur', handleRendererBlur)
   stopFocusSourceAnimation()
@@ -778,6 +793,9 @@ onUnmounted(() => {
         />
       </div>
       <div class="mini-player__waveform">
+        <span v-if="barJumpHint" class="mini-player__jump-hint" role="status">
+          {{ t('player.barJumpUnavailable') }}
+        </span>
         <div id="waveform" ref="waveform" class="canNotDrag" tabindex="0">
           <div id="time">{{ timeText }}</div>
           <div id="duration">{{ durationText }}</div>

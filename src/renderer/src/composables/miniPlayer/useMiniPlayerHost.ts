@@ -216,7 +216,7 @@ export function useMiniPlayerHost(params: {
   const PLAYHEAD_JUMP_THRESHOLD_SEC = 0.35
   let lastPublishedPlayheadSec = -1
 
-  const publishPlayhead = (force = true) => {
+  const publishPlayhead = (force = true, barJumpUnavailable = false) => {
     if (!isMiniPlayerOpen.value) return
     const nowMs = Date.now()
     const currentSec = params.playerCurrentSeconds.value
@@ -231,8 +231,11 @@ export function useMiniPlayerHost(params: {
     }
     lastHostPublishAtMs = nowMs
     lastPublishedPlayheadSec = currentSec
-    window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.playhead, buildPlayhead())
+    const payload = buildPlayhead()
+    if (barJumpUnavailable) payload.barJumpUnavailable = true
+    window.electron.ipcRenderer.send(MINI_PLAYER_CHANNELS.playhead, payload)
   }
+  const showBarJumpHint = () => publishPlayhead(true, true)
 
   const canEnterMiniPlayer = () =>
     params.runtime.mainWindowBrowseMode === 'browser' &&
@@ -561,6 +564,7 @@ export function useMiniPlayerHost(params: {
 
   onMounted(() => {
     emitter.on(MAIN_WINDOW_VOLUME_CHANGED_EVENT, publishPlayhead)
+    emitter.on('player/barJumpUnavailable', showBarJumpHint)
     window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.session, handleSession)
     window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.rendererReady, handleRendererReady)
     window.electron.ipcRenderer.on(MINI_PLAYER_CHANNELS.command, handleCommand)
@@ -568,6 +572,7 @@ export function useMiniPlayerHost(params: {
 
   onUnmounted(() => {
     emitter.off(MAIN_WINDOW_VOLUME_CHANGED_EVENT, publishPlayhead)
+    emitter.off('player/barJumpUnavailable', showBarJumpHint)
     stopHostPlayheadWatch()
     window.electron.ipcRenderer.removeListener(MINI_PLAYER_CHANNELS.session, handleSession)
     window.electron.ipcRenderer.removeListener(

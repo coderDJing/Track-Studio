@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, reactive } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount } from 'vue'
 import BaseSelect from '@renderer/components/BaseSelect.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -15,8 +15,10 @@ import {
   type PlaybackRangeSectionPreRollBars
 } from '@shared/playbackRange'
 import type { SongStructureSectionKind } from '@shared/songStructure'
+import { MAX_PLAYBACK_SEEK_BARS } from '@shared/playbackSeek'
 import { settingDialogContextKey, type SettingDialogContext } from './context'
 import { useAudioOutputDevices } from './useAudioOutputDevices'
+import { usePlaybackSeekSetting } from './usePlaybackSeekSetting'
 import SettingsPage from './SettingsPage.vue'
 import SettingsGroup from './SettingsGroup.vue'
 import SettingRow from './SettingRow.vue'
@@ -27,27 +29,16 @@ if (!ctx) throw new Error('settingDialogContext is missing')
 
 const { runtime, setSetting, registerBeforeLeaveGuard } = ctx
 
-type SeekTimeKey = 'fastForwardTime' | 'fastBackwardTime'
-const seekTimeDraft = reactive<Record<SeekTimeKey, number | string>>({
-  fastForwardTime: runtime.setting.fastForwardTime,
-  fastBackwardTime: runtime.setting.fastBackwardTime
-})
+const seekRows = [
+  usePlaybackSeekSetting(runtime, setSetting, 1),
+  usePlaybackSeekSetting(runtime, setSetting, -1)
+]
+const seekUnitOptions = computed(() => [
+  { value: 'seconds', label: t('player.seconds') },
+  { value: 'bars', label: t('player.bars') }
+])
 
-function commitSeekTime(key: SeekTimeKey) {
-  const draft = seekTimeDraft[key]
-  const rawSeconds =
-    typeof draft === 'number' && Number.isFinite(draft) ? Math.trunc(draft) : runtime.setting[key]
-  const value =
-    key === 'fastForwardTime'
-      ? Math.max(1, Math.abs(rawSeconds) || 1)
-      : Math.min(-1, rawSeconds > 0 ? -rawSeconds : rawSeconds)
-  seekTimeDraft[key] = value
-  if (runtime.setting[key] === value) return
-  runtime.setting[key] = value
-  void setSetting(key)
-}
-
-function handleSeekTimeEnter(key: SeekTimeKey, event: KeyboardEvent) {
+function handleSeekTimeEnter(commit: () => void, event: KeyboardEvent) {
   if (
     event.isComposing ||
     event.keyCode === 229 ||
@@ -60,12 +51,11 @@ function handleSeekTimeEnter(key: SeekTimeKey, event: KeyboardEvent) {
     return
   }
   event.preventDefault()
-  commitSeekTime(key)
+  commit()
 }
 
 const flushSeekTimes = () => {
-  commitSeekTime('fastForwardTime')
-  commitSeekTime('fastBackwardTime')
+  for (const row of seekRows) row.commit()
 }
 
 const unregisterLeaveGuard = registerBeforeLeaveGuard(() => {
@@ -254,37 +244,33 @@ const togglePlaybackRangeSectionKind = (kinds: SongStructureSectionKind[], check
         </template>
       </SettingRow>
 
-      <SettingRow id="fastForwardTime" control-id="setting-input-fastForward" inline>
+      <SettingRow
+        v-for="row in seekRows"
+        :id="row.id"
+        :key="row.id"
+        :control-id="row.inputId"
+        inline
+      >
         <div class="settings-number-row">
           <input
-            id="setting-input-fastForward"
-            v-model.number="seekTimeDraft.fastForwardTime"
+            :id="row.inputId"
+            v-model.number="row.amount"
             class="settings-number-input"
             type="number"
             min="1"
+            :max="row.step.unit === 'bars' ? MAX_PLAYBACK_SEEK_BARS : undefined"
             step="1"
-            @change="commitSeekTime('fastForwardTime')"
-            @keydown.enter="handleSeekTimeEnter('fastForwardTime', $event)"
-            @blur="commitSeekTime('fastForwardTime')"
+            @change="row.commit()"
+            @keydown.enter="handleSeekTimeEnter(row.commit, $event)"
+            @blur="row.commit()"
           />
-          <span class="settings-unit">{{ t('player.seconds') }}</span>
-        </div>
-      </SettingRow>
-
-      <SettingRow id="fastBackwardTime" control-id="setting-input-fastBackward" inline>
-        <div class="settings-number-row">
-          <input
-            id="setting-input-fastBackward"
-            v-model.number="seekTimeDraft.fastBackwardTime"
-            class="settings-number-input"
-            type="number"
-            max="-1"
-            step="1"
-            @change="commitSeekTime('fastBackwardTime')"
-            @keydown.enter="handleSeekTimeEnter('fastBackwardTime', $event)"
-            @blur="commitSeekTime('fastBackwardTime')"
+          <BaseSelect
+            :aria-label="t(`player.${row.unitKey}`)"
+            :model-value="row.step.unit"
+            :options="seekUnitOptions"
+            width="80px"
+            @change="row.selectUnit"
           />
-          <span class="settings-unit">{{ t('player.seconds') }}</span>
         </div>
       </SettingRow>
     </SettingsGroup>

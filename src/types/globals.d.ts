@@ -6,6 +6,7 @@ import type { RekordboxSourceKind, RekordboxSourceLibraryType } from '../shared/
 import type { SongStructureAnalysis } from '../shared/songStructure'
 import type { SongBeatGridMapV2 } from '../shared/songBeatGridMapV2'
 import type { SongBeatGridQuality } from '../shared/beatGridQuality'
+import type { PlaybackSeekSettings } from '../shared/playbackSeek'
 import type {
   PlaybackRangeMode,
   PlaybackRangeSectionMatchMode,
@@ -748,7 +749,7 @@ interface IPlayerGlobalShortcuts {
 
 type TitleAudioVisualizerMode = 'bars' | 'line'
 
-interface ISettingConfig {
+interface ISettingConfig extends PlaybackSeekSettings {
   platform: 'win32' | 'darwin'
   language: '' | 'enUS' | 'zhCN'
   mainWindowBrowseMode?: 'browser' | 'horizontal' | 'edit'
@@ -801,8 +802,6 @@ interface ISettingConfig {
   playbackRangeSectionKinds?: import('../shared/songStructure').SongStructureSectionKind[]
   playbackRangeSectionMatchMode?: PlaybackRangeSectionMatchMode
   playbackRangeSectionPreRollBars?: PlaybackRangeSectionPreRollBars
-  fastForwardTime: number
-  fastBackwardTime: number
   autoScrollToCurrentSong: boolean
   enablePlaybackRange: boolean
   recentDialogSelectedSongListMaxCount: number

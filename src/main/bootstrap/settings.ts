@@ -5,6 +5,7 @@ import store from '../store'
 import url from '../url'
 import mainWindow from '../window/mainWindow'
 import type { ISettingConfig } from '../../types/globals'
+import { DEFAULT_PLAYBACK_SEEK } from '../../shared/playbackSeek'
 import {
   DEFAULT_PLAYER_GLOBAL_SHORTCUTS,
   sanitizePlayerGlobalShortcuts
@@ -132,8 +133,7 @@ const defaultSettings = {
   playbackRangeSectionKinds: ['lift', 'drop'],
   playbackRangeSectionMatchMode: 'all' as const,
   playbackRangeSectionPreRollBars: 0 as const,
-  fastForwardTime: 10,
-  fastBackwardTime: -5,
+  ...DEFAULT_PLAYBACK_SEEK,
   autoScrollToCurrentSong: true,
   enablePlaybackRange: false,
   recentDialogSelectedSongListMaxCount: 10,

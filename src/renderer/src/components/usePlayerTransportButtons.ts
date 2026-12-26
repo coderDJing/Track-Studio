@@ -1,4 +1,7 @@
-import { onUnmounted } from 'vue'
+import { computed, onUnmounted } from 'vue'
+import { resolvePlaybackSeekStep } from '@shared/playbackSeek'
+import { useRuntimeStore } from '@renderer/stores/runtime'
+import { t } from '@renderer/utils/translate'
 
 const REPEAT_DELAY_MS = 350
 const REPEAT_INTERVAL_MS = 160
@@ -8,6 +11,18 @@ export function usePlayerTransportButtons(
     event: 'pause' | 'play' | 'fastForward' | 'fastBackward' | 'nextSong' | 'previousSong'
   ) => void
 ) {
+  const runtime = useRuntimeStore()
+  const fastBackwardLabel = computed(() => {
+    const { unit, value } = resolvePlaybackSeekStep(runtime.setting, -1)
+    const key = unit === 'bars' ? 'player.fastBackwardBars' : 'player.fastBackwardSeconds'
+    return t(key, { count: value })
+  })
+  const fastForwardLabel = computed(() => {
+    const { unit, value } = resolvePlaybackSeekStep(runtime.setting, 1)
+    const key = unit === 'bars' ? 'player.fastForwardBars' : 'player.fastForwardSeconds'
+    return t(key, { count: value })
+  })
+
   const handlePause = () => {
     emits('pause')
   }
@@ -96,6 +111,8 @@ export function usePlayerTransportButtons(
   onUnmounted(stopTransportRepeat)
 
   return {
+    fastBackwardLabel,
+    fastForwardLabel,
     handlePause,
     handlePlay,
     handleFastForward,

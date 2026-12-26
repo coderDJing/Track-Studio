@@ -2,6 +2,7 @@ import { computed, effectScope, ref, shallowRef } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useRuntimeStore } from '@renderer/stores/runtime'
+import emitter from '@renderer/utils/mitt'
 import { useSavedSongFiltersStore } from '@renderer/stores/savedSongFilters'
 import { useMiniPlayerHost } from './useMiniPlayerHost'
 import {
@@ -114,6 +115,11 @@ it('rejects stale mini-player actions including changes to the songs above the c
     listener(MINI_PLAYER_CHANNELS.rendererReady)()
     const playbackTarget = (send.mock.lastCall?.[1] as MiniPlayerHostState).playbackTarget
     expect(playbackTarget).toBeTruthy()
+    emitter.emit('player/barJumpUnavailable')
+    expect(send).toHaveBeenLastCalledWith(
+      MINI_PLAYER_CHANNELS.playhead,
+      expect.objectContaining({ playbackTarget, barJumpUnavailable: true })
+    )
     const jump = { type: 'jumpSection', target: playbackTarget, direction: 1 } as const
     const cue = { type: 'playAtSeconds', target: playbackTarget, seconds: 12 } as const
     const seek = { type: 'seekPercent', target: playbackTarget, percent: 0.75 } as const

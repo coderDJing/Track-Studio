@@ -20,6 +20,7 @@ import type {
 } from 'src/types/cloudSync'
 import { DEFAULT_BROWSER_PLAYER_RIGHT_TRACK_INFO } from '@shared/browserPlayerRightTrackInfo'
 import { DEFAULT_PLAYER_GLOBAL_SHORTCUTS } from '@shared/playerGlobalShortcuts'
+import { DEFAULT_PLAYBACK_SEEK } from '@shared/playbackSeek'
 import type { MiniPlayerSession } from '@shared/miniPlayerWindow'
 import {
   HIDDEN_MINI_PLAYER_TASK_PROGRESS,
@@ -504,8 +505,7 @@ export const useRuntimeStore = defineStore('runtime', {
         playbackRangeSectionKinds: ['lift', 'drop'],
         playbackRangeSectionMatchMode: 'all',
         playbackRangeSectionPreRollBars: 0,
-        fastForwardTime: 10,
-        fastBackwardTime: -5,
+        ...DEFAULT_PLAYBACK_SEEK,
         autoScrollToCurrentSong: true,
         enablePlaybackRange: false,
         recentDialogSelectedSongListMaxCount: 10,

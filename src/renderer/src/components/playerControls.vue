@@ -172,6 +172,8 @@ const emits = defineEmits([
 ])
 
 const {
+  fastBackwardLabel,
+  fastForwardLabel,
   handlePause,
   handlePlay,
   handleFastForward,
@@ -684,7 +686,7 @@ const hasNext = computed(() =>
           <button
             type="button"
             class="buttonIcon"
-            :aria-label="t('player.fastBackward')"
+            :aria-label="fastBackwardLabel"
             @pointerdown="handleFastBackward($event)"
             @lostpointercapture="stopTransportRepeat()"
             @keydown.enter="handleTransportButtonKeydown('fastBackward', $event)"
@@ -698,7 +700,7 @@ const hasNext = computed(() =>
         </span>
         <bubbleBox
           :dom="fastBackwardRef || undefined"
-          :title="t('player.fastBackward')"
+          :title="fastBackwardLabel"
           shortcut="A / ←"
           :secondary-shortcut="previousSectionShortcut"
         />
@@ -721,7 +723,7 @@ const hasNext = computed(() =>
           <button
             type="button"
             class="buttonIcon"
-            :aria-label="t('player.fastForward')"
+            :aria-label="fastForwardLabel"
             @pointerdown="handleFastForward($event)"
             @lostpointercapture="stopTransportRepeat()"
             @keydown.enter="handleTransportButtonKeydown('fastForward', $event)"
@@ -735,7 +737,7 @@ const hasNext = computed(() =>
         </span>
         <bubbleBox
           :dom="fastForwardRef || undefined"
-          :title="t('player.fastForward')"
+          :title="fastForwardLabel"
           shortcut="D / →"
           :secondary-shortcut="nextSectionShortcut"
         />

@@ -46,6 +46,7 @@ export type MiniPlayerHostState = MiniPlayerPlayhead & {
 }
 
 export type MiniPlayerPlayhead = {
+  barJumpUnavailable?: boolean
   streamId: string
   playbackTarget: string
   currentSeconds: number

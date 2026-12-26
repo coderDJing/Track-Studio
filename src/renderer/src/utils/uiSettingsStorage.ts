@@ -10,6 +10,7 @@ import {
   type UiSettingKey
 } from '../../../shared/uiSettings'
 import { isBrowserPlayerRightTrackInfoField } from '../../../shared/browserPlayerRightTrackInfo'
+import { normalizePlaybackSeekBars } from '../../../shared/playbackSeek'
 import {
   normalizePlaybackRangeMode,
   normalizePlaybackRangeSectionKinds,
@@ -115,6 +116,16 @@ const sanitizeUiSettings = (input: Record<string, unknown>): UiSettings => {
       case 'playbackRangeSectionPreRollBars':
         if (value !== undefined) output[key] = normalizePlaybackRangeSectionPreRollBars(value)
         break
+      case 'fastForwardUnit':
+      case 'fastBackwardUnit':
+        if (value === 'seconds' || value === 'bars') output[key] = value
+        break
+      case 'fastForwardBars':
+      case 'fastBackwardBars': {
+        const bars = normalizePlaybackSeekBars(value)
+        if (bars !== undefined) output[key] = bars
+        break
+      }
       case 'startPlayPercent':
       case 'endPlayPercent':
       case 'fastForwardTime':
