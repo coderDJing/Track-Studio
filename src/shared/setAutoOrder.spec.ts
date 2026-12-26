@@ -1,6 +1,13 @@
 // Run: pnpm exec vitest run src/shared/setAutoOrder.spec.ts
 import { describe, expect, it } from 'vitest'
-import { buildSetAutoOrder, buildSetAutoOrderPlans, SET_AUTO_ORDER_MODES } from './setAutoOrder'
+import {
+  buildSetAutoOrder,
+  buildSetAutoOrderPlans,
+  buildSetRangeOrder,
+  getSetOrderTempoHints,
+  getSetRangeEligibility,
+  SET_AUTO_ORDER_MODES
+} from './setAutoOrder'
 
 import { searchSetOrder } from './setAutoOrderSearch'
 
@@ -224,6 +231,54 @@ describe('whole-SET search', () => {
     ).toBe(2)
   })
 
+  it('recomputes the three largest tempo gaps in manual order, ignoring octave and dynamic pairs', () => {
+    const songs = [120, 130, 150, 120, 144, 72, 160, 120].map((bpm, i) =>
+      track(String(i), { bpm, ...(i === 6 && { dynamicBpms: [130, 160] }) })
+    )
+    expect(getSetOrderTempoHints(songs)).toEqual(['3', '4', '2'])
+    expect(getSetOrderTempoHints([songs[0], songs[3], songs[7]])).toEqual([])
+    for (const plan of Object.values(buildSetAutoOrderPlans(songs).modes)) {
+      const ordered = plan.orderedIds.map((id) => songs[Number(id)])
+      expect(getSetOrderTempoHints(ordered)).toEqual(plan.tempoHintBefore)
+    }
+  })
+
+  it('includes the exact eight percent boundary in both directions but excludes half-time matches', () => {
+    const hints = (a: number, b: number) =>
+      getSetOrderTempoHints([track('a', { bpm: a }), track('b', { bpm: b })])
+    expect(hints(125, 135)).toEqual(['b'])
+    expect(hints(135, 125)).toEqual(['b'])
+    expect(hints(125, 134.99)).toEqual([])
+    expect(hints(62.5, 135)).toEqual([])
+    expect(hints(62.5, 135.01)).toEqual(['b'])
+  })
+
+  it.each([13, 14, 15, 16, 32, 64])(
+    'retains a stable order with %i fully available tracks',
+    (n) => {
+      const songs = Array.from({ length: n }, (_, i) =>
+        track('id-' + i, {
+          key: 5 + ((i * 5) % 7) + 'A',
+          bpm: 123 + ((i * 11) % 17),
+          energyScore: 41 + ((i * 13) % 47),
+          energyAnalysis: { drivingScore: (i * 23) % 100, highEnergyCoverageScore: (i * 17) % 100 }
+        })
+      )
+      const byId = new Map(songs.map((song) => [song.setItemId, song]))
+      for (const mode of SET_AUTO_ORDER_MODES) {
+        const ids = buildSetAutoOrder(songs, mode)
+        expect(ids[0]).toEqual('id-0')
+        expect(new Set(ids)).toEqual(new Set(byId.keys()))
+        expect(
+          buildSetAutoOrder(
+            ids.map((id) => byId.get(id)!),
+            mode
+          )
+        ).toEqual(ids)
+      }
+    }
+  )
+
   it.each([8, 13, 14, 83])(
     'preserves all entries and settles after one application for %i rows',
     (n) => {
@@ -267,7 +322,190 @@ const together = (order: string[], itemIds: string[]) => {
   expect(itemIds.map((id) => order.indexOf(id))).toEqual(sorted)
 }
 
+describe('local SET ordering', () => {
+  it.each([
+    [[134, 145, 120, null, 145], 'BC', 'BCD', 'ACBDE'],
+    [[120, null, 145, 120, 126], 'CD', 'BCD', 'ABDCE']
+  ] as const)('scores past missing neighbors for %j', (tempos, short, long, expected) => {
+    const songs = tempos.map((bpm, i) =>
+      track(String.fromCharCode(65 + i), { bpm: bpm ?? undefined, fileMissing: bpm === null })
+    )
+    for (const ids of [short, long]) {
+      expect(buildSetRangeOrder(songs, 'steady', [], [...ids]).join('')).toBe(expected)
+    }
+  })
+  const songs = [
+    track('opener', { bpm: 130 }),
+    track('high', { bpm: 140 }),
+    track('low', { bpm: 120 }),
+    track('exit', { bpm: 140 }),
+    track('closer', { bpm: 155 })
+  ]
+  const ids = songs.map((song) => song.setItemId)
+
+  it.each([
+    [[], 'select'],
+    [['low', 'low'], 'select'],
+    [['high', 'exit'], 'disjoint'],
+    [['low', 'gone'], 'disjoint'],
+    [['opener', 'high'], 'fixed'],
+    [['high', 'low'], 'block'],
+    [['low', 'exit', 'closer'], 'fixed']
+  ] as const)('keeps the full order for an ineligible selection %j', (selection, reason) => {
+    const blocks = [block('pinned', ['low', 'exit', 'closer'])]
+    expect(getSetRangeEligibility(songs, blocks, selection)).toBe(reason)
+    expect(buildSetRangeOrder(songs, 'steady', blocks, selection)).toEqual(ids)
+  })
+
+  it('scores both boundaries for two tracks, regardless of selection order', () => {
+    const selected = ['low', 'high']
+    const byBoundary = (left: number, right: number) => {
+      const current = [track('opener', { bpm: left }), ...songs.slice(1)]
+      current[3] = track('exit', { bpm: right })
+      expect(getSetRangeEligibility(current, [], selected)).toBe('ok')
+      return buildSetRangeOrder(current, 'steady', [], selected)
+    }
+    const swapped = ['opener', 'low', 'high', 'exit', 'closer']
+    expect(byBoundary(130, 140)).toEqual(swapped)
+    expect(byBoundary(130, 120)).toEqual(ids)
+    expect(byBoundary(120, 130)).toEqual(swapped)
+    expect(byBoundary(140, 130)).toEqual(ids)
+    expect(byBoundary(130, 130)).toEqual(ids)
+  })
+
+  it('uses the preceding track to orient a selection at the end of the SET', () => {
+    const end = [songs[0], track('left', { bpm: 120 }), songs[1], songs[2]]
+    expect(buildSetRangeOrder(end, 'steady', [], ['high', 'low'])).toEqual([
+      'opener',
+      'left',
+      'low',
+      'high'
+    ])
+  })
+
+  it('builds up or winds down inside the selection and preserves the true opener', () => {
+    const current = [65, 85, 45, 65, 65].map((energyScore, i) => track(ids[i], { energyScore }))
+    const selected = ['high', 'low', 'exit']
+    expect(buildSetRangeOrder(current, 'raise', [], selected)).toEqual([
+      'opener',
+      'low',
+      'exit',
+      'high',
+      'closer'
+    ])
+    expect(buildSetRangeOrder(current, 'lower', [], selected)).toEqual([
+      'opener',
+      'high',
+      'exit',
+      'low',
+      'closer'
+    ])
+    expect(buildSetRangeOrder(current, 'raise', [], ids.slice(0, 3))).toEqual([
+      'opener',
+      'low',
+      'high',
+      'exit',
+      'closer'
+    ])
+    expect(current.map((song) => song.setItemId)).toEqual(ids)
+  })
+
+  it('can move a whole block to the exit and never touches adjacent locks outside the range', () => {
+    const current = [120, 120, 145, 150, 121, 150, 150].map((bpm, i) => track(String(i), { bpm }))
+    const blocks = [block('in', ['0', '1']), block('move', ['2', '3']), block('out', ['5', '6'])]
+    const selected = ['2', '3', '4']
+    expect(getSetRangeEligibility(current, blocks, selected)).toBe('ok')
+    expect(buildSetRangeOrder(current, 'steady', blocks, selected)).toEqual([
+      '0',
+      '1',
+      '4',
+      '2',
+      '3',
+      '5',
+      '6'
+    ])
+    expect(getSetRangeEligibility(current, blocks, ['1', ...selected])).toBe('block')
+    expect(getSetRangeEligibility(current, blocks, [...selected, '5'])).toBe('block')
+  })
+
+  it('holds unavailable or unclassified slots and respects the widths on either side', () => {
+    const current = [
+      track('entry', { bpm: 120 }),
+      songs[1],
+      track('missing', { fileMissing: true }),
+      track('pending', { neteasePendingDownload: true }),
+      track('empty', { bpm: undefined, key: undefined }),
+      songs[2],
+      songs[3],
+      songs[4]
+    ]
+    const selection = current.slice(1, -1).map((song) => song.setItemId)
+    expect(buildSetRangeOrder(current, 'steady', [], selection)).toEqual([
+      'entry',
+      'low',
+      'missing',
+      'pending',
+      'empty',
+      'high',
+      'exit',
+      'closer'
+    ])
+    const unequal = [block('two', ['low', 'exit'])]
+    expect(getSetRangeEligibility(current, unequal, selection)).toBe('fixed')
+    const pinned = [block('bad', ['empty', 'low'])]
+    const order = buildSetRangeOrder(current, 'steady', pinned, selection)
+    expect(order.slice(2, 6)).toEqual(['missing', 'pending', 'empty', 'low'])
+  })
+
+  it('matches whole-SET ordering when every track is selected, including locked openers', () => {
+    for (const mode of SET_AUTO_ORDER_MODES) {
+      for (const blocks of [[], [block('intro', ['opener', 'high'])]]) {
+        expect(buildSetRangeOrder(songs, mode, blocks, ids)).toEqual(
+          buildSetAutoOrder(songs, mode, blocks)
+        )
+      }
+    }
+  })
+})
+
 describe('order blocks', () => {
+  it('uses playable members on both sides of a frozen block for the actual transitions', () => {
+    const example = (tempos: (number | null)[]) =>
+      tempos.map((bpm, i) =>
+        track(String.fromCharCode(65 + i), { bpm: bpm ?? undefined, fileMissing: bpm === null })
+      )
+    const intro = example([125, null, 125, 145, 125])
+    expect(buildSetAutoOrder(intro, 'steady', [block('intro', [...'ABC'])])).toEqual([...'ABCED'])
+    const end = example([110, 145, 120, 145, null, 110])
+    expect(buildSetRangeOrder(end, 'steady', [block('hold', [...'DE'])], [...'BCDE'])).toEqual([
+      ...'ACBDEF'
+    ])
+    const middle = example([120, 150, 120, 120, null, 150, 120, 150, 120])
+    const blocks = [block('middle', [...'DEF'])]
+    const ids = buildSetAutoOrder(middle, 'steady', blocks)
+    expect(ids.slice(3, 6)).toEqual([...'DEF'])
+    expect(ids.slice(0, 3).map((id) => middle[id.charCodeAt(0) - 65].bpm)).toEqual([120, 120, 120])
+    expect(ids.slice(6, 8).map((id) => middle[id.charCodeAt(0) - 65].bpm)).toEqual([150, 150])
+  })
+  it('keeps the preview opener and newly adjacent locked tracks across mode changes', () => {
+    const original = [
+      track('a', { energyScore: 50 }),
+      track('b', { energyScore: 70 }),
+      track('c', { energyScore: 60 }),
+      track('d', { energyScore: 90 }),
+      track('e', { energyScore: 40 })
+    ]
+    const blocks = [block('', ['d', 'b'])]
+    let preview = [original[2], original[3], original[1], original[0], original[4]]
+    for (const mode of ['raise', 'lower', 'steady'] as const) {
+      const { orderedIds } = buildSetAutoOrderPlans(preview, blocks).modes[mode]
+      expect(orderedIds[0]).toBe('c')
+      together(orderedIds, ['d', 'b'])
+      preview = orderedIds.map((id) => original.find((song) => song.setItemId === id)!)
+    }
+    expect(original.map((song) => song.setItemId)).toEqual(['a', 'b', 'c', 'd', 'e'])
+  })
+
   it('keeps a block together, preserves its internal order, and can move the whole block', () => {
     const songs = [
       track('opening', { bpm: 128, key: '8A', energyScore: 40 }),

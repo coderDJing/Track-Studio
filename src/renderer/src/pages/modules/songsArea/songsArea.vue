@@ -46,6 +46,8 @@ import selectSongListDialog from '@renderer/components/selectSongListDialog.vue'
 import welcomePage from '@renderer/components/welcomePage.vue'
 import RecentImports from './RecentImports.vue'
 import { usePlaylistImports } from './composables/usePlaylistImports'
+import PlaylistFlow from '@renderer/components/PlaylistFlow.vue'
+import { useSetPlaylistFlow } from './composables/useSetPlaylistFlow'
 import SongListHeader from './SongListHeader.vue'
 import { useOpenSavedFilterEditor } from './composables/useSavedFilterEditorRequest'
 import { useSavedFilterPane } from './composables/useSavedFilterPane'
@@ -435,6 +437,7 @@ const {
 let songsListGuideWaitToken = 0
 const {
   trackNumberMutationPending,
+  hasActiveTrackFilters,
   canReorderPlaylistTracks,
   canRenumberPlaylistTracks,
   handlePlaylistReorder,
@@ -849,6 +852,22 @@ const { deckLocateTargets, locateDeckSong } = useSongsAreaDeckLocate({
   focusSong
 })
 
+const { flowSongs, selectFlowSong, activateFlowSong } = useSetPlaylistFlow({
+  enabled: () =>
+    isSetListView.value &&
+    !savedFilterActive.value &&
+    viewState.value === 'list' &&
+    lastAppliedSongListUUID.value === songsAreaState.songListUUID,
+  runtime,
+  songsAreaState,
+  activatePaneIfNeeded,
+  cancelPendingRepeatSingleClickDeselect,
+  cancelPendingShiftSelect,
+  scrollToIndexIfNeeded,
+  flash: triggerGlobalSearchFlash,
+  songDblClick
+})
+
 async function onMoveSongsDialogConfirmed(targetSongListUuid: string) {
   await handleMoveSongsConfirm(targetSongListUuid)
 }
@@ -867,6 +886,7 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
     data-user-guide-target="songs-list"
     :class="{
       'has-import-batch': !!imports.active.value,
+      'has-playlist-flow': flowSongs.length > 0,
       'is-drop-target': paneDropHover,
       'is-drop-target-external': paneDropHoverMode === 'external'
     }"
@@ -879,6 +899,15 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
     <RecentImports
       :model="imports"
       :ready="lastAppliedSongListUUID === songsAreaState.songListUUID"
+    />
+    <PlaylistFlow
+      v-if="flowSongs.length"
+      :songs="flowSongs"
+      :selected-ids="songsAreaState.selectedSongFilePath"
+      :playing-ids="playingSongFilePathsForRows"
+      :filtered="hasActiveTrackFilters"
+      @select="selectFlowSong"
+      @activate="activateFlowSong"
     />
     <Transition name="songs-area-switch" mode="out-in">
       <div v-if="viewState === 'welcome'" key="welcome" class="unselectable welcomeContainer">
@@ -1019,9 +1048,9 @@ const { shouldShowEmptyState, emptyTitleText, emptyHintText } = useSongsAreaEmpt
 
     <ColumnHeaderContextMenu
       v-model="colRightClickMenuShow"
+      v-model:independent-settings="independentSettings"
       :target-event="triggeringColContextEvent"
       :columns="columnData"
-      v-model:independent-settings="independentSettings"
       :settings-hint-key="independentSettingsHint"
       :reset-settings-label-key="
         savedFilterActive

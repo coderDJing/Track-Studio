@@ -18,6 +18,17 @@ function exactOrder(count: number, costs: SetOrderCosts): number[] {
   const scores = new Float64Array(states * choices).fill(Infinity)
   const parent = new Int8Array(scores.length).fill(-1)
   const sizes = new Uint8Array(states)
+  // 同一条有向衔接会落在许多子集里，避免在内层循环反复查曲目缓存和计算能量目标。
+  const edges = new Float64Array(count * count)
+  const positions = new Float64Array(count * count)
+  for (let track = 1; track < count; track++) {
+    for (let prev = 0; prev < count; prev++) {
+      if (prev !== track) edges[track * count + prev] = costs.edge(prev, track) * count
+    }
+    for (let slot = 1; slot < count; slot++) {
+      positions[track * count + slot] = costs.position(track, slot) * count + Number(track !== slot)
+    }
+  }
   for (let mask = 1; mask < states; mask++) {
     const slot = sizes[mask >> 1] + (mask & 1)
     sizes[mask] = slot
@@ -27,15 +38,14 @@ function exactOrder(count: number, costs: SetOrderCosts): number[] {
       const state = mask * choices + end
       const track = end + 1
       // Integer scores make the movement count a strict secondary objective.
-      const atSlot = costs.position(track, slot) * count + Number(track !== slot)
+      const atSlot = positions[track * count + slot]
       if (!remaining) {
-        scores[state] = costs.edge(0, track) * count + atSlot
+        scores[state] = edges[track * count] + atSlot
         continue
       }
       for (let prev = 0; prev < choices; prev++) {
         if (!(remaining & (1 << prev))) continue
-        const score =
-          scores[remaining * choices + prev] + costs.edge(prev + 1, track) * count + atSlot
+        const score = scores[remaining * choices + prev] + edges[track * count + prev + 1] + atSlot
         if (score < scores[state]) {
           scores[state] = score
           parent[state] = prev
@@ -120,12 +130,19 @@ function greedyOrder(seed: readonly number[], costs: SetOrderCosts) {
   return order
 }
 
+// 锁块和 Mixtape 保持原有上限。普通 SET 的固定开场和等宽槽位允许扩大精确搜索。
 export const EXACT_SET_ORDER_LIMIT = 13
+export const EXACT_TRACK_ORDER_LIMIT = 15
 
-export function searchSetOrder(count: number, costs: SetOrderCosts, seeds: readonly number[][]) {
+export function searchSetOrder(
+  count: number,
+  costs: SetOrderCosts,
+  seeds: readonly number[][],
+  exactLimit: typeof EXACT_SET_ORDER_LIMIT | typeof EXACT_TRACK_ORDER_LIMIT = EXACT_SET_ORDER_LIMIT
+) {
   const original = Array.from({ length: count }, (_, i) => i)
   if (count < 3) return original
-  if (count <= EXACT_SET_ORDER_LIMIT) return exactOrder(count, costs)
+  if (count <= exactLimit) return exactOrder(count, costs)
   let best = original
   let bestScore = totalCost(best, costs)
   let moves = 0

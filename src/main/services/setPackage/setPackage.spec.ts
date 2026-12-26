@@ -340,6 +340,21 @@ describe('SET package export/import', () => {
     registerSetListHandlers()
     const loadItems = ipcHandlers.get('setList:load-items')
     if (!loadItems) throw new Error('load-items missing')
+    // 先做只读检查，避免普通加载写回快照后掩盖导入时丢失的分析。
+    const checked = (await loadItems({}, 'set-b', { healthCheck: true })) as {
+      scanData: ISongInfo[]
+      missingWaveformItemIds: string[]
+    }
+    expect(checked.missingWaveformItemIds).toEqual([])
+    expect(checked.scanData).toHaveLength(3)
+    for (const song of checked.scanData) {
+      // 旧版段落在原网格上仍然可用，换了网格才需要补分析。
+      const options = { includeStructure: true, waveformAvailable: true }
+      expect(hasUsableCoreSongAnalysis(song, options)).toBe(true)
+      expect(hasUsableCoreSongAnalysis({ ...song, beatGridMap: gridMap(140, 0) }, options)).toBe(
+        false
+      )
+    }
     const loaded = (await loadItems({}, 'set-b')) as { scanData: ISongInfo[] }
     for (const [index, song] of loaded.scanData.entries()) {
       const root = song.waveformPreviewListRoot
@@ -365,10 +380,9 @@ describe('SET package export/import', () => {
       expect(available).toBe(true)
       expect(hasUsableCoreSongAnalysis(song, { waveformAvailable: available })).toBe(true)
       expect(hasUsableSongStructureAnalysis(song)).toBe(true)
-      // These exported tracks carry legacy sections. Playback can show them during lazy analysis.
       expect(
         hasUsableCoreSongAnalysis(song, { includeStructure: true, waveformAvailable: available })
-      ).toBe(false)
+      ).toBe(true)
     }
   })
 

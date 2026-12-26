@@ -9,6 +9,11 @@ export type TrackReanalysisUserSelection = {
   structure: boolean
 }
 
+/** 手动分析队列用 bpm 表示节拍网格；按文件补缺时五个目标都要明确。 */
+export type ManualAnalysisTargets = Omit<TrackReanalysisUserSelection, 'beatGrid'> & {
+  bpm: boolean
+}
+
 export type TrackReanalysisSongHint = {
   filePath?: unknown
   beatGridStatus?: unknown

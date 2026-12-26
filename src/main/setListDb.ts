@@ -3,7 +3,11 @@ import path = require('path')
 import { mainFilePathKey } from './filePathComparison'
 import { getLibraryDb, isSqliteRow, type SqliteDatabase } from './libraryDb'
 import { log } from './log'
-import { isSetAutoOrderView, type SetAutoOrderView } from '../shared/setAutoOrder'
+import {
+  isSetAutoOrderView,
+  type SetAutoOrderUndo,
+  type SetAutoOrderView
+} from '../shared/setAutoOrder'
 import {
   applySetOrderBlockEdit,
   normalizeSetOrderBlocks,
@@ -34,17 +38,29 @@ export function storeSetAutoOrderView(playlistUuid: string, view: SetAutoOrderVi
   ).run(playlistUuid, view.mode, view.rowKey, view.rowOffset, view.scrollTop, view.scrollLeft)
 }
 
-const membershipKey = (pairs: readonly string[]) => [...pairs].sort().join('\u0002')
+// 同一个 SET 中每首曲目只能归属一个块。块内的顺序由曲序决定，不依赖 SQL 返回行顺序。
+export function sameSetOrderBlocks(a: readonly SetOrderBlock[], b: readonly SetOrderBlock[]) {
+  const byItem = new Map<string, string>()
+  for (const block of a) {
+    for (const id of block.itemIds) byItem.set(id, block.id)
+  }
+  for (const block of b) {
+    for (const id of block.itemIds) {
+      if (byItem.get(id) !== block.id) return false
+      byItem.delete(id)
+    }
+  }
+  return byItem.size === 0
+}
 
-export function loadSetOrderBlocks(
-  playlistUuid: string,
-  options?: { persistNormalized?: boolean }
-): SetOrderBlock[] {
+/** 保留磁盘上的原始归属用于写入前核对，读取预览时不清理已被拆散的块。 */
+export function readStoredSetOrderBlocks(playlistUuid: string): SetOrderBlock[] {
   const db = getLibraryDb()
   if (!db || !playlistUuid) return []
-  const orderedIds = listSetItemsByPlaylist(playlistUuid).map((item) => item.id)
   const rows = db
-    .prepare(`SELECT block_id, item_id FROM set_order_blocks WHERE playlist_uuid = ?`)
+    .prepare(
+      `SELECT block_id, item_id FROM set_order_blocks WHERE playlist_uuid = ? ORDER BY block_id, item_id`
+    )
     .all(playlistUuid) as Array<{ block_id: string; item_id: string }>
   const grouped = new Map<string, string[]>()
   for (const row of rows) {
@@ -52,16 +68,21 @@ export function loadSetOrderBlocks(
     if (itemIds) itemIds.push(String(row.item_id))
     else grouped.set(String(row.block_id), [String(row.item_id)])
   }
-  const normalized = normalizeSetOrderBlocks(
-    orderedIds,
-    [...grouped].map(([id, itemIds]) => ({ id, itemIds }))
+  return [...grouped].map(([id, itemIds]) => ({ id, itemIds }))
+}
+
+export function loadSetOrderBlocks(
+  playlistUuid: string,
+  options?: { persistNormalized?: boolean }
+): SetOrderBlock[] {
+  const stored = readStoredSetOrderBlocks(playlistUuid)
+  if (!stored.length) return []
+  const orderedIds = listSetItemsByPlaylist(playlistUuid, { requireComplete: true }).map(
+    (item) => item.id
   )
-  if (options?.persistNormalized !== false) {
-    const storedKey = membershipKey(rows.map((row) => `${row.block_id}\u0001${row.item_id}`))
-    const normalizedKey = membershipKey(
-      normalized.flatMap((block) => block.itemIds.map((itemId) => `${block.id}\u0001${itemId}`))
-    )
-    if (storedKey !== normalizedKey) storeSetOrderBlocks(playlistUuid, normalized)
+  const normalized = normalizeSetOrderBlocks(orderedIds, stored)
+  if (options?.persistNormalized !== false && !sameSetOrderBlocks(stored, normalized)) {
+    storeSetOrderBlocks(playlistUuid, normalized)
   }
   return normalized
 }
@@ -393,21 +414,42 @@ export function reorderSetPlaylistItems(
   expectedIds?: readonly string[],
   view?: SetAutoOrderView
 ): boolean {
+  return writeSetPlaylistOrder(playlistUuid, orderedIds, expectedIds, view) === 'committed'
+}
+
+type SetOrderChange = Omit<SetAutoOrderUndo, 'receiptId'>
+
+/** 在同一个写事务中核对应用前的曲序和锁块，并一起提交曲序、锁块和浏览位置。 */
+export function commitSetAutoOrder(
+  playlistUuid: string,
+  change: SetOrderChange,
+  view?: SetAutoOrderView
+) {
+  return writeSetPlaylistOrder(playlistUuid, change.orderedIds, change.previousIds, view, change)
+}
+
+function writeSetPlaylistOrder(
+  playlistUuid: string,
+  orderedIds: string[],
+  expectedIds?: readonly string[],
+  view?: SetAutoOrderView,
+  change?: SetOrderChange
+): 'committed' | 'conflict' | 'failed' {
   const normalizedIds = Array.isArray(orderedIds)
     ? orderedIds
         .filter((id) => typeof id === 'string')
         .map((id) => String(id).trim())
         .filter(Boolean)
     : []
-  if (!playlistUuid || normalizedIds.length === 0) return false
+  if (!playlistUuid || normalizedIds.length === 0) return 'failed'
   const db = getLibraryDb()
-  if (!db) return false
+  if (!db) return 'failed'
   try {
     const select = db.prepare(
       `SELECT id FROM ${TABLE} WHERE playlist_uuid = ? ORDER BY sort_order ASC, created_at_ms ASC, id ASC`
     )
     const update = db.prepare(`UPDATE ${TABLE} SET sort_order = ? WHERE id = ?`)
-    const tx = db.transaction(() => {
+    const tx = db.transaction((): 'committed' | 'conflict' => {
       const rows = select.all(playlistUuid) as Array<{ id: string }>
       const existingIds = rows.map((row) => String(row.id))
       const orderedSet = new Set(normalizedIds)
@@ -417,23 +459,33 @@ export function reorderSetPlaylistItems(
           normalizedIds.length !== existingIds.length ||
           existingIds.some((id, index) => expectedIds[index] !== id || !orderedSet.has(id)))
       ) {
-        return false
+        return 'conflict'
+      }
+      if (
+        change &&
+        !sameSetOrderBlocks(readStoredSetOrderBlocks(playlistUuid), change.previousBlocks)
+      ) {
+        return 'conflict'
       }
       const existingSet = new Set(existingIds)
       const finalIds = [
         ...normalizedIds.filter((id) => existingSet.has(id)),
         ...existingIds.filter((id) => !orderedSet.has(id))
       ]
-      finalIds.forEach((id, idx) => {
-        update.run(idx + 1, id)
-      })
+      if (!change || existingIds.some((id, index) => id !== finalIds[index])) {
+        finalIds.forEach((id, idx) => {
+          update.run(idx + 1, id)
+        })
+      }
       if (view) storeSetAutoOrderView(playlistUuid, view)
-      return true
+      if (change && !sameSetOrderBlocks(change.previousBlocks, change.orderedBlocks))
+        storeSetOrderBlocks(playlistUuid, change.orderedBlocks)
+      return 'committed'
     })
     return tx.immediate()
   } catch (error) {
     log.error('[sqlite] set reorder items failed', error)
-    return false
+    return 'failed'
   }
 }
 

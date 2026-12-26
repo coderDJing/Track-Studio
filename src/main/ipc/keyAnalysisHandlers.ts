@@ -26,6 +26,8 @@ import { isLibraryMergeMutationLocked } from '../services/libraryMerge/runtime'
 import { shouldEnqueuePlayingAnalysis } from '../services/keyAnalysis/playingQueuePolicy'
 import { normalizeAnalysisBpmRangeId } from '../../shared/analysisBpmRange'
 import { isAnalysisGridMode, isAnalysisGridModeSupported } from '../../shared/analysisGridMode'
+import type { ManualAnalysisTargets } from '../../shared/trackReanalysisSelection'
+import type { KeyAnalysisTargets } from '../services/keyAnalysis/types'
 
 type VisibleQueuePayload = {
   analysisAuthority?: 'frkb'
@@ -42,13 +44,51 @@ type ManualBatchPayload = {
   /** 缺失分析弹窗选择的网格模式；缺省时由队列按全局设置解析。 */
   analysisGridMode?: unknown
   includeStructure?: boolean
-  analysisTargets?: {
-    key?: boolean
-    bpm?: boolean
-    waveform?: boolean
-    energy?: boolean
-    structure?: boolean
+  analysisTargets?: KeyAnalysisTargets
+  analysisTargetsByFile?: unknown
+  forceAnalysis?: unknown
+}
+
+const targetKeys = ['key', 'bpm', 'waveform', 'energy', 'structure'] as const
+
+function isCompleteTarget(value: unknown): value is ManualAnalysisTargets {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const fields = value as Record<string, unknown>
+  return (
+    Object.keys(fields).length === targetKeys.length &&
+    targetKeys.every((key) => Object.hasOwn(fields, key) && typeof fields[key] === 'boolean') &&
+    targetKeys.some((key) => fields[key] === true)
+  )
+}
+
+// 校验整份请求后才入队。录音库过滤和分项过滤必须使用同一索引，避免把目标交给下一首。
+function resolveManualFiles(paths: string[], targets: unknown) {
+  if (targets === undefined) {
+    return {
+      files: paths.filter(
+        (file) => typeof file === 'string' && file.trim() && !isInRecordingLibraryAbsPath(file)
+      )
+    }
   }
+  if (!Array.isArray(targets) || !paths.length || targets.length !== paths.length) return null
+  const files: string[] = []
+  const analysisTargetsByFile: ManualAnalysisTargets[] = []
+  for (let index = 0; index < paths.length; index++) {
+    const file = paths[index]
+    const target: unknown = targets[index]
+    if (
+      typeof file !== 'string' ||
+      !path.isAbsolute(file.trim()) ||
+      file.includes('\0') ||
+      !isCompleteTarget(target)
+    ) {
+      return null
+    }
+    if (isInRecordingLibraryAbsPath(file.trim())) continue
+    files.push(file.trim())
+    analysisTargetsByFile.push(target)
+  }
+  return { files, analysisTargetsByFile }
 }
 
 type PlaybackQueuePayload = {
@@ -197,15 +237,21 @@ export function registerKeyAnalysisHandlers() {
       return { batchId: '', queued: 0, blocked: true, reason: 'dynamic-grid-unavailable' }
     }
     const paths = Array.isArray(payload?.filePaths) ? payload.filePaths : []
-    const normalized = paths
-      .filter((p) => typeof p === 'string' && p.trim().length > 0)
-      .filter((filePath) => !isInRecordingLibraryAbsPath(filePath))
-    return enqueueManualKeyAnalysisBatch(normalized, {
+    const selected = resolveManualFiles(paths, payload?.analysisTargetsByFile)
+    if (
+      !selected ||
+      (selected.analysisTargetsByFile &&
+        (payload?.analysisTargets !== undefined || payload?.forceAnalysis === true))
+    ) {
+      return { batchId: '', queued: 0, blocked: true }
+    }
+    return enqueueManualKeyAnalysisBatch(selected.files, {
       titleKey: typeof payload?.titleKey === 'string' ? payload.titleKey : undefined,
       analysisBpmRangeId: normalizeAnalysisBpmRangeId(payload?.analysisBpmRangeId),
       analysisGridMode,
       includeStructure: payload?.includeStructure,
-      analysisTargets: payload?.analysisTargets
+      analysisTargets: payload?.analysisTargets,
+      analysisTargetsByFile: selected.analysisTargetsByFile
     })
   })
 

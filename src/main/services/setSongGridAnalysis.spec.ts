@@ -52,6 +52,17 @@ describe('SET grid hydration from verified source cache', () => {
     expect(mergeSetSongGridAnalysis(target, { beatGridStatus: 'no-bpm' })).toBe(target)
   })
 
+  it('only carries a quality warning with the grid that produced it', () => {
+    const beatGridQuality = { status: 'unsure', reason: 'drift', version: '1' } as const
+    const source = { beatGridMap: grid, beatGridQuality }
+    expect(mergeSetSongGridAnalysis(scannedSong(), source).beatGridQuality).toEqual(beatGridQuality)
+    const stale = { ...scannedSong(), beatGridQuality }
+    expect(mergeSetSongGridAnalysis(stale, { beatGridMap: grid }).beatGridQuality).toBeUndefined()
+    expect(
+      mergeSetSongGridAnalysis(stale, { beatGridStatus: 'no-bpm' }).beatGridQuality
+    ).toBeUndefined()
+  })
+
   it('does not invent a grid from a legacy scalar bpm or a grid-free snapshot', () => {
     const target = scannedSong()
     expect(mergeSetSongGridAnalysis(target, { bpm: 128, firstBeatMs: 100 })).toBe(target)

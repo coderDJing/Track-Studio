@@ -26,7 +26,11 @@ import { notifyCuratedFilePathChanged } from '../curatedLibrarySync/identityDb'
 import { remapTrackVersionFile } from '../services/trackVersions'
 import { getCuratedLibraryAbsRoot, isPathInside } from '../curatedLibrarySync/paths'
 import { notifyLibraryFsChanged } from '../libraryTreeWatcher'
-import { loadLibraryNodes, type LibraryNodeRow } from '../libraryTreeDb'
+import { loadLibraryNodes } from '../libraryTreeDb'
+import {
+  buildPlaylistRootByUuidMap,
+  readMissingSetWaveformItemIds
+} from '../services/setListSourceRoots'
 import { discardStaleAnalysisFields, scanSongList } from '../services/scanSongs'
 import { runWithConcurrency } from '../utils'
 import {
@@ -209,80 +213,34 @@ function createPendingSetSong(item: SetItemRecord): ISongInfo {
   }
 }
 
+function createSetFileInfo(filePath: string): ISongInfo {
+  return {
+    filePath,
+    fileName: path.basename(filePath),
+    fileFormat: path.extname(filePath).replace('.', '').toLowerCase(),
+    cover: null,
+    title: undefined,
+    artist: undefined,
+    album: undefined,
+    duration: '',
+    genre: undefined,
+    label: undefined,
+    bitrate: undefined,
+    container: undefined
+  }
+}
+
 function createMissingSetSong(item: SetItemRecord): ISongInfo {
   return mergeSetAnalysisFields(
     {
+      ...createSetFileInfo(item.filePath),
       setItemId: item.id,
-      filePath: item.filePath,
-      fileName: path.basename(item.filePath),
-      fileFormat: path.extname(item.filePath).replace('.', '').toLowerCase(),
-      cover: null,
-      title: undefined,
-      artist: undefined,
-      album: undefined,
-      duration: '',
-      genre: undefined,
-      label: undefined,
-      bitrate: undefined,
-      container: undefined,
       playlistTrackNumber: item.sortOrder,
       addedAtMs: normalizeAddedAtMs(item.createdAtMs),
       fileMissing: true
     },
     parseSetItemAnalysisJson(item.analysisJson)
   )
-}
-
-function buildLibraryNodePathMap(rows: readonly LibraryNodeRow[]): Map<string, string> {
-  const childrenByParent = new Map<string, LibraryNodeRow[]>()
-  for (const row of rows) {
-    if (!row.parentUuid) continue
-    const list = childrenByParent.get(row.parentUuid)
-    if (list) {
-      list.push(row)
-    } else {
-      childrenByParent.set(row.parentUuid, [row])
-    }
-  }
-  const root = rows.find((row) => row.parentUuid === null && row.nodeType === 'root')
-  if (!root) return new Map()
-
-  const pathByUuid = new Map<string, string>()
-  pathByUuid.set(root.uuid, root.dirName)
-  const queue: LibraryNodeRow[] = [root]
-  for (let i = 0; i < queue.length; i += 1) {
-    const current = queue[i]
-    const parentPath = pathByUuid.get(current.uuid)
-    if (!parentPath) continue
-    const children = childrenByParent.get(current.uuid) || []
-    for (const child of children) {
-      const childPath = path.join(parentPath, child.dirName)
-      pathByUuid.set(child.uuid, childPath)
-      queue.push(child)
-    }
-  }
-  return pathByUuid
-}
-
-function buildPlaylistRootByUuidMap(): Map<string, string> {
-  const rows = loadLibraryNodes(store.databaseDir) || []
-  const rootByUuid = new Map<string, string>()
-  if (!rows.length || !store.databaseDir) return rootByUuid
-
-  const pathByUuid = buildLibraryNodePathMap(rows)
-  for (const row of rows) {
-    if (
-      row.nodeType !== 'songList' &&
-      row.nodeType !== 'mixtapeList' &&
-      row.nodeType !== 'setList'
-    ) {
-      continue
-    }
-    const relPath = pathByUuid.get(row.uuid)
-    if (!relPath) continue
-    rootByUuid.set(row.uuid, path.join(store.databaseDir, relPath))
-  }
-  return rootByUuid
 }
 
 function normalizeUniqueText(values: Array<string | null | undefined>): string[] {
@@ -705,15 +663,26 @@ export async function protectSetReferencedFilesForDeletion(
   return { protectedFiles, unprotectedFiles: unprotectedPaths }
 }
 
+type SetLoadOptions = { requireComplete?: boolean; healthCheck?: boolean }
+
 export async function loadSetPlaylistSongs(
   playlistUuid: string,
-  persistSnapshot = true,
-  options?: { requireComplete?: boolean }
-): Promise<{ scanData: ISongInfo[]; songListUUID: string }> {
+  allowSnapshotWrites = true,
+  options?: SetLoadOptions
+): Promise<{ scanData: ISongInfo[]; songListUUID: string; missingWaveformItemIds?: string[] }> {
   const databaseDir = store.databaseDir
+  const healthCheck = options?.healthCheck === true
+  const requireComplete = healthCheck || options?.requireComplete === true
+  const persistSnapshot = allowSnapshotWrites && !healthCheck
   try {
-    const items = listSetItemsByPlaylist(playlistUuid, options)
-    if (items.length === 0) return { scanData: [], songListUUID: playlistUuid }
+    const items = listSetItemsByPlaylist(playlistUuid, { requireComplete })
+    if (items.length === 0) {
+      return {
+        scanData: [],
+        songListUUID: playlistUuid,
+        ...(healthCheck && { missingWaveformItemIds: [] })
+      }
+    }
     if (persistSnapshot && items.some((item, index) => item.sortOrder !== index + 1)) {
       normalizeSetItemOrder(playlistUuid)
       items.forEach((item, index) => {
@@ -728,7 +697,8 @@ export async function loadSetPlaylistSongs(
         pendingIndices.add(index)
         return { item, absPath: '' }
       }
-      return { item, absPath: resolveSetItemAbsPath(item.filePath) }
+      const absPath = resolveSetItemAbsPath(item.filePath)
+      return { item, absPath: healthCheck ? path.normalize(absPath) : absPath }
     })
     // 文件是否还在只看 stat。缓存对得上的曲目不再读标签；只有没命中的才扫描。
     // 待下载占位路径不是磁盘文件，不能去 stat，否则会被当成丢失变成红线。
@@ -741,7 +711,7 @@ export async function loadSetPlaylistSongs(
           return { size: stats.size, mtimeMs: stats.mtimeMs, signature: cueSignature(stats) }
         } catch (error) {
           const code = (error as NodeJS.ErrnoException).code
-          if (options?.requireComplete && code !== 'ENOENT' && code !== 'ENOTDIR') throw error
+          if (requireComplete && code !== 'ENOENT' && code !== 'ENOTDIR') throw error
           return null
         }
       }),
@@ -751,7 +721,7 @@ export async function loadSetPlaylistSongs(
     const missingIndices = new Set<number>()
     for (let index = 0; index < located.length; index += 1) {
       const stat = statResults.results[index]
-      if (stat instanceof Error && options?.requireComplete) throw stat
+      if (stat instanceof Error && requireComplete) throw stat
       if (!stat || stat instanceof Error) {
         missingIndices.add(index)
         continue
@@ -764,8 +734,11 @@ export async function loadSetPlaylistSongs(
       })
     }
 
-    const cacheCandidates = await loadSetSongCacheCandidates(existing.map((file) => file.absPath))
-    const playlistRootByUuid = buildPlaylistRootByUuidMap()
+    const cacheCandidates = await loadSetSongCacheCandidates(
+      existing.map((file) => file.absPath),
+      healthCheck
+    )
+    const playlistRootByUuid = buildPlaylistRootByUuidMap(healthCheck)
     const waveformRootByDir = new Map<string, Promise<string>>()
     const waveformRootFor = (filePath: string, originRoot: string) => {
       const custodyRoot = getSetCustodyDirAbs()
@@ -787,8 +760,8 @@ export async function loadSetPlaylistSongs(
         ? playlistRootByUuid.get(item.originPlaylistUuid) || ''
         : ''
       const candidates = cacheCandidates.get(setSongCacheLookupKey(file.absPath)) || []
-      const picked = pickCurrentSetSongCache(candidates, file, originRoot)
-      if (!picked) {
+      const picked = pickCurrentSetSongCache(candidates, file, originRoot, healthCheck)
+      if (!picked && !healthCheck) {
         const key = normalizeSetFilePathKey(file.absPath)
         if (!parseKeys.has(key)) {
           parseKeys.add(key)
@@ -796,17 +769,23 @@ export async function loadSetPlaylistSongs(
         }
         continue
       }
-      const waveformRoot = await waveformRootFor(file.absPath, originRoot)
-      const sourceInfo = combineCurrentSetSongCache(
-        picked,
-        candidates,
-        file,
-        mergeSetAnalysisFields
-      )
-      cachedByIndex.set(file.index, {
-        sourceInfo,
-        song: toCachedSetSong(sourceInfo, file.absPath, waveformRoot)
-      })
+      let waveformRoot = await waveformRootFor(file.absPath, originRoot)
+      if (healthCheck && !waveformRoot && picked) {
+        waveformRoot = LibraryCacheDb.resolveCacheListRootAbs(picked.listRoot) || ''
+      }
+      // 健康检查只看文件和缓存，不读标签。已有过期缓存说明文件变过，不能沿用旧快照。
+      const sourceInfo = picked
+        ? combineCurrentSetSongCache(picked, candidates, file, mergeSetAnalysisFields)
+        : mergeSetAnalysisFields(
+            createSetFileInfo(file.absPath),
+            candidates.length ? null : parseSetItemAnalysisJson(item.analysisJson)
+          )
+      const song = toCachedSetSong(sourceInfo, file.absPath, waveformRoot)
+      if (healthCheck) {
+        song.cover = null
+        song.duration ||= ''
+      }
+      cachedByIndex.set(file.index, { sourceInfo, song })
     }
 
     const scanByPath = new Map<string, ISongInfo>()
@@ -817,9 +796,9 @@ export async function loadSetPlaylistSongs(
       }
     }
 
-    const comments = await readMissingSetComments(
-      Array.from(cachedByIndex.values(), ({ song }) => song)
-    )
+    const comments = healthCheck
+      ? null
+      : await readMissingSetComments(Array.from(cachedByIndex.values(), ({ song }) => song))
     const ordered: ISongInfo[] = []
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index]
@@ -828,7 +807,9 @@ export async function loadSetPlaylistSongs(
         continue
       }
       if (missingIndices.has(index)) {
-        ordered.push(createMissingSetSong(item))
+        const missing = createMissingSetSong(item)
+        if (healthCheck) missing.filePath = located[index].absPath
+        ordered.push(missing)
         continue
       }
       const cached = cachedByIndex.get(index)
@@ -837,7 +818,8 @@ export async function loadSetPlaylistSongs(
           persistSetAnalysisSnapshotIfChanged(item, buildSetAnalysisSnapshot(cached.sourceInfo))
         ordered.push({
           ...cached.song,
-          comment: cached.song.comment ?? comments.get(setSongCacheLookupKey(cached.song.filePath)),
+          comment:
+            cached.song.comment ?? comments?.get(setSongCacheLookupKey(cached.song.filePath)),
           setItemId: item.id,
           playlistTrackNumber: item.sortOrder,
           addedAtMs: normalizeAddedAtMs(item.createdAtMs)
@@ -864,6 +846,16 @@ export async function loadSetPlaylistSongs(
       )
     }
 
+    if (requireComplete && databaseDir !== store.databaseDir) {
+      throw new Error('SET library changed while loading tracks')
+    }
+    if (healthCheck) {
+      return {
+        scanData: ordered,
+        songListUUID: playlistUuid,
+        missingWaveformItemIds: readMissingSetWaveformItemIds(ordered, existing)
+      }
+    }
     const blockByItem = new Map<string, string>()
     for (const block of loadSetOrderBlocks(playlistUuid, { persistNormalized: persistSnapshot })) {
       for (const itemId of block.itemIds) blockByItem.set(itemId, block.id)
@@ -880,9 +872,6 @@ export async function loadSetPlaylistSongs(
       const blockId = song.setItemId ? blockByItem.get(song.setItemId) : undefined
       if (blockId) song.orderBlockId = blockId
       else delete song.orderBlockId
-    }
-    if (options?.requireComplete && databaseDir !== store.databaseDir) {
-      throw new Error('SET library changed while loading tracks')
     }
     return { scanData: ordered, songListUUID: playlistUuid }
   } catch (error) {
@@ -914,12 +903,12 @@ export function registerSetListHandlers() {
 
   ipcMain.handle(
     'setList:load-items',
-    async (_e, playlistUuid: string, options?: { requireComplete?: boolean }) => {
+    async (_e, playlistUuid: string, options?: SetLoadOptions) => {
+      const requireComplete = options?.requireComplete === true || options?.healthCheck === true
       try {
-        const requireComplete = options?.requireComplete === true
-        return await loadSetPlaylistSongs(playlistUuid, !requireComplete, { requireComplete })
+        return await loadSetPlaylistSongs(playlistUuid, !requireComplete, options)
       } catch (error) {
-        if (options?.requireComplete === true) throw error
+        if (requireComplete) throw error
         return { scanData: [], songListUUID: playlistUuid }
       }
     }

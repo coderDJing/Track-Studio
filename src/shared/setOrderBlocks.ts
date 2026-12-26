@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from 'uuid'
 import { EXACT_SET_ORDER_LIMIT } from './setAutoOrderSearch'
 
 /** 自动排歌块：只锁内部顺序，整块仍可挪到别的位置。 */
@@ -79,7 +80,8 @@ export function applySetOrderBlockEdit(
       block.itemIds.every((id, position) => id === itemIdsOrdered[position])
   )
   if (exact && kept.length === current.length - 1) return current
-  return [...kept, { id: '', itemIds: itemIdsOrdered }]
+  // 预览里尚未保存的块也要能整块拖动、解锁。位置会随排歌变化，不能用行号作标识。
+  return [...kept, { id: uuidV4(), itemIds: itemIdsOrdered }]
 }
 
 /** 右键菜单：整段都属于同一块时解除，连续两首以上则锁定。 */
@@ -164,7 +166,8 @@ export function snapBlockInsertIndex(
 }
 
 export type UnitOrderCosts = {
-  edge: (from: number, to: number) => number
+  /** start 为目标单元在可排槽位中的起点。固定块两侧的交接随槽位变化。 */
+  edge: (from: number, to: number, start: number) => number
   position: (unit: number, start: number) => number
   movement: (unit: number, start: number) => number
   fits: (start: number, width: number) => boolean
@@ -185,8 +188,8 @@ const sequenceScore = (
     const unit = order[index]
     const width = widths[unit]
     if (!costs.fits(slot, width)) return Infinity
-    if (index > 0) total += costs.edge(order[index - 1], unit) * count
-    total += costs.position(unit, slot) * count + costs.movement(unit, slot)
+    if (index > 0) total += costs.edge(order[index - 1], unit, slot) * (count + 1)
+    total += costs.position(unit, slot) * (count + 1) + costs.movement(unit, slot)
     slot += width
   }
   return slot === count ? total : Infinity
@@ -221,16 +224,16 @@ function exactUnitOrder(
       const start = openerWidth + widthByMask[remaining]
       if (!costs.fits(start, widths[unit])) continue
       const state = mask * free + bit
-      const placed = costs.position(unit, start) * count + costs.movement(unit, start)
+      const placed = costs.position(unit, start) * (count + 1) + costs.movement(unit, start)
       if (!remaining) {
-        scores[state] = (pinFirst ? costs.edge(0, unit) * count : 0) + placed
+        scores[state] = (pinFirst ? costs.edge(0, unit, start) * (count + 1) : 0) + placed
         continue
       }
       for (let prevBit = 0; prevBit < free; prevBit += 1) {
         if (!(remaining & (1 << prevBit))) continue
         const prevScore = scores[remaining * free + prevBit]
         if (prevScore === Infinity) continue
-        const next = prevScore + costs.edge(unitOfBit(prevBit), unit) * count + placed
+        const next = prevScore + costs.edge(unitOfBit(prevBit), unit, start) * (count + 1) + placed
         if (next < scores[state]) {
           scores[state] = next
           parent[state] = prevBit
@@ -262,39 +265,84 @@ function exactUnitOrder(
   return order.length === unitCount ? order : original
 }
 
-function improveUnitOrder(
+/** 从符合宽度约束的候选顺序出发，搜索前后 24 个位置内能降低交接及位置代价的插入。 */
+export function improveUnitOrder(
   seed: readonly number[],
-  score: (order: readonly number[]) => number,
+  widths: readonly number[],
+  costs: Pick<UnitOrderCosts, 'fits' | 'position' | 'edge'>,
   pinFirst: boolean
 ) {
-  if (score(seed) === Infinity) return [...seed]
-  let order = [...seed]
+  const order = [...seed]
   const start = pinFirst ? 1 : 0
-  for (let pass = 0; pass < 3; pass += 1) {
+  const starts = [0]
+  const values: number[] = []
+  // 每个单元承担自身位置和入场交接的代价。移动一块只影响途经单元和紧接着的一个单元。
+  const cost = (prev: number | undefined, unit: number | undefined, slot: number) => {
+    if (unit === undefined) return 0
+    if (!costs.fits(slot, widths[unit])) return Infinity
+    return costs.position(unit, slot) + (prev === undefined ? 0 : costs.edge(prev, unit, slot))
+  }
+  const refresh = (first: number, last: number) => {
+    for (let i = first; i <= last && i < order.length; i++) {
+      values[i] = cost(order[i - 1], order[i], starts[i])
+      starts[i + 1] = starts[i] + widths[order[i]]
+    }
+  }
+  refresh(0, order.length - 1)
+  values.push(0)
+  // 只接受主代价严格下降的移动。移动数依赖初始曲序，只能在完整候选之间打破平局。
+  while (true) {
     let changed = false
     for (let index = start; index < order.length; index += 1) {
       const unit = order[index]
-      let bestOrder = order
-      let bestScore = score(order)
-      for (let dest = start; dest < order.length; dest += 1) {
-        if (dest === index || Math.abs(dest - index) > 24) continue
-        const trial = order.slice()
-        trial.splice(index, 1)
-        trial.splice(dest > index ? dest - 1 : dest, 0, unit)
-        const next = score(trial)
-        if (next < bestScore) {
-          bestScore = next
-          bestOrder = trial
+      const width = widths[unit]
+      const before = order[index - 1]
+      const after = order[index + 1]
+      let best = index
+      let bestDelta = 0
+
+      // 向前插入：被跨过的单元整体后移 width 格，只有其中第一块的前驱改变。
+      let delta = cost(before, after, starts[index + 1]) - values[index + 1] - values[index]
+      for (let dest = index - 1; dest >= Math.max(start, index - 24); dest--) {
+        const shifted = starts[dest] + width
+        const first = cost(unit, order[dest], shifted)
+        if (first === Infinity) break
+        delta -= values[dest]
+        const trial = delta + cost(order[dest - 1], unit, starts[dest]) + first
+        if (trial < bestDelta) {
+          best = dest
+          bestDelta = trial
+        }
+        delta += cost(order[dest - 1], order[dest], shifted)
+      }
+
+      // 向后插入：逐一累加前移单元的差值，dest 始终是移除源单元后的目标索引。
+      delta = -values[index]
+      for (let dest = index + 1; dest <= Math.min(order.length - 1, index + 24); dest++) {
+        const prev = dest === index + 1 ? before : order[dest - 1]
+        const shifted = cost(prev, order[dest], starts[dest] - width)
+        if (shifted === Infinity) break
+        delta += shifted - values[dest]
+        const next = starts[dest + 1]
+        const trial =
+          delta +
+          cost(order[dest], unit, next - width) +
+          cost(unit, order[dest + 1], next) -
+          values[dest + 1]
+        if (trial < bestDelta) {
+          best = dest
+          bestDelta = trial
         }
       }
-      if (bestOrder !== order) {
-        order = bestOrder
+      if (best !== index) {
+        order.splice(index, 1)
+        order.splice(best, 0, unit)
+        refresh(Math.min(index, best), Math.max(index, best) + 1)
         changed = true
       }
     }
-    if (!changed) break
+    if (!changed) return order
   }
-  return order
 }
 
 function greedyUnitOrder(
@@ -318,7 +366,8 @@ function greedyUnitOrder(
     for (let index = 0; index < remaining.length; index += 1) {
       const unit = remaining[index]
       if (!costs.fits(slot, widths[unit])) continue
-      const value = (prev === undefined ? 0 : costs.edge(prev, unit)) + costs.position(unit, slot)
+      const value =
+        (prev === undefined ? 0 : costs.edge(prev, unit, slot)) + costs.position(unit, slot)
       if (value < bestCost) {
         best = index
         bestCost = value
@@ -356,10 +405,14 @@ export function searchUnitOrder(
     consider(exactUnitOrder(widths, costs, pinFirst, count))
     return best
   }
-  for (const seed of [original, ...seeds]) {
-    consider(seed)
-    consider(improveUnitOrder(seed, score, pinFirst))
-    consider(greedyUnitOrder(seed, widths, costs, pinFirst))
+  const improve = (seed: readonly number[]) => {
+    if (score(seed) !== Infinity) consider(improveUnitOrder(seed, widths, costs, pinFirst))
+  }
+  improve(original)
+  // 贪心同分时取种子更靠前的单元，只以稳定种子起步，避免前一轮结果改变下一轮候选。
+  for (const seed of seeds) {
+    improve(seed)
+    improve(greedyUnitOrder(seed, widths, costs, pinFirst))
   }
   return best
 }

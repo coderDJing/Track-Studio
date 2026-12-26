@@ -305,6 +305,7 @@ export function useSetOrderGhostDrag(options: SetOrderGhostDragOptions) {
   })
 
   return {
+    insertRowIndex,
     ghostTransitionActive,
     isGhostSlotRow,
     resolveRowTransform,

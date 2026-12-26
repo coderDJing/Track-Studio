@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerFilePathComparison } from './filePathComparison'
 import type { SqliteDatabase } from './libraryDb'
 import { applyLibraryDbSchema } from './libraryDbSchema'
-import { listSetItemsByPlaylist, loadSetOrderBlocks, removeSetItemsByIds } from './setListDb'
+import {
+  commitSetAutoOrder,
+  listSetItemsByPlaylist,
+  loadSetAutoOrderView,
+  loadSetOrderBlocks,
+  removeSetItemsByIds
+} from './setListDb'
 
 vi.mock('./log', () => ({ log: { error: vi.fn() } }))
 vi.mock('./libraryDb', () => ({
@@ -36,6 +42,42 @@ beforeEach(() => {
 
 afterEach(() => {
   db.close()
+})
+
+describe('commitSetAutoOrder', () => {
+  const previousIds = ['extra', 'b1', 'b2', 'b3', 'b4']
+  const change = {
+    previousIds,
+    orderedIds: ['b1', 'b2', 'b3', 'b4', 'extra'],
+    previousBlocks: [{ id: 'block-1', itemIds: previousIds.slice(1) }],
+    orderedBlocks: [{ id: 'replacement', itemIds: ['b4', 'extra'] }]
+  }
+  const view = { mode: 'lower', rowKey: 'b2', rowOffset: 12, scrollTop: 21, scrollLeft: 0 } as const
+  const ids = () => listSetItemsByPlaylist('set-1').map((item) => item.id)
+
+  it('checks the exact order, all members and lock identities before touching any row', () => {
+    for (const stale of [
+      { ...change, previousIds: change.orderedIds },
+      { ...change, orderedIds: ['b1', 'b2', 'b3', 'b4', 'b4'] },
+      { ...change, previousBlocks: [] },
+      { ...change, previousBlocks: [{ id: 'old', itemIds: previousIds.slice(1) }] }
+    ]) {
+      expect(commitSetAutoOrder('set-1', stale, view)).toBe('conflict')
+    }
+    expect(ids()).toEqual(previousIds)
+    expect(loadSetOrderBlocks('set-1')).toEqual(change.previousBlocks)
+    expect(loadSetAutoOrderView('set-1')).toBeNull()
+  })
+
+  it('does not rewrite sort positions when only the locks and viewport change', () => {
+    db.exec(`CREATE TRIGGER reject_sort BEFORE UPDATE OF sort_order ON set_items
+      BEGIN SELECT RAISE(ABORT, 'unexpected order write'); END`)
+    const unlock = { ...change, orderedIds: previousIds, orderedBlocks: [] }
+    expect(commitSetAutoOrder('set-1', unlock, view)).toBe('committed')
+    expect(ids()).toEqual(previousIds)
+    expect(loadSetOrderBlocks('set-1')).toEqual([])
+    expect(loadSetAutoOrderView('set-1')).toEqual(view)
+  })
 })
 
 describe('removeSetItemsByIds', () => {

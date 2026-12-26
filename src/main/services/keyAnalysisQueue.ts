@@ -2,11 +2,13 @@ import { isAnalysisLocked } from './analysisLocks'
 import { EventEmitter } from 'node:events'
 import { is } from '@electron-toolkit/utils'
 import { KeyAnalysisQueue } from './keyAnalysis/queue'
+import { mergeKeyAnalysisTargets } from './keyAnalysis/analysisTargets'
 import type {
   KeyAnalysisBackgroundStatus,
   KeyAnalysisPriority,
   KeyAnalysisQueueCategory,
-  KeyAnalysisRequestFlags
+  KeyAnalysisRequestFlags,
+  KeyAnalysisTargets
 } from './keyAnalysis/types'
 import { KEY_ANALYSIS_WORKER_MAX, normalizePath } from './keyAnalysis/types'
 import * as LibraryCacheDb from '../libraryCacheDb'
@@ -14,6 +16,7 @@ import { isLibraryMergeMutationLocked } from './libraryMerge/mutationGate'
 import type { AnalysisBpmRangePresetId } from '../../shared/analysisBpmRange'
 import type { AnalysisGridMode } from '../../shared/analysisGridMode'
 import { isAnalysisGridModeSupported } from '../../shared/analysisGridMode'
+import type { ManualAnalysisTargets } from '../../shared/trackReanalysisSelection'
 
 type EnqueueKeyAnalysisOptions = KeyAnalysisRequestFlags & {
   urgent?: boolean
@@ -283,12 +286,12 @@ const completeManualBatchFile = (
 ) => {
   const normalizedPath = normalizePath(filePath)
   if (!normalizedPath) return
-  const batchIdSet =
-    Array.isArray(manualBatchIds) && manualBatchIds.length > 0 ? new Set(manualBatchIds) : null
+  // 同一路径可能正在执行后台任务，手动补缺仍在等待补跑。只有任务归属的批次能结算。
+  if (!manualBatchIds?.length) return
   let changed = false
-  for (const batch of manualBatches.values()) {
-    if (batchIdSet && !batchIdSet.has(batch.id)) continue
-    if (!batch.pendingByPath.has(normalizedPath)) continue
+  for (const batchId of manualBatchIds) {
+    const batch = manualBatches.get(batchId)
+    if (!batch?.pendingByPath.has(normalizedPath)) continue
     if (failure) batch.failedByPath.set(normalizedPath, failure.detail)
     batch.pendingByPath.delete(normalizedPath)
     batch.completed = Math.min(batch.total, batch.completed + 1)
@@ -343,6 +346,7 @@ export function enqueueManualKeyAnalysisBatch(
     analysisBpmRangeId?: AnalysisBpmRangePresetId
     analysisGridMode?: AnalysisGridMode
     includeStructure?: boolean
+    analysisTargetsByFile?: readonly ManualAnalysisTargets[]
   } & KeyAnalysisRequestFlags
 ) {
   if (isLibraryMergeMutationLocked()) return { batchId: '', queued: 0 }
@@ -352,16 +356,33 @@ export function enqueueManualKeyAnalysisBatch(
   ) {
     return { batchId: '', queued: 0, blocked: true, reason: 'dynamic-grid-unavailable' }
   }
+  const perFile = options?.analysisTargetsByFile
+  if (
+    perFile !== undefined &&
+    (!Array.isArray(filePaths) ||
+      !Array.isArray(perFile) ||
+      perFile.length !== filePaths.length ||
+      options?.analysisTargets !== undefined ||
+      options?.forceAnalysis === true)
+  ) {
+    return { batchId: '', queued: 0, blocked: true }
+  }
   pruneUntrackedManualBatchPaths()
   const pendingByPath = new Map<string, string>()
-  for (const filePath of Array.isArray(filePaths) ? filePaths : []) {
+  const targetsByPath = new Map<string, KeyAnalysisTargets>()
+  for (const [index, filePath] of (Array.isArray(filePaths) ? filePaths : []).entries()) {
     if (typeof filePath !== 'string') continue
     const trimmed = filePath.trim()
     if (!trimmed || isAnalysisLocked(trimmed)) continue
     const normalized = normalizePath(trimmed)
-    if (!normalized || pendingByPath.has(normalized)) continue
-    if (isPathPendingInManualBatch(normalized)) continue
-    pendingByPath.set(normalized, trimmed)
+    if (!normalized || isPathPendingInManualBatch(normalized)) continue
+    const original = pendingByPath.get(normalized) ?? trimmed
+    if (perFile) {
+      const targets = mergeKeyAnalysisTargets(targetsByPath.get(original), perFile[index])
+      if (!targets) return { batchId: '', queued: 0, blocked: true }
+      targetsByPath.set(original, targets)
+    }
+    pendingByPath.set(normalized, original)
   }
   const uniqueFilePaths = Array.from(pendingByPath.values())
   if (uniqueFilePaths.length === 0) {
@@ -385,17 +406,30 @@ export function enqueueManualKeyAnalysisBatch(
     filePaths: uniqueFilePaths
   })
   emitManualBatchProgress(batch)
-  enqueueKeyAnalysisList(uniqueFilePaths, 'medium', {
+  const shared: EnqueueKeyAnalysisOptions = {
     source: 'foreground',
     preemptible: true,
     category: 'manual-batch',
     manualBatchId: batchId,
-    forceAnalysis: options?.forceAnalysis,
-    analysisTargets: options?.analysisTargets,
     analysisGridMode: options?.analysisGridMode,
-    analysisBpmRangeId: options?.analysisBpmRangeId,
-    includeStructure: options?.includeStructure ?? true
-  })
+    analysisBpmRangeId: options?.analysisBpmRangeId
+  }
+  if (perFile) {
+    for (const [filePath, analysisTargets] of targetsByPath) {
+      enqueueKeyAnalysis(filePath, 'medium', {
+        ...shared,
+        analysisTargets,
+        includeStructure: analysisTargets.structure
+      })
+    }
+  } else {
+    enqueueKeyAnalysisList(uniqueFilePaths, 'medium', {
+      ...shared,
+      forceAnalysis: options?.forceAnalysis,
+      analysisTargets: options?.analysisTargets,
+      includeStructure: options?.includeStructure ?? true
+    })
+  }
   reevaluateConcurrency()
   scheduleCooldownReevaluation()
   return { batchId, queued: uniqueFilePaths.length }

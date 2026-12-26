@@ -1,5 +1,6 @@
 // Run: pnpm exec vitest run src/main/ipc/setAutoOrderHandlers.spec.ts
 import Database from 'better-sqlite3'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,8 +15,16 @@ import type { ISongInfo } from '../../types/globals'
 import type { SqliteDatabase } from '../libraryDb'
 import { applyLibraryDbSchema } from '../libraryDbSchema'
 import { registerFilePathComparison } from '../filePathComparison'
-import { listSetItemsByPlaylist, reorderSetPlaylistItems } from '../setListDb'
+import {
+  listSetItemsByPlaylist,
+  loadSetAutoOrderView,
+  loadSetOrderBlocks,
+  readStoredSetOrderBlocks,
+  reorderSetPlaylistItems,
+  storeSetOrderBlocks
+} from '../setListDb'
 import { registerSetAutoOrderHandlers } from './setAutoOrderHandlers'
+import { decodeSetTransition } from '../services/setTransitionAudition'
 
 const ipc = vi.hoisted(() => ({
   handle:
@@ -27,6 +36,7 @@ const ipc = vi.hoisted(() => ({
     >()
 }))
 vi.mock('electron', () => ({ ipcMain: ipc }))
+vi.mock('../services/setTransitionAudition', () => ({ decodeSetTransition: vi.fn() }))
 vi.mock('../libraryTreeDb', () => ({
   loadLibraryNodes: () => [{ uuid: 'set', nodeType: 'setList' }]
 }))
@@ -64,7 +74,7 @@ const loadSetSongs = vi.fn(async (_uuid: string, _persistSnapshot: false) => ({
   scanData: makeSongs()
 }))
 const order = () => listSetItemsByPlaylist('set').map((track) => track.id)
-const event = { sender: {} }
+const event = { sender: new EventEmitter() }
 const run = (request: SetAutoOrderRequest) => ipc.handle.mock.calls[0][1](event, request)
 const createApplyRequest = async (): Promise<Extract<SetAutoOrderRequest, { action: 'apply' }>> => {
   const result = await run({ playlistUuid: 'set', action: 'preview' })
@@ -92,6 +102,7 @@ beforeEach(() => {
            ('warm', 'set', 'shared.mp3', 3, 3);
   `)
   ipc.handle.mockClear()
+  vi.mocked(decodeSetTransition).mockReset()
   loadSetSongs.mockClear()
   registerSetAutoOrderHandlers(loadSetSongs)
 })
@@ -99,6 +110,62 @@ beforeEach(() => {
 afterEach(() => db.close())
 
 describe('SET auto-order IPC', () => {
+  const audition = {
+    playlistUuid: 'set',
+    action: 'audition',
+    fromId: 'opening',
+    toId: 'warm'
+  } as const
+  const clips = { outgoing: new Float32Array(2), incoming: new Float32Array(2) }
+  it('auditions by preview entry IDs, without changing the order or invalidating apply', async () => {
+    expect(await run(audition)).toEqual({ status: 'conflict' })
+    const request = await createApplyRequest()
+    expect(await run({ ...audition, toId: 'opening' })).toEqual({ status: 'rejected' })
+    expect(await run({ ...audition, toId: 'unlisted.wav' })).toEqual({ status: 'rejected' })
+    expect(decodeSetTransition).not.toHaveBeenCalled()
+    vi.mocked(decodeSetTransition).mockResolvedValueOnce(clips)
+    expect(await run(audition)).toEqual({ status: 'audition', clips })
+    expect(decodeSetTransition).toHaveBeenCalledWith(
+      join('test-store', 'library', 'opening.mp3'),
+      join('test-store', 'library', 'shared.mp3'),
+      expect.any(AbortSignal)
+    )
+    expect(order()).toEqual(request.order.previousIds)
+    expect((await run(request)).status).toBe('ordered')
+  })
+  it('checks audition paths using the same platform rules as apply', async () => {
+    await createApplyRequest()
+    db.exec("UPDATE set_items SET file_path=UPPER(file_path) WHERE id IN ('opening', 'warm')")
+    vi.mocked(decodeSetTransition).mockResolvedValueOnce(clips)
+    const isWindows = process.platform === 'win32'
+    expect((await run(audition)).status).toBe(isWindows ? 'audition' : 'conflict')
+    expect(decodeSetTransition).toHaveBeenCalledTimes(isWindows ? 1 : 0)
+  })
+  it('drops results on cancellation, file changes and window destruction', async () => {
+    await createApplyRequest()
+    vi.mocked(decodeSetTransition).mockResolvedValue(clips)
+    const pending = run(audition)
+    await run({ playlistUuid: 'set', action: 'cancel-audition' })
+    expect((await pending).status).toBe('cancelled')
+    expect(vi.mocked(decodeSetTransition).mock.calls[0][2].aborted).toBe(true)
+    const closed = run(audition)
+    event.sender.emit('destroyed')
+    expect((await closed).status).toBe('cancelled')
+    expect(event.sender.listenerCount('destroyed')).toBe(0)
+    const stale = run(audition)
+    db.exec("UPDATE set_items SET file_path='new.wav' WHERE id='warm'")
+    expect((await stale).status).toBe('conflict')
+    expect((await run(audition)).status).toBe('conflict')
+    expect(decodeSetTransition).toHaveBeenCalledTimes(3)
+  })
+  it('does not decode unavailable preview entries', async () => {
+    loadSetSongs.mockImplementationOnce(async () => ({
+      scanData: makeSongs().map((s) => ({ ...s, fileMissing: s.setItemId === 'warm' }))
+    }))
+    await createApplyRequest()
+    expect(await run(audition)).toEqual({ status: 'rejected' })
+    expect(decodeSetTransition).not.toHaveBeenCalled()
+  })
   it('commits the preview position and applied order together', async () => {
     const request = await createApplyRequest()
     const view = {
@@ -274,10 +341,17 @@ describe('SET auto-order IPC', () => {
       order: { ...request.order, orderedIds: ['peak', 'warm', 'opening'] },
       blocks: [{ id: 'pair', itemIds: ['peak', 'warm'] }]
     }
-    expect(await run(dragged)).toEqual({
+    const result = await run(dragged)
+    expect(result).toMatchObject({
       status: 'ordered',
-      undo: { previousIds: ['opening', 'peak', 'warm'], orderedIds: ['peak', 'warm', 'opening'] }
+      undo: {
+        previousIds: ['opening', 'peak', 'warm'],
+        orderedIds: ['peak', 'warm', 'opening'],
+        previousBlocks: [],
+        orderedBlocks: dragged.blocks
+      }
     })
+    if (result.status !== 'ordered') throw new Error('expected an undo receipt')
     expect(order()).toEqual(['peak', 'warm', 'opening'])
     const preview = await run({ playlistUuid: 'set', action: 'preview' })
     if (preview.status !== 'preview') throw new Error('expected a preview')
@@ -288,6 +362,132 @@ describe('SET auto-order IPC', () => {
         order: { ...request.order, orderedIds: ['peak', 'warm', 'missing'] }
       })
     ).toEqual({ status: 'conflict' })
+    const restore = { playlistUuid: 'set', action: 'undo', undo: result.undo } as const
+    expect(await ipc.handle.mock.calls[0][1](another, restore)).toEqual({ status: 'conflict' })
+    expect(await run(restore)).toEqual({ status: 'restored' })
+    expect(order()).toEqual(['opening', 'peak', 'warm'])
+    expect(loadSetOrderBlocks('set')).toEqual([])
+  })
+
+  it.each(['lock', 'unlock'] as const)(
+    'can undo a %s-only apply without changing the order',
+    async (op) => {
+      const pair = [{ id: 'pair', itemIds: ['peak', 'warm'] }]
+      const original = op === 'lock' ? [] : pair
+      const next = op === 'lock' ? pair : []
+      storeSetOrderBlocks('set', original)
+      const request = await createApplyRequest()
+      const result = await run({
+        ...request,
+        order: { previousIds: order(), orderedIds: order() },
+        blocks: next
+      })
+      if (result.status !== 'ordered') throw new Error('expected an undo receipt')
+      expect(loadSetOrderBlocks('set')).toEqual(next)
+      expect(await run({ playlistUuid: 'set', action: 'undo', undo: result.undo })).toEqual({
+        status: 'restored'
+      })
+      expect(order()).toEqual(request.order.previousIds)
+      expect(loadSetOrderBlocks('set')).toEqual(original)
+    }
+  )
+
+  it('accepts only the last issued receipt, unchanged and once, even for identical orders', async () => {
+    const request = await createApplyRequest()
+    const result = await run(request)
+    if (result.status !== 'ordered') throw new Error('expected an undo receipt')
+    const restore = { playlistUuid: 'set', action: 'undo', undo: result.undo } as const
+    const changed = { ...result.undo, previousIds: ['warm', 'peak', 'opening'] }
+    expect(await run({ ...restore, undo: changed })).toEqual({ status: 'conflict' })
+    const injected = {
+      ...result.undo,
+      previousBlocks: [{ id: 'other', itemIds: ['peak', 'warm'] }]
+    }
+    expect(await run({ ...restore, undo: injected })).toEqual({ status: 'conflict' })
+    expect(order()).toEqual(request.order.orderedIds)
+    expect(await run(restore)).toEqual({ status: 'restored' })
+    const repeated = await run(await createApplyRequest())
+    if (repeated.status !== 'ordered') throw new Error('expected a new receipt')
+    expect(await run(restore)).toEqual({ status: 'conflict' })
+    expect(await run({ ...restore, undo: repeated.undo })).toEqual({ status: 'restored' })
+    reorderSetPlaylistItems('set', repeated.undo.orderedIds)
+    expect(await run({ ...restore, undo: repeated.undo })).toEqual({ status: 'conflict' })
+  })
+
+  it('keeps an externally edited lock when undo races the exact load', async () => {
+    const request = await createApplyRequest()
+    const pair = [{ id: 'pair', itemIds: ['warm', 'peak'] }]
+    const result = await run({ ...request, blocks: pair })
+    if (result.status !== 'ordered') throw new Error('expected an undo receipt')
+    const other = [{ id: 'external', itemIds: ['warm', 'peak'] }]
+    loadSetSongs.mockImplementationOnce(async () => {
+      const scanData = makeSongs()
+      storeSetOrderBlocks('set', other)
+      return { scanData }
+    })
+    expect(await run({ playlistUuid: 'set', action: 'undo', undo: result.undo })).toEqual({
+      status: 'conflict'
+    })
+    expect(loadSetOrderBlocks('set')).toEqual(other)
+    expect(order()).toEqual(request.order.orderedIds)
+  })
+
+  it('cleans split locks only on commit and never resurrects them on undo', async () => {
+    const split = [{ id: 'split', itemIds: ['opening', 'warm'] }]
+    storeSetOrderBlocks('set', split)
+    const request = await createApplyRequest()
+    expect(readStoredSetOrderBlocks('set')).toEqual(split)
+    const result = await run(request)
+    if (result.status !== 'ordered') throw new Error('expected an undo receipt')
+    expect(readStoredSetOrderBlocks('set')).toEqual([])
+    expect(await run({ playlistUuid: 'set', action: 'undo', undo: result.undo })).toEqual({
+      status: 'restored'
+    })
+    expect(order()).toEqual(request.order.previousIds)
+    expect(readStoredSetOrderBlocks('set')).toEqual([])
+  })
+
+  it('rolls back the order, locks and viewport together, then allows retrying undo', async () => {
+    const original = [{ id: 'first', itemIds: ['opening', 'peak'] }]
+    storeSetOrderBlocks('set', original)
+    const request = await createApplyRequest()
+    const blocks = [{ id: 'second', itemIds: ['opening', 'warm'] }]
+    const view = {
+      mode: 'raise',
+      rowKey: 'warm',
+      rowOffset: 45,
+      scrollTop: 120,
+      scrollLeft: 0
+    } as const
+    const failLockWrite = () =>
+      db.exec(
+        "CREATE TRIGGER reject_lock BEFORE INSERT ON set_order_blocks BEGIN SELECT RAISE(ABORT,'write failed'); END"
+      )
+    failLockWrite()
+    expect(await run({ ...request, blocks, view })).toEqual({ status: 'failed' })
+    expect(order()).toEqual(request.order.previousIds)
+    expect(loadSetOrderBlocks('set')).toEqual(original)
+    expect(loadSetAutoOrderView('set')).toBeNull()
+    db.exec('DROP TRIGGER reject_lock')
+    const result = await run({ ...request, blocks, view })
+    if (result.status !== 'ordered') throw new Error('expected an undo receipt')
+    const undoView = { ...view, rowKey: 'peak', scrollTop: 51 }
+    const restore = {
+      playlistUuid: 'set',
+      action: 'undo',
+      undo: result.undo,
+      view: undoView
+    } as const
+    failLockWrite()
+    expect(await run(restore)).toEqual({ status: 'failed' })
+    expect(order()).toEqual(request.order.orderedIds)
+    expect(loadSetOrderBlocks('set')).toEqual(blocks)
+    expect(loadSetAutoOrderView('set')).toEqual(view)
+    db.exec('DROP TRIGGER reject_lock')
+    expect(await run(restore)).toEqual({ status: 'restored' })
+    expect(order()).toEqual(request.order.previousIds)
+    expect(loadSetOrderBlocks('set')).toEqual(original)
+    expect(loadSetAutoOrderView('set')).toEqual(undoView)
   })
 
   it('rejects a different order when the analysis changes after preview', async () => {

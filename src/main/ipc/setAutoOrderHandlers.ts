@@ -1,35 +1,44 @@
+import { createHash, randomUUID } from 'node:crypto'
 import { Worker } from 'node:worker_threads'
 import { resolveMainWorkerPath } from '../workerPath'
 import { ipcMain } from 'electron'
 import {
   buildSetAutoOrderPlans,
+  toSetAutoOrderSong,
   isSetAutoOrderView,
   type SetAutoOrderPlans,
   SET_AUTO_ORDER_MODES,
   type SetAutoOrderRequest,
   type SetAutoOrderResult,
-  type SetAutoOrderSong
+  type SetAutoOrderSong,
+  type SetAutoOrderUndo
 } from '../../shared/setAutoOrder'
 import { normalizeSetOrderBlocks, type SetOrderBlock } from '../../shared/setOrderBlocks'
-import { summarizeSongBeatGridV2Bpm } from '../../shared/songBeatGridMapV2'
-import { normalizeFilePathForComparison } from '../../shared/filePathComparison'
+import { mainFilePathKey } from '../filePathComparison'
+import { isNeteasePendingPath } from '../../shared/netease'
+import { isQqPendingPath } from '../../shared/qqMusic'
+import { resolveSetItemAbsPath } from '../services/setCustody'
+import { decodeSetTransition } from '../services/setTransitionAudition'
 import type { ISongInfo } from '../../types/globals'
 import { loadLibraryNodes } from '../libraryTreeDb'
 import { log } from '../log'
 import {
   listSetItemsByPlaylist,
-  reorderSetPlaylistItems,
+  commitSetAutoOrder,
   loadSetAutoOrderView,
   storeSetAutoOrderView,
   editSetOrderBlocks,
-  loadSetOrderBlocks,
-  storeSetOrderBlocks
+  readStoredSetOrderBlocks,
+  sameSetOrderBlocks
 } from '../setListDb'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
 import store from '../store'
 
 const isSameOrder = (a: readonly string[], b: readonly unknown[]) =>
   a.length === b.length && a.every((id, index) => id === b[index])
+
+const receiptDigest = (undo: SetAutoOrderUndo) =>
+  createHash('sha256').update(JSON.stringify(undo)).digest('hex')
 
 const isSameMembers = (a: readonly string[], b: readonly unknown[]) => {
   if (a.length !== b.length) return false
@@ -42,33 +51,6 @@ const isSameMembers = (a: readonly string[], b: readonly unknown[]) => {
     counts.set(id, next)
   }
   return [...counts.values()].every((count) => count === 0)
-}
-
-const toPreviewTrack = (song: ISongInfo, setItemId: string): SetAutoOrderSong => {
-  const tempo = summarizeSongBeatGridV2Bpm(song.beatGridMap, song.bpm)
-  return {
-    setItemId,
-    title: song.title || song.fileName,
-    artist: song.artist,
-    genre: song.genre,
-    bpm: tempo.isDynamic ? undefined : tempo.values[0],
-    dynamicBpms: tempo.isDynamic ? tempo.values : undefined,
-    bpmDisplay: tempo.displayText,
-    key: song.key,
-    energyScore: song.energyScore,
-    energyAlgorithmVersion: song.energyAlgorithmVersion,
-    energyAnalysis:
-      song.energyAnalysis && song.energyAnalysis.version === song.energyAlgorithmVersion
-        ? {
-            highEnergyCoverageScore: song.energyAnalysis.highEnergyCoverageScore,
-            drivingScore: song.energyAnalysis.drivingScore
-          }
-        : undefined,
-    energySourceGridSignature: song.energySourceGridSignature,
-    beatGridMap: song.beatGridMap && { signature: song.beatGridMap.signature },
-    fileMissing: song.fileMissing,
-    neteasePendingDownload: song.neteasePendingDownload
-  }
 }
 
 function calculatePlans(
@@ -91,10 +73,19 @@ function calculatePlans(
 export function registerSetAutoOrderHandlers(
   loadSetSongs: (uuid: string, persistSnapshot: false) => Promise<{ scanData: ISongInfo[] }>
 ) {
+  // 每个 SET 仅记最后一次应用的回执摘要。曲序和锁块由窗口带回，重开预览不影响撤销。
+  const receipts = new Map<string, { owner: WeakRef<Electron.WebContents>; digest: string }>()
   // Retain one authoritative preview. On apply the exact load must still match it.
   const previews = new WeakMap<
     Electron.WebContents,
-    { databaseDir: string; playlistUuid: string; inputs?: string; plans?: SetAutoOrderPlans }
+    {
+      databaseDir: string
+      playlistUuid: string
+      inputs?: string
+      plans?: SetAutoOrderPlans
+      auditionFiles?: Map<string, string>
+      audition?: AbortController
+    }
   >()
   ipcMain.handle(
     'setList:auto-order',
@@ -108,9 +99,60 @@ export function registerSetAutoOrderHandlers(
           (node) => node.uuid === playlistUuid && node.nodeType === 'setList'
         )
       try {
+        const previousPreview = previews.get(_event.sender)
+        if (payload.action === 'cancel-audition') {
+          if (previousPreview?.playlistUuid === playlistUuid) previousPreview.audition?.abort()
+          return { status: 'cancelled' }
+        }
         assertLibraryMergeMutationAllowed()
         if (!databaseDir || !isSet()) return { status: 'conflict' }
-        const previousPreview = previews.get(_event.sender)
+        previousPreview?.audition?.abort()
+        if (payload.action === 'audition') {
+          if (
+            previousPreview?.databaseDir !== databaseDir ||
+            previousPreview.playlistUuid !== playlistUuid ||
+            !previousPreview.auditionFiles
+          )
+            return { status: 'conflict' }
+          // 只按本窗口已预览的 SET 条目取文件，渲染进程不提供磁盘路径。
+          const { fromId, toId } = payload
+          const from = previousPreview.auditionFiles.get(fromId)
+          const to = previousPreview.auditionFiles.get(toId)
+          if (!from || !to || fromId === toId) return { status: 'rejected' }
+          const stillCurrent = () => {
+            if (previews.get(_event.sender) !== previousPreview || !isSet()) return false
+            const items = listSetItemsByPlaylist(playlistUuid)
+            return (
+              items.some(
+                (item) =>
+                  item.id === fromId && mainFilePathKey(item.filePath) === mainFilePathKey(from)
+              ) &&
+              items.some(
+                (item) => item.id === toId && mainFilePathKey(item.filePath) === mainFilePathKey(to)
+              )
+            )
+          }
+          if (!stillCurrent()) return { status: 'conflict' }
+          const controller = new AbortController()
+          previousPreview.audition = controller
+          const cancel = () => controller.abort()
+          _event.sender.once('destroyed', cancel)
+          try {
+            const clips = await decodeSetTransition(
+              resolveSetItemAbsPath(from),
+              resolveSetItemAbsPath(to),
+              controller.signal
+            )
+            if (controller.signal.aborted) return { status: 'cancelled' }
+            return stillCurrent() ? { status: 'audition', clips } : { status: 'conflict' }
+          } catch (error) {
+            if (controller.signal.aborted) return { status: 'cancelled' }
+            throw error
+          } finally {
+            _event.sender.removeListener('destroyed', cancel)
+            if (previousPreview.audition === controller) previousPreview.audition = undefined
+          }
+        }
         if (payload.action === 'remember-view') {
           if (
             previousPreview?.databaseDir !== databaseDir ||
@@ -122,6 +164,7 @@ export function registerSetAutoOrderHandlers(
           storeSetAutoOrderView(playlistUuid, payload.view)
           return { status: 'remembered' }
         }
+        const receiptKey = JSON.stringify([databaseDir, playlistUuid])
         if (payload.action === 'set-blocks') {
           if (
             (payload.op !== 'lock' && payload.op !== 'unlock') ||
@@ -133,24 +176,29 @@ export function registerSetAutoOrderHandlers(
           const blocks = editSetOrderBlocks(playlistUuid, payload.op, payload.itemIds)
           if (!blocks) return { status: 'rejected' }
           previews.delete(_event.sender)
+          receipts.delete(receiptKey)
           return { status: 'blocks-updated', blocks }
         }
         const session = { databaseDir, playlistUuid }
         if (payload.action === 'preview') previews.set(_event.sender, session)
-        const before = listSetItemsByPlaylist(playlistUuid)
-        const fileKeys = before.map((item) =>
-          normalizeFilePathForComparison(item.filePath, process.platform === 'win32')
-        )
+        const before = listSetItemsByPlaylist(playlistUuid, { requireComplete: true })
+        const fileKeys = before.map((item) => mainFilePathKey(item.filePath))
         if ('view' in payload && payload.view !== undefined && !isSetAutoOrderView(payload.view))
           return { status: 'failed' }
         const previousIds = before.map((item) => item.id)
+        const receipt = receipts.get(receiptKey)
         if (payload.action === 'undo') {
           const { undo } = payload
           if (
+            !receipt ||
+            receipt.owner.deref() !== _event.sender ||
             !Array.isArray(undo?.orderedIds) ||
             !Array.isArray(undo?.previousIds) ||
-            undo.previousIds[0] !== previousIds[0] ||
-            !isSameOrder(previousIds, undo.orderedIds)
+            !Array.isArray(undo.orderedBlocks) ||
+            !Array.isArray(undo.previousBlocks) ||
+            !isSameOrder(previousIds, undo.orderedIds) ||
+            !isSameMembers(previousIds, undo.previousIds) ||
+            receipt.digest !== receiptDigest(undo)
           ) {
             return { status: 'conflict' }
           }
@@ -168,7 +216,7 @@ export function registerSetAutoOrderHandlers(
 
         const { scanData } = await loadSetSongs(playlistUuid, false)
         const songs = scanData.flatMap((song) =>
-          song.setItemId ? [toPreviewTrack(song, song.setItemId)] : []
+          song.setItemId ? [toSetAutoOrderSong(song, song.setItemId)] : []
         )
         if (
           !isSameOrder(
@@ -179,39 +227,53 @@ export function registerSetAutoOrderHandlers(
           return { status: 'conflict' }
         }
         if (!isSet()) return { status: 'conflict' }
-        const current = listSetItemsByPlaylist(playlistUuid)
+        const current = listSetItemsByPlaylist(playlistUuid, { requireComplete: true })
         if (
           current.length !== before.length ||
           current.some(
             (item, index) =>
-              item.id !== before[index].id ||
-              normalizeFilePathForComparison(item.filePath, process.platform === 'win32') !==
-                fileKeys[index]
+              item.id !== before[index].id || mainFilePathKey(item.filePath) !== fileKeys[index]
           )
         ) {
           return { status: 'conflict' }
         }
         if (payload.action === 'undo') {
+          if (receipts.get(receiptKey) !== receipt) return { status: 'conflict' }
           assertLibraryMergeMutationAllowed()
-          return {
-            status: reorderSetPlaylistItems(
-              playlistUuid,
-              payload.undo.previousIds,
+          const status = commitSetAutoOrder(
+            playlistUuid,
+            {
               previousIds,
-              payload.view
-            )
-              ? 'restored'
-              : 'failed'
-          }
+              orderedIds: payload.undo.previousIds,
+              previousBlocks: payload.undo.orderedBlocks,
+              orderedBlocks: payload.undo.previousBlocks
+            },
+            payload.view
+          )
+          if (status !== 'committed') return { status }
+          receipts.delete(receiptKey)
+          return { status: 'restored' }
         }
-        const blocks = loadSetOrderBlocks(playlistUuid)
-        const inputs = JSON.stringify([databaseDir, playlistUuid, fileKeys, songs, blocks])
+        const storedBlocks = readStoredSetOrderBlocks(playlistUuid)
+        const blocks = normalizeSetOrderBlocks(previousIds, storedBlocks)
+        const inputs = JSON.stringify([databaseDir, playlistUuid, fileKeys, songs, storedBlocks])
         if (payload.action === 'preview') {
           const plans =
             previousPreview?.inputs === inputs && previousPreview.plans
               ? previousPreview.plans
               : await calculatePlans(songs, blocks)
-          Object.assign(session, { inputs, plans })
+          const auditionFiles = new Map<string, string>()
+          for (const [index, item] of before.entries()) {
+            if (
+              songs[index].fileMissing ||
+              songs[index].neteasePendingDownload ||
+              isQqPendingPath(item.filePath) ||
+              isNeteasePendingPath(item.filePath)
+            )
+              continue
+            auditionFiles.set(item.id, item.filePath)
+          }
+          Object.assign(session, { inputs, plans, auditionFiles })
           if (!isSet()) return { status: 'conflict' }
           return {
             status: 'preview',
@@ -236,38 +298,35 @@ export function registerSetAutoOrderHandlers(
         ) {
           return { status: 'conflict' }
         }
-        const nextBlocks =
-          payload.blocks === undefined
-            ? null
-            : normalizeSetOrderBlocks(
-                orderedIds,
-                Array.isArray(payload.blocks) ? payload.blocks : []
-              )
-        if (nextBlocks) {
-          const allowed = new Set(orderedIds)
-          if (
-            nextBlocks.some(
-              (block) =>
-                block.itemIds.length < 2 || block.itemIds.some((itemId) => !allowed.has(itemId))
-            )
-          ) {
-            return { status: 'failed' }
-          }
+        if (payload.blocks !== undefined && !Array.isArray(payload.blocks))
+          return { status: 'failed' }
+        const orderedBlocks = normalizeSetOrderBlocks(orderedIds, payload.blocks ?? blocks)
+        if (
+          (payload.blocks && orderedBlocks.length !== payload.blocks.length) ||
+          new Set(orderedBlocks.map((block) => block.id)).size !== orderedBlocks.length
+        ) {
+          return { status: 'failed' }
         }
-        const blocksUnchanged =
-          nextBlocks === null ||
-          JSON.stringify(nextBlocks.map((block) => block.itemIds)) ===
-            JSON.stringify(blocks.map((block) => block.itemIds))
-        if (isSameOrder(previousIds, orderedIds) && blocksUnchanged) return { status: 'unchanged' }
+        if (isSameOrder(previousIds, orderedIds) && sameSetOrderBlocks(blocks, orderedBlocks))
+          return { status: 'unchanged' }
+        const undo: SetAutoOrderUndo = {
+          receiptId: randomUUID(),
+          previousIds,
+          orderedIds,
+          previousBlocks: blocks,
+          orderedBlocks
+        }
+        const digest = receiptDigest(undo)
         assertLibraryMergeMutationAllowed()
-        if (!isSameOrder(previousIds, orderedIds)) {
-          if (!reorderSetPlaylistItems(playlistUuid, orderedIds, previousIds, payload.view))
-            return { status: 'failed' }
-        } else if (payload.view) {
-          storeSetAutoOrderView(playlistUuid, payload.view)
-        }
-        if (nextBlocks) storeSetOrderBlocks(playlistUuid, nextBlocks)
-        return { status: 'ordered', undo: { previousIds, orderedIds } }
+        // 对照预览时的磁盘记录提交，撤销只恢复当时有效的锁块。
+        const status = commitSetAutoOrder(
+          playlistUuid,
+          { ...undo, previousBlocks: storedBlocks },
+          payload.view
+        )
+        if (status !== 'committed') return { status }
+        receipts.set(receiptKey, { owner: new WeakRef(_event.sender), digest })
+        return { status: 'ordered', undo }
       } catch (error) {
         log.error('[setList] auto-order failed', error)
         return { status: 'failed' }
