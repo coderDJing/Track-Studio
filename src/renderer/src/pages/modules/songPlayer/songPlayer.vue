@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PlayerSurface from './PlayerSurface.vue'
+import ScreeningUndoNotice from './ScreeningUndoNotice.vue'
 import { adjacentPlayableSong } from '@renderer/utils/playbackQueue'
 import {
   formatPlayerTime,
@@ -395,6 +396,7 @@ const playerActions = usePlayerControlsLogic({
   selectSongListDialogActionMode,
   isInternalSongChange,
   requestLoadSong,
+  pendingBrowserStart,
   setLoadPlayIntent,
   ignoreNextEmptyError
 })
@@ -936,6 +938,10 @@ const handlePlayerCoverDragEnd = () => endPlayerSongDrag()
       <BpmTap :song="runtime.playingData.playingSong" :waveform-show="analyzedWaveformAvailable" />
     </PlayerSurface>
   </transition>
+  <ScreeningUndoNotice
+    :entry="playerActions.screeningUndo.value"
+    @undo="playerActions.undoScreening"
+  />
   <Teleport to="body">
     <selectSongListDialog
       v-if="selectSongListDialogShow"

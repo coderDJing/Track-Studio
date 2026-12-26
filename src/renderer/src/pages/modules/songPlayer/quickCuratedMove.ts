@@ -12,7 +12,7 @@ import type { usePlayerControlsLogic } from './usePlayerControlsLogic'
 type Runtime = ReturnType<typeof useRuntimeStore>
 type MoveActions = Pick<
   ReturnType<typeof usePlayerControlsLogic>,
-  'moveToLikeLibrary' | 'handleMoveSong'
+  'moveToLikeLibrary' | 'handleMoveSong' | 'prepareQuickMove'
 >
 
 function findPlaylist(runtime: Runtime, library: 'FilterLibrary' | 'CuratedLibrary', uuid: string) {
@@ -24,8 +24,7 @@ function findPlaylist(runtime: Runtime, library: 'FilterLibrary' | 'CuratedLibra
   return node?.type === 'songList' && node.dirName ? node : null
 }
 
-// 菜单提示和按键共用同一目标。最近一项失效时不能悄悄移入更早的歌单。
-export function resolveQuickCuratedMove(runtime: Runtime) {
+export function resolveScreeningSource(runtime: Runtime) {
   const { playingSong: song, playingSongListUUID: listUuid } = runtime.playingData
   if (
     runtime.mainWindowBrowseMode !== 'browser' ||
@@ -39,17 +38,27 @@ export function resolveQuickCuratedMove(runtime: Runtime) {
     return null
   const sourceUuid = resolvePlaybackEffectiveSourceUuid(listUuid, song)
   if (!findPlaylist(runtime, 'FilterLibrary', sourceUuid)) return null
+  return { song, listUuid, sourceUuid }
+}
+
+export const findCuratedPlaylist = (runtime: Runtime, uuid: string) =>
+  findPlaylist(runtime, 'CuratedLibrary', uuid)
+
+// 菜单提示和按键共用同一目标。最近一项失效时不能悄悄移入更早的歌单。
+export function resolveQuickCuratedMove(runtime: Runtime) {
+  const source = resolveScreeningSource(runtime)
+  if (!source) return null
 
   const [uuid] = loadRecentDialogSelectedSongListUUIDs(
     'CuratedLibrary',
     runtime.setting.recentDialogSelectedSongListMaxCount ?? 10
   )
-  const playlist = findPlaylist(runtime, 'CuratedLibrary', uuid)
+  const playlist = findCuratedPlaylist(runtime, uuid)
   const path = playlist && libraryUtils.findDirPathByUuid(uuid)
   return {
-    filePath: song.filePath,
-    listUuid,
-    sourceUuid,
+    filePath: source.song.filePath,
+    listUuid: source.listUuid,
+    sourceUuid: source.sourceUuid,
     target: playlist && path ? { uuid, name: playlist.dirName, path } : null
   }
 }
@@ -68,6 +77,8 @@ export function createQuickCuratedMove(
     const { target } = selection
     if (!target) return actions.moveToLikeLibrary()
 
+    const finishCheck = actions.prepareQuickMove()
+    if (!finishCheck) return
     checking = true
     let exists = false
     try {
@@ -83,7 +94,7 @@ export function createQuickCuratedMove(
       checking = false
     }
     // 核对磁盘期间可能已经切歌、切换曲库或重新选过目标。
-    if (!available()) return
+    if (!finishCheck() || !available()) return
     const current = resolveQuickCuratedMove(runtime)
     if (
       !current ||

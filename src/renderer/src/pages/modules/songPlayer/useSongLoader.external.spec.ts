@@ -193,6 +193,30 @@ it('keeps the confirmed recycle action for a regular on-disk playlist scoped to 
   expect(runtime.playingData.playingSong).toBeNull()
 })
 
+it('restores the audition position once and respects the configured range on the next track', () => {
+  const { runtime, loader, a, b } = setup()
+  runtime.setting.enablePlaybackRange = true
+  runtime.setting.startPlayPercent = 25
+  loader.requestLoadSong(a.filePath, { currentSec: 27.5, shouldPlay: false })
+  loader.isLoadingBlob.value = true
+  expect(loader.getPendingPlaybackStart(a.filePath, 40)).toMatchObject({
+    currentSec: 27.5,
+    shouldPlay: false
+  })
+  loader.setLoadPlayIntent(true)
+  expect(loader.getPendingPlaybackStart(a.filePath, 40)).toMatchObject({
+    currentSec: 27.5,
+    shouldPlay: true
+  })
+  runtime.playingData.playingSong = b
+  loader.requestLoadSong(b.filePath)
+  loader.isLoadingBlob.value = true
+  expect(loader.getPendingPlaybackStart(b.filePath, 40)).toMatchObject({
+    currentSec: 10,
+    shouldPlay: true
+  })
+})
+
 it('carries the pending start position and play or pause intent across a mode switch', () => {
   const { runtime, loader, a } = setup()
   runtime.setting.enablePlaybackRange = true

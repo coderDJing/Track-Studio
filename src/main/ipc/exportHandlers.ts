@@ -60,8 +60,10 @@ import {
   readFolderExportDestination
 } from '../services/folderExportTargets'
 import type { FolderExportOptions, FolderExportSummary } from '../../shared/folderExport'
+import type { ScreeningUndoOptions } from '../../shared/screeningUndo'
+import { captureScreeningUndo, rememberScreeningUndo } from '../services/screeningUndo'
 
-type MoveSongsToDirOptions = {
+type MoveSongsToDirOptions = ScreeningUndoOptions & {
   mode?: 'copy' | 'move'
   curatedArtistNames?: Array<string | null | undefined>
   returnSummary?: boolean
@@ -436,6 +438,15 @@ export function registerExportHandlers() {
     )
     const isCuratedTarget = targetDir === curatedRoot || targetDir.startsWith(`${curatedRoot}/`)
     const targetListRoot = target.absPath
+    const screening =
+      isMove &&
+      isCuratedTarget &&
+      options.returnSummary &&
+      options.captureScreeningUndo === true &&
+      Array.isArray(srcs) &&
+      srcs.length === 1
+        ? await captureScreeningUndo(srcs[0], options.screeningTrackNumber)
+        : undefined
     const tasks: Array<() => Promise<string>> = []
     const taskSourcePaths: string[] = []
     for (const src of srcs) {
@@ -615,7 +626,8 @@ export function registerExportHandlers() {
       })
     }
     if (options.returnSummary) {
-      return { movedEntries, failed }
+      const token = await rememberScreeningUndo(screening, movedEntries[0]?.targetPath)
+      return { movedEntries, failed, ...(token ? { screeningUndoToken: token } : {}) }
     }
     return movedPaths
   })

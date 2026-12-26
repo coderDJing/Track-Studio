@@ -371,6 +371,7 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
   const onSongsRemoved = (payload: {
     listUUID?: string
     paths?: string[]
+    screeningMovedTo?: string
     itemIds?: string[]
     preservePlaybackForRemovedPaths?: boolean
     resumeMainPlayerAfterPreviewStop?: boolean
@@ -460,6 +461,21 @@ export function useSongsAreaEvents(params: UseSongsAreaEventsParams) {
     if (!hasIntersection) return
 
     stopActiveWaveformPreviewIfRemoved(normalizedSet, payload?.resumeMainPlayerAfterPreviewStop)
+
+    // 另一栏的 SET 和 Mixtape 仍然引用这首歌。保留条目、选区和顺序，只更新路径。
+    const filePath = payload.screeningMovedTo
+    if (filePath && normalizedSet.size === 1 && (isSetView || isMixtapeView)) {
+      const fileName = filePath.split(/[\\/]/).pop() || filePath
+      const rows = originalSongInfoArr.value
+      for (const [index, song] of rows.entries()) {
+        if (normalizedSet.has(normalizePath(song.filePath))) {
+          rows[index] = { ...song, filePath, fileName }
+        }
+      }
+      triggerRef(originalSongInfoArr)
+      applyFiltersAndSorting()
+      return
+    }
 
     originalSongInfoArr.value = originalSongInfoArr.value.filter(
       (song) => !normalizedSet.has(normalizePath(song.filePath))

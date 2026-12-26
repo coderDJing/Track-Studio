@@ -1,6 +1,6 @@
 // Run: pnpm exec vitest run src/renderer/src/pages/modules/songPlayer/quickCuratedMove.spec.ts
 import { createPinia, setActivePinia } from 'pinia'
-import { effectScope, ref } from 'vue'
+import { effectScope, ref, shallowRef } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { persistRecentDialogSelectedSongListUUIDs } from '@renderer/components/selectSongListDialogNav'
 import { useRuntimeStore } from '@renderer/stores/runtime'
@@ -8,6 +8,7 @@ import emitter from '@renderer/utils/mitt'
 import type { ISongInfo } from 'src/types/globals'
 import { createQuickCuratedMove, resolveQuickCuratedMove } from './quickCuratedMove'
 import { usePlayerControlsLogic } from './usePlayerControlsLogic'
+import type { WebAudioPlayer } from './webAudioPlayer'
 
 vi.mock('@renderer/utils/translate', () => ({
   t: (key: string, values?: { name: string }) => [key, values?.name].join(' ')
@@ -49,7 +50,10 @@ beforeEach(() => {
   invoke.mockReset().mockImplementation(async (channel) => {
     if (channel === 'dirPathExists') return true
     if (channel === 'moveSongsToDir') {
-      return { movedEntries: [{ sourcePath: song('A').filePath, targetPath: 'C:/Peak/A.mp3' }] }
+      return {
+        screeningUndoToken: 'move-a',
+        movedEntries: [{ sourcePath: song('A').filePath, targetPath: 'C:/Peak/A.mp3' }]
+      }
     }
     throw new Error('Unexpected IPC ' + channel)
   })
@@ -102,7 +106,12 @@ function setup() {
   const actions = scope.run(() =>
     usePlayerControlsLogic({
       runtime,
-      audioPlayer: ref(null),
+      audioPlayer: shallowRef({
+        getCurrentTime: () => 37.125,
+        isPlaying: () => runtime.playingData.playing,
+        empty: vi.fn(),
+        pause: vi.fn()
+      } as unknown as WebAudioPlayer),
       bpm: ref(''),
       waveformShow: ref(true),
       selectSongListDialogShow: dialog,
@@ -136,12 +145,182 @@ it('普通 E 仍选歌单，Shift+E 核对最近目标后只移动正在播放�
       'moveSongsToDir',
       [song('A').filePath],
       targetPath,
-      { returnSummary: true, curatedArtistNames: ['Artist'] }
+      { returnSummary: true, curatedArtistNames: ['Artist'], captureScreeningUndo: true }
     ]
   ])
   expect(playing.playingSong?.title).toBe('B')
   expect(requestLoadSong).toHaveBeenCalledWith(song('B').filePath)
-  expect(hint).toHaveBeenCalledWith({ message: 'tracks.movedToPlaylist Peak' })
+  expect(actions.screeningUndo.value).toMatchObject({ token: 'move-a', playlistName: 'Peak' })
+  expect(hint).not.toHaveBeenCalled()
+})
+
+const restoredA = {
+  ok: true,
+  filePath: song('A').filePath,
+  removedPath: 'C:/Peak/A.mp3',
+  playlistTrackNumber: 3
+}
+
+it.each(['E', 'Shift+E'])(
+  '%s 撤销后回到原曲的试听秒数，按原顺序插入，不能重复撤销',
+  async (key) => {
+    const { runtime, playing, actions, quick, requestLoadSong } = setup()
+    playing.playing = true
+    playing.playingSong!.playlistTrackNumber = 3
+    const restored = vi.fn()
+    emitter.on('songsArea/optimistic-restore', restored)
+    if (key === 'E') {
+      actions.moveToLikeLibrary()
+      await actions.handleMoveSong('peak')
+    } else await quick()
+    expect(invoke).toHaveBeenCalledWith(
+      'moveSongsToDir',
+      [song('A').filePath],
+      targetPath,
+      expect.objectContaining({ screeningTrackNumber: 3 })
+    )
+    expect(playing.playingSong?.title).toBe('B')
+    invoke.mockResolvedValueOnce(restoredA)
+    await Promise.all([actions.undoScreening(), actions.undoScreening()])
+    await actions.undoScreening()
+    expect(invoke.mock.calls.filter(([name]) => name === 'screening:undo')).toEqual([
+      ['screening:undo', 'move-a']
+    ])
+    expect(playing.playingSongListData.map((row) => row.title)).toEqual(['A', 'B'])
+    expect(playing.playingSong?.title).toBe('A')
+    expect(requestLoadSong).toHaveBeenLastCalledWith(song('A').filePath, {
+      currentSec: 37.125,
+      shouldPlay: true
+    })
+    expect(restored).toHaveBeenCalledWith({
+      listUUID: 'inbox',
+      items: [{ index: 2, song: expect.objectContaining({ title: 'A' }) }]
+    })
+    expect(actions.screeningUndo.value).toBeNull()
+    expect(runtime.playingData.playingSongListUUID).toBe('inbox')
+  }
+)
+
+it('打开 E 的歌单选择后自动切歌，撤销时仍回到打开选择框时的歌和播放位置', async () => {
+  const { playing, actions, requestLoadSong } = setup()
+  playing.playing = true
+  actions.moveToLikeLibrary()
+  playing.playingSong = playing.playingSongListData[1]
+  playing.playing = false
+  await actions.handleMoveSong('peak')
+  expect(actions.screeningUndo.value?.token).toBe('move-a')
+  expect(playing.playingSong?.title).toBe('B')
+  invoke.mockResolvedValueOnce(restoredA)
+  await actions.undoScreening()
+  expect(playing.playingSong?.title).toBe('A')
+  expect(requestLoadSong).toHaveBeenLastCalledWith(song('A').filePath, {
+    currentSec: 37.125,
+    shouldPlay: true
+  })
+})
+
+it.each([0, 1])(
+  'F 删除最后一首后能从空播放器撤销，保持暂停状态，SET 保护数 %i',
+  async (retained) => {
+    const { runtime, playing, actions, requestLoadSong } = setup()
+    playing.playingSongListData = [song('A')]
+    runtime.songsArea.songInfoArr = playing.playingSongListData
+    invoke.mockResolvedValueOnce({
+      success: 1,
+      retained,
+      removedPaths: [song('A').filePath],
+      screeningUndoToken: 'delete-a'
+    })
+    await actions.delSong()
+    expect(invoke).toHaveBeenCalledWith(
+      'delSongsAwaitable',
+      expect.objectContaining({ captureScreeningUndo: true })
+    )
+    expect(playing.playingSong).toBeNull()
+    expect(actions.screeningUndo.value).toMatchObject({ token: 'delete-a', retained: !!retained })
+    runtime.songsArea.songInfoArr = []
+    invoke.mockResolvedValueOnce({
+      ...restoredA,
+      removedPath: 'C:/Recycle/A.mp3',
+      playlistTrackNumber: 1
+    })
+    await actions.undoScreening()
+    expect(playing.playingSongListData.map((row) => row.title)).toEqual(['A'])
+    expect(playing.playingSong?.title).toBe('A')
+    expect(requestLoadSong).toHaveBeenLastCalledWith(song('A').filePath, {
+      currentSec: 37.125,
+      shouldPlay: false
+    })
+  }
+)
+
+it('连续筛歌时在第二笔写盘中按撤销，排队一次，只撤销第二笔', async () => {
+  const { playing, actions, quick } = setup()
+  await quick()
+  let finish!: (value: unknown) => void
+  invoke.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      })
+  )
+  const deletion = actions.delSong()
+  await vi.waitFor(() => expect(actions.screeningUndo.value?.token).toBe(''))
+  await actions.undoScreening()
+  await actions.undoScreening()
+  invoke.mockResolvedValueOnce({
+    ok: true,
+    filePath: song('B').filePath,
+    removedPath: 'C:/Recycle/B.mp3'
+  })
+  finish({ success: 1, removedPaths: [song('B').filePath], screeningUndoToken: 'delete-b' })
+  await deletion
+  await vi.waitFor(() => expect(playing.playingSong?.title).toBe('B'))
+  expect(invoke.mock.calls.filter(([c]) => c === 'screening:undo')).toEqual([
+    ['screening:undo', 'delete-b']
+  ])
+  expect(actions.screeningUndo.value).toBeNull()
+})
+
+it('撤销失败时允许重试，文件已变化时清空记录并维持当前播放', async () => {
+  const { playing, actions, quick, hint } = setup()
+  await quick()
+  invoke
+    .mockResolvedValueOnce({ ok: false, reason: 'failed' })
+    .mockResolvedValueOnce({ ok: false, reason: 'changed' })
+  await actions.undoScreening()
+  expect(actions.screeningUndo.value?.token).toBe('move-a')
+  await actions.undoScreening()
+  expect(actions.screeningUndo.value).toBeNull()
+  expect(playing.playingSong?.title).toBe('B')
+  expect(hint).toHaveBeenCalledTimes(2)
+})
+
+it('撤销前已经切换歌单，能接着按原来的试听队列筛歌', async () => {
+  const { runtime, playing, actions, quick } = setup()
+  await quick()
+  runtime.songsArea.songListUUID = 'other'
+  runtime.songsArea.songInfoArr = [song('C')]
+  playing.playingSongListUUID = 'other'
+  playing.playingSongListData = runtime.songsArea.songInfoArr
+  playing.playingSong = song('C')
+  invoke.mockResolvedValueOnce(restoredA)
+  await actions.undoScreening()
+  expect(playing.playingSongListUUID).toBe('inbox')
+  expect(playing.playingSongListData.map((row) => row.title)).toEqual(['A', 'B'])
+  expect(playing.playingSong?.title).toBe('A')
+  expect(runtime.songsArea.songListUUID).toBe('other')
+})
+
+it('撤销落盘时切换到别的歌单，完成后不抢走正在播放的歌', async () => {
+  const { playing, actions, quick } = setup()
+  await quick()
+  invoke.mockResolvedValueOnce(restoredA)
+  const pending = actions.undoScreening()
+  playing.playingSongListUUID = 'other'
+  playing.playingSong = song('C')
+  await pending
+  expect(playing.playingSong?.title).toBe('C')
 })
 
 it.each(['missing', 'folder', 'inbox', 'disabled', 'empty'])(
@@ -157,6 +336,22 @@ it.each(['missing', 'folder', 'inbox', 'disabled', 'empty'])(
     expect(invoke).not.toHaveBeenCalled()
   }
 )
+
+it('在 Shift+E 校验期间按撤销只取消当前收歌，不误撤上一首', async () => {
+  const { runtime, playing, actions, quick } = setup()
+  await quick()
+  runtime.isSwitchingSong = false
+  const pending = quick()
+  await actions.undoScreening()
+  await pending
+  expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
+    'dirPathExists',
+    'moveSongsToDir',
+    'dirPathExists'
+  ])
+  expect(playing.playingSong?.title).toBe('B')
+  expect(actions.screeningUndo.value?.token).toBe('move-a')
+})
 
 it('磁盘校验失败时不切歌、不移动', async () => {
   const { dialog, playing, quick } = setup()

@@ -66,6 +66,8 @@ const resolveRemovedPaths = (summary: DeleteSongsSummary | null | undefined) =>
     ? summary.removedPaths.filter((item): item is string => typeof item === 'string')
     : []
 
+export type BrowserPlaybackResume = { currentSec: number; shouldPlay: boolean }
+
 export function useSongLoader(params: {
   runtime: ReturnType<typeof useRuntimeStore>
   audioPlayer: ReturnType<typeof shallowRef<WebAudioPlayer | null>>
@@ -165,17 +167,20 @@ export function useSongLoader(params: {
   }
 
   let playOnReady: boolean | undefined
+  let resumeSec: number | undefined
   const resolvePlaybackStart = (filePath: string, duration: number) => {
     const handoff = resolveBrowserPlaybackHandoff(filePath, duration)
     return {
       currentSec:
-        handoff?.currentSec ??
-        resolveInitialPlaybackRangeStartSec(
-          runtime.setting,
-          runtime.playingData.playingSong?.songStructure,
-          duration,
-          runtime.playingData.playingSong?.beatGridMap
-        ),
+        resumeSec !== undefined
+          ? normalizePlaybackHandoffSeconds(resumeSec, duration)
+          : (handoff?.currentSec ??
+            resolveInitialPlaybackRangeStartSec(
+              runtime.setting,
+              runtime.playingData.playingSong?.songStructure,
+              duration,
+              runtime.playingData.playingSong?.beatGridMap
+            )),
       shouldPlay: playOnReady ?? handoff?.shouldPlay ?? true,
       handoffId: handoff?.id
     }
@@ -668,7 +673,7 @@ export function useSongLoader(params: {
     }
   }
 
-  const requestLoadSong = (filePath: string) => {
+  const requestLoadSong = (filePath: string, resume?: BrowserPlaybackResume) => {
     const normalized = typeof filePath === 'string' ? filePath.trim() : ''
     if (!normalized) return
 
@@ -679,7 +684,8 @@ export function useSongLoader(params: {
     }
 
     cancelReadyListener?.()
-    playOnReady = undefined
+    resumeSec = resume?.currentSec
+    playOnReady = resume?.shouldPlay
     runtime.playerReady = false
     runtime.isSwitchingSong = true
 

@@ -315,6 +315,36 @@ export const appendSongListTrackNumbers = (params: {
     return [...existing.filter((filePath) => !appended.has(filePath)), ...appended]
   })
 
+// 回收站删除的序号整理可能仍在后台读取旧文件清单。先等它落盘，再迁回原曲缓存。
+export async function waitForPlaylistTrackNumberWrites(listRoot: string): Promise<void> {
+  const pending = pendingTrackNumberWrites.get(normalizePath(listRoot))
+  // 上次整理失败由该操作处理；撤销会独立核对目录，不能把旧错误误报为待恢复文件已变。
+  if (pending) await Promise.allSettled([pending])
+}
+
+export async function restoreSongListTrackNumber(
+  listRoot: string,
+  filePath: string,
+  trackNumber?: number
+): Promise<number> {
+  let restoredNumber = 0
+  const { updated } = await writeTrackNumberOrder(listRoot, (existing, files) => {
+    const restored = files.get(normalizePath(filePath))
+    if (!restored) throw new Error('撤销的曲目不在原歌单中')
+    existing.splice(existing.indexOf(restored), 1)
+    // 原歌单未初始化序号时使用初始文件排序，不能沿用移入精选库后分配的曲序。
+    const requested = normalizePlaylistTrackNumber(trackNumber)
+    const index = requested
+      ? requested - 1
+      : existing.findIndex((file) => compareStableFilePath(listRoot, file, restored) > 0)
+    restoredNumber = (index < 0 ? existing.length : Math.min(index, existing.length)) + 1
+    existing.splice(restoredNumber - 1, 0, restored)
+    return existing
+  })
+  if (!updated) throw new Error('未能恢复原歌单序号')
+  return restoredNumber
+}
+
 export const compactSongListTrackNumbers = (listRoot: string) =>
   writeTrackNumberOrder(listRoot, (existing) => existing)
 

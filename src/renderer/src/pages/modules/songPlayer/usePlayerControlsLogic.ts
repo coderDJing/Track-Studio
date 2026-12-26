@@ -1,6 +1,8 @@
 import { buildSongAnalysisSnapshot, chooseSetCueSongs } from '@renderer/utils/setCueSelection'
 import { removeExternalPlaylistSongs } from '@renderer/utils/externalPlaylist'
-import { qqCatalog } from '@renderer/utils/qqMusicCatalogView'
+import { usePlayerMoveDialog, type DirectPlayerMove } from './usePlayerMoveDialog'
+import { useScreeningUndo, type ScreeningOutcome } from './useScreeningUndo'
+import type { BrowserPlaybackResume } from './useSongLoader'
 import { guardPlayerActions } from '@renderer/utils/activeSongListContext'
 import { exportPlayingSong } from './exportPlayingSong'
 import { usePlayerQueueNavigation } from './usePlayerQueueNavigation'
@@ -23,7 +25,7 @@ import { appendExternalSongsToSet } from '@renderer/utils/setCustody'
 import { RECYCLE_BIN_UUID } from '@shared/recycleBin'
 import { isExternalDjPlaybackSource } from '@renderer/utils/externalDjPlaybackSource'
 import { isRekordboxExternalPlaybackSource } from '@renderer/utils/rekordboxExternalSource'
-import { importQqTracks, exportQqTracks } from '@renderer/utils/qqMusic'
+import { exportQqTracks } from '@renderer/utils/qqMusic'
 import { isNeteaseStreamSong, parseNeteaseSongId } from '@renderer/utils/neteaseSongs'
 import {
   appendNeteaseSongsToSet,
@@ -31,7 +33,6 @@ import {
   isNeteasePendingSetSong,
   resolveNeteaseLocalPath
 } from '@renderer/utils/neteaseLocalFiles'
-import { copyNeteaseSongsToLibrary } from '@renderer/utils/neteaseActions'
 import {
   NETEASE_DOWNLOADED_UUID,
   isNeteasePlaylistUuid,
@@ -41,9 +42,7 @@ import { isEditablePioneerUsbSong, deletePioneerUsbSong } from '@renderer/utils/
 import { usePioneerUsbPlaybackDeletion } from '@renderer/composables/rekordboxDesktop/usePioneerUsbPlaybackDeletion'
 import {
   playbackTransferOrigin,
-  resolveLibraryTransferActionModeForPlayback,
-  type LibraryTransferActionMode,
-  type LibraryTransferTarget
+  type LibraryTransferActionMode
 } from '@renderer/utils/libraryTransfer'
 import { createDelAllAbove } from './usePlayerDeleteAllAbove'
 import {
@@ -68,7 +67,7 @@ type MixtapeAppendResult = {
   skippedNoBpm?: number
 }
 
-type MoveSongsToDirSummary = {
+type MoveSongsToDirSummary = ScreeningOutcome & {
   movedEntries: Array<{
     sourcePath: string
     targetPath: string
@@ -91,7 +90,8 @@ interface UsePlayerControlsOptions {
   selectSongListDialogLibraryName: Ref<string>
   selectSongListDialogActionMode: Ref<LibraryTransferActionMode>
   isInternalSongChange: Ref<boolean>
-  requestLoadSong: (filePath: string) => void
+  requestLoadSong: (filePath: string, resume?: BrowserPlaybackResume) => void
+  pendingBrowserStart?: (song: ISongInfo) => BrowserPlaybackResume | null
   setLoadPlayIntent: (play: boolean) => void
   ignoreNextEmptyError: Ref<boolean>
 }
@@ -106,15 +106,11 @@ export function usePlayerControlsLogic({
   selectSongListDialogActionMode,
   isInternalSongChange,
   requestLoadSong,
+  pendingBrowserStart,
   setLoadPlayIntent,
   ignoreNextEmptyError
 }: UsePlayerControlsOptions) {
   const isFileOperationInProgress = ref(false)
-  const songToMoveRef = ref<{
-    song: ISongInfo
-    sourceListUuid: string
-    actionMode: LibraryTransferActionMode
-  } | null>(null)
   const normalizePath = (p: string | undefined | null) =>
     normalizeFilePathForComparison(
       p,
@@ -317,6 +313,16 @@ export function usePlayerControlsLogic({
     requestLoadSong
   })
 
+  const screening = useScreeningUndo({
+    runtime,
+    audioPlayer,
+    isFileOperationInProgress,
+    isInternalSongChange,
+    requestLoadSong,
+    cancelPendingNavigation,
+    pendingBrowserStart
+  })
+
   const delSong = async (options?: { confirmed?: boolean }) => {
     if (isFileOperationInProgress.value || !runtime.playingData.playingSong) {
       return
@@ -366,6 +372,7 @@ export function usePlayerControlsLogic({
       return
     }
 
+    let completed: ScreeningOutcome | undefined
     try {
       isFileOperationInProgress.value = true
       const filePathToDelete = runtime.playingData.playingSong.filePath
@@ -439,6 +446,7 @@ export function usePlayerControlsLogic({
         const optimisticRestoreItems = buildSongsAreaOptimisticRestoreItems(currentSongListUUID, [
           filePathToDelete
         ])
+        const capture = !permanently ? screening.begin() : undefined
         if (playbackAfterDelete.nextSong?.filePath) {
           switchPlaybackToSong({
             listUUID: currentSongListUUID,
@@ -477,9 +485,10 @@ export function usePlayerControlsLogic({
             )
             const songListPath = libraryUtils.findDirPathByUuid(effectiveSourceUuid)
             const payload = songListPath
-              ? { filePaths: [filePathToDelete], songListPath }
+              ? { filePaths: [filePathToDelete], songListPath, ...capture }
               : [filePathToDelete]
             const summary = await window.electron.ipcRenderer.invoke('delSongsAwaitable', payload)
+            if (capture && summary?.success > 0) completed = summary
             deleteSummary = {
               total: Number(summary?.total || 0),
               success: Number(summary?.success || 0),
@@ -541,7 +550,8 @@ export function usePlayerControlsLogic({
         if (removedPathsForEvent.length > 0) {
           emitter.emit('songsRemoved', {
             listUUID: listUuidAtDeleteStart,
-            paths: removedPathsForEvent
+            paths: removedPathsForEvent,
+            ...(completed?.screeningMovedTo && { screeningMovedTo: completed.screeningMovedTo })
           })
         }
         const changedUuids = resolvePlaybackChangedPlaylistUuids(
@@ -570,6 +580,7 @@ export function usePlayerControlsLogic({
       }
     } finally {
       isFileOperationInProgress.value = false
+      screening.finish(completed)
     }
   }
 
@@ -579,101 +590,23 @@ export function usePlayerControlsLogic({
     isReadOnlyPlaybackSource
   })
 
-  const openSongMoveDialog = async (
-    libraryName: LibraryTransferTarget,
-    song?: ISongInfo,
-    actionMode?: LibraryTransferActionMode
-  ) => {
-    const targetSong = song || runtime.playingData.playingSong
-    if (!targetSong) return
-    if (targetSong.qqMusicOrigin) {
-      try {
-        const { id, mid } = targetSong.qqMusicOrigin
-        const editable = qqCatalog.lists.some(
-          (p) => p.id === id && (p.kind === 'liked' || p.kind === 'created')
-        )
-        await importQqTracks(id, [mid], libraryName, undefined, editable, { songs: [targetSong] })
-      } catch (error) {
-        await confirm({ title: t('qqMusic.import'), content: [String(error)], confirmShow: false })
-      }
-      return
-    }
-    const sourceListUuid = String(runtime.playingData.playingSongListUUID || '')
-    const isNeteaseSource =
-      isNeteasePlaylistUuid(sourceListUuid) ||
-      sourceListUuid === NETEASE_DOWNLOADED_UUID ||
-      isNeteaseStreamSong(targetSong) ||
-      isNeteasePreviewUrl(targetSong.filePath)
-    if (isNeteaseSource && (libraryName === 'FilterLibrary' || libraryName === 'CuratedLibrary')) {
-      await copyNeteaseSongsToLibrary({
-        songs: [targetSong],
-        sourcePlaylistUuid: sourceListUuid,
-        libraryName
-      })
-      return
-    }
-    songToMoveRef.value = {
-      song: targetSong,
-      sourceListUuid,
-      actionMode:
-        actionMode === 'copy'
-          ? 'copy'
-          : resolveLibraryTransferActionModeForPlayback(sourceListUuid, targetSong)
-    }
-    selectSongListDialogActionMode.value = songToMoveRef.value.actionMode
-    selectSongListDialogLibraryName.value = libraryName
-    selectSongListDialogShow.value = true
-  }
+  const {
+    moveToListLibrary,
+    moveToLikeLibrary,
+    moveToSetLibrary,
+    moveToMixtapeLibrary,
+    takeMoveContext
+  } = usePlayerMoveDialog(
+    runtime,
+    selectSongListDialogShow,
+    selectSongListDialogLibraryName,
+    selectSongListDialogActionMode,
+    screening.capturePosition
+  )
 
-  const moveToListLibrary = (song?: ISongInfo, actionMode?: LibraryTransferActionMode) => {
-    openSongMoveDialog('FilterLibrary', song, actionMode)
-  }
-
-  const moveToLikeLibrary = (song?: ISongInfo, actionMode?: LibraryTransferActionMode) => {
-    openSongMoveDialog('CuratedLibrary', song, actionMode)
-  }
-
-  const moveToSetLibrary = (song?: ISongInfo) => {
-    openSongMoveDialog('SetLibrary', song)
-  }
-
-  const moveToMixtapeLibrary = (song?: ISongInfo) => {
-    openSongMoveDialog('MixtapeLibrary', song)
-  }
-
-  const handleMoveSong = async (
-    targetListUuid: string,
-    direct?: {
-      libraryName: LibraryTransferTarget
-      actionMode: LibraryTransferActionMode
-      notifyOnMove?: boolean
-    }
-  ) => {
-    const capturedSongToMove = direct ? null : songToMoveRef.value
-    if (!direct) {
-      selectSongListDialogShow.value = false
-      songToMoveRef.value = null
-    }
-    if (isFileOperationInProgress.value) {
-      return
-    }
-
-    // 使用存储的歌曲信息或当前播放的歌曲
-    const moveContext = capturedSongToMove?.song
-      ? capturedSongToMove
-      : runtime.playingData.playingSong
-        ? {
-            song: runtime.playingData.playingSong,
-            sourceListUuid: String(runtime.playingData.playingSongListUUID || ''),
-            actionMode:
-              direct?.actionMode === 'copy'
-                ? 'copy'
-                : resolveLibraryTransferActionModeForPlayback(
-                    runtime.playingData.playingSongListUUID,
-                    runtime.playingData.playingSong
-                  )
-          }
-        : null
+  const handleMoveSong = async (targetListUuid: string, direct?: DirectPlayerMove) => {
+    const moveContext = takeMoveContext(direct)
+    if (isFileOperationInProgress.value) return
     if (!moveContext) {
       return
     }
@@ -736,7 +669,6 @@ export function usePlayerControlsLogic({
       return
     }
 
-    isFileOperationInProgress.value = true
     const filePathToMove = songToMove.filePath
     const targetDirPath =
       isMixtapeTarget || isSetTarget ? '' : libraryUtils.findDirPathByUuid(targetListUuid)
@@ -745,10 +677,11 @@ export function usePlayerControlsLogic({
       console.error(
         `[usePlayerControlsLogic] handleMoveSong: 未找到目标目录路径: ${targetListUuid}`
       )
-      isFileOperationInProgress.value = false
       return
     }
 
+    isFileOperationInProgress.value = true
+    let completed: ScreeningOutcome | undefined
     try {
       if (isSetTarget) {
         if (sourceRequiresVaultCopy) {
@@ -761,7 +694,6 @@ export function usePlayerControlsLogic({
               }
             ]
           })
-          isFileOperationInProgress.value = false
           return
         }
         if (
@@ -771,14 +703,10 @@ export function usePlayerControlsLogic({
             sourceNode.type !== 'mixtapeList' &&
             sourceNode.type !== 'setList')
         ) {
-          isFileOperationInProgress.value = false
           return
         }
         const chosen = await chooseSetCueSongs([songToMove])
-        if (!chosen) {
-          isFileOperationInProgress.value = false
-          return
-        }
+        if (!chosen) return
         await window.electron.ipcRenderer.invoke('setList:append-items', {
           playlistUuid: targetListUuid,
           items: [
@@ -797,7 +725,6 @@ export function usePlayerControlsLogic({
         emitter.emit('songsArea/clipboardHint', {
           message: t('library.addToSet')
         })
-        isFileOperationInProgress.value = false
         return
       }
 
@@ -834,14 +761,12 @@ export function usePlayerControlsLogic({
               message: t('mixtape.noBpmBlocked')
             })
           }
-          isFileOperationInProgress.value = false
           return
         }
         emitter.emit('playlistContentChanged', { uuids: [targetListUuid] })
         emitter.emit('songsArea/clipboardHint', {
           message: t('mixtape.addedToMixtape', { count: inserted })
         })
-        isFileOperationInProgress.value = false
         return
       }
 
@@ -862,7 +787,6 @@ export function usePlayerControlsLogic({
           }
         ])
         emitter.emit('playlistContentChanged', { uuids: [targetListUuid] })
-        isFileOperationInProgress.value = false
         return
       }
 
@@ -892,6 +816,10 @@ export function usePlayerControlsLogic({
       ])
       let unchangedPlayback: (() => boolean) | undefined
       let moveSucceeded = false
+      const capture =
+        movingCurrentPlayingSong || moveContext.position
+          ? screening.begin(targetListUuid, moveContext.position)
+          : undefined
 
       // 主播放器先切歌，立刻释放被移动歌曲的播放资源；文件移动和缓存迁移随后在后台继续。
       if (movingCurrentPlayingSong) {
@@ -920,6 +848,7 @@ export function usePlayerControlsLogic({
           targetDirPath,
           {
             returnSummary: true,
+            ...capture,
             curatedArtistNames: [songToMove?.artist || '']
           }
         )) as MoveSongsToDirSummary
@@ -930,6 +859,7 @@ export function usePlayerControlsLogic({
           throw new Error('moveSongsToDir incomplete')
         }
         moveSucceeded = true
+        if (capture) completed = { ...moveSummary, screeningMovedTo: movedEntry.targetPath }
         await copySongCueDefinitionsToTargets([
           {
             targetFilePath: movedEntry.targetPath,
@@ -1006,7 +936,7 @@ export function usePlayerControlsLogic({
       emitter.emit('playlistContentChanged', {
         uuids: resolvePlaybackChangedPlaylistUuids(sourceListUuid, sourceSong, [targetListUuid])
       })
-      if (direct?.notifyOnMove && targetNode) {
+      if (direct?.notifyOnMove && targetNode && !completed?.screeningUndoToken) {
         emitter.emit('songsArea/clipboardHint', {
           message: t('tracks.movedToPlaylist', { name: targetNode.dirName })
         })
@@ -1017,11 +947,10 @@ export function usePlayerControlsLogic({
         const normalizedPath = normalizePath(filePathToMove)
         emitter.emit('songsRemoved', {
           listUUID: sourceListUuid,
-          paths: [normalizedPath]
+          paths: [normalizedPath],
+          ...(completed?.screeningMovedTo && { screeningMovedTo: completed.screeningMovedTo })
         })
       } catch {}
-
-      isFileOperationInProgress.value = false
     } catch (error) {
       console.error(
         `[usePlayerControlsLogic] handleMoveSong: 移动歌曲过程中发生错误 (${filePathToMove}):`,
@@ -1032,7 +961,9 @@ export function usePlayerControlsLogic({
       })
       // 出错时也应该重置标志
       ignoreNextEmptyError.value = false
-      isFileOperationInProgress.value = false // 允许后续操作
+    } finally {
+      isFileOperationInProgress.value = false
+      screening.finish(completed)
     }
   }
 
@@ -1088,6 +1019,9 @@ export function usePlayerControlsLogic({
     releasePlayingTrackIfMatches,
     delSong,
     delAllAbove,
+    screeningUndo: screening.entry,
+    prepareQuickMove: screening.prepareQuickMove,
+    undoScreening: screening.undo,
     moveToListLibrary,
     moveToLikeLibrary,
     moveToSetLibrary,

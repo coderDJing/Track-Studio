@@ -27,7 +27,7 @@ vi.mock('vue', async (importOriginal) => ({
   onUnmounted: (callback: () => void) => lifecycle.unmounted.push(callback)
 }))
 const libraryUtilsMock = vi.hoisted(() => ({
-  nodeType: 'songList' as 'songList' | 'setList'
+  nodeType: 'songList' as 'songList' | 'setList' | 'mixtapeList'
 }))
 
 vi.mock('@renderer/utils/libraryUtils', () => ({
@@ -117,6 +117,39 @@ afterEach(() => {
 })
 
 describe('playlist membership is independent of playback queue snapshots', () => {
+  it.each(['setList', 'mixtapeList'] as const)(
+    'keeps %s references and selection in a second pane across screening and undo',
+    async (type) => {
+      libraryUtilsMock.nodeType = type
+      const { original, columns, state } = setup()
+      await nextTick()
+      const other = original.value[2]
+      const from = makeSong(0).filePath
+      const to = 'D:/Music/Peak/0 (1).mp3'
+      const itemKey = type === 'setList' ? 'setItemId' : 'mixtapeItemId'
+      original.value[0] = { ...makeSong(0), [itemKey]: 'first' }
+      original.value[1] = { ...makeSong(0), [itemKey]: 'second' }
+      columns.applyFiltersAndSorting()
+      state.selectedSongFilePath = ['second']
+      for (const [oldPath, newPath] of [
+        [from, to],
+        [to, from]
+      ]) {
+        emitter.emit('songsRemoved', {
+          listUUID: 'elsewhere',
+          paths: [oldPath],
+          screeningMovedTo: newPath
+        })
+        await nextTick()
+        expect(original.value).toHaveLength(16)
+        expect(original.value[2]).toBe(other)
+        expect(original.value.slice(0, 2).map((row) => row[itemKey])).toEqual(['first', 'second'])
+        expect(state.songInfoArr.slice(0, 2).map((row) => row.filePath)).toEqual([newPath, newPath])
+        expect(state.selectedSongFilePath).toEqual(['second'])
+      }
+    }
+  )
+
   it('keeps newly added tracks after toggling compatibility and restoring an older deck queue', async () => {
     const { state, original, columns, deckSources, openSongList } = setup()
     await nextTick()

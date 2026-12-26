@@ -48,20 +48,37 @@ export function insertImportBatch(
   })()
 }
 
+export function readImportMemberBatch(db: SqliteDatabase, playlist: string, name: string) {
+  const row = db
+    .prepare(`SELECT batch_id FROM playlist_import_members WHERE ${memberMatches}`)
+    .get(playlist, name) as { batch_id: string } | undefined
+  return row?.batch_id
+}
+
+export function restoreImportMember(
+  db: SqliteDatabase,
+  playlist: string,
+  name: string,
+  batch: string
+) {
+  db.prepare(
+    `INSERT OR IGNORE INTO playlist_import_members (playlist_uuid, relative_path, batch_id)
+     SELECT playlist_uuid, ?, id FROM playlist_import_batches WHERE id = ? AND playlist_uuid = ?`
+  ).run(name, batch, playlist)
+}
+
 // Both names are relative to the same playlist. A move to a different playlist removes membership.
 export function moveImportMember(db: SqliteDatabase, playlist: string, from: string, to?: string) {
   if (to === undefined) {
     removeMember(db).run(playlist, from)
     return
   }
-  const row = db
-    .prepare(`SELECT batch_id FROM playlist_import_members WHERE ${memberMatches}`)
-    .get(playlist, from) as { batch_id: string } | undefined
-  if (!row) return
+  const batch = readImportMemberBatch(db, playlist, from)
+  if (!batch) return
   const remove = removeMember(db)
   remove.run(playlist, from)
   remove.run(playlist, to)
-  db.prepare('INSERT INTO playlist_import_members VALUES (?, ?, ?)').run(playlist, to, row.batch_id)
+  db.prepare('INSERT INTO playlist_import_members VALUES (?, ?, ?)').run(playlist, to, batch)
 }
 
 export function readImportBatches(

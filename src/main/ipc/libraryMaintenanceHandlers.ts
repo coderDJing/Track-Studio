@@ -69,6 +69,12 @@ import { protectSetReferencedFilesForDeletion } from './setListHandlers'
 import { findSetItemsByFilePath } from '../setListDb'
 import { createDjSourceRecycleGuard } from '../services/djSourceRecycleGuard'
 import { beginRecycleBinMutation } from '../services/recycleBinMutation'
+import type { ScreeningUndoOptions } from '../../shared/screeningUndo'
+import {
+  captureScreeningUndo,
+  rememberScreeningUndo,
+  undoScreening
+} from '../services/screeningUndo'
 import {
   assertLibraryMergeMutationAllowed,
   deferLibraryMaintenanceAfterMergeLockReleased,
@@ -117,7 +123,7 @@ const DELETE_ALL_ABOVE_RC_DIAGNOSTIC_THRESHOLD_MS = 1_000
  */
 const DELETED_SONGS_RECYCLE_BIN_FLUSH_BATCH = 32
 
-type DeleteSongsPayload = {
+type DeleteSongsPayload = ScreeningUndoOptions & {
   filePaths: string[]
   songListPath?: string
   sourceType?: string
@@ -335,6 +341,7 @@ async function runDelSongsPostDeleteMaintenance(
 }
 
 export function registerLibraryMaintenanceHandlers() {
+  ipcMain.handle('screening:undo', (_event, token: unknown) => undoScreening(token))
   const executeDelSongs = async (payload: DeleteSongsPayload | string[]) => {
     assertLibraryMergeMutationAllowed()
     const filePaths = Array.isArray(payload)
@@ -369,6 +376,13 @@ export function registerLibraryMaintenanceHandlers() {
     const diagnosticsEnabled = isPackagedRcBuild() && diagnosticContext === 'delete-all-above'
     const uniquePaths = uniqueMainFilePaths(filePaths.filter(Boolean))
     const recyclePlan = Array.isArray(payload) ? undefined : payload.recyclePlan
+    const screening =
+      !Array.isArray(payload) &&
+      payload.captureScreeningUndo === true &&
+      uniquePaths.length === 1 &&
+      !recyclePlan
+        ? await captureScreeningUndo(uniquePaths[0], payload.screeningTrackNumber)
+        : undefined
     const verifySource =
       recyclePlan === undefined ? undefined : createDjSourceRecycleGuard(recyclePlan)
     const releasePlaylistViewSnapshotMutation =
@@ -546,7 +560,12 @@ export function registerLibraryMaintenanceHandlers() {
         scheduleDelSongsPostDeleteMaintenance(removedPaths, sourceSongListRoot)
       }
       diagnosticOutcome = 'completed'
+      const screeningMovedTo =
+        moveResults[0]?.destPath ??
+        setProtection.protectedFiles.find((item) => item.success)?.movedTo
+      const token = await rememberScreeningUndo(screening, screeningMovedTo)
       return {
+        ...(token ? { screeningUndoToken: token, screeningMovedTo } : {}),
         total: uniquePaths.length,
         success: completedSuccess,
         failed: completedFailed,

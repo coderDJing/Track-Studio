@@ -132,6 +132,7 @@ const exactInvokeChannels = new Set([
   'external-library:load-waveform-overviews',
   'external-library:mutate',
   'delSongsAwaitable',
+  'screening:undo',
   'dirPathExists',
   'emptyDir',
   'emptyRecycleBin',

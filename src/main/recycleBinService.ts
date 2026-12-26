@@ -281,7 +281,7 @@ async function moveFileToUniqueDestination(
   throw new Error('unable to allocate unique destination path')
 }
 
-function syncMixtapeFilePathReference(fromPath: string, toPath: string): number {
+export function syncMixtapeFilePathReference(fromPath: string, toPath: string): number {
   const sourcePath = typeof fromPath === 'string' ? fromPath.trim() : ''
   const targetPath = typeof toPath === 'string' ? toPath.trim() : ''
   if (!sourcePath || !targetPath) return 0
