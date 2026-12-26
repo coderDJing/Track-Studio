@@ -28,6 +28,7 @@ const resolveDevInstanceId = (): string => {
 }
 
 const exactInvokeChannels = new Set([
+  'auto-import:request',
   'qqmusic:status',
   'qqmusic:membership',
   'qqmusic:login-start',
@@ -238,6 +239,7 @@ const exactSendChannels = new Set([
 const exactSendTransportChannels = new Set(['horizontal-browse-transport:set-playback-rate-live'])
 
 const exactListenChannels = new Set([
+  'auto-import:changed',
   'pioneer-device-library:inspect-sync-progress',
   'pioneer-device-library:cleanup-progress',
   'setList:preflight-progress',

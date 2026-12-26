@@ -1,5 +1,43 @@
 {
   "settings": {
+    "autoImport": {
+      "title": "Auto import",
+      "enable": "Enable auto import",
+      "description": "Watch one folder and copy new tracks into a playlist in the Filter library. The original files stay in place.",
+      "folder": "Watched folder",
+      "playlist": "Destination",
+      "empty": "None selected",
+      "choosePlaylist": "Choose a playlist in the Filter library",
+      "mode": "When new tracks are found",
+      "prompt": "Notify me first",
+      "automatic": "Import automatically",
+      "recursive": "Include subfolders",
+      "deduplicate": "Skip duplicates by fingerprint",
+      "analyze": "Analyze after import",
+      "firstScan": "Tracks already in the folder when you first enable auto import always need your confirmation.",
+      "pending": "Review pending ({count})",
+      "rescan": "Check again",
+      "unsaved": "Unsaved changes",
+      "discardQuestion": "You have unsaved auto import settings. Discard these changes and leave?",
+      "discard": "Discard changes",
+      "keepEditing": "Keep editing",
+      "busy": "Please wait for the current operation to finish.",
+      "unchanged": "No changes to save.",
+      "saveFirst": "Save or discard your changes first.",
+      "needFolder": "Choose a folder to watch.",
+      "needPlaylist": "Choose an available regular playlist in the Filter library.",
+      "libraryMissing": "The Filter library is unavailable.",
+      "chooseFailed": "Selection failed. Please try again.",
+      "status": {
+        "disabled": "Off",
+        "watching": "Watching",
+        "scanning": "Checking folder",
+        "importing": "Importing tracks",
+        "offline": "Folder unavailable. Check the path or connect the drive.",
+        "missing-playlist": "Destination unavailable. Choose another playlist.",
+        "failed": "Scan failed. Try checking again."
+      }
+    },
     "analysisBpmRange": {
       "label": "BPM analysis range",
       "dialogTitle": "Analyze Tracks",

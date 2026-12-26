@@ -20,6 +20,7 @@ import appUpdateService from '../../services/appUpdateService'
 import { registerAudioDecodeHandlers } from './audioDecodeHandlers'
 import { registerFingerprintHandlers } from './fingerprintHandlers'
 import { registerImportHandlers } from './importHandlers'
+import { registerAutoImportHandlers } from '../../ipc/autoImportHandlers'
 import { registerMainWindowFilesystemHandlers } from './mainWindowFilesystemHandlers'
 import { registerAudioConversionHandlers } from './audioConversionHandlers'
 import { registerSetListHandlers } from '../../ipc/setListHandlers'
@@ -65,6 +66,7 @@ let mainWindow: BrowserWindow | null = null
 const getMainWindow = () => mainWindow
 const sendProgress = createProgressSender(getMainWindow)
 let sharedHandlersRegistered = false
+let stopAutoImport: (() => void) | undefined
 
 const stopHorizontalBrowseTransportForMainWindowClose = () => {
   try {
@@ -362,7 +364,8 @@ function ensureSharedHandlersRegistered() {
   miniPlayerWindow.bind({ getMainWindow })
   registerAudioDecodeHandlers(getMainWindow)
   registerFingerprintHandlers({ sendProgress, getWindow: getMainWindow })
-  registerImportHandlers(sendProgress, getMainWindow)
+  const runAutoImport = registerImportHandlers(sendProgress, getMainWindow)
+  stopAutoImport = registerAutoImportHandlers(runAutoImport, getMainWindow)
   registerMainWindowFilesystemHandlers(getMainWindow)
   registerAudioConversionHandlers(getMainWindow)
   registerSetListHandlers()
@@ -628,6 +631,7 @@ function createWindow() {
       backgroundAnalysisTimer = null
     }
     stopLibraryTreeWatcher()
+    stopAutoImport?.()
     appUpdateService.setUpdateEventSender(null)
     ipcMain.removeAllListeners('toggle-maximize')
     ipcMain.removeAllListeners('toggle-minimize')

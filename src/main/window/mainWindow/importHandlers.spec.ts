@@ -3,7 +3,12 @@ import type { BrowserWindow } from 'electron'
 import path from 'node:path'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { registerImportHandlers } from './importHandlers'
-import { isImportSongsBusy } from '../../services/libraryMerge/operationActivity'
+import {
+  beginImportSongsActivity,
+  isImportSongsBusy
+} from '../../services/libraryMerge/operationActivity'
+import { acquireLibraryMergeLockAfterMaintenanceIdle } from '../../services/libraryMerge/mutationGate'
+import { runAutoImport } from './autoImportRunner'
 
 const { on, handle, scan, analyze, checkLock } = vi.hoisted(() => ({
   on: vi.fn(),
@@ -13,6 +18,7 @@ const { on, handle, scan, analyze, checkLock } = vi.hoisted(() => ({
   checkLock: vi.fn()
 }))
 vi.mock('electron', () => ({ ipcMain: { on, handle } }))
+vi.mock('./autoImportRunner', () => ({ runAutoImport: vi.fn() }))
 vi.mock('../../services/mixtapeStudioExports', () => ({}))
 vi.mock('../../services/importStudioExport', () => ({}))
 vi.mock('../../utils', () => ({ collectFilesWithExtensions: scan, getSongsAnalyseResult: analyze }))
@@ -35,6 +41,75 @@ vi.mock('../../services/trackVersions', () => ({}))
 vi.mock('../../cloudSyncScheduler', () => ({}))
 
 beforeEach(() => vi.resetAllMocks())
+
+const job = {
+  files: [],
+  playlistId: 'test',
+  deduplicate: true,
+  analyze: false,
+  validate: async () => true
+}
+const receipt = { imported: [], duplicates: [], failed: [] }
+
+it('rejects background imports if a manual import or library merge has the lock', async () => {
+  const run = registerImportHandlers(vi.fn(), () => null)
+  const release = beginImportSongsActivity()
+  try {
+    await expect(run(job)).rejects.toThrow('busy')
+  } finally {
+    release()
+  }
+  const releaseMerge = await acquireLibraryMergeLockAfterMaintenanceIdle()
+  try {
+    await expect(run(job)).rejects.toThrow('busy')
+  } finally {
+    releaseMerge()
+  }
+  expect(runAutoImport).not.toHaveBeenCalled()
+})
+
+it('queues a manual request ahead of a second background batch without publishing foreground events for the watcher', async () => {
+  const send = vi.fn()
+  const progress = vi.fn()
+  const run = registerImportHandlers(
+    progress,
+    () => ({ webContents: { send } }) as unknown as BrowserWindow
+  )
+  let release!: () => void
+  vi.mocked(runAutoImport).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve(receipt)
+      })
+  )
+  let releaseScan!: () => void
+  scan.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        releaseScan = () => resolve([])
+      })
+  )
+  const running = run(job)
+  const manual = on.mock.calls[0][1]({}, { selectedPaths: ['Music'], songListUUID: 'manual' })
+  expect(isImportSongsBusy()).toBe(true)
+  expect(scan).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+  expect(progress).not.toHaveBeenCalled()
+  release()
+  expect(await running).toEqual(receipt)
+  await expect(run(job)).rejects.toThrow('busy')
+  await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(1))
+  releaseScan()
+  await manual
+  expect(isImportSongsBusy()).toBe(false)
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(send).toHaveBeenCalledWith('noAudioFileWasScanned', expect.stringMatching(/^import_/))
+  vi.mocked(runAutoImport).mockRejectedValueOnce(Error('missing-playlist'))
+  await expect(run(job)).rejects.toThrow('missing-playlist')
+  expect(isImportSongsBusy()).toBe(false)
+  const unlock = await acquireLibraryMergeLockAfterMaintenanceIdle()
+  unlock()
+})
 
 it.each(['empty', 'unreadable', 'locked', 'overlap'])(
   'finishes a %s scan and releases the import',

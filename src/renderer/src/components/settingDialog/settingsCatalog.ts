@@ -46,6 +46,7 @@ export type SettingId =
   | 'songListBubbleAlways'
   | 'hideSongCart'
   | 'autoScrollToCurrentSong'
+  | 'autoImport'
   | 'currentLibraryPath'
   | 'reselectLibrary'
   | 'analysisBpmRange'
@@ -409,6 +410,26 @@ const CATALOG: Omit<SettingMeta, 'order'>[] = [
     page: 'library',
     labelKey: 'player.autoCenterSong',
     aliases: ['自动居中', '跟随播放', 'scroll to current']
+  },
+  {
+    id: 'autoImport',
+    page: 'library',
+    labelKey: 'settings.autoImport.enable',
+    aliases: [
+      '自动收歌',
+      '自动导入',
+      '监控文件夹',
+      '监听目录',
+      '监视文件夹',
+      '收歌目录',
+      '筛选库',
+      '指纹去重',
+      '自动分析',
+      'watch folder',
+      'watched folder',
+      'auto import',
+      'automatic import'
+    ]
   },
   {
     id: 'currentLibraryPath',

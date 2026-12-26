@@ -11,6 +11,7 @@ import SettingsPage from './SettingsPage.vue'
 import SettingsGroup from './SettingsGroup.vue'
 import SettingRow from './SettingRow.vue'
 import BooleanSettingRow from './BooleanSettingRow.vue'
+import AutoImportSettings from './AutoImportSettings.vue'
 
 const ctx = inject<SettingDialogContext>(settingDialogContextKey)
 if (!ctx) throw new Error('settingDialogContext is missing')
@@ -89,6 +90,8 @@ const songListBubbleMode = computed<'overflowOnly' | 'always'>({
         />
       </BooleanSettingRow>
     </SettingsGroup>
+
+    <AutoImportSettings />
 
     <SettingsGroup title-key="settings.groups.curatedArtists">
       <BooleanSettingRow

@@ -1,4 +1,5 @@
 import fs = require('fs-extra')
+import { open } from 'node:fs/promises'
 import path = require('path')
 import { v4 as uuidV4 } from 'uuid'
 import { getLibraryDb, initLibraryDb, isSqliteRow } from './libraryDb'
@@ -84,7 +85,19 @@ export async function writeUuidMarker(dirPath: string, uuid: string): Promise<vo
       existing = String(raw || '').trim()
     }
     if (existing === uuid) return
-    await fs.outputFile(markerPath, uuid)
+    if (process.platform === 'win32' && existing !== null) {
+      // Windows rejects opening a hidden marker with "w". Keep its attributes
+      // and remove any bytes left over from a longer previous identifier.
+      const handle = await open(markerPath, 'r+')
+      try {
+        await handle.writeFile(uuid)
+        await handle.truncate(Buffer.byteLength(uuid))
+      } finally {
+        await handle.close()
+      }
+    } else {
+      await fs.outputFile(markerPath, uuid)
+    }
     await setHiddenOnWindows(markerPath)
   } catch {
     return

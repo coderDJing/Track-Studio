@@ -32,6 +32,7 @@ import { isDjPlaylistKey, openDjPlaylist, syncDjPlaylistTree } from '@renderer/u
 import confirm from '@renderer/components/confirmDialog'
 import { t } from '@renderer/utils/translate'
 import ExternalPlaybackStatus from '@renderer/components/ExternalPlaybackStatus.vue'
+import AutoImportHost from '@renderer/components/autoImport/AutoImportHost.vue'
 import { appendExternalPlaylistFromPaths } from '@renderer/utils/externalPlaylist'
 import { getPlaylistNodeDisplayName } from '@renderer/composables/rekordboxDesktop/playlistNodeDisplayName'
 import { EXTERNAL_PLAYLIST_UUID } from '@shared/externalPlayback'
@@ -889,6 +890,7 @@ const drop = async (e: DragEvent) => {
 <template>
   <div style="display: flex; height: 100%; min-width: 0; overflow: hidden">
     <ExternalPlaybackStatus />
+    <AutoImportHost />
     <SavedFilterEditorHost
       v-if="savedFilterEditor"
       :request="savedFilterEditor"

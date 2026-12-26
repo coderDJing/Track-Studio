@@ -1,5 +1,43 @@
 {
   "settings": {
+    "autoImport": {
+      "title": "自动收歌",
+      "enable": "启用自动收歌",
+      "description": "监控一个文件夹，将新曲目复制到筛选库的指定歌单，保留源文件。",
+      "folder": "监控文件夹",
+      "playlist": "目标歌单",
+      "empty": "未选择",
+      "choosePlaylist": "选择筛选库中的目标歌单",
+      "mode": "发现新曲目时",
+      "prompt": "发现后提示",
+      "automatic": "自动导入",
+      "recursive": "包含子目录",
+      "deduplicate": "指纹去重",
+      "analyze": "导入后自动分析",
+      "firstScan": "首次启用时，文件夹里已有的曲目需要你确认后才会导入，即使选择了自动导入。",
+      "pending": "查看待处理（{count}）",
+      "rescan": "重新检查",
+      "unsaved": "更改未保存",
+      "discardQuestion": "自动收歌的更改还没有保存。放弃这些更改并离开？",
+      "discard": "放弃更改",
+      "keepEditing": "继续编辑",
+      "busy": "正在处理，请稍后再试。",
+      "unchanged": "设置没有变化。",
+      "saveFirst": "请先保存或放弃更改。",
+      "needFolder": "请先选择要监控的文件夹。",
+      "needPlaylist": "请选择筛选库中可用的普通歌单。",
+      "libraryMissing": "筛选库暂时不可用。",
+      "chooseFailed": "选择失败，请重试。",
+      "status": {
+        "disabled": "未启用",
+        "watching": "监控中",
+        "scanning": "正在检查文件夹",
+        "importing": "正在导入",
+        "offline": "无法访问文件夹，请检查路径或连接设备。",
+        "missing-playlist": "目标歌单不可用，请重新选择。",
+        "failed": "检查失败，请重新检查。"
+      }
+    },
     "analysisBpmRange": {
       "label": "BPM 分析范围",
       "dialogTitle": "分析曲目",

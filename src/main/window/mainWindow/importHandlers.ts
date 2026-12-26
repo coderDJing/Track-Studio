@@ -15,6 +15,7 @@ import {
   moveOrCopyItemWithCheckIsExist
 } from '../../utils'
 import type { IImportSongsFormData, md5 } from '../../../types/globals'
+import type { AutoImportRunner } from '../../../shared/autoImport'
 import type {
   StudioExportImportRequest,
   StudioExportImportResult
@@ -40,6 +41,8 @@ import {
 import { scheduleCuratedLibrarySyncAfterLocalChange } from '../../cloudSyncScheduler'
 import { cancelStudioExportPicker, claimStudioExport } from '../../services/mixtapeStudioExports'
 import { prepareStudioExportImport } from '../../services/importStudioExport'
+import { tryBeginLibraryMaintenanceMutation } from '../../services/libraryMerge/mutationGate'
+import { runAutoImport } from './autoImportRunner'
 
 type ImportItem = md5 | string
 
@@ -60,7 +63,22 @@ const isMd5Item = (value: ImportItem): value is md5 =>
 export function registerImportHandlers(
   sendProgress: SendProgress,
   getWindow: () => BrowserWindow | null
-) {
+): AutoImportRunner {
+  let background: Promise<void> | undefined
+  let manualQueue: Promise<void> | undefined
+  // A foreground command can arrive during a watched-folder batch. Keep it ahead of
+  // the next batch, even while the studio picker is still resolving its source.
+  function runManual<T>(task: () => Promise<T>) {
+    const waiting = manualQueue ?? background
+    const result = waiting ? waiting.then(task) : task()
+    const completed = () => {
+      if (manualQueue === tail) manualQueue = undefined
+    }
+    const tail = result.then(completed, completed)
+    manualQueue = tail
+    return result
+  }
+
   const importSongs = async (formData: IImportSongsFormData, studio?: StudioImport) => {
     const progressId = `import_${randomUUID()}`
     const finishImportActivity = beginImportSongsActivity()
@@ -322,8 +340,8 @@ export function registerImportHandlers(
   }
 
   ipcMain.on('startImportSongs', (_e, formData: IImportSongsFormData) => {
-    if (isImportSongsBusy()) return
-    return importSongs(formData)
+    if (isImportSongsBusy() && !background) return
+    return runManual(() => importSongs(formData))
   })
   ipcMain.handle(
     'mixtape:studio-import-export',
@@ -342,38 +360,59 @@ export function registerImportHandlers(
       )
         return { status: 'invalid-playlist' }
 
-      const claim = claimStudioExport(sender, request.token)
-      if (!claim) return { status: 'unavailable' }
-      let copied = ''
-      try {
-        const prepared = await prepareStudioExportImport(claim.source, request)
-        if (prepared.status !== 'ready') return prepared
-        await importSongs(
-          {
-            songListPath: request.songListPath,
-            songListUUID: request.songListUUID,
-            isDeleteSourceFile: false,
-            isComparisonSongFingerprint: false,
-            isPushSongFingerprintLibrary: false,
-            deduplicateMode: 'none'
-          },
-          {
-            ...prepared,
-            copy: async () => {
-              copied = await prepared.copy()
-              return copied
+      return runManual<StudioExportImportResult>(async () => {
+        const claim = claimStudioExport(sender, request.token)
+        if (!claim) return { status: 'unavailable' }
+        let copied = ''
+        try {
+          const prepared = await prepareStudioExportImport(claim.source, request)
+          if (prepared.status !== 'ready') return prepared
+          await importSongs(
+            {
+              songListPath: request.songListPath,
+              songListUUID: request.songListUUID,
+              isDeleteSourceFile: false,
+              isComparisonSongFingerprint: false,
+              isPushSongFingerprintLibrary: false,
+              deduplicateMode: 'none'
+            },
+            {
+              ...prepared,
+              copy: async () => {
+                copied = await prepared.copy()
+                return copied
+              }
             }
-          }
-        )
-        return copied ? { status: 'imported', filePath: copied } : { status: 'failed' }
-      } catch (error) {
-        log.error('[mixtape] Importing the exported master failed', error)
-        return { status: 'failed' }
-      } finally {
-        claim.finish(!!copied)
-      }
+          )
+          return copied ? { status: 'imported', filePath: copied } : { status: 'failed' }
+        } catch (error) {
+          log.error('[mixtape] Importing the exported master failed', error)
+          return { status: 'failed' }
+        } finally {
+          claim.finish(!!copied)
+        }
+      })
     }
   )
+
+  return async (job) => {
+    if (isImportSongsBusy() || manualQueue || background) throw Error('busy')
+    const finishMutation = tryBeginLibraryMaintenanceMutation()
+    if (!finishMutation) throw Error('busy')
+    const finishActivity = beginImportSongsActivity()
+    try {
+      const task = runAutoImport(job, getFingerprintMode())
+      background = task.then(
+        () => undefined,
+        () => undefined
+      )
+      return await task
+    } finally {
+      background = undefined
+      finishActivity()
+      finishMutation()
+    }
+  }
 }
 
 async function moveToRecycleBin(
