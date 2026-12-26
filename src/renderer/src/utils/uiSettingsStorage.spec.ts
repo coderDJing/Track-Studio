@@ -10,6 +10,43 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('remembers the next-track scope independently of speed range and keeps both out of main config', async () => {
+  const storage = new Map([['frkb_ui_settings_v1', JSON.stringify({ nextTrackSpeedRange: 3 })]])
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value)
+  })
+  const setting = reactive({} as ISettingConfig)
+  initUiSettings(setting)
+  expect(setting.nextTrackScope).toBeUndefined()
+  const scope = effectScope()
+  try {
+    scope.run(() => watchUiSettings(setting))
+    for (const choice of ['curated', 'current'] as const) {
+      setting.nextTrackScope = choice
+      await nextTick()
+      const restored = {} as ISettingConfig
+      const { cleanedSetting } = initUiSettings(restored)
+      expect(restored.nextTrackScope).toBe(choice)
+      expect(restored.nextTrackSpeedRange).toBe(3)
+      expect(cleanedSetting).not.toHaveProperty('nextTrackScope')
+      expect(cleanedSetting).not.toHaveProperty('nextTrackSpeedRange')
+    }
+  } finally {
+    scope.stop()
+  }
+})
+
+it.each(['all', true, null, 1])('ignores invalid next-track scope %j', (nextTrackScope) => {
+  vi.stubGlobal('localStorage', {
+    getItem: () => JSON.stringify({ nextTrackScope }),
+    setItem: vi.fn()
+  })
+  const setting = { nextTrackScope: 'current' } as ISettingConfig
+  initUiSettings(setting)
+  expect(setting.nextTrackScope).toBe('current')
+})
+
 it('keeps the selected section pre-roll across restarts without writing it to the main config', async () => {
   const storage = new Map<string, string>()
   vi.stubGlobal('localStorage', {

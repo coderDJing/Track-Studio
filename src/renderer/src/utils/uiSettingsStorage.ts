@@ -4,6 +4,7 @@ import { reportCaughtError } from './reportCaughtError'
 import type { ISettingConfig } from 'src/types/globals'
 import {
   LEGACY_UI_SETTING_KEYS,
+  NEXT_TRACK_SCOPES,
   NEXT_TRACK_SPEED_RANGES,
   STRIPPED_UI_SETTING_KEYS,
   UI_SETTING_KEYS,
@@ -61,6 +62,9 @@ const sanitizeUiSettings = (input: Record<string, unknown>): UiSettings => {
     switch (key) {
       case 'nextTrackSpeedRange':
         if (NEXT_TRACK_SPEED_RANGES.some((range) => range === value)) output[key] = value
+        break
+      case 'nextTrackScope':
+        if (NEXT_TRACK_SCOPES.some((scope) => scope === value)) output[key] = value
         break
       case 'mainWindowBrowseMode':
         if (value === 'browser' || value === 'horizontal' || value === 'edit') {

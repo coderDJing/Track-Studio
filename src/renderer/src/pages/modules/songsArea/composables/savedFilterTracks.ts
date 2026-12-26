@@ -5,26 +5,16 @@ import {
   sameRendererFilePath
 } from '@renderer/utils/filePathComparison'
 import libraryUtils from '@renderer/utils/libraryUtils'
-import { reportCaughtError } from '@renderer/utils/reportCaughtError'
-import { libraryTreeTrackCountMap } from '@renderer/utils/libraryTreeSort'
+import {
+  loadLocalPlaylistTracks,
+  requireScanData,
+  type LocalPlaylistReadOptions
+} from '@renderer/utils/localPlaylistTracks'
 import { loadMixtapePlaylistSongs } from '@renderer/components/libraryItem/libraryContextMenuHelpers'
 import type { SavedFilterLibrary } from '@renderer/stores/savedSongFilters'
 
 export type SavedFilterSource = { uuid: string; path: string; projectLabel?: string }
-export type LoadSavedFilterTracksOptions = {
-  allowViewSnapshot?: boolean
-  requireVerified?: boolean
-}
-type SourceResult = { scanData?: ISongInfo[]; songListUUID?: string }
-
-function requireScanData(result: SourceResult | null, uuid: string): ISongInfo[] {
-  if (
-    !Array.isArray(result?.scanData) ||
-    (result.songListUUID !== undefined && result.songListUUID !== uuid)
-  )
-    throw new Error('Saved filter source did not return its track list')
-  return result.scanData
-}
+export type LoadSavedFilterTracksOptions = LocalPlaylistReadOptions
 
 async function loadSavedSetSource(uuid: string) {
   return requireScanData(
@@ -35,40 +25,6 @@ async function loadSavedSetSource(uuid: string) {
 
 const isReusableTrack = (song: ISongInfo) =>
   song.filePath && !song.fileMissing && !song.neteasePendingDownload
-
-async function loadLocalSavedFilterSource(
-  { uuid, path }: SavedFilterSource,
-  isCurrent: () => boolean,
-  options?: LoadSavedFilterTracksOptions
-) {
-  if (options?.allowViewSnapshot) {
-    try {
-      const knownTrackCount = libraryTreeTrackCountMap[uuid]
-      const snapshot = (await window.electron.ipcRenderer.invoke('playlist:fast-open', {
-        songListUUID: uuid,
-        songListPath: path,
-        expectedTrackCount: knownTrackCount,
-        requireVerified: options.requireVerified
-      })) as { hit?: boolean; items?: ISongInfo[] } | null
-      if (!isCurrent()) return []
-      const snapshotCountMatches =
-        typeof knownTrackCount !== 'number' ||
-        (Array.isArray(snapshot?.items) && knownTrackCount === snapshot.items.length)
-      if (snapshot?.hit && Array.isArray(snapshot.items) && snapshotCountMatches) {
-        return snapshot.items
-      }
-    } catch (error) {
-      if (isCurrent()) reportCaughtError('saved-filter:fast-open', error)
-    }
-    if (!isCurrent()) return []
-  }
-  const fast = (await window.electron.ipcRenderer.invoke('song-search:playlist-fast-load', {
-    songListUUID: uuid
-  })) as { hit?: boolean; items?: ISongInfo[] }
-  if (!isCurrent()) return []
-  if (fast?.hit && Array.isArray(fast.items)) return fast.items
-  return requireScanData(await window.electron.ipcRenderer.invoke('scanSongList', path, uuid), uuid)
-}
 
 export async function loadSavedFilterTracks(
   sources: SavedFilterSource[],
@@ -89,7 +45,7 @@ export async function loadSavedFilterTracks(
         ? await loadSavedSetSource(uuid)
         : isMixtape
           ? await loadMixtapePlaylistSongs(uuid, true)
-          : await loadLocalSavedFilterSource(source, isCurrent, options)
+          : await loadLocalPlaylistTracks(source, isCurrent, options)
       if (!isCurrent()) return
       const originalPlaylistPath =
         source.projectLabel ??

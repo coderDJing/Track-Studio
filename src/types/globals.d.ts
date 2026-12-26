@@ -816,6 +816,7 @@ interface ISettingConfig extends PlaybackSeekSettings {
   // 双轨横推右侧控制竖条是否展开
   horizontalBrowseFaderControlsExpanded?: boolean
   nextTrackSpeedRange?: import('../shared/uiSettings').NextTrackSpeedRange
+  nextTrackScope?: import('../shared/uiSettings').NextTrackScope
   // 错误日志上报设置
   enableErrorReport: boolean
   errorReportCooldownUntil: number // 主进程维护的下次允许上报时间（Unix 毫秒）

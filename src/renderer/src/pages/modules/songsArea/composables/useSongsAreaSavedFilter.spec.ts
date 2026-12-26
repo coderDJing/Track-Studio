@@ -503,7 +503,7 @@ it('keeps unreadable or mismatched source responses separate from a legitimately
     const source = [{ uuid: 'set-a', path: '' }]
     const load = () => loadSavedFilterTracks(source, () => true, 'SetLibrary')
     invoke.mockResolvedValueOnce({ scanData: [], songListUUID: 'another' })
-    await expect(load()).rejects.toThrow('Saved filter source did not return its track list')
+    await expect(load()).rejects.toThrow('Playlist source did not return its track list')
     invoke.mockRejectedValueOnce(new Error('SET read failed'))
     await expect(load()).rejects.toThrow('SET read failed')
     invoke.mockResolvedValueOnce({ scanData: [], songListUUID: 'set-a' })

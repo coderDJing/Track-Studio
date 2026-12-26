@@ -32,6 +32,13 @@
     "trackEnergy": "Energy (0–100)",
     "nextTrack": {
       "action": "Find next track",
+      "scope": "Search in",
+      "scopes": { "current": "Current list", "curated": "Curated library" },
+      "searchCurated": "Search curated library",
+      "loading": "Searching the curated library",
+      "unavailable": "Could not read {count} playlist(s).",
+      "emptyCurated": "Your curated library is empty.",
+      "noCuratedMatch": "No matches in the curated library. Check that the tracks have BPM analysis.",
       "open": {
         "top": "Find next track from the top deck",
         "bottom": "Find next track from the bottom deck"
@@ -46,8 +53,8 @@
       "allPlayed": "All matching tracks have played this session. Turn off Hide played to see them.",
       "needsReference": "Load a track on this deck first",
       "reference": "Reference · {track}",
-      "needsPlaylist": "Open a playlist with tracks to find a match.",
-      "noMatch": "No matches in this playlist. Try a different playlist or check that the tracks have BPM analysis.",
+      "needsPlaylist": "The current list is empty.",
+      "noMatch": "No matches in the current list.",
       "energy": "Energy direction",
       "speedRange": "Tempo range",
       "speedRangeHint": "Maximum speed increase or decrease needed to match the reference deck.",

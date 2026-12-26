@@ -12,7 +12,9 @@ import libraryUtils from '@renderer/utils/libraryUtils'
 import emitter from '@renderer/utils/mitt'
 import { isQqPlaylistUuid } from '@shared/qqMusic'
 import { RECORDING_LIBRARY_UUID } from '@shared/recordingLibrary'
+import type { NextTrackScope } from '@shared/uiSettings'
 import { nextTrackSongId, type NextTrackMatch } from './horizontalBrowseNextTrackRanking'
+import { validateCuratedTrack } from './nextTrackCurated'
 
 export type NextTrackWaveformSessionMeta = {
   sourceLibraryName: string
@@ -54,7 +56,7 @@ export const resolveNextTrackWaveformSessionMeta = (
     }
   }
 
-  let sourceLibraryName = ''
+  let sourceLibraryName: string
   if (isQqPlaylistUuid(uuid)) {
     sourceLibraryName = 'QqMusicLibrary'
   } else if (isSavedSongFilterUuid(uuid)) {
@@ -91,6 +93,7 @@ export function useNextTrackWaveformPreview(params: {
       | ({
           pane: SongsAreaPaneKey
           sourceList: string
+          scope: NextTrackScope
         } & NextTrackWaveformSessionMeta)
       | null
     >
@@ -100,8 +103,11 @@ export function useNextTrackWaveformPreview(params: {
   actualVisibleEndIndex: Readonly<Ref<number>>
   renderWidth: Readonly<Ref<number>>
   onPruneMissingMatch: (matchId: string) => void
+  onAudition?: () => void
+  onCheckFailed?: () => void
 }) {
   const ownedPreviewFilePath = ref('')
+  const curatedPreviewSourceUuid = ref('')
   let previewRequestToken = 0
 
   const visibleSongsWithIndex = computed(() =>
@@ -127,7 +133,12 @@ export function useNextTrackWaveformPreview(params: {
   )
 
   const sourceLibraryName = computed(() => params.session.value?.sourceLibraryName ?? '')
-  const sourceSongListUUID = computed(() => params.session.value?.sourceList ?? '')
+  // 精选库候选可能来自不同歌单，试听和播放指针必须共用实际来源。
+  const sourceSongListUUID = computed(() =>
+    params.session.value?.scope === 'curated'
+      ? curatedPreviewSourceUuid.value
+      : (params.session.value?.sourceList ?? '')
+  )
   const sourcePaneKey = computed<SongsAreaPaneKey | ''>(() => params.session.value?.pane ?? '')
   const songListRootDir = computed(() => params.session.value?.songListRootDir)
   const externalWaveformRootPath = computed(() => params.session.value?.externalWaveformRootPath)
@@ -145,55 +156,47 @@ export function useNextTrackWaveformPreview(params: {
     getAnalysisProgress: () => null
   })
 
-  const verifySongPlayable = async (
-    song: ISongInfo,
-    token: number,
-    startSession: typeof params.session.value
-  ) => {
+  const audition = async (song: ISongInfo, play: () => void) => {
+    const token = ++previewRequestToken
+    const startSession = params.session.value
     const filePath = typeof song?.filePath === 'string' ? song.filePath.trim() : ''
-    if (!filePath || song.fileMissing) return false
-    if (startSession?.isDjPlaylist && window.electron?.ipcRenderer?.invoke) {
+    if (!startSession || !params.isOpen.value || !filePath || song.fileMissing) return
+    params.onAudition?.()
+    const curated = startSession.scope === 'curated'
+    if (curated || startSession.isDjPlaylist) {
+      const current = () =>
+        token === previewRequestToken &&
+        params.isOpen.value &&
+        params.session.value === startSession
       let exists: boolean
       try {
-        exists = Boolean(await window.electron.ipcRenderer.invoke('check-path-exists', filePath))
+        exists = curated
+          ? await validateCuratedTrack(song)
+          : Boolean(await window.electron.ipcRenderer.invoke('check-path-exists', filePath))
       } catch {
-        return false
+        if (current()) params.onCheckFailed?.()
+        return
       }
-      if (
-        token !== previewRequestToken ||
-        !params.isOpen.value ||
-        params.session.value !== startSession
-      ) {
-        return false
-      }
+      if (!current()) return
       if (!exists) {
-        song.fileMissing = true
+        if (!curated) song.fileMissing = true
         params.onPruneMissingMatch(nextTrackSongId(song))
-        return false
+        return
       }
     }
-    return (
-      token === previewRequestToken && params.isOpen.value && params.session.value === startSession
-    )
+    if (curated) curatedPreviewSourceUuid.value = song.savedFilterSourceUuid ?? ''
+    ownedPreviewFilePath.value = song.filePath
+    play()
   }
 
-  const handleWaveformClick = async (song: ISongInfo, event: MouseEvent) => {
+  const handleWaveformClick = (song: ISongInfo, event: MouseEvent) => {
     if (event.button !== 0) return
-    const token = ++previewRequestToken
-    const startSession = params.session.value
     const percent = waveform.getWaveformClickPercent(song.filePath, event.clientX)
-    if (!(await verifySongPlayable(song, token, startSession))) return
-    ownedPreviewFilePath.value = song.filePath
-    waveform.requestWaveformPreview(song, percent)
+    return audition(song, () => waveform.requestWaveformPreview(song, percent))
   }
 
-  const handleWaveformHotCueClick = async (song: ISongInfo, sec: number) => {
-    const token = ++previewRequestToken
-    const startSession = params.session.value
-    if (!(await verifySongPlayable(song, token, startSession))) return
-    ownedPreviewFilePath.value = song.filePath
-    waveform.requestWaveformPreviewAtSeconds(song, sec)
-  }
+  const handleWaveformHotCueClick = (song: ISongInfo, sec: number) =>
+    audition(song, () => waveform.requestWaveformPreviewAtSeconds(song, sec))
 
   const handleWaveformStopClick = (event: MouseEvent) => {
     event.stopPropagation()

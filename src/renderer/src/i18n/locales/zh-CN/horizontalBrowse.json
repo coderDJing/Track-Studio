@@ -32,6 +32,13 @@
     "trackEnergy": "能量（0–100）",
     "nextTrack": {
       "action": "找下一首",
+      "scope": "推荐范围",
+      "scopes": { "current": "当前列表", "curated": "精选库" },
+      "searchCurated": "从精选库找",
+      "loading": "正在精选库中查找",
+      "unavailable": "有 {count} 个歌单暂时无法读取。",
+      "emptyCurated": "精选库里还没有曲目。",
+      "noCuratedMatch": "精选库中没有合适的候选，请检查曲目是否已分析 BPM。",
       "open": {
         "top": "上轨找下一首",
         "bottom": "下轨找下一首"
@@ -49,8 +56,8 @@
       "allPlayed": "合适的候选本场均已播放。关闭「隐藏已播」即可查看。",
       "needsReference": "先在此轨载入一首歌",
       "reference": "参考曲目 · {track}",
-      "needsPlaylist": "打开一个有曲目的歌单，再找下一首。",
-      "noMatch": "当前歌单里没有合适的候选。可换一个歌单，或确认曲目已分析 BPM。",
+      "needsPlaylist": "当前列表没有曲目。",
+      "noMatch": "当前列表没有合适的候选。",
       "energy": "能量走向",
       "speedRange": "调速范围",
       "speedRangeHint": "候选曲目匹配参考轨速度时，允许加速或减速的最大幅度",

@@ -96,7 +96,7 @@ describe('useNextTrackWaveformPreview', () => {
     lifecycle.cleanup.length = 0
     invoke.mockReset()
     invoke.mockImplementation(async (channel: string) => {
-      if (channel === 'check-path-exists') return true
+      if (channel === 'check-path-exists' || channel === 'song-search:validate-target') return true
       return { items: [] }
     })
     vi.stubGlobal('window', {
@@ -113,8 +113,107 @@ describe('useNextTrackWaveformPreview', () => {
   afterEach(() => {
     for (const callback of lifecycle.cleanup.splice(0)) callback()
     for (const scope of scopes.splice(0)) scope.stop()
+    vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  function mountCurated() {
+    const songs = ['House', 'Techno'].map((name) =>
+      makeSong(`D:/Music/${name}/next.mp3`, {
+        savedFilterSourceUuid: `source-${name}`,
+        waveformPreviewListRoot: `library/CuratedLibrary/${name}`
+      })
+    )
+    const session = shallowRef({
+      pane: 'left' as const,
+      scope: 'curated' as const,
+      sourceList: 'active-set',
+      sourceLibraryName: 'CuratedLibrary',
+      songListRootDir: '',
+      externalWaveformRootPath: undefined,
+      isDjPlaylist: false
+    })
+    const scope = effectScope()
+    scopes.push(scope)
+    const pruned = vi.fn()
+    const failed = vi.fn()
+    const play = vi.fn()
+    emitter.on('waveform-preview:play', play)
+    lifecycle.cleanup.push(() => emitter.off('waveform-preview:play', play))
+    const preview = scope.run(() =>
+      useNextTrackWaveformPreview({
+        isOpen: ref(true),
+        session,
+        visibleEntries: shallowRef(songs.map((song, index) => ({ match: makeMatch(song), index }))),
+        actualVisibleStartIndex: ref(0),
+        actualVisibleEndIndex: ref(songs.length),
+        renderWidth: ref(680),
+        onPruneMissingMatch: pruned,
+        onCheckFailed: failed
+      })
+    )!
+    return { preview, session, songs, pruned, failed, play }
+  }
+
+  it('reads curated waveforms per source and keeps the preview playhead on the actual playlist', async () => {
+    vi.useFakeTimers()
+    const { preview, songs, play } = mountCurated()
+    await vi.advanceTimersByTimeAsync(120)
+    for (const song of songs) {
+      expect(invoke).toHaveBeenCalledWith('waveform-list-preview-cache:batch', {
+        listRoot: song.waveformPreviewListRoot,
+        filePaths: [song.filePath],
+        queueIfMissing: false
+      })
+    }
+    await preview.handleWaveformClick(songs[0], { button: 0, clientX: 50 } as MouseEvent)
+    await preview.handleWaveformHotCueClick(songs[1], 60)
+    expect(play).toHaveBeenCalledTimes(2)
+    songs.forEach((song, index) => {
+      expect(invoke).toHaveBeenCalledWith('song-search:validate-target', {
+        songListUUID: song.savedFilterSourceUuid,
+        filePath: song.filePath,
+        libraryName: 'CuratedLibrary'
+      })
+      expect(play.mock.calls[index][0]).toMatchObject({
+        filePath: song.filePath,
+        sourcePane: 'left',
+        sourceLibraryName: 'CuratedLibrary',
+        sourceSongListUUID: song.savedFilterSourceUuid,
+        startPercent: index === 0 ? 0 : 0.25
+      })
+    })
+    emitter.emit('waveform-preview:progress', { ...play.mock.calls[1][0], percent: 0.5 })
+    expect(preview.getWaveformPreviewPlayheadStyle(songs[1].filePath)).toEqual({ left: '50%' })
+    expect(preview.isWaveformPreviewActive(songs[0].filePath)).toBe(false)
+  })
+
+  it('discards late checks and distinguishes a removed candidate from a failed source check', async () => {
+    const { preview, session, songs, play, pruned, failed } = mountCurated()
+    let resolveCheck!: (valid: boolean) => void
+    invoke.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        resolveCheck = resolve
+      })
+    )
+    const pending = preview.handleWaveformHotCueClick(songs[0], 60)
+    session.value = { ...session.value, sourceList: 'another-set' }
+    resolveCheck(true)
+    await pending
+    expect(play).not.toHaveBeenCalled()
+    expect(pruned).not.toHaveBeenCalled()
+    expect(failed).not.toHaveBeenCalled()
+
+    invoke.mockResolvedValueOnce(false)
+    await preview.handleWaveformClick(songs[0], { button: 0, clientX: 50 } as MouseEvent)
+    expect(pruned).toHaveBeenCalledWith(nextTrackSongId(songs[0]))
+    expect(songs[0].fileMissing).toBeUndefined()
+    invoke.mockRejectedValueOnce(new Error('database unavailable'))
+    await preview.handleWaveformHotCueClick(songs[1], 60)
+    expect(failed).toHaveBeenCalledOnce()
+    expect(pruned).toHaveBeenCalledTimes(1)
+    expect(play).not.toHaveBeenCalled()
   })
 
   it('resolves waveform session metadata across local, recording, QQ, and DJ playlists', () => {
@@ -194,9 +293,11 @@ describe('useNextTrackWaveformPreview', () => {
     const match = makeMatch(song)
     const isOpen = ref(true)
     const session = shallowRef<
-      ({ pane: 'single'; sourceList: string } & NextTrackWaveformSessionMeta) | null
+      | ({ pane: 'single'; sourceList: string; scope: 'current' } & NextTrackWaveformSessionMeta)
+      | null
     >({
       pane: 'single',
+      scope: 'current',
       sourceList: 'curated-list-1',
       sourceLibraryName: 'CuratedLibrary',
       songListRootDir: 'library/CuratedLibrary/House',
@@ -280,6 +381,7 @@ describe('useNextTrackWaveformPreview', () => {
           isOpen: ref(true),
           session: shallowRef({
             pane: 'single' as const,
+            scope: 'current' as const,
             sourceList: 'usb:1',
             sourceLibraryName: 'PioneerDeviceLibrary',
             songListRootDir: 'library/PioneerDeviceLibrary',
