@@ -181,6 +181,11 @@ const browserShortcutRows = computed<Array<ShortcutRow & { featured?: boolean }>
     hint: '( Delete )'
   },
   {
+    title: t('player.undoLastScreening'),
+    keys: [runtime.setting.platform === 'darwin' ? 'Cmd' : 'Ctrl', 'Z'],
+    hint: t('player.quickMoveFromFilter')
+  },
+  {
     title: t('player.playbackRange'),
     keys: ['R']
   },

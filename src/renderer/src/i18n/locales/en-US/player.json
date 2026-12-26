@@ -29,6 +29,7 @@
     "quickMoveToNamedPlaylist": "Move directly to “{name}”",
     "quickMoveChooseFirst": "Choose a Curated playlist first",
     "screeningUndo": "Undo",
+    "undoLastScreening": "Undo Last Track Decision",
     "screeningRecycled": "Moved to the Recycle Bin",
     "screeningRetained": "Removed from Filter, still available in SET",
     "showHide": "Show/Hide",

@@ -29,6 +29,7 @@
     "quickMoveToNamedPlaylist": "直接移入「{name}」",
     "quickMoveChooseFirst": "先选择精选歌单",
     "screeningUndo": "撤销",
+    "undoLastScreening": "撤销上一次筛歌",
     "screeningRecycled": "已移入回收站",
     "screeningRetained": "已从筛选库移除，SET 仍可用",
     "showHide": "呼出 / 隐藏",
