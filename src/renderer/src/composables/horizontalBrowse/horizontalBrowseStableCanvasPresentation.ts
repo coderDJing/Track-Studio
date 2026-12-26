@@ -236,13 +236,29 @@ export const createHorizontalBrowseStableCanvasPresentationController = (
     )
   }
 
+  const discardPendingFrame = () => {
+    pendingFrame = null
+    pendingPausedAnchorSec = null
+    reanchorPending = false
+    reanchorPendingAtMs = 0
+  }
+
   const clear = () => {
     clearPlaybackLoop()
     playbackClock = null
-    pendingFrame = null
+    discardPendingFrame()
     currentFrame = null
-    reanchorPending = false
-    reanchorPendingAtMs = 0
+  }
+
+  // 连点远处又回到当前帧时，远处帧可能根本无法平移到最新落点。
+  const discardPendingFrameOutside = (seconds: number) => {
+    if (!pendingFrame) return false
+    const duration = resolveFrameViewportVisibleDurationSec(pendingFrame)
+    const start = options.resolveViewportRangeStartSec(seconds, duration)
+    const offset = resolveHorizontalBrowseStableCanvasOffsetCssPx(pendingFrame, start)
+    if (canPresentHorizontalBrowseStableCanvas(pendingFrame, offset)) return false
+    discardPendingFrame()
+    return true
   }
 
   const queueFrame = (frame: HorizontalBrowseStableCanvasPresentationFrame | null) => {
@@ -614,6 +630,7 @@ export const createHorizontalBrowseStableCanvasPresentationController = (
 
   return {
     clear,
+    discardPendingFrameOutside,
     queueFrame,
     queueRenderFrame,
     adoptCurrentFrameRenderRevision,

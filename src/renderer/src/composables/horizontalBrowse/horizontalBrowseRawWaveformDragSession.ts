@@ -41,7 +41,12 @@ export const createHorizontalBrowseRawWaveformDragSession = (params: {
 
   const dragPresentation = createHorizontalBrowseRawWaveformDragPresentation({
     getViewportStartSec: () => options.previewStartSec.value,
-    requestFrame: (viewportStartSec) => {
+    // 只在双轨分块画布中预绘，提前量小于拖动帧两侧各半屏的保护区。
+    prefetchLeadSec: () =>
+      options.waveformLayout() !== 'full' && liveCanvasBuffers.isActiveTiled()
+        ? params.resolveVisibleDurationSec() * 0.2
+        : 0,
+    requestFrame: (viewportStartSec, prefetch) => {
       const rawData = options.rawData.value
       if (!hasHorizontalBrowseDrawableRawFrames(rawData)) return
       params.queueLiveWaveformRender({
@@ -51,7 +56,7 @@ export const createHorizontalBrowseRawWaveformDragSession = (params: {
         maxSamplesPerPixel: PREVIEW_MAX_SAMPLES_PER_PIXEL,
         allowScrollReuse: false,
         preferRawPeaksOnly: false,
-        dragPresentation: true
+        dragPresentation: prefetch ? 'prefetch' : 'immediate'
       })
     },
     present: (offset, viewportStartSec) => {

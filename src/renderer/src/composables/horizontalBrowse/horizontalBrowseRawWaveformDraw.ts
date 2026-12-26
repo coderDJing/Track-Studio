@@ -21,7 +21,7 @@ export type HorizontalBrowseLiveWaveformRenderPayload = {
   completeSeekTransition?: boolean
   preferPreviewStart?: boolean
   viewportOnly?: boolean
-  dragPresentation?: boolean
+  dragPresentation?: 'immediate' | 'prefetch'
 }
 
 export type HorizontalBrowseRawWaveformDrawState = {

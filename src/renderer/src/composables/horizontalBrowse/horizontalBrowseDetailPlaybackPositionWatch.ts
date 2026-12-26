@@ -54,7 +54,7 @@ type DetailPlaybackPositionWatchParams = {
   applyStablePresentationSeekTarget: (seconds: number) => boolean
   startStableSeekSyncHandoff: (revision: number, seconds: number) => void
   isStableSeekSyncHandoffActive: (revision: number, seconds: number) => boolean
-  forceRenderStableSeekTarget: (seconds: number) => void
+  forceRenderStableSeekTarget: (seconds: number) => boolean
   isStablePlaybackToggleRenderHeld: () => boolean
   stopStableCanvasPlayback: () => void
   consumeDragReleaseStablePresentationOffsetLimit: (seconds: number) => number | undefined
@@ -76,6 +76,20 @@ type DetailPlaybackPositionWatchParams = {
   maybeContinueWaveformSource: (anchorSec?: number) => void
   stablePlaybackReanchorCanReanchor: () => boolean
 }
+
+const samplePlaybackClock = (
+  params: DetailPlaybackPositionWatchParams,
+  songKey: string,
+  seconds: number,
+  playing: boolean
+) =>
+  params.playbackDiscontinuityDetector.check(
+    songKey,
+    seconds,
+    playing,
+    params.playbackRate(),
+    params.normalizePreviewTimelineSeconds
+  )
 
 export const watchHorizontalBrowseDetailPlaybackPosition = (
   params: DetailPlaybackPositionWatchParams
@@ -170,7 +184,11 @@ export const watchHorizontalBrowseDetailPlaybackPosition = (
             return
           }
           params.startStableSeekSyncHandoff(safeSeekRevision, safeSeekTargetSeconds)
-          params.forceRenderStableSeekTarget(safeSeekTargetSeconds)
+          const immediate = params.forceRenderStableSeekTarget(safeSeekTargetSeconds)
+          // 立即绘制时，下一次播放推进应和本次落点比较，避免把同一次跳转判为时钟突变。
+          if (immediate && playing) {
+            samplePlaybackClock(params, safeSongKey, safeSeekTargetSeconds, playing)
+          }
           return
         }
         const stableSeekSyncHandoffActive =
@@ -189,12 +207,11 @@ export const watchHorizontalBrowseDetailPlaybackPosition = (
         )
         const playbackPositionChanged =
           previousValue === undefined || Math.abs(safeSeconds - previousSeconds) > 0.0001
-        const rawPlaybackClockJumped = params.playbackDiscontinuityDetector.check(
+        const rawPlaybackClockJumped = samplePlaybackClock(
+          params,
           safeSongKey,
           safeSeconds,
-          playing,
-          params.playbackRate(),
-          params.normalizePreviewTimelineSeconds
+          playing
         )
         const pausedPositionJumped =
           !playing &&

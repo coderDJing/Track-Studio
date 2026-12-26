@@ -11,7 +11,7 @@ type StableInteractionHandoffOptions = {
   resolveRenderedCanvasViewportStartSec: () => number | null
   suppressStablePlaybackReanchor: () => void
   stopStableCanvasPlayback: () => void
-  hideStableCanvasPresentation: () => void
+  hideStableCanvasPresentation: () => boolean
   drawWaveformNow: (options?: { preferPreviewStart?: boolean; viewportOnly?: boolean }) => void
   scheduleDraw: () => void
   playheadRatio: number
@@ -100,6 +100,7 @@ export const createHorizontalBrowseStableInteractionHandoff = (
   }
 
   const clearStableSeekRenderRaf = () => {
+    seekRenderSequence += 1
     if (seekRenderFirstRaf) {
       cancelAnimationFrame(seekRenderFirstRaf)
       seekRenderFirstRaf = 0
@@ -110,29 +111,37 @@ export const createHorizontalBrowseStableInteractionHandoff = (
     }
   }
 
-  const scheduleStableSeekRenderAfterHidePaint = (seconds: number) => {
-    const safeSeconds = options.normalizeSeconds(seconds)
-    const sequence = ++seekRenderSequence
+  const scheduleStableSeekRender = (seconds: number, canDrawImmediately: boolean) => {
     clearStableSeekRenderRaf()
+    applyPreviewPlaybackPosition(seconds, false)
+    const sequence = seekRenderSequence
+    const draw = () => {
+      if (sequence !== seekRenderSequence) return
+      options.drawWaveformNow({ preferPreviewStart: true, viewportOnly: true })
+    }
+    // 双轨保留旧画面、在另一块画布绘制时，只需合并同一轮 Vue 更新里的定位请求。
+    if (canDrawImmediately) {
+      queueMicrotask(draw)
+      return
+    }
     seekRenderFirstRaf = requestAnimationFrame(() => {
       seekRenderFirstRaf = 0
       seekRenderSecondRaf = requestAnimationFrame(() => {
         seekRenderSecondRaf = 0
-        if (sequence !== seekRenderSequence) return
-        options.drawWaveformNow({ preferPreviewStart: true, viewportOnly: true })
+        draw()
       })
     })
-    applyPreviewPlaybackPosition(safeSeconds, false)
   }
 
   const forceRenderStableSeekTarget = (seconds: number) => {
-    const safeSeconds = options.normalizeSeconds(seconds)
+    let canDrawImmediately = false
     if (options.compactVisualWaveformActive.value) {
       options.suppressStablePlaybackReanchor()
       options.stopStableCanvasPlayback()
-      options.hideStableCanvasPresentation()
+      canDrawImmediately = options.hideStableCanvasPresentation()
     }
-    scheduleStableSeekRenderAfterHidePaint(safeSeconds)
+    scheduleStableSeekRender(seconds, canDrawImmediately)
+    return canDrawImmediately
   }
 
   return {

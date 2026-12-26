@@ -477,7 +477,8 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     const wrapHeight = Math.max(1, Number.parseFloat(wrapStyle.height) || 0)
     const width = resolvePixelSnappedCssSize(wrapWidth, pixelRatio)
     const height = resolvePixelSnappedCssSize(wrapHeight, pixelRatio)
-    const dragRender = payload.dragPresentation === true
+    const dragRender = payload.dragPresentation !== undefined
+    const dragPrefetch = payload.dragPresentation === 'prefetch'
     const sourcePlaybackActive = options.playing.value && !options.dragging.value && !dragRender
     const pausedRelease = dragReleaseState.pending && !sourcePlaybackActive
     const stableWaveformSource = dragRender || resolveStableWaveformSource()
@@ -654,21 +655,24 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     if (stableWaveformSource && !dragRender) {
       lastQueuedStableRenderRevision = renderPlaybackSyncRevision
     }
-    stablePresentation.queueRenderFrame(
-      stableWaveformSource && !dragRender,
-      renderToken,
-      renderPlaybackSyncRevision,
-      sourcePlaybackActive,
-      renderRangeStartSec,
-      renderRangeDurationSec,
-      viewportRangeStartSec,
-      renderAnchorSec,
-      anchorStartedAtMs,
-      playbackRate,
-      renderWidth,
-      stableOverscanCssPx,
-      pixelRatio
-    )
+    // 预绘尚未上屏时，松手仍可用旧稳定帧定位。真正切换时再清除旧帧。
+    if (!dragPrefetch) {
+      stablePresentation.queueRenderFrame(
+        stableWaveformSource && !dragRender,
+        renderToken,
+        renderPlaybackSyncRevision,
+        sourcePlaybackActive,
+        renderRangeStartSec,
+        renderRangeDurationSec,
+        viewportRangeStartSec,
+        renderAnchorSec,
+        anchorStartedAtMs,
+        playbackRate,
+        renderWidth,
+        stableOverscanCssPx,
+        pixelRatio
+      )
+    }
     if (stableWaveformSource && !dragRender) {
       pendingStableRevisionRender = {
         revision: renderPlaybackSyncRevision,
@@ -806,13 +810,17 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     )
     if (dragRender) {
       const guardSec = (dragGuardCssPx * payload.rangeDurationSec) / width
-      dragPresentation.rememberFrame(renderToken, {
-        viewportStartSec: viewportRangeStartSec,
-        minViewportStartSec: viewportRangeStartSec - guardSec,
-        maxViewportStartSec: viewportRangeStartSec + guardSec,
-        pixelsPerSec: width / payload.rangeDurationSec,
-        offsetCssPx: 0
-      })
+      dragPresentation.rememberFrame(
+        renderToken,
+        {
+          viewportStartSec: viewportRangeStartSec,
+          minViewportStartSec: viewportRangeStartSec - guardSec,
+          maxViewportStartSec: viewportRangeStartSec + guardSec,
+          pixelsPerSec: width / payload.rangeDurationSec,
+          offsetCssPx: 0
+        },
+        dragPrefetch
+      )
     }
     rememberRenderViewport(renderRequest)
     queuedPreviewTimeScale = resolvePreviewTimeScale()
@@ -941,6 +949,31 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     scheduleFullDraw: () => scheduleDraw()
   })
 
+  const canDrawSeekBehindCurrentFrame = () =>
+    resolveWaveformLayout() !== 'full' &&
+    resolveStableWaveformSource() &&
+    !dragPresentation.isActive() &&
+    !dragReleaseState.pending
+
+  const applyStableCanvasSeekTarget = (seconds: number) => {
+    const result = stablePresentation.apply(seconds, {
+      allowReanchor: false,
+      requirePresentable: true
+    })
+    if (!result.applied) return false
+    if (
+      canDrawSeekBehindCurrentFrame() &&
+      surfaceVisibility.isPreservingSurface() &&
+      pendingStableRevisionRender?.kind === 'anchor' &&
+      stablePresentation.discardPendingFrameOutside(seconds)
+    ) {
+      // 同时作废 Worker 回报，避免旧缓冲区被激活，或者覆盖当前段落视口。
+      liveCanvasRenderToken += 1
+      setDisplayReady(true)
+    }
+    return true
+  }
+
   const hideStableCanvasPresentation = () => {
     clearStableFullRenderTimer()
     if (resolveDisplayReadyForReuse()) {
@@ -949,7 +982,7 @@ export const useHorizontalBrowseRawWaveformCanvas = (
       stablePresentation.stopPlayback()
       surfaceVisibility.setStablePresentationRevealAfterMs(0)
       syncWaveformSurfaceVisibility(false)
-      return
+      return canDrawSeekBehindCurrentFrame()
     }
     surfaceVisibility.setStableSurfaceForceHidden(true)
     setWaveformSurfaceVisible(false, false)
@@ -960,6 +993,7 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     )
     setDisplayReady(false)
     clearLiveCanvasPresentationOffset()
+    return false
   }
 
   const scheduleGridOverlayDraw = () => {
@@ -1047,6 +1081,7 @@ export const useHorizontalBrowseRawWaveformCanvas = (
     measureStableCanvasPresentation: stablePresentation.measure,
     adoptStableCanvasRenderRevision: stablePresentation.adoptCurrentFrameRenderRevision,
     applyStableCanvasPresentation: stablePresentation.apply,
+    applyStableCanvasSeekTarget,
     startStableCanvasPlayback: stablePresentation.startPlayback,
     stopStableCanvasPlayback: stablePresentation.stopPlayback,
     reanchorStableCanvasPlayback: stablePresentation.reanchorPlayback,

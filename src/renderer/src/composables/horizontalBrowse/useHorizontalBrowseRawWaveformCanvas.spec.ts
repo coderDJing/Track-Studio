@@ -15,7 +15,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const setupCanvas = (theme: 'light' | 'dark', stable: boolean, tiled: boolean) => {
+const setupCanvas = (
+  theme: 'light' | 'dark',
+  stable: boolean,
+  tiled: boolean,
+  layout: 'top-half' | 'full' = 'top-half'
+) => {
   const events = new EventTarget()
   let request: HorizontalBrowseDetailLiveCanvasRenderRequest
   vi.stubGlobal(
@@ -90,7 +95,7 @@ const setupCanvas = (theme: 'light' | 'dark', stable: boolean, tiled: boolean) =
     dragging,
     previewLoading: computed(() => !rawData.value),
     allowNegativeTimeline: () => true,
-    waveformLayout: () => 'top-half',
+    waveformLayout: () => layout,
     waveformRenderStyle: () => 'columns',
     stableWaveformSource: () => stable && !!rawData.value
   })
@@ -108,18 +113,18 @@ const setupCanvas = (theme: 'light' | 'dark', stable: boolean, tiled: boolean) =
   ]) {
     target.value = element() as unknown as HTMLCanvasElement
   }
-  const render = (ready = true) => {
-    expect(request.themeVariant).toBe(theme)
+  const render = (ready = true, response = request) => {
+    expect(response.themeVariant).toBe(theme)
     const payload = {
-      ...request,
+      ...response,
       ready,
-      renderedTileSlotIndexes: request.tilePlan?.visibleSlotIndexes
+      renderedTileSlotIndexes: response.tilePlan?.visibleSlotIndexes
     }
     events.dispatchEvent(new MessageEvent('message', { data: { type: 'rendered', payload } }))
   }
   const checkPosition = (seconds: number) => {
     const viewport = resolveAudioEditOverlayViewport({
-      dragging: dragging.value,
+      dragging: layout === 'full' && dragging.value,
       displayViewportStartSec: canvas.displayViewportStartSec.value,
       displayViewportDurationSec: canvas.displayViewportDurationSec.value,
       previewStartSec: previewStartSec.value,
@@ -140,6 +145,152 @@ const setupCanvas = (theme: 'light' | 'dark', stable: boolean, tiled: boolean) =
     request: () => request
   }
 }
+
+describe.each(['light', 'dark'] as const)('%s 双轨大波形交互', (theme) => {
+  it('点远处又点回原画面时，晚到的远处帧不能覆盖最后一次点击', () => {
+    const { canvas, previewStartSec, checkPosition, render, request } = setupCanvas(
+      theme,
+      true,
+      true
+    )
+    try {
+      canvas.drawWaveformNow()
+      render()
+      const original = canvas.resolveActiveCanvasBufferIndex()
+      expect(canvas.hideStableCanvasPresentation()).toBe(true)
+      previewStartSec.value = canvas.resolvePlaybackAlignedStart(110)
+      canvas.drawWaveformNow({ preferPreviewStart: true, viewportOnly: true })
+      const distant = request()
+      expect(distant.renderTargetIndex).not.toBe(original)
+      checkPosition(60)
+      expect(canvas.applyStableCanvasSeekTarget(61)).toBe(true)
+      checkPosition(61)
+      render(true, distant)
+      expect(canvas.resolveActiveCanvasBufferIndex()).toBe(original)
+      checkPosition(61)
+      expect(canvas.displayReady.value).toBe(true)
+    } finally {
+      canvas.dispose()
+    }
+  })
+
+  it.each([1, -1])('方向 %i 接近边界提前画，越界才切换并按最新位置展示', (sign) => {
+    const { canvas, dragging, previewStartSec, render, checkPosition, request } = setupCanvas(
+      theme,
+      true,
+      true
+    )
+    try {
+      canvas.drawWaveformNow()
+      render()
+      const original = canvas.resolveActiveCanvasBufferIndex()
+      const first = request()
+      dragging.value = true
+      canvas.beginDragCanvasPresentation()
+      const move = (delta: number) => {
+        const seconds = 60 + sign * delta
+        previewStartSec.value = canvas.resolvePlaybackAlignedStart(seconds)
+        canvas.updateDragCanvasPresentation()
+        checkPosition(seconds)
+      }
+      move(12)
+      expect(request()).toBe(first)
+      move(35)
+      const next = request()
+      expect(next).not.toBe(first)
+      expect(next.renderTargetIndex).not.toBe(original)
+      move(35.5)
+      render()
+      expect(canvas.resolveActiveCanvasBufferIndex()).toBe(original)
+      checkPosition(60 + sign * 35.5)
+      move(37)
+      expect(request()).toBe(next)
+      expect(canvas.resolveActiveCanvasBufferIndex()).toBe(next.renderTargetIndex)
+    } finally {
+      canvas.dispose()
+    }
+  })
+
+  it('快速越过预绘范围时直接请求最新位置，忽略过时的回报', () => {
+    const { canvas, dragging, previewStartSec, render, checkPosition, request } = setupCanvas(
+      theme,
+      true,
+      true
+    )
+    try {
+      canvas.drawWaveformNow()
+      render()
+      dragging.value = true
+      canvas.beginDragCanvasPresentation()
+      previewStartSec.value = canvas.resolvePlaybackAlignedStart(95)
+      canvas.updateDragCanvasPresentation()
+      const prefetch = request()
+      previewStartSec.value = canvas.resolvePlaybackAlignedStart(110)
+      canvas.updateDragCanvasPresentation()
+      const latest = request()
+      expect(latest.renderToken).toBeGreaterThan(prefetch.renderToken)
+      render(true, prefetch)
+      expect(canvas.resolvePreviewAnchorSec()).toBeCloseTo(110)
+      checkPosition(96)
+      render(true, latest)
+      checkPosition(110)
+    } finally {
+      canvas.dispose()
+    }
+  })
+
+  it.each([true, false])('反向拖动并松手，预绘完成状态 %s 不改变落点', (ready) => {
+    const { canvas, dragging, previewStartSec, render, checkPosition, request } = setupCanvas(
+      theme,
+      true,
+      true
+    )
+    try {
+      canvas.drawWaveformNow()
+      render()
+      const first = request()
+      dragging.value = true
+      canvas.beginDragCanvasPresentation()
+      previewStartSec.value = canvas.resolvePlaybackAlignedStart(95)
+      canvas.updateDragCanvasPresentation()
+      const prefetch = request()
+      expect(prefetch).not.toBe(first)
+      if (ready) render()
+      previewStartSec.value = canvas.resolvePlaybackAlignedStart(60)
+      canvas.updateDragCanvasPresentation()
+      canvas.endDragCanvasPresentation(previewStartSec.value)
+      dragging.value = false
+      if (!ready) render(true, prefetch)
+      expect(canvas.dragPresentationReleaseActive.value).toBe(false)
+      expect(canvas.resolveActiveCanvasBufferIndex()).toBe(first.renderTargetIndex)
+      checkPosition(60)
+    } finally {
+      canvas.dispose()
+    }
+  })
+
+  it('整幅波形沿用原来的跳转和拖拽时机', () => {
+    const { canvas, dragging, previewStartSec, render, request } = setupCanvas(
+      theme,
+      true,
+      true,
+      'full'
+    )
+    try {
+      canvas.drawWaveformNow()
+      render()
+      const first = request()
+      expect(canvas.hideStableCanvasPresentation()).not.toBe(true)
+      dragging.value = true
+      canvas.beginDragCanvasPresentation()
+      previewStartSec.value = canvas.resolvePlaybackAlignedStart(95)
+      canvas.updateDragCanvasPresentation()
+      expect(request()).toBe(first)
+    } finally {
+      canvas.dispose()
+    }
+  })
+})
 
 it.each(['light', 'dark'] as const)('%s 波形未到时先滚动拍网，波形到达后保持播放位置', (theme) => {
   vi.stubGlobal(

@@ -319,6 +319,7 @@ const {
   measureStableCanvasPresentation,
   adoptStableCanvasRenderRevision,
   applyStableCanvasPresentation,
+  applyStableCanvasSeekTarget,
   startStableCanvasPlayback,
   stopStableCanvasPlayback,
   reanchorStableCanvasPlayback,
@@ -453,11 +454,8 @@ const consumeDragReleaseStablePresentationOffsetLimit = (seconds: number) => {
 
 const applyStablePresentationSeekTarget = (seconds: number) => {
   if (!compactVisualWaveformActive.value) return false
-  const result = applyStableCanvasPresentation(seconds, {
-    allowReanchor: false,
-    requirePresentable: true
-  })
-  if (!result.applied) return false
+  if (!applyStableCanvasSeekTarget(seconds)) return false
+  if (resolveWaveformLayout() !== 'full') clearStableSeekRenderRaf()
   applyPreviewPlaybackPosition(seconds, false)
   if (waveformPlaybackActive.value) {
     reanchorStableCanvasPlayback(seconds, resolveWaveformPlaybackRate())
@@ -1033,7 +1031,8 @@ const { overlayViewport, audioEditSelectionStyle, audioEditInsertedStyles, audio
     pendingStartSec: () => props.audioEditPendingStartSec,
     pendingEndSec: () => props.audioEditPendingEndSec,
     insertedRanges: () => props.audioEditInsertedRanges,
-    dragging,
+    // 双轨段落条跟随已显示的波形，只有编辑选区在拖动时直接跟随指针。
+    dragging: computed(() => resolveWaveformLayout() === 'full' && dragging.value),
     displayViewportStartSec,
     displayViewportDurationSec,
     previewStartSec,
