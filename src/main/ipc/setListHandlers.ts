@@ -10,6 +10,8 @@ import fs = require('fs-extra')
 import { v4 as uuidV4 } from 'uuid'
 import { log } from '../log'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
+import { tryBeginLibraryMaintenanceMutation } from '../services/libraryMerge/mutationGate'
+import { runLibraryCacheIoTask } from '../services/libraryCacheIoWorker'
 import store from '../store'
 import { findSetTrackLocations } from '../services/setTrackLocations'
 import {
@@ -70,7 +72,6 @@ import {
   appendSetItems,
   removeSetItemsByIds,
   removeSetItemsByPlaylist,
-  reorderSetPlaylistItems,
   countSetItemsByPlaylist,
   countSetItemsByPlaylists,
   findSetItemsByFilePath,
@@ -1005,18 +1006,31 @@ export function registerSetListHandlers() {
 
   ipcMain.handle(
     'setList:reorder',
-    async (_e, payload: { playlistUuid: string; orderedIds: string[] }) => {
+    async (_e, payload: { playlistUuid: string; orderedIds: string[]; expectedIds?: string[] }) => {
       try {
         assertLibraryMergeMutationAllowed()
-        const { playlistUuid, orderedIds } = payload || {}
-        if (!playlistUuid || !Array.isArray(orderedIds)) {
+        const root = store.databaseDir
+        const { playlistUuid, orderedIds, expectedIds } = payload || {}
+        if (
+          !root ||
+          !playlistUuid ||
+          !Array.isArray(orderedIds) ||
+          (expectedIds !== undefined && !Array.isArray(expectedIds))
+        ) {
           return false
         }
-        const success = reorderSetPlaylistItems(playlistUuid, orderedIds)
-        if (success) {
-          normalizeSetItemOrder(playlistUuid)
+        const release = tryBeginLibraryMaintenanceMutation()
+        if (!release) return false
+        try {
+          const saved = await runLibraryCacheIoTask(root, 'reorder-set-items', {
+            playlistUuid,
+            orderedIds,
+            expectedIds
+          })
+          return saved && root === store.databaseDir
+        } finally {
+          release()
         }
-        return success
       } catch (error) {
         log.error('[setList] reorder failed', error)
         return false

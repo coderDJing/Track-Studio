@@ -451,29 +451,30 @@ export function reorderSetPlaylistItems(
   const db = getLibraryDb()
   if (!db) return false
   try {
-    const select = db.prepare(
-      `SELECT id FROM ${TABLE} WHERE playlist_uuid = ? ORDER BY sort_order ASC, created_at_ms ASC, id ASC`
+    const select = db.prepare<{ id: string; sort_order: number }>(
+      `SELECT id, sort_order FROM ${TABLE} WHERE playlist_uuid = ? ORDER BY sort_order ASC, created_at_ms ASC, id ASC`
     )
     const update = db.prepare(`UPDATE ${TABLE} SET sort_order = ? WHERE id = ?`)
     const tx = db.transaction(() => {
-      const rows = select.all(playlistUuid) as Array<{ id: string }>
-      const existingIds = rows.map((row) => String(row.id))
+      const rows = select.all(playlistUuid)
+      const existingOrder = new Map(rows.map((row) => [row.id, row.sort_order]))
       const orderedSet = new Set(normalizedIds)
+      if (orderedSet.size !== normalizedIds.length) return false
       if (
         expectedIds &&
-        (expectedIds.length !== existingIds.length ||
-          normalizedIds.length !== existingIds.length ||
-          existingIds.some((id, index) => expectedIds[index] !== id || !orderedSet.has(id)))
+        (expectedIds.length !== rows.length ||
+          normalizedIds.length !== rows.length ||
+          rows.some(({ id }, index) => expectedIds[index] !== id || !orderedSet.has(id)))
       ) {
         return false
       }
-      const existingSet = new Set(existingIds)
-      const finalIds = [
-        ...normalizedIds.filter((id) => existingSet.has(id)),
-        ...existingIds.filter((id) => !orderedSet.has(id))
-      ]
+      const finalIds = normalizedIds.filter((id) => existingOrder.has(id))
+      for (const { id } of rows) {
+        if (!orderedSet.has(id)) finalIds.push(id)
+      }
+      // 同一事务已覆盖所有成员并补齐序号，只写实际发生位移的行。
       finalIds.forEach((id, idx) => {
-        update.run(idx + 1, id)
+        if (existingOrder.get(id) !== idx + 1) update.run(idx + 1, id)
       })
       if (view) storeSetAutoOrderView(playlistUuid, view)
       return true

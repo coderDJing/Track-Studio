@@ -8,7 +8,8 @@ import {
   listSetItemsByPlaylist,
   loadSetOrderBlocks,
   removeSetItemsByIds,
-  removeSetItemsReturningPaths
+  removeSetItemsReturningPaths,
+  reorderSetPlaylistItems
 } from './setListDb'
 
 vi.mock('./log', () => ({ log: { error: vi.fn() } }))
@@ -41,6 +42,29 @@ beforeEach(() => {
 
 afterEach(() => {
   db.close()
+})
+
+describe('reorderSetPlaylistItems', () => {
+  const ids = ['extra', 'b1', 'b2', 'b3', 'b4']
+  const order = () => listSetItemsByPlaylist('set-1').map((item) => item.id)
+
+  it('writes only changed positions and rejects stale, missing or repeated IDs', () => {
+    db.exec(`CREATE TRIGGER unchanged BEFORE UPDATE OF sort_order ON set_items
+      WHEN OLD.sort_order = NEW.sort_order BEGIN SELECT RAISE(ABORT, 'redundant write'); END`)
+    const moved = ['b1', 'extra', 'b2', 'b3', 'b4']
+    expect(reorderSetPlaylistItems('set-1', moved, ids)).toBe(true)
+    expect(reorderSetPlaylistItems('set-1', ids, ids)).toBe(false)
+    expect(reorderSetPlaylistItems('set-1', ids.slice(1), moved)).toBe(false)
+    expect(reorderSetPlaylistItems('set-1', ['extra', 'extra'])).toBe(false)
+    expect(order()).toEqual(moved)
+  })
+
+  it('rolls back every moved position if any write fails', () => {
+    db.exec(`CREATE TRIGGER fail BEFORE UPDATE OF sort_order ON set_items
+      WHEN NEW.sort_order = 3 BEGIN SELECT RAISE(ABORT, 'order failed'); END`)
+    expect(reorderSetPlaylistItems('set-1', [...ids.slice(1), 'extra'], ids)).toBe(false)
+    expect(order()).toEqual(ids)
+  })
 })
 
 describe('removeSetItemsByIds', () => {

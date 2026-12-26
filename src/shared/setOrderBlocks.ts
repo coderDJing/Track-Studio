@@ -126,14 +126,12 @@ export function expandBlockMemberIds(
   songs: readonly BlockRow[],
   sourceIds: readonly string[]
 ): string[] {
-  const blockById = new Map(songs.map((song) => [song.id, song.blockId]))
+  const seen = new Set(sourceIds)
   const blocks = new Set<string>()
-  for (const id of sourceIds) {
-    const blockId = blockById.get(id)
-    if (blockId) blocks.add(blockId)
+  for (const song of songs) {
+    if (song.blockId && seen.has(song.id)) blocks.add(song.blockId)
   }
   if (!blocks.size) return [...sourceIds]
-  const seen = new Set(sourceIds)
   const extra = songs
     .filter((song) => song.blockId && blocks.has(song.blockId) && !seen.has(song.id))
     .map((song) => song.id)
@@ -149,11 +147,11 @@ export function snapBlockInsertIndex(
   sourceIds: readonly string[],
   targetIndex: number
 ): number {
-  const moving = new Set(expandBlockMemberIds(songs, sourceIds))
   const index = Math.max(0, Math.min(songs.length, targetIndex))
   const left = songs[index - 1]
   const right = songs[index]
   if (!left?.blockId || left.blockId !== right?.blockId) return index
+  const moving = new Set(expandBlockMemberIds(songs, sourceIds))
   if (moving.has(left.id) && moving.has(right.id)) return index
   let start = index - 1
   while (start > 0 && songs[start - 1]?.blockId === left.blockId) start -= 1

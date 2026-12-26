@@ -5,6 +5,7 @@ import emitter from '@renderer/utils/mitt'
 import libraryUtils from '@renderer/utils/libraryUtils'
 import { t } from '@renderer/utils/translate'
 import { expandBlockMemberIds, snapBlockInsertIndex } from '@shared/setOrderBlocks'
+import { projectTrackOrder } from './playlistTrackOrder'
 import type { ISongInfo, ISongsAreaColumn } from '../../../../../../types/globals'
 import type { ISongsAreaPaneRuntimeState, useRuntimeStore } from '@renderer/stores/runtime'
 
@@ -105,7 +106,8 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
       }
       return normalizePath(song.filePath) === normalizePath(currentPlayingSong.filePath)
     })
-    if (!matchedSong) return
+    if (!matchedSong || currentPlayingSong.playlistTrackNumber === matchedSong.playlistTrackNumber)
+      return
     runtime.playingData.playingSong = {
       ...currentPlayingSong,
       playlistTrackNumber: matchedSong.playlistTrackNumber
@@ -123,22 +125,6 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
   const getOrderedTrackNumberIds = (songs: ISongInfo[]) =>
     songs.map(getTrackNumberId).filter(Boolean)
 
-  const applyTrackNumbers = (numberMap: ReadonlyMap<string, number>) => {
-    const songs = originalSongInfoArr.value
-    if (songs.length !== numberMap.size) return
-    const nextSongs = new Array<ISongInfo>(songs.length)
-    for (const song of songs) {
-      const number = numberMap.get(normalizeTrackNumberId(getTrackNumberId(song)))
-      if (number === undefined || nextSongs[number - 1]) return
-      nextSongs[number - 1] =
-        song.playlistTrackNumber === number ? song : { ...song, playlistTrackNumber: number }
-    }
-    if (nextSongs.every((song, index) => song === songs[index])) return
-    originalSongInfoArr.value = markRaw(nextSongs)
-    applyFiltersAndSorting()
-    syncPlayingSongListSnapshot()
-  }
-
   const showTrackNumberError = async (error: unknown) => {
     const message =
       error instanceof Error && error.message.trim() ? error.message : t('common.unknownError')
@@ -149,18 +135,16 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
     })
   }
 
-  const persistTrackNumbers = async (orderedIds: string[]) => {
+  const persistTrackNumbers = async (orderedIds: string[], expectedIds?: string[]) => {
     const uuid = songsAreaState.songListUUID
     const libraryUuid = runtime.libraryTree.uuid
     const isSet = isSetPlaylistTrackNumberList.value
     const numberMap = buildNumberMap(orderedIds, normalizeTrackNumberId)
     const songs = originalSongInfoArr.value
     if (numberMap.size !== songs.length || orderedIds.length !== songs.length) return
-    const currentIds = getOrderedTrackNumberIds(songs).map(normalizeTrackNumberId)
-    const uniqueCurrentIds = new Set(currentIds)
-    if (uniqueCurrentIds.size !== numberMap.size || currentIds.some((id) => !numberMap.has(id))) {
-      return
-    }
+    const getId = (song: ISongInfo) => normalizeTrackNumberId(getTrackNumberId(song))
+    const planned = projectTrackOrder(songs, numberMap, getId)
+    if (!planned) return
     const isCurrentPane = () =>
       !disposed &&
       libraryUuid === runtime.libraryTree.uuid &&
@@ -171,11 +155,7 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
       await showTrackNumberError(new Error(t('tracks.playlistTrackNumbersMissingPath')))
       return
     }
-    const isNoop = songs.every(
-      (song) =>
-        song.playlistTrackNumber === numberMap.get(normalizeTrackNumberId(getTrackNumberId(song)))
-    )
-    if (isNoop) {
+    if (planned === songs) {
       try {
         emitter.emit('songsArea/clipboardHint', {
           message: t('tracks.playlistTrackNumbersAlreadyMatchHint')
@@ -183,12 +163,20 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
       } catch {}
       return
     }
+    // SET 拖动只预览可见顺序，原始列表和播放队列等数据库确认后再提交。
+    const previousVisible = songsAreaState.songInfoArr
+    const preview =
+      isSet && expectedIds
+        ? markRaw(sortedTrackColumn.value?.order === 'desc' ? [...planned].reverse() : planned)
+        : null
     trackNumberMutationPending.value = true
+    if (preview) songsAreaState.songInfoArr = preview
     try {
       const result = isSet
         ? await window.electron.ipcRenderer.invoke('setList:reorder', {
             playlistUuid: uuid,
-            orderedIds
+            orderedIds,
+            ...(expectedIds ? { expectedIds } : {})
           })
         : await window.electron.ipcRenderer.invoke('songList:reorder-track-numbers', {
             songListPath,
@@ -197,10 +185,23 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
       if (isSet ? result !== true : !result?.updated || Number(result?.total || 0) <= 0) {
         throw new Error(t('tracks.playlistTrackNumbersWriteFailed'))
       }
-      if (isCurrentPane()) applyTrackNumbers(numberMap)
+      if (isCurrentPane()) {
+        const current = originalSongInfoArr.value
+        const next = current === songs ? planned : projectTrackOrder(current, numberMap, getId)
+        if (next && next !== current) {
+          originalSongInfoArr.value = markRaw(next)
+          if (next !== planned || songsAreaState.songInfoArr !== preview) applyFiltersAndSorting()
+          syncPlayingSongListSnapshot()
+        }
+      }
       try {
-        emitter.emit('playlistContentChanged', { uuids: [uuid] })
-        if (isSet) emitter.emit('setList/itemsChanged', { uuids: [uuid] })
+        if (preview) {
+          // 排序不改变曲目数。其他窗格只需序号，无需重新读取音频、标签和 Cue。
+          emitter.emit('setList/itemsChanged', { uuids: [uuid], order: numberMap })
+        } else {
+          emitter.emit('playlistContentChanged', { uuids: [uuid] })
+          if (isSet) emitter.emit('setList/itemsChanged', { uuids: [uuid] })
+        }
         if (isCurrentPane()) {
           emitter.emit('songsArea/clipboardHint', {
             message: t('tracks.playlistTrackNumbersRenumberedHint', {
@@ -210,36 +211,17 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
         }
       } catch {}
     } catch (error) {
+      if (preview && isCurrentPane()) {
+        if (songsAreaState.songInfoArr === preview) {
+          if (originalSongInfoArr.value === songs) songsAreaState.songInfoArr = previousVisible
+          else applyFiltersAndSorting()
+        }
+        emitter.emit('setList/itemsChanged', { uuids: [uuid] })
+      }
       await showTrackNumberError(error)
     } finally {
       trackNumberMutationPending.value = false
     }
-  }
-
-  const buildReorderedVisibleSongs = (sourceItemIds: string[], targetIndex: number) => {
-    const normalizedSourceSet = new Set(
-      sourceItemIds.map((itemId) => normalizeTrackNumberId(itemId)).filter(Boolean)
-    )
-    const currentVisibleSongs = [...songsAreaState.songInfoArr]
-    const moving = currentVisibleSongs.filter((song) =>
-      normalizedSourceSet.has(normalizeTrackNumberId(getTrackNumberId(song)))
-    )
-    if (moving.length === 0) return null
-    const remaining = currentVisibleSongs.filter(
-      (song) => !normalizedSourceSet.has(normalizeTrackNumberId(getTrackNumberId(song)))
-    )
-    let insertIndex = remaining.length
-    if (targetIndex <= 0) {
-      insertIndex = 0
-    } else if (targetIndex < currentVisibleSongs.length) {
-      const movingBefore = currentVisibleSongs
-        .slice(0, Math.min(targetIndex, currentVisibleSongs.length))
-        .filter((song) =>
-          normalizedSourceSet.has(normalizeTrackNumberId(getTrackNumberId(song)))
-        ).length
-      insertIndex = Math.max(0, Math.min(remaining.length, targetIndex - movingBefore))
-    }
-    return [...remaining.slice(0, insertIndex), ...moving, ...remaining.slice(insertIndex)]
   }
 
   const handlePlaylistReorder = async (payload: {
@@ -253,13 +235,26 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
     }))
     const sourceItemIds = expandBlockMemberIds(blockRows, payload.sourceItemIds)
     const targetIndex = snapBlockInsertIndex(blockRows, sourceItemIds, payload.targetIndex)
-    const reorderedVisibleSongs = buildReorderedVisibleSongs(sourceItemIds, targetIndex)
-    if (!reorderedVisibleSongs) return
+    const selected = new Set(sourceItemIds.map(normalizeTrackNumberId).filter(Boolean))
+    const before: string[] = []
+    const moving: string[] = []
+    const after: string[] = []
+    blockRows.forEach(({ id }, index) => {
+      if (selected.has(normalizeTrackNumberId(id))) moving.push(id)
+      else if (index < targetIndex) before.push(id)
+      else after.push(id)
+    })
+    if (!moving.length) return
+    const orderedIds = before.concat(moving, after)
+    const expectedIds = isSetPlaylistTrackNumberList.value
+      ? blockRows.map(({ id }) => id)
+      : undefined
     const isDescending = sortedTrackColumn.value?.order === 'desc'
-    const orderedIds = getOrderedTrackNumberIds(
-      isDescending ? [...reorderedVisibleSongs].reverse() : reorderedVisibleSongs
-    )
-    await persistTrackNumbers(orderedIds)
+    if (isDescending) {
+      orderedIds.reverse()
+      expectedIds?.reverse()
+    }
+    await persistTrackNumbers(orderedIds, expectedIds)
   }
 
   const handleRenumberTracksByVisibleOrder = async () => {

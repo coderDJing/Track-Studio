@@ -21,8 +21,6 @@ export type RowGhostDragOptions = {
   resolveScrollHost?: () => HTMLElement | null
   rowHeight: Ref<number>
   scrollLeft: Ref<number>
-  /** 当前列表所有行的 rowKey，与 songs 同序。 */
-  resolveRowKeys: () => string[]
   /** 当前列表的排歌块快照，与 songs 同序。 */
   resolveBlockRows: () => BlockRow[]
   /** 多选角标文案。 */
@@ -292,14 +290,17 @@ export function useRowGhostDrag(options: RowGhostDragOptions) {
     pointerInside = false
 
     if (payload.reorderEnabled && itemIds.length > 0) {
-      const rowKeys = options.resolveRowKeys()
-      const indexes = resolveDraggedIndexes(rowKeys, itemIds)
+      const rows = options.resolveBlockRows()
+      const indexes = resolveDraggedIndexes(
+        rows.map((row) => row.id),
+        itemIds
+      )
       if (indexes.length > 0) {
         reorderActive.value = true
         draggingIds = [...itemIds]
         draggedIndexes = indexes
-        rowCount = rowKeys.length
-        blockRows = options.resolveBlockRows()
+        rowCount = rows.length
+        blockRows = rows
         unregisterLockedClaim = registerLockedAutoScrollClaim(() =>
           lockedScroller.isClaimingPointer()
         )
@@ -325,26 +326,23 @@ export function useRowGhostDrag(options: RowGhostDragOptions) {
     recomputeFromPointer()
   }
 
-  /** 松手时的最终落点。 */
-  const resolveReorderTargetIndex = (pointerY: number, itemIds: readonly string[]) => {
-    const rowKeys = reorderActive.value ? null : options.resolveRowKeys()
-    const rows = reorderActive.value ? blockRows : options.resolveBlockRows()
-    const indexes = rowKeys ? resolveDraggedIndexes(rowKeys, itemIds) : draggedIndexes
-    const count = rowKeys ? rowKeys.length : rowCount
-    if (!indexes.length || count <= 0) return null
-    const hit = hitTestPointer(pointerY, resolveRowsTop(), indexes, count)
-    return resolveTargetIndex(hit.insertIndex, itemIds, indexes, rows)
-  }
-
-  /** 顶部（含表头）或底部垫片松手时的最终落点，跟随当前滚动位置下的可视边缘行。 */
-  const resolveEdgeTargetIndex = (edge: 'top' | 'bottom', itemIds: readonly string[]) => {
-    const rowKeys = reorderActive.value ? null : options.resolveRowKeys()
-    const rows = reorderActive.value ? blockRows : options.resolveBlockRows()
-    const indexes = rowKeys ? resolveDraggedIndexes(rowKeys, itemIds) : draggedIndexes
-    const count = rowKeys ? rowKeys.length : rowCount
-    if (!indexes.length || count <= 0) return null
-    const rawEdge = resolveVisibleEdgeRawIndex(edge, resolveRowsTop(), count)
-    return resolveTargetIndex(rawEdge, itemIds, indexes, rows)
+  /** 松手时复用调用方刚核对过的行，避免 drop 捕获阶段清场后重复遍历响应式列表。 */
+  const resolveReorderTargetIndex = (
+    position: number | 'top' | 'bottom',
+    itemIds: readonly string[],
+    rows: readonly BlockRow[]
+  ) => {
+    const indexes = resolveDraggedIndexes(
+      rows.map((row) => row.id),
+      itemIds
+    )
+    if (!indexes.length) return null
+    const rowsTop = resolveRowsTop()
+    const raw =
+      typeof position === 'number'
+        ? hitTestPointer(position, rowsTop, indexes, rows.length).insertIndex
+        : resolveVisibleEdgeRawIndex(position, rowsTop, rows.length)
+    return resolveTargetIndex(raw, itemIds, indexes, rows)
   }
 
   const commitRowGhostDrop = (_targetIndex: number | null) => {
@@ -413,7 +411,6 @@ export function useRowGhostDrag(options: RowGhostDragOptions) {
     startRowGhostDrag,
     setRowGhostEdgeHover,
     resolveReorderTargetIndex,
-    resolveEdgeTargetIndex,
     commitRowGhostDrop,
     clearRowGhostDrag,
     hideNativeDragImage

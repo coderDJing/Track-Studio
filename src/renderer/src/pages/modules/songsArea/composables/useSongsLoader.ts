@@ -1079,6 +1079,8 @@ export function useSongsLoader(params: UseSongsLoaderParams) {
   useSetListBackgroundRefresh({
     getSongListUUID: () => songsAreaState.songListUUID,
     isSetListUUID,
+    originalSongInfoArr,
+    applyFiltersAndSorting,
     isRequesting,
     lastAppliedSongListUUID,
     applyItems: (songListUUID, items, isCurrent) =>

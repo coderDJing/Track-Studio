@@ -10,6 +10,10 @@ import type { ExportTrackWaveformsParams } from './setPackage/waveformTransfer'
 import type { TrackCacheTransferContext, TrackCacheTransferParams } from './trackCacheTransfer'
 
 type CacheIoOperations = {
+  'reorder-set-items': {
+    params: { playlistUuid: string; orderedIds: string[]; expectedIds?: string[] }
+    result: boolean
+  }
   'remove-set-items': { params: string[]; result: string[] }
   'find-orphaned-set-files': { params: string[]; result: string[] }
   'has-set-reference': { params: string; result: boolean }

@@ -95,6 +95,51 @@ const setup = (initial = [song('one')]) => {
 }
 
 describe('set membership background refresh', () => {
+  it('projects confirmed SET positions without reloading files or repainting the source twice', async () => {
+    const { original, apply, state } = setup(
+      [song('one'), song('two'), song('three')].map((row, index) => ({
+        ...row,
+        playlistTrackNumber: index + 1
+      }))
+    )
+    const third = original.value[2]
+    state.selectedSongFilePath = ['one']
+    state.scrollTop = 200
+    const order = new Map([
+      ['two', 1],
+      ['one', 2],
+      ['three', 3]
+    ])
+    emitter.emit('setList/itemsChanged', { uuids: [UUID], order })
+    const committed = original.value
+    emitter.emit('setList/itemsChanged', { uuids: [UUID], order })
+    await flush()
+    expect(original.value).toBe(committed)
+    expect(committed.map((row) => row.setItemId)).toEqual(['two', 'one', 'three'])
+    expect(committed[2]).toBe(third)
+    expect(state.selectedSongFilePath).toEqual(['one'])
+    expect(state.scrollTop).toBe(200)
+    expect(apply).toHaveBeenCalledOnce()
+    expect(mocks.invoke).not.toHaveBeenCalled()
+  })
+
+  it('reconciles the full membership if the pane lacks a reordered item', async () => {
+    const { original } = setup()
+    mocks.invoke.mockResolvedValue({ songListUUID: UUID, scanData: [song('two'), song('one')] })
+    emitter.emit('setList/itemsChanged', {
+      uuids: [UUID],
+      order: new Map([
+        ['two', 1],
+        ['one', 2]
+      ])
+    })
+    await flush()
+    expect(mocks.invoke.mock.calls.filter(([channel]) => channel === 'setList:load-items')).toEqual(
+      [['setList:load-items', UUID]]
+    )
+    expect(original.value.map((row) => row.setItemId)).toEqual(['two', 'one'])
+  })
+
   it('merges a slow append without loading or replacing existing rows and view state', async () => {
     const { runtime, state, original, apply, loader } = setup()
     const oldRow = original.value[0]

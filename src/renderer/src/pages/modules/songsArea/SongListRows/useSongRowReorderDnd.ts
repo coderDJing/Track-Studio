@@ -170,7 +170,6 @@ export function useSongRowReorderDnd(params: UseSongRowReorderDndParams) {
     startRowGhostDrag,
     setRowGhostEdgeHover,
     resolveReorderTargetIndex,
-    resolveEdgeTargetIndex,
     commitRowGhostDrop,
     clearRowGhostDrag,
     hideNativeDragImage
@@ -180,8 +179,7 @@ export function useSongRowReorderDnd(params: UseSongRowReorderDndParams) {
     resolveScrollHost: resolveDragHost,
     rowHeight,
     scrollLeft,
-    resolveRowKeys: () => songsRef.value.map((song) => getRowKey(song)),
-    resolveBlockRows: () => blockRows(),
+    resolveBlockRows: blockRows,
     countLabel: (count) => t('tracks.dragGhostCount', { count })
   })
 
@@ -273,7 +271,7 @@ export function useSongRowReorderDnd(params: UseSongRowReorderDndParams) {
     }
     const songs = blockRows()
     const itemIds = expandBlockMemberIds(songs, sourceItemIds)
-    const targetIndex = resolveEdgeTargetIndex(edge, itemIds)
+    const targetIndex = resolveReorderTargetIndex(edge, itemIds, songs)
     commitRowGhostDrop(targetIndex)
     if (targetIndex === null) return
     emitInternalReorder({ sourceItemIds: itemIds, targetIndex })
@@ -312,7 +310,7 @@ export function useSongRowReorderDnd(params: UseSongRowReorderDndParams) {
     event.stopPropagation()
     const songs = blockRows()
     const itemIds = expandBlockMemberIds(songs, sourceItemIds)
-    const targetIndex = resolveReorderTargetIndex(event.clientY, itemIds)
+    const targetIndex = resolveReorderTargetIndex(event.clientY, itemIds, songs)
     commitRowGhostDrop(targetIndex)
     if (targetIndex === null) return
     emitInternalReorder({ sourceItemIds: itemIds, targetIndex })
