@@ -11,7 +11,8 @@
   flex-shrink: 0;
 }
 
-.songs-pane-header__label-compact {
+.songs-pane-header__label-compact,
+.songs-pane-header__label-key {
   display: none;
 }
 
@@ -206,8 +207,23 @@
   border-radius: 3px;
 }
 
-@container songs-pane-header (max-width: 460px) {
+@container songs-pane-header (max-width: 620px) {
+  .songs-pane-header--set .songs-pane-header__parent,
+  .songs-pane-header--set .songs-pane-header__separator {
+    display: none;
+  }
+
   .songs-pane-header--set .songs-pane-header__search {
-    width: clamp(62px, 21cqw, 100px);
+    width: clamp(62px, 21cqw, 130px);
+  }
+}
+
+@container songs-pane-header (max-width: 420px) {
+  .songs-pane-header--set .songs-pane-header__label-compact {
+    display: none;
+  }
+
+  .songs-pane-header--set .songs-pane-header__label-key {
+    display: inline;
   }
 }

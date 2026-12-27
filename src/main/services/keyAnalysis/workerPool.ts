@@ -609,6 +609,8 @@ export const createKeyAnalysisWorkerPool = (deps: KeyAnalysisWorkerPoolDeps) => 
     deps.background.emitBackgroundStatus()
   }
 
+  // Message 监听器可重入，analyze-done 的提前写入与末次结果写入需按同一曲目的顺序完成。
+  const partialWrites = new WeakMap<KeyAnalysisJob, Promise<void>>()
   const handleWorkerMessage = async (worker: Worker, payload: WorkerPayload) => {
     const jobId = payload?.jobId
     const job = deps.inFlight.get(jobId)
@@ -632,7 +634,16 @@ export const createKeyAnalysisWorkerPool = (deps: KeyAnalysisWorkerPoolDeps) => 
       if (payloadProgress.stage === 'job-done' || payloadProgress.stage === 'job-error') return
       if (job && isCurrentWorkerJob(worker, job)) {
         applyWorkerProgress(worker, job, payloadProgress)
-        await persistAnalyzePartialResult(worker, job, payloadProgress)
+        if (payloadProgress.partialResult) {
+          const writing = persistAnalyzePartialResult(worker, job, payloadProgress).catch(
+            (error) => {
+              log.error('[闲时分析] 部分分析结果写入失败', error)
+            }
+          )
+          partialWrites.set(job, writing)
+          await writing
+          partialWrites.delete(job)
+        }
       } else {
         absorbLateDynamicSidecar(worker, job, payloadProgress)
         if (!workerTerminationExpected) {
@@ -654,6 +665,11 @@ export const createKeyAnalysisWorkerPool = (deps: KeyAnalysisWorkerPoolDeps) => 
       return
     }
 
+    const writing = partialWrites.get(job)
+    if (writing) {
+      await writing
+      if (!isCurrentWorkerJob(worker, job)) return
+    }
     const shouldPersist = await createPersistGuard(worker, job)
     // worker 已交付终态结果，sidecar 会话由 scanner 关闭；只清记录，不按 PID 击杀。
     releaseDynamicSidecar(worker, false)

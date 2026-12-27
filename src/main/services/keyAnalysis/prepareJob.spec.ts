@@ -11,6 +11,7 @@ import type { KeyAnalysisJob } from './types'
 const mocks = vi.hoisted(() => ({
   root: vi.fn(),
   cache: vi.fn(),
+  waveform: vi.fn(),
   source: vi.fn()
 }))
 vi.mock('node:fs/promises', () => ({
@@ -19,7 +20,7 @@ vi.mock('node:fs/promises', () => ({
 vi.mock('../cacheMaintenance', () => ({ findSongListRoot: mocks.root }))
 vi.mock('../../libraryCacheDb', () => ({
   loadSongCacheEntry: mocks.cache,
-  hasWaveformSurfaceCacheEntryByMeta: async () => true,
+  hasWaveformSurfaceCacheEntryByMeta: mocks.waveform,
   resolveExternalAnalysisContext: () => ({}),
   loadExternalAnalysisCacheEntry: mocks.cache
 }))
@@ -43,12 +44,16 @@ const legacy = {
   ]
 }
 
-async function prepare(songStructure: unknown, options: Partial<KeyAnalysisJob> = {}) {
+async function prepare(
+  songStructure: unknown,
+  options: Partial<KeyAnalysisJob> = {},
+  energySourceGridSignature?: string
+) {
   mocks.cache.mockResolvedValue({
     size: 100,
     mtimeMs: 200,
     hasWaveform: true,
-    info: { beatGridMap: map, songStructure, key: '8A', energyScore: 72 }
+    info: { beatGridMap: map, songStructure, key: '8A', energyScore: 72, energySourceGridSignature }
   })
   const job: KeyAnalysisJob = {
     jobId: 1,
@@ -72,6 +77,7 @@ async function prepare(songStructure: unknown, options: Partial<KeyAnalysisJob> 
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.root.mockResolvedValue('C:/music')
+  mocks.waveform.mockResolvedValue(true)
   mocks.source.mockResolvedValue({ timeBasisOffsetMs: 0 })
 })
 
@@ -93,6 +99,48 @@ it('runs structure analysis after manual clearing, a grid change or a forced rea
   )
   expect((await prepare({ ...legacy, beatGridSignature: 'changed' })).needsStructure).toBe(true)
   expect((await prepare(legacy, { forceAnalysis: true })).needsStructure).toBe(true)
+})
+
+it.each(['local', 'external'])('only computes stale %s energy if requested', async (kind) => {
+  if (kind === 'external') mocks.root.mockResolvedValue(null)
+  const keyOnly = await prepare(legacy, { analysisTargets: { key: true } }, 'old-grid')
+  expect(keyOnly.needsEnergy).toBe(false)
+  const energy = await prepare(legacy, { analysisTargets: { energy: true } }, 'old-grid')
+  expect(energy.needsEnergy).toBe(true)
+  expect(energy.needsBpm).toBe(false)
+})
+
+it('rechecks persisted waveform availability for a manual target even if memory says complete', async () => {
+  const job: KeyAnalysisJob = {
+    jobId: 1,
+    filePath: 'C:/music/song.mp3',
+    normalizedPath: 'c:/music/song.mp3',
+    priority: 'medium',
+    source: 'foreground',
+    fastAnalysis: false,
+    category: 'manual-batch',
+    analysisTargets: { waveform: true }
+  }
+  const doneByPath = new Map([[job.normalizedPath, { size: 100, mtimeMs: 200, hasWaveform: true }]])
+  const run = createPrepareJob({
+    doneByPath,
+    events: new EventEmitter(),
+    handleMissingFile: vi.fn()
+  })
+  mocks.cache.mockResolvedValue({ size: 100, mtimeMs: 200, info: { key: '8A' } })
+  mocks.waveform.mockResolvedValue(false)
+  expect(await run({ ...job, category: 'waveform-preview' })).toBe(false)
+  expect(mocks.waveform).not.toHaveBeenCalled()
+  expect(await run(job)).toBe(true)
+  expect(job).toMatchObject({
+    needsWaveform: true,
+    needsKey: false,
+    needsBpm: false,
+    needsEnergy: false,
+    needsStructure: false
+  })
+  mocks.waveform.mockResolvedValue(true)
+  expect(await run(job)).toBe(false)
 })
 
 it('still checks the full input identity for a result that records it', async () => {

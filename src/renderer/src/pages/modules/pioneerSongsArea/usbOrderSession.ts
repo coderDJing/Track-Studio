@@ -15,7 +15,7 @@ import type {
   SetAutoOrderSong,
   SetAutoOrderPlans
 } from '@shared/setAutoOrder'
-import { normalizeSetOrderBlocks } from '@shared/setOrderBlocks'
+import { normalizeSetOrderBlocks, type SetOrderBlock } from '@shared/setOrderBlocks'
 import { showPioneerUsbWriteError } from '@renderer/utils/pioneerUsbWrite'
 import { t } from '@renderer/utils/translate'
 
@@ -74,6 +74,13 @@ export function createUsbOrderSession(
       }
       const options = req.options ?? savedView ?? {}
       const blocks = req.draftBlocks ?? state.prefs?.blocks ?? []
+      const base = req.draftOrderIds ?? order
+      if (
+        base.length !== order.length ||
+        new Set(base).size !== order.length ||
+        base.some((k) => !index.has(k))
+      )
+        return { status: 'conflict' }
       const songs = media()
       if (!songs.length) return { status: 'conflict' }
       // Track Go can pin a block anywhere in the source list. Present that unit at
@@ -83,7 +90,7 @@ export function createUsbOrderSession(
       const start = unit(options.keepFirst ? state.prefs?.openerKey : undefined)
       const end = unit(options.keepLast ? state.prefs?.closerKey : undefined)
       const pinned = new Set([...start, ...end])
-      const input = [...start, ...order.filter((k) => !pinned.has(k)), ...end]
+      const input = [...start, ...base.filter((k) => !pinned.has(k)), ...end]
       if (input.length !== order.length) return { status: 'conflict' }
       const result: { plans: SetAutoOrderPlans; tracks: SetAutoOrderSong[] } | null =
         await window.electron.ipcRenderer.invoke(
@@ -106,11 +113,18 @@ export function createUsbOrderSession(
     const undo = req.action === 'undo'
     const before = undo ? req.undo.orderedIds : req.order.previousIds
     const next = undo ? req.undo.previousIds : req.order.orderedIds
-    if (!sameUsbOrder(before, order) || next.some((id) => !index.has(id)))
+    if (
+      !sameUsbOrder(before, order) ||
+      next.length !== order.length ||
+      new Set(next).size !== order.length ||
+      next.some((id) => !index.has(id))
+    )
       return { status: 'conflict' }
     const ordered = next.map((id) => rows[index.get(id)!])
     const after = usbOrderKeys(rootPath, ordered)
     const map = remapOrderKeys(order, next, after)
+    const remapBlocks = (blocks: SetOrderBlock[]) =>
+      blocks.map((b) => ({ id: b.id, itemIds: b.itemIds.map(map) }))
     const view = req.view ?? savedView
     const settings: UsbOrderPrefs = {
       mode: view?.mode ?? 'steady',
@@ -120,10 +134,7 @@ export function createUsbOrderSession(
       closerKey: view?.keepLast ? after[after.length - 1] : undefined,
       blocks: normalizeSetOrderBlocks(
         after,
-        (undo ? (state.prefs?.blocks ?? []) : (req.blocks ?? [])).map((b) => ({
-          id: b.id,
-          itemIds: b.itemIds.map(map)
-        }))
+        remapBlocks(undo ? req.undo.previousBlocks : (req.blocks ?? []))
       )
     }
     const changed = !sameUsbOrder(order, after)
@@ -147,7 +158,16 @@ export function createUsbOrderSession(
     return undo
       ? { status: 'restored' }
       : changed
-        ? { status: 'ordered', undo: { previousIds: order.map(map), orderedIds: after } }
+        ? {
+            status: 'ordered',
+            undo: {
+              receiptId: crypto.randomUUID(),
+              previousIds: order.map(map),
+              orderedIds: after,
+              previousBlocks: remapBlocks(state.prefs?.blocks ?? []),
+              orderedBlocks: settings.blocks
+            }
+          }
         : { status: 'remembered' }
   }
   return {

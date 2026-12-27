@@ -17,6 +17,7 @@ export function useOrderMedia(
   preview: Readonly<Ref<Row[]>>,
   visible: Readonly<Ref<Row[]>>,
   selected: Ref<string[]>,
+  inspecting: Readonly<Ref<number>>,
   notice: Ref<string>,
   refresh: () => Promise<void>
 ) {
@@ -131,6 +132,7 @@ export function useOrderMedia(
     )
   )
   const pairIndex = computed(() => {
+    if (inspecting.value > 0 && inspecting.value < preview.value.length) return inspecting.value - 1
     const pos = preview.value.findIndex((row) => selected.value.includes(row.song.setItemId))
     return Math.min(Math.max(0, pos), preview.value.length - 2)
   })
@@ -237,6 +239,7 @@ export function useOrderMedia(
     pair,
     pairIndex,
     audition,
+    stopWaveform: stop,
     analyze
   }
 }

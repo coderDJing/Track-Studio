@@ -122,9 +122,12 @@ export function createPrepareJob(deps: {
     needsEnergy = initialNeeds.needsEnergy
     needsStructure = initialNeeds.needsStructure
     const done = deps.doneByPath.get(job.normalizedPath)
-    // A manual edit can replace the persisted grid while this file identity stays unchanged.
+    // 文件身份不变也可能已清除某项缓存，或手动换过网格。分项手动补缺需以当前持久化结果为准。
+    const verifyStoredTargets =
+      job.category === 'manual-batch' && job.analysisTargets && !job.forceAnalysis
     if (
       !needsStructure &&
+      !verifyStoredTargets &&
       done &&
       done.size === stat.size &&
       Math.abs(done.mtimeMs - stat.mtimeMs) < 1
@@ -191,7 +194,7 @@ export function createPrepareJob(deps: {
         ) {
           energyCacheHit = true
           needsEnergy = false
-        } else if (!forceEnergy && cachedEnergy) {
+        } else if (!forceEnergy && cachedEnergy && initialNeeds.needsEnergy) {
           // 源网格已变化（例如后续 clip 调整）时旧能量结果视为待更新。
           needsEnergy = true
         }
@@ -303,7 +306,7 @@ export function createPrepareJob(deps: {
           ) {
             energyCacheHit = true
             needsEnergy = false
-          } else if (!forceEnergy && cachedEnergy) {
+          } else if (!forceEnergy && cachedEnergy && initialNeeds.needsEnergy) {
             needsEnergy = true
           }
           if (hasKey || hasCompleteGrid || hasNoBpm || cached.hasWaveform || cachedEnergy) {

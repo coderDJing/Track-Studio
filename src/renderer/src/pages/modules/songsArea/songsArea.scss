@@ -19,7 +19,8 @@
   }
 }
 
-.songs-area-root.has-import-batch {
+.songs-area-root.has-import-batch,
+.songs-area-root.has-playlist-flow {
   display: flex;
   flex-direction: column;
   > .songs-area-shell {

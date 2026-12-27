@@ -28,6 +28,18 @@ function exactOrder(count: number, costs: SetOrderCosts): number[] {
   const scores = new Float64Array(states * choices).fill(Infinity)
   const parent = new Int8Array(scores.length).fill(-1)
   const sizes = new Uint8Array(states)
+  // 方向和目标槽位都影响衔接，峰形、波浪等模式的同一对曲目代价会随曲线变化。
+  const edges = new Float64Array(count * count * count)
+  const positions = new Float64Array(count * count)
+  for (let track = 1; track < count; track++) {
+    for (let slot = 1; slot < count; slot++) {
+      const index = track * count + slot
+      positions[index] = costs.position(track, slot) * count + Number(track !== slot)
+      for (let prev = 0; prev < count; prev++) {
+        if (prev !== track) edges[index * count + prev] = costs.edge(prev, track, slot) * count
+      }
+    }
+  }
   for (let mask = 1; mask < states; mask += 1) {
     const slot = sizes[mask >> 1] + (mask & 1)
     sizes[mask] = slot
@@ -37,15 +49,15 @@ function exactOrder(count: number, costs: SetOrderCosts): number[] {
       const state = mask * choices + end
       const track = end + 1
       // Integer scores make the movement count a strict secondary objective.
-      const atSlot = costs.position(track, slot) * count + Number(track !== slot)
+      const index = track * count + slot
+      const atSlot = positions[index]
       if (!remaining) {
-        scores[state] = costs.edge(0, track, 1) * count + atSlot
+        scores[state] = edges[index * count] + atSlot
         continue
       }
       for (let prev = 0; prev < choices; prev += 1) {
         if (!(remaining & (1 << prev))) continue
-        const score =
-          scores[remaining * choices + prev] + costs.edge(prev + 1, track, slot) * count + atSlot
+        const score = scores[remaining * choices + prev] + edges[index * count + prev + 1] + atSlot
         if (score < scores[state]) {
           scores[state] = score
           parent[state] = prev
@@ -513,12 +525,19 @@ function greedyOrder(seed: readonly number[], fast: CompiledFastCosts) {
   return order
 }
 
+// 锁块和 Mixtape 保持原有上限。普通 SET 的固定开场和等宽槽位允许扩大精确搜索。
 export const EXACT_SET_ORDER_LIMIT = 13
+export const EXACT_TRACK_ORDER_LIMIT = 15
 
-export function searchSetOrder(count: number, costs: SetOrderCosts, seeds: readonly number[][]) {
+export function searchSetOrder(
+  count: number,
+  costs: SetOrderCosts,
+  seeds: readonly number[][],
+  exactLimit: typeof EXACT_SET_ORDER_LIMIT | typeof EXACT_TRACK_ORDER_LIMIT = EXACT_SET_ORDER_LIMIT
+) {
   const original = Array.from({ length: count }, (_, i) => i)
   if (count < 3) return original
-  if (count <= EXACT_SET_ORDER_LIMIT) return exactOrder(count, costs)
+  if (count <= exactLimit) return exactOrder(count, costs)
 
   const fast = compileFastCosts(count, costs)
   let best = original

@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises'
 import { v4 as uuidV4 } from 'uuid'
 import type { ISongInfo } from '../../types/globals'
 import type {
+  SetAutoOrderSequence,
   SetAutoOrderSong,
   SetAutoOrderUndo,
   SetAutoOrderView
@@ -15,7 +16,7 @@ import { getLibraryDb } from '../libraryDb'
 import {
   appendSetItems,
   listSetItemsByPlaylist,
-  loadSetOrderBlocks,
+  readStoredSetOrderBlocks,
   removeSetItemsByIds,
   reorderSetPlaylistItems,
   storeSetOrderBlocks
@@ -94,6 +95,11 @@ export async function bindSources(plan: SetBridgePlan, sources: BridgeSources) {
   return chosen
 }
 
+export async function bridgeSourceUnchanged(source: Source) {
+  const file = await stat(source.filePath).catch(() => null)
+  return !!file?.isFile() && file.size === source.size && file.mtimeMs === source.mtimeMs
+}
+
 export async function prepareBridgeItems(
   sources: Source[],
   project: Project,
@@ -115,12 +121,9 @@ export async function prepareBridgeItems(
   for (const source of sources) {
     const { filePath, track } = source
     const current = scans.get(source.playlistUuid)?.get(mainFilePathKey(filePath))
-    const file = await stat(filePath).catch(() => null)
     if (
-      !file?.isFile() ||
       !current ||
-      file.size !== source.size ||
-      file.mtimeMs !== source.mtimeMs ||
+      !(await bridgeSourceUnchanged(source)) ||
       JSON.stringify(project(current, track.setItemId)) !== JSON.stringify(track)
     ) {
       return { status: 'conflict' } as const
@@ -164,7 +167,6 @@ export type BridgeReceipt = {
   undo: SetAutoOrderUndo
   added: string[]
   signature: string
-  blocks: SetOrderBlock[]
 }
 
 const signature = (uuid: string, added: string[]) => {
@@ -175,14 +177,14 @@ const signature = (uuid: string, added: string[]) => {
       item.filePath,
       ids.has(item.id) ? readSetCues(item.analysisJson) : null
     ]),
-    loadSetOrderBlocks(uuid, { persistNormalized: false })
+    readStoredSetOrderBlocks(uuid)
   ])
 }
 
 export function writeBridge(
   uuid: string,
   items: BridgeItems,
-  order: SetAutoOrderUndo,
+  order: SetAutoOrderSequence,
   blocks: SetOrderBlock[],
   nextBlocks: SetOrderBlock[],
   view?: SetAutoOrderView
@@ -206,12 +208,22 @@ export function writeBridge(
         )
       )
         throw new Error('SET bridge reorder failed')
-      storeSetOrderBlocks(uuid, nextBlocks)
+      // 临时搭桥 ID 不能写入锁块，曲序、锁块和撤销回执必须引用同一批真实条目。
+      const orderedBlocks = nextBlocks.map(({ id, itemIds }) => ({
+        id,
+        itemIds: itemIds.map(resolveId)
+      }))
+      storeSetOrderBlocks(uuid, orderedBlocks)
       return {
         databaseDir: store.databaseDir,
-        undo: { previousIds: order.previousIds, orderedIds },
+        undo: {
+          receiptId: uuidV4(),
+          previousIds: order.previousIds,
+          orderedIds,
+          previousBlocks: blocks,
+          orderedBlocks
+        },
         added,
-        blocks,
         signature: signature(uuid, added)
       }
     })
@@ -235,7 +247,7 @@ export function undoBridge(uuid: string, receipt: BridgeReceipt, view?: SetAutoO
         !reorderSetPlaylistItems(uuid, receipt.undo.previousIds, remaining, view)
       )
         throw new Error('SET bridge undo failed')
-      storeSetOrderBlocks(uuid, receipt.blocks)
+      storeSetOrderBlocks(uuid, receipt.undo.previousBlocks)
       return true
     })
     .immediate()

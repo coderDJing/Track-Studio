@@ -50,9 +50,8 @@ function extractTrackMetaFromRow(rowElement: HTMLElement | null): {
     rowElement.querySelector('.set-auto-order-track .ellipsis') ??
     rowElement.querySelector('td:nth-child(2)')
   const artistEl = rowElement.querySelector('.set-auto-order-artist')
-  const cells = rowElement.querySelectorAll('td')
-  const bpmText = String(cells[2]?.textContent || '').trim()
-  const keyText = String(cells[3]?.textContent || '').trim()
+  const bpmText = rowElement.querySelector('.order-bpm')?.textContent?.trim() ?? ''
+  const keyText = rowElement.querySelector('.order-key')?.textContent?.trim() ?? ''
   const techParts = [bpmText, keyText].filter(
     (part) => part.length > 0 && part !== '-' && part !== '--'
   )
@@ -338,6 +337,7 @@ export function useSetOrderGhostDrag(options: SetOrderGhostDragOptions) {
   })
 
   return {
+    insertRowIndex,
     ghostTransitionActive,
     isGhostSlotRow,
     resolveRowTransform,

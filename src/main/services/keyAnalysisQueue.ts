@@ -4,14 +4,15 @@ import { EventEmitter } from 'node:events'
 import type { AnalysisDevice, AnalysisCpuReason } from '../../shared/analysisDevice'
 import { is } from '@electron-toolkit/utils'
 import { KeyAnalysisQueue } from './keyAnalysis/queue'
-import { normalizeKeyAnalysisTargets } from './keyAnalysis/analysisTargets'
+import { mergeKeyAnalysisTargets, normalizeKeyAnalysisTargets } from './keyAnalysis/analysisTargets'
 import { mayAnalyzeBeatGrid } from './keyAnalysis/dynamicGridScheduler'
 import { AnalysisResourceBudget } from './keyAnalysis/analysisResources'
 import type {
   KeyAnalysisBackgroundStatus,
   KeyAnalysisPriority,
   KeyAnalysisQueueCategory,
-  KeyAnalysisRequestFlags
+  KeyAnalysisRequestFlags,
+  KeyAnalysisTargets
 } from './keyAnalysis/types'
 import { normalizePath } from './keyAnalysis/types'
 import * as LibraryCacheDb from '../libraryCacheDb'
@@ -22,6 +23,7 @@ import type { AnalysisBpmRangePresetId } from '../../shared/analysisBpmRange'
 import { SMOOTH_ANALYSIS_LIMIT } from '../../shared/analysisConcurrencyMode'
 import type { AnalysisGridMode } from '../../shared/analysisGridMode'
 import { isAnalysisGridModeSupported } from '../../shared/analysisGridMode'
+import type { ManualAnalysisTargets } from '../../shared/trackReanalysisSelection'
 
 type EnqueueKeyAnalysisOptions = KeyAnalysisRequestFlags & {
   urgent?: boolean
@@ -79,9 +81,10 @@ function resolveKeyAnalysisConcurrency() {
     const count = batch.pendingByPath.size
     if (!count) continue
     if (count > 1) hasMultiTrackBatch = true
-    if (batch.workload === 'cpu') cpuOnlyTracks += count
-    else if (!performance && batch.workload === 'dynamic') hasDynamicGrid = true
-    else gridTracks += count
+    const grids = batch.pendingGridPaths?.size ?? (batch.workload === 'cpu' ? 0 : count)
+    cpuOnlyTracks += count - grids
+    if (grids && !performance && batch.workload === 'dynamic') hasDynamicGrid = true
+    else gridTracks += grids
   }
   if (hasDynamicGrid) gridTracks++
   if (cpuOnlyTracks + gridTracks <= 1) return SINGLE_WORKER
@@ -193,6 +196,8 @@ type ManualKeyAnalysisBatch = {
   titleKey: string
   filePaths: string[]
   pendingByPath: Map<string, string>
+  // 逐曲补缺时，只有需要 BPM 或能量的曲目占用网格分析额度。
+  pendingGridPaths?: Set<string>
   /** 本轮真失败的曲目与原因；只有它非空时批次结束才需要向用户汇总。 */
   failedByPath: Map<string, string>
   total: number
@@ -342,6 +347,7 @@ function pruneUntrackedManualBatchPaths() {
     for (const normalizedPath of Array.from(batch.pendingByPath.keys())) {
       if (isPathTrackedByQueue(normalizedPath)) continue
       batch.pendingByPath.delete(normalizedPath)
+      batch.pendingGridPaths?.delete(normalizedPath)
       batch.completed++
       changed = true
     }
@@ -360,14 +366,15 @@ const completeManualBatchFile = (
 ) => {
   const normalizedPath = normalizePath(filePath)
   if (!normalizedPath) return
-  const batchIdSet =
-    Array.isArray(manualBatchIds) && manualBatchIds.length > 0 ? new Set(manualBatchIds) : null
+  // 同一路径可能正在执行后台任务，手动补缺仍在等待补跑。只有任务归属的批次能结算。
+  if (!manualBatchIds?.length) return
   let changed = false
-  for (const batch of manualBatches.values()) {
-    if (batchIdSet && !batchIdSet.has(batch.id)) continue
-    if (!batch.pendingByPath.has(normalizedPath)) continue
+  for (const batchId of manualBatchIds) {
+    const batch = manualBatches.get(batchId)
+    if (!batch?.pendingByPath.has(normalizedPath)) continue
     if (failure) batch.failedByPath.set(normalizedPath, failure.detail)
     batch.pendingByPath.delete(normalizedPath)
+    batch.pendingGridPaths?.delete(normalizedPath)
     batch.completed = Math.min(batch.total, batch.completed + 1)
     changed = true
     if (batch.pendingByPath.size === 0) {
@@ -420,6 +427,7 @@ export function enqueueManualKeyAnalysisBatch(
     analysisBpmRangeId?: AnalysisBpmRangePresetId
     analysisGridMode?: AnalysisGridMode
     includeStructure?: boolean
+    analysisTargetsByFile?: readonly ManualAnalysisTargets[]
   } & KeyAnalysisRequestFlags
 ) {
   if (isLibraryMergeMutationLocked()) return { batchId: '', queued: 0 }
@@ -429,16 +437,33 @@ export function enqueueManualKeyAnalysisBatch(
   ) {
     return { batchId: '', queued: 0, blocked: true, reason: 'dynamic-grid-unavailable' }
   }
+  const perFile = options?.analysisTargetsByFile
+  if (
+    perFile !== undefined &&
+    (!Array.isArray(filePaths) ||
+      !Array.isArray(perFile) ||
+      perFile.length !== filePaths.length ||
+      options?.analysisTargets !== undefined ||
+      options?.forceAnalysis === true)
+  ) {
+    return { batchId: '', queued: 0, blocked: true }
+  }
   pruneUntrackedManualBatchPaths()
   const pendingByPath = new Map<string, string>()
-  for (const filePath of Array.isArray(filePaths) ? filePaths : []) {
+  const targetsByPath = new Map<string, KeyAnalysisTargets>()
+  for (const [index, filePath] of (Array.isArray(filePaths) ? filePaths : []).entries()) {
     if (typeof filePath !== 'string') continue
     const trimmed = filePath.trim()
     if (!trimmed || isAnalysisLocked(trimmed)) continue
     const normalized = normalizePath(trimmed)
-    if (!normalized || pendingByPath.has(normalized)) continue
-    if (isPathPendingInManualBatch(normalized)) continue
-    pendingByPath.set(normalized, trimmed)
+    if (!normalized || isPathPendingInManualBatch(normalized)) continue
+    const original = pendingByPath.get(normalized) ?? trimmed
+    if (perFile) {
+      const targets = mergeKeyAnalysisTargets(targetsByPath.get(original), perFile[index])
+      if (!targets) return { batchId: '', queued: 0, blocked: true }
+      targetsByPath.set(original, targets)
+    }
+    pendingByPath.set(normalized, original)
   }
   const uniqueFilePaths = Array.from(pendingByPath.values())
   if (uniqueFilePaths.length === 0) {
@@ -446,10 +471,19 @@ export function enqueueManualKeyAnalysisBatch(
   }
 
   const batchId = `key-analysis.manual.${Date.now()}.${++nextManualBatchSeq}`
-  const usesGrid = mayAnalyzeBeatGrid({
-    forceAnalysis: options?.forceAnalysis,
-    analysisTargets: normalizeKeyAnalysisTargets(options?.analysisTargets)
-  })
+  const pendingGridPaths = perFile ? new Set<string>() : undefined
+  if (pendingGridPaths) {
+    for (const [key, original] of pendingByPath) {
+      if (mayAnalyzeBeatGrid({ analysisTargets: targetsByPath.get(original) }))
+        pendingGridPaths.add(key)
+    }
+  }
+  const usesGrid = pendingGridPaths
+    ? pendingGridPaths.size > 0
+    : mayAnalyzeBeatGrid({
+        forceAnalysis: options?.forceAnalysis,
+        analysisTargets: normalizeKeyAnalysisTargets(options?.analysisTargets)
+      })
   const gridMode = options?.analysisGridMode ?? store.settingConfig.analysisGridMode
   const batch: ManualKeyAnalysisBatch = {
     devices: [],
@@ -458,6 +492,7 @@ export function enqueueManualKeyAnalysisBatch(
     titleKey: String(options?.titleKey || 'tracks.analyzingTracks'),
     filePaths: uniqueFilePaths,
     pendingByPath,
+    pendingGridPaths,
     failedByPath: new Map(),
     total: uniqueFilePaths.length,
     completed: 0,
@@ -471,17 +506,30 @@ export function enqueueManualKeyAnalysisBatch(
   emitManualBatchProgress(batch)
   // 在派发第一首曲目前应用弹窗刚保存的模式，避免沿用上一批的并发额度。
   refreshKeyAnalysisConcurrency()
-  enqueueKeyAnalysisList(uniqueFilePaths, 'medium', {
+  const shared: EnqueueKeyAnalysisOptions = {
     source: 'foreground',
     preemptible: store.settingConfig.analysisConcurrencyMode !== 'performance',
     category: 'manual-batch',
     manualBatchId: batchId,
-    forceAnalysis: options?.forceAnalysis,
-    analysisTargets: options?.analysisTargets,
     analysisGridMode: options?.analysisGridMode,
-    analysisBpmRangeId: options?.analysisBpmRangeId,
-    includeStructure: options?.includeStructure ?? true
-  })
+    analysisBpmRangeId: options?.analysisBpmRangeId
+  }
+  if (perFile) {
+    for (const [filePath, analysisTargets] of targetsByPath) {
+      enqueueKeyAnalysis(filePath, 'medium', {
+        ...shared,
+        analysisTargets,
+        includeStructure: analysisTargets.structure
+      })
+    }
+  } else {
+    enqueueKeyAnalysisList(uniqueFilePaths, 'medium', {
+      ...shared,
+      forceAnalysis: options?.forceAnalysis,
+      analysisTargets: options?.analysisTargets,
+      includeStructure: options?.includeStructure ?? true
+    })
+  }
   scheduleCooldownReevaluation()
   return { batchId, queued: uniqueFilePaths.length }
 }

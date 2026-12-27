@@ -19,6 +19,7 @@ export const mergeSetSongGridAnalysis = (
   delete next.beatGridAnalysisMode
   delete next.beatGridResultShape
   delete next.beatGridPolicyVersion
+  delete next.beatGridQuality
   delete next.timeBasisOffsetMs
   delete next.timeBasisOffsetAlgorithmVersion
   if (grid.kind === 'grid') {
@@ -28,6 +29,7 @@ export const mergeSetSongGridAnalysis = (
     if (source.beatGridAnalysisMode) next.beatGridAnalysisMode = source.beatGridAnalysisMode
     if (source.beatGridResultShape) next.beatGridResultShape = source.beatGridResultShape
     if (source.beatGridPolicyVersion) next.beatGridPolicyVersion = source.beatGridPolicyVersion
+    if (source.beatGridQuality) next.beatGridQuality = source.beatGridQuality
   } else {
     next.beatGridStatus = 'no-bpm'
   }

@@ -3,7 +3,7 @@
 .set-auto-order-dialog {
   --order-block-rail-color: color-mix(in srgb, var(--warning-text) 88%, #ffffff 12%);
   --order-block-row-bg: color-mix(in srgb, var(--warning-text) 6%, var(--bg));
-  width: min(1000px, calc(100vw - 32px));
+  width: min(1072px, calc(100vw - 32px));
   max-height: calc(100vh - 24px);
   display: flex;
   flex-direction: column;
@@ -18,14 +18,24 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  gap: 12px;
-  padding: 16px;
+  gap: 8px;
+  padding: 12px 16px;
+  overflow: auto;
+  @media (max-height: 660px) {
+    gap: 4px;
+    padding: 4px 10px;
+  }
+
+  .playlist-flow {
+    border: 1px solid var(--border);
+    border-radius: 5px;
+  }
 }
 
 .set-auto-order-preview {
   position: relative;
   height: min(390px, calc(100vh - 300px));
-  min-height: 90px;
+  min-height: 132px;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -44,7 +54,7 @@ table {
   --index-width: 3em;
   --cell-padding-x: 6px;
   width: 100%;
-  min-width: 70em;
+  min-width: 61em;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
@@ -59,13 +69,16 @@ table {
   width: 62px;
 }
 .set-auto-order-energy {
-  width: 8.5em;
+  width: 5em;
 }
 .set-auto-order-coverage {
-  width: 12em;
+  width: 6em;
 }
 .set-auto-order-drive {
-  width: 8em;
+  width: 5em;
+}
+.set-auto-order-transition {
+  width: 72px;
 }
 .set-auto-order-lock {
   width: 40px;
@@ -76,16 +89,6 @@ table {
 .set-auto-order-locate:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
-}
-.set-auto-order-guide {
-  margin: 0;
-  min-height: 17px;
-  color: var(--text-weak);
-  font-size: 12px;
-  line-height: 17px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .set-auto-order-tools {
   display: flex;
@@ -116,9 +119,6 @@ table {
 
 .is-bridging tbody tr:not(.set-order-spacer) {
   cursor: default;
-}
-.set-auto-order-selection-hint {
-  color: var(--text);
 }
 
 th {
@@ -329,7 +329,62 @@ tbody tr:not(.set-auto-order-hint, .set-order-spacer):active {
   display: flex;
   gap: 10px;
   align-items: center;
-  min-height: 36px;
+  min-height: 24px;
+  justify-content: flex-end;
+}
+
+@media (max-width: 930px) {
+  table {
+    --cell-padding-x: 3px;
+    --index-width: 2.6em;
+  }
+  .set-auto-order-number {
+    width: 52px;
+  }
+  .set-auto-order-lock {
+    width: 34px;
+  }
+  .set-auto-order-drive {
+    width: 4em;
+  }
+  .set-auto-order-transition {
+    width: 64px;
+  }
+}
+
+@media (max-height: 660px) {
+  .set-auto-order-footer {
+    padding: 6px 10px;
+  }
+  .set-auto-order-tools {
+    min-height: 26px;
+  }
+  .set-auto-order-content {
+    .playlist-flow {
+      padding-block: 1px;
+    }
+    :deep(.flow-body) {
+      padding-block: 0;
+    }
+    :deep(.flow-plot) {
+      height: 68px;
+    }
+    :deep(.flow-axis) {
+      grid-template-rows: 32px 22px 14px;
+    }
+    :deep(.flow-plot text) {
+      display: none;
+    }
+  }
+  .has-inspection {
+    .set-auto-order-status-slot:not(:has(p)),
+    :deep(.flow-axis) {
+      display: none;
+    }
+    :deep(.flow-plot) {
+      height: 46px;
+    }
+  }
 }
 .order-resume {
   position: fixed;

@@ -380,6 +380,19 @@ describe('manual track analysis concurrency', () => {
     expect([...mocks.finish.keys()]).toEqual(['1.wav', '4.wav', '5.wav', '6.wav'])
   })
 
+  it('同一补缺批次按每首曲目的目标分配网格额度', async () => {
+    const key = { key: true, bpm: false, waveform: false, energy: false, structure: false }
+    const grid = { ...key, key: false, bpm: true }
+    queue.enqueueManualKeyAnalysisBatch(files, {
+      analysisTargetsByFile: [grid, grid, grid, key, key, key]
+    })
+    cuda(0.5)
+    expect([...mocks.finish.keys()]).toEqual(['1.wav', '4.wav', '5.wav', '6.wav'])
+    await finish('1.wav', '4.wav')
+    expect(mocks.finish.has('2.wav')).toBe(true)
+    expect(mocks.finish.has('3.wav')).toBe(false)
+  })
+
   it('根据系统可用内存定期收放，已加载的模型不重复扣预算', async () => {
     mocks.freeGiB = 3
     queue.enqueueManualKeyAnalysisBatch([...files, '7.wav', '8.wav'])

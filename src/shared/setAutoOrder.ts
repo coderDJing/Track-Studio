@@ -13,11 +13,19 @@ import {
   resolveOrderTrackTempos,
   type OrderParsedTrack
 } from './setAutoOrderPairMatrix'
-import { EXACT_SET_ORDER_LIMIT, searchSetOrder } from './setAutoOrderSearch'
-import { normalizeSetOrderBlocks, searchUnitOrder, type SetOrderBlock } from './setOrderBlocks'
-import type { SongEnergyAnalysisV5 } from './songEnergy'
+import { EXACT_TRACK_ORDER_LIMIT, searchSetOrder } from './setAutoOrderSearch'
+import {
+  settleUnitOrder,
+  normalizeSetOrderBlocks,
+  searchUnitOrder,
+  type SetOrderBlock
+} from './setOrderBlocks'
+import { hasUsableSongEnergyAnalysis, type SongEnergyAnalysisV5 } from './songEnergy'
+import type { SetTransitionClips } from './setTransitionAudition'
+import { summarizeSongBeatGridV2Bpm } from './songBeatGridMapV2'
 import type { ISongInfo } from '../types/globals'
 
+export { isSetOrderOctaveGap } from './setAutoOrderPairMatrix'
 export {
   compareOrderPair,
   getSetAutoOrderEnergy,
@@ -26,9 +34,15 @@ export {
   resolveOrderTrackTempos
 }
 
-export type SetAutoOrderUndo = {
+export type SetAutoOrderSequence = {
   previousIds: string[]
   orderedIds: string[]
+}
+
+export type SetAutoOrderUndo = SetAutoOrderSequence & {
+  receiptId: string
+  previousBlocks: SetOrderBlock[]
+  orderedBlocks: SetOrderBlock[]
 }
 
 export const SET_AUTO_ORDER_MODES = ['steady', 'raise', 'lower', 'peak', 'wave'] as const
@@ -101,8 +115,11 @@ export type SetAutoOrderRequest =
       action: 'preview'
       options?: SetAutoOrderOptions
       draftBlocks?: SetOrderBlock[]
+      draftOrderIds?: string[]
     }
   | { playlistUuid: string; action: 'cancel-preview' }
+  | { playlistUuid: string; action: 'audition'; fromId: string; toId: string }
+  | { playlistUuid: string; action: 'cancel-audition' }
   | { playlistUuid: string; action: 'remember-view'; view: SetAutoOrderView }
   | { playlistUuid: string; action: 'set-blocks'; op: 'lock' | 'unlock'; itemIds: string[] }
   | {
@@ -112,7 +129,7 @@ export type SetAutoOrderRequest =
       priority?: SetAutoOrderPriority
       keepFirst?: boolean
       keepLast?: boolean
-      order: SetAutoOrderUndo
+      order: SetAutoOrderSequence
       cueAnswer?: SetCueAnswer
       blocks?: SetOrderBlock[]
       view?: SetAutoOrderView
@@ -130,6 +147,8 @@ export type SetAutoOrderResult =
       blocks: SetOrderBlock[]
     }
   | { status: 'ordered'; undo: SetAutoOrderUndo }
+  | { status: 'audition'; clips: SetTransitionClips }
+  | { status: 'cancelled' }
   | { status: 'blocks-updated'; blocks: SetOrderBlock[] }
   | {
       status:
@@ -173,6 +192,61 @@ export type SetAutoOrderPlans = {
   comparableEnergyCount: number
 }
 
+const parseDurationSeconds = (duration: unknown): number | undefined => {
+  if (typeof duration === 'number' && Number.isFinite(duration) && duration > 0) return duration
+  if (typeof duration !== 'string') return undefined
+  const parts = duration
+    .trim()
+    .split(':')
+    .map((part) => Number(part))
+  if (parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) {
+    return undefined
+  }
+  const total = parts.reduce((acc, value) => acc * 60 + value, 0)
+  return total > 0 ? total : undefined
+}
+
+export const toSetAutoOrderSong = (song: ISongInfo, setItemId: string): SetAutoOrderSong => {
+  const tempo = summarizeSongBeatGridV2Bpm(song.beatGridMap, song.bpm)
+  const usableEnergy = hasUsableSongEnergyAnalysis(song)
+  const durationSec = parseDurationSeconds(song.duration)
+  return {
+    setItemId,
+    title: song.title || song.fileName,
+    artist: song.artist,
+    genre: song.genre,
+    ...(durationSec !== undefined ? { durationSec } : {}),
+    bpm: tempo.isDynamic ? undefined : tempo.values[0],
+    dynamicBpms: tempo.isDynamic ? tempo.values : undefined,
+    bpmDisplay: tempo.displayText,
+    key: song.key,
+    energyScore: usableEnergy ? song.energyScore : undefined,
+    energyAlgorithmVersion: usableEnergy ? song.energyAlgorithmVersion : undefined,
+    energyAnalysis:
+      usableEnergy &&
+      song.energyAnalysis &&
+      song.energyAnalysis.version === song.energyAlgorithmVersion
+        ? {
+            highEnergyCoverageScore: song.energyAnalysis.highEnergyCoverageScore,
+            drivingScore: song.energyAnalysis.drivingScore,
+            ...(song.energyAnalysis.energyCurve
+              ? { energyCurve: song.energyAnalysis.energyCurve }
+              : {})
+          }
+        : undefined,
+    energySourceGridSignature: song.energySourceGridSignature,
+    beatGridMap: song.beatGridMap && {
+      signature: song.beatGridMap.signature,
+      clips: song.beatGridMap.clips.map((clip) => ({
+        startSec: clip.startSec,
+        bpm: clip.bpm
+      }))
+    },
+    fileMissing: song.fileMissing,
+    neteasePendingDownload: song.neteasePendingDownload
+  }
+}
+
 type Track = OrderParsedTrack
 
 export const resolvePriorityWeights = (priority: SetAutoOrderPriority = 'balanced') => {
@@ -213,21 +287,21 @@ function finishOrder(ordered: readonly Track[]): SetAutoOrderPlan {
   }
 }
 
+/** 手动调整后按当前相邻关系重算提示，无需重新搜索曲序。 */
+export function getSetOrderTempoHints(songs: readonly SetAutoOrderSong[]): string[] {
+  return finishOrder(songs.map(readOrderTrack)).tempoHintBefore
+}
+
 /**
  * 每一块是一个不可拆的单位：内部顺序固定，搜索时整块移动。
  * 含有无法移动曲目的块留在原位，避免为了挪块而拆开它。
  */
-function orderLockedTracks(
+function prepareLockedUnits(
   all: readonly Track[],
-  tracks: readonly Track[],
   movable: (track: Track) => boolean,
   locked: readonly SetOrderBlock[],
   keepFirst: boolean,
-  keepLast: boolean,
-  edge: (from: number, to: number, toSlot?: number) => number,
-  position: (track: number, slot: number) => number,
-  comparators: Array<(a: Track, b: Track) => number>,
-  slotTrends: readonly ('rise' | 'fall' | 'flat')[]
+  keepLast: boolean
 ) {
   const lastAllIndex = all.length - 1
   const isParticipatory = (allIndex: number) =>
@@ -253,7 +327,6 @@ function orderLockedTracks(
   for (let index = 0; index < all.length; index += 1) {
     if (isParticipatory(index) && !frozen.has(index)) slots.push(index)
   }
-  if (slots.length < 2) return all.slice()
 
   const blockAt = new Map<number, number>()
   ranges.forEach((range, rangeIndex) => {
@@ -261,7 +334,7 @@ function orderLockedTracks(
   })
   const units: { trackIndexes: number[]; originStart: number; canonicalId: string }[] = []
   const seenRanges = new Set<number>()
-  for (const allIndex of slots) {
+  for (const [originStart, allIndex] of slots.entries()) {
     const rangeIndex = blockAt.get(allIndex)
     if (rangeIndex !== undefined) {
       if (seenRanges.has(rangeIndex)) continue
@@ -269,16 +342,16 @@ function orderLockedTracks(
       const trackIndexes = ranges[rangeIndex].map((index) => trackIndexByAll[index])
       units.push({
         trackIndexes,
-        originStart: slots.indexOf(ranges[rangeIndex][0]),
-        canonicalId: tracks[trackIndexes[0]].id
+        originStart,
+        canonicalId: all[allIndex].id
       })
       continue
     }
     const trackIdx = trackIndexByAll[allIndex]
     units.push({
       trackIndexes: [trackIdx],
-      originStart: slots.indexOf(allIndex),
-      canonicalId: tracks[trackIdx].id
+      originStart,
+      canonicalId: all[allIndex].id
     })
   }
   const pinFirst = keepFirst && !frozen.has(0)
@@ -292,6 +365,35 @@ function orderLockedTracks(
     }
     return true
   }
+  const trackSlots = slots.map((index) => trackIndexByAll[index])
+  return { units, pinFirst, pinLast, widths, slots, trackSlots, fits, lastUnitIdx }
+}
+
+type LockedUnits = ReturnType<typeof prepareLockedUnits>
+
+/** 连续空位里的相邻单元都能交换。若每段空位只有一个单元，则只能交换等宽的块。 */
+function canReorderUnits({ units, pinFirst, pinLast, widths, slots }: LockedUnits): boolean {
+  const first = pinFirst ? 1 : 0
+  const seen = new Set<number>()
+  for (let index = first; index < units.length - Number(pinLast); index++) {
+    const { originStart } = units[index]
+    if (index > first && slots[originStart] === slots[originStart - 1] + 1) return true
+    if (seen.has(widths[index])) return true
+    seen.add(widths[index])
+  }
+  return false
+}
+
+function orderLockedTracks(
+  all: readonly Track[],
+  tracks: readonly Track[],
+  { units, pinFirst, pinLast, widths, slots, trackSlots, fits, lastUnitIdx }: LockedUnits,
+  edge: (from: number, to: number, toSlot: number) => number,
+  position: (track: number, slot: number) => number,
+  comparators: Array<(a: Track, b: Track) => number>,
+  slotTrends: readonly ('rise' | 'fall' | 'flat')[]
+) {
+  if (units.length < 2) return all.slice()
   const seeds = comparators.map((compare) => {
     const rest = units
       .map((unit, index) => ({
@@ -306,19 +408,23 @@ function orderLockedTracks(
     if (pinLast) seeded.push(lastUnitIdx)
     return seeded
   })
-  const slotToTrackSlot = slots.map((allIdx) => trackIndexByAll[allIdx])
-  const resolveTrackSlot = (unitSlot?: number) => {
-    if (unitSlot === undefined) return undefined
-    const clamped = Math.max(0, Math.min(slotToTrackSlot.length - 1, unitSlot))
-    return slotToTrackSlot[clamped]
+  // 冻结块里的有效曲目仍在演出曲序中。两侧只与块的入口、出口计分，
+  // 不把隔着整个块的两首当成相邻曲目，也不压缩它们在能量曲线上的位置。
+  const slotCost = (track: number, slot: number) => {
+    const actual = trackSlots[slot]
+    let total = position(track, actual)
+    if (actual > 0 && trackSlots[slot - 1] !== actual - 1) total += edge(actual - 1, track, actual)
+    if (actual + 1 < tracks.length && trackSlots[slot + 1] !== actual + 1)
+      total += edge(track, actual + 1, actual + 1)
+    return total
   }
+  // 断开的槽位独立成一类，避免跨冻结块计入并不存在的直接衔接。
   const unitSlotRegimes = new Uint8Array(slots.length + 1)
-  const unitRepSlot = new Int32Array(3).fill(-1)
-  for (let s = 0; s <= slots.length; s += 1) {
-    const trackSlot = resolveTrackSlot(s) ?? 0
-    const clamped = Math.min(slotTrends.length - 1, Math.max(0, trackSlot))
-    const trend = slotTrends[clamped] ?? 'flat'
-    const r = trend === 'rise' ? 0 : trend === 'fall' ? 1 : 2
+  const unitRepSlot = new Int32Array(4).fill(-1)
+  for (let s = 1; s < slots.length; s++) {
+    const trend = slotTrends[trackSlots[s]]
+    const r =
+      trackSlots[s] !== trackSlots[s - 1] + 1 ? 3 : trend === 'rise' ? 0 : trend === 'fall' ? 1 : 2
     unitSlotRegimes[s] = r
     if (unitRepSlot[r] < 0) unitRepSlot[r] = s
   }
@@ -326,11 +432,18 @@ function orderLockedTracks(
     widths,
     {
       fits,
-      edge: (from, to, toSlot) =>
-        edge(units[from].trackIndexes.at(-1)!, units[to].trackIndexes[0], resolveTrackSlot(toSlot)),
+      edge: (from, to, start) =>
+        trackSlots[start] === trackSlots[start - 1] + 1
+          ? edge(units[from].trackIndexes.at(-1)!, units[to].trackIndexes[0], trackSlots[start])
+          : 0,
       position: (unit, start) =>
         units[unit].trackIndexes.reduce(
-          (sum, track, offset) => sum + position(track, resolveTrackSlot(start + offset) ?? 0),
+          (sum, track, offset) =>
+            sum +
+            slotCost(track, start + offset) +
+            (offset
+              ? edge(units[unit].trackIndexes[offset - 1], track, trackSlots[start + offset])
+              : 0),
           0
         ),
       movement: (unit, start) =>
@@ -340,7 +453,7 @@ function orderLockedTracks(
           0
         ),
       slotRegimes: unitSlotRegimes,
-      slotRegimeCount: 3,
+      slotRegimeCount: 4,
       representativeSlotForRegime: unitRepSlot
     },
     seeds,
@@ -385,7 +498,8 @@ const normalizeOrderOptions = (
 function prepareOrder(
   songs: readonly SetAutoOrderSong[],
   blocks: readonly { id?: string; itemIds: readonly string[] }[] = [],
-  optionsOrHarmony?: SetAutoOrderOptions | HarmonyMode
+  optionsOrHarmony?: SetAutoOrderOptions | HarmonyMode,
+  following?: SetAutoOrderSong
 ) {
   const options = normalizeOrderOptions(optionsOrHarmony)
   const { keyPriority, energyWeight, slotScale } = resolvePriorityWeights(options.priority)
@@ -416,11 +530,11 @@ function prepareOrder(
     blocks
   )
 
-  const { fuzzyBaseTable, moodBaseTable, variationTable, slopeTable } = compileOrderPairMatrices(
-    tracks,
-    keyPriority,
-    energyWeight
-  )
+  const layout = locked.length
+    ? prepareLockedUnits(all, movable, locked, keepFirst, keepLast)
+    : undefined
+  // UI 仅询问选区是否可排时，无需构建整个曲对矩阵。
+  let matrices: ReturnType<typeof compileOrderPairMatrices> | undefined
 
   const offset = keepFirst ? 0 : 1
   const freeTrackIndices = tracks
@@ -439,6 +553,8 @@ function prepareOrder(
     if (n <= 1) {
       return finishOrder(all)
     }
+    const { fuzzyBaseTable, moodBaseTable, variationTable, slopeTable } = (matrices ??=
+      compileOrderPairMatrices(tracks, keyPriority, energyWeight))
     const freeFirstSlot = keepFirst ? 1 : 0
     const freeLastSlot = keepLast && n > (keepFirst ? 2 : 1) ? n - 2 : n - 1
     const freeSpan = Math.max(1, freeLastSlot - freeFirstSlot)
@@ -513,13 +629,30 @@ function prepareOrder(
       return trend === 'rise' ? 'mood' : 'fuzzy'
     }
 
+    // 只把选区之后的可用曲目作为出口，保留原位置且不参与选区的能量目标。
+    const after = following && readOrderTrack(following)
+    const exitCosts =
+      after &&
+      tracks.map((track) => {
+        const { base, variation, slope } = compareOrderPair(
+          track,
+          after,
+          keyPriority,
+          energyWeight,
+          resolveSlotHarmony(n - 1)
+        )
+        const trend = slotTrends[n - 1]
+        if (trend === 'flat') return base + variation
+        return base + Math.max(0, trend === 'rise' ? -slope : slope)
+      })
     const position = (track: number, slot: number) => {
       const t = tracks[track]
       const curve = t.version !== undefined && targets.get(t.version)
       const clampedSlot = Math.max(0, Math.min(n - 1, slot))
-      return curve
+      const cost = curve
         ? Math.round((1000 * slotScale * Math.abs(t.energy! - curve[clampedSlot])) / 14)
         : 0
+      return exitCosts && clampedSlot === n - 1 ? cost + exitCosts[track] : cost
     }
 
     const edge = (a: number, b: number, toSlot?: number) => {
@@ -584,22 +717,8 @@ function prepareOrder(
       (a: Track, b: Track) => -byTempo(a, b) || byEnergy(a, b)
     ]
 
-    if (locked.length) {
-      return finishOrder(
-        orderLockedTracks(
-          all,
-          tracks,
-          movable,
-          locked,
-          keepFirst,
-          keepLast,
-          edge,
-          position,
-          byPair,
-          slotTrends
-        )
-      )
-    }
+    if (layout)
+      return finishOrder(orderLockedTracks(all, tracks, layout, edge, position, byPair, slotTrends))
 
     const searchCount = n + offset - Number(keepLast)
     if (searchCount < 3) {
@@ -608,7 +727,7 @@ function prepareOrder(
 
     const arcSeed = buildArcSeed()
     const seeds =
-      searchCount <= EXACT_SET_ORDER_LIMIT
+      searchCount <= EXACT_TRACK_ORDER_LIMIT
         ? []
         : [
             ...(arcSeed ? [arcSeed] : []),
@@ -646,7 +765,16 @@ function prepareOrder(
       representativeSlotForRegime
     }
 
-    const rawOrder = searchSetOrder(searchCount, searchCosts, seeds)
+    const seed = searchSetOrder(searchCount, searchCosts, seeds, EXACT_TRACK_ORDER_LIMIT)
+    const rawOrder =
+      searchCount <= EXACT_TRACK_ORDER_LIMIT
+        ? seed
+        : settleUnitOrder(
+            seed,
+            seed.map(() => 1),
+            { ...searchCosts, fits: () => true },
+            true
+          )
     const order = offset ? rawOrder.slice(offset).map((node) => node - offset) : rawOrder
     const fullOrder = keepLast ? [...order, n - 1] : order
     let slot = 0
@@ -658,7 +786,11 @@ function prepareOrder(
     return finishOrder(ordered)
   }
 
-  return { plan, comparableEnergyCount: all.filter(hasScale).length }
+  return {
+    plan,
+    comparableEnergyCount: all.filter(hasScale).length,
+    canReorder: () => (layout ? canReorderUnits(layout) : freeTrackIndices.length >= 2)
+  }
 }
 
 export function buildSetAutoOrderPlans(
@@ -686,4 +818,86 @@ export function buildSetAutoOrder(
   optionsOrHarmony?: SetAutoOrderOptions | HarmonyMode
 ) {
   return prepareOrder(songs, blocks, optionsOrHarmony).plan(mode).orderedIds
+}
+
+export type SetRangeEligibility = 'ok' | 'select' | 'disjoint' | 'block' | 'fixed'
+
+function prepareRange(
+  songs: readonly SetAutoOrderSong[],
+  blocks: readonly SetOrderBlock[],
+  selectedIds: readonly string[],
+  options?: SetAutoOrderOptions
+) {
+  const selected = new Set(selectedIds)
+  if (selected.size < 2) return 'select'
+  const first = songs.findIndex((song) => selected.has(song.setItemId))
+  const end = first + selected.size
+  if (first < 0 || end > songs.length) return 'disjoint'
+  for (let i = first; i < end; i++) {
+    if (!selected.has(songs[i].setItemId)) return 'disjoint'
+  }
+  const included: SetOrderBlock[] = []
+  for (const block of blocks) {
+    if (!block.itemIds.some((id) => selected.has(id))) continue
+    if (!block.itemIds.every((id) => selected.has(id))) return 'block'
+    included.push(block)
+  }
+
+  // 与整单一致，越过缺失和无分析的条目取最近的可比较边界。
+  // 只借前一首作为固定入口，未选中的条目始终不进入可移动范围。
+  const usable = (song: SetAutoOrderSong) => {
+    const track = readOrderTrack(song)
+    return (
+      track.logBpm !== undefined ||
+      !!track.key ||
+      track.version !== undefined ||
+      !!track.genres.length
+    )
+  }
+  let left = first - 1
+  let right = end
+  while (left >= 0 && !usable(songs[left])) left--
+  while (right < songs.length && !usable(songs[right])) right++
+  const range = songs.slice(first, end)
+  if (left >= 0) range.unshift(songs[left])
+  const order = prepareOrder(
+    range,
+    included,
+    {
+      ...options,
+      keepFirst: left >= 0 || (first === 0 && !!options?.keepFirst),
+      keepLast: end === songs.length && !!options?.keepLast
+    },
+    songs[right]
+  )
+  if (!order.canReorder()) return 'fixed'
+  return { first, end, hasEntrance: left >= 0, plan: order.plan }
+}
+
+export function getSetRangeEligibility(
+  songs: readonly SetAutoOrderSong[],
+  blocks: readonly SetOrderBlock[],
+  selectedIds: readonly string[],
+  options?: SetAutoOrderOptions
+): SetRangeEligibility {
+  const range = prepareRange(songs, blocks, selectedIds, options)
+  return typeof range === 'string' ? range : 'ok'
+}
+
+export function buildSetRangeOrder(
+  songs: readonly SetAutoOrderSong[],
+  mode: SetAutoOrderMode,
+  blocks: readonly SetOrderBlock[],
+  selectedIds: readonly string[],
+  options?: SetAutoOrderOptions
+): string[] {
+  const ids = songs.map((song) => song.setItemId)
+  const range = prepareRange(songs, blocks, selectedIds, options)
+  if (typeof range === 'string') return ids
+  const { orderedIds } = range.plan(mode)
+  return [
+    ...ids.slice(0, range.first),
+    ...orderedIds.slice(Number(range.hasEntrance)),
+    ...ids.slice(range.end)
+  ]
 }

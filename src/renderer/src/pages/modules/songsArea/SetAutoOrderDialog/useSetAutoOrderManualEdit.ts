@@ -1,13 +1,11 @@
-import type { ComputedRef, Ref, ShallowRef } from 'vue'
+import { computed, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { t } from '@renderer/utils/translate'
 import rightClickMenu from '@renderer/components/rightClickMenu'
 import type { IMenu } from '../../../../../../types/globals'
-import type { SetAutoOrderPlans, SetAutoOrderSong } from '@shared/setAutoOrder'
 import { v4 as uuidV4 } from 'uuid'
 import {
   applySetOrderBlockEdit,
   expandBlockMemberIds,
-  normalizeSetOrderBlocks,
   setOrderBlockActionForOrderedIds,
   snapBlockInsertIndex,
   type SetOrderBlock
@@ -19,25 +17,8 @@ import {
 } from './setAutoOrderInteraction'
 import { useSetOrderGhostDrag } from './useSetOrderGhostDrag'
 
-export type SetAutoOrderPreviewItem = {
-  song: SetAutoOrderSong
-  index: number
-  hint: string
-}
-
-export type SetAutoOrderTableRow = SetAutoOrderPreviewItem & {
-  position: number
-  isHint: boolean
-  blockId: string
-  blockEdge: string
-  selected: boolean
-  rowIndex: number
-}
-
 export function useSetAutoOrderManualEdit(params: {
-  tracks: ShallowRef<SetAutoOrderSong[]>
   blocks: ShallowRef<SetOrderBlock[]>
-  plans: ShallowRef<SetAutoOrderPlans | undefined>
   selectedIds: Ref<string[]>
   selectionAnchor: Ref<number>
   selectionFocus: Ref<number>
@@ -49,17 +30,15 @@ export function useSetAutoOrderManualEdit(params: {
   loading: Ref<boolean>
   notice: Ref<string>
   orderedPreviewIds: ComputedRef<string[]>
-  preview: ComputedRef<SetAutoOrderPreviewItem[]>
-  tableRows: ComputedRef<SetAutoOrderTableRow[]>
+  rowKeys: () => string[]
+  rowIndexToTrackIndex: (rowIndex: number) => number
+  trackIndexToRowIndex: (trackIndex: number) => number
   blockByItem: ComputedRef<Map<string, string>>
   rowsRoot: Readonly<Ref<HTMLElement | null>>
   viewportElement: Readonly<Ref<HTMLElement | null>>
-  onRecalculatePlans: () => void
 }) {
   const {
-    tracks,
     blocks,
-    plans,
     selectedIds,
     selectionAnchor,
     selectionFocus,
@@ -71,16 +50,16 @@ export function useSetAutoOrderManualEdit(params: {
     loading,
     notice,
     orderedPreviewIds,
-    preview,
-    tableRows,
+    rowKeys,
+    rowIndexToTrackIndex,
+    trackIndexToRowIndex,
     blockByItem,
     rowsRoot,
-    viewportElement,
-    onRecalculatePlans
+    viewportElement
   } = params
 
   function currentPreviewIds() {
-    return preview.value.map((row) => row.song.setItemId)
+    return orderedPreviewIds.value
   }
 
   function selectRange(ids: string[], from: number, to: number) {
@@ -94,6 +73,10 @@ export function useSetAutoOrderManualEdit(params: {
   function selectPreviewRow(event: MouseEvent, position: number) {
     if (event.target instanceof Element && event.target.closest('button')) return
     if (Date.now() < suppressRowClickUntil.value) return
+    selectPosition(event, position)
+  }
+
+  function selectPosition(event: MouseEvent | KeyboardEvent, position: number) {
     const ids = currentPreviewIds()
     const id = ids[position]
     if (!id) return
@@ -117,28 +100,6 @@ export function useSetAutoOrderManualEdit(params: {
     return buildSetPreviewBlockRows(currentPreviewIds(), blockByItem.value)
   }
 
-  const rowKeys = () =>
-    tableRows.value.map((row) => (row.isHint ? 'hint:' : 'track:') + row.song.setItemId)
-
-  function rowIndexToTrackIndex(rowIndex: number) {
-    const rows = tableRows.value
-    const limit = Math.max(0, Math.min(rowIndex, rows.length))
-    let count = 0
-    for (let index = 0; index < limit; index += 1) if (!rows[index]!.isHint) count += 1
-    return count
-  }
-
-  function trackIndexToRowIndex(trackIndex: number) {
-    const rows = tableRows.value
-    let seen = 0
-    for (let index = 0; index < rows.length; index += 1) {
-      if (rows[index]!.isHint) continue
-      if (seen === trackIndex) return index
-      seen += 1
-    }
-    return rows.length
-  }
-
   function buildReorderedIds(sourceIds: readonly string[], targetIndex: number) {
     return buildReorderedSetPreviewIds(
       currentPreviewIds(),
@@ -153,9 +114,11 @@ export function useSetAutoOrderManualEdit(params: {
     if (!built) return
     previewOrderIds.value = built.next
     selectedIds.value = built.next.filter((id) => built.movingSet.has(id))
+    selectionAnchor.value = selectionFocus.value = built.next.indexOf(selectedIds.value[0])
   }
 
   const {
+    insertRowIndex,
     ghostTransitionActive,
     isGhostSlotRow,
     resolveRowTransform,
@@ -184,6 +147,16 @@ export function useSetAutoOrderManualEdit(params: {
       reorderPreview(moving, target.targetIndex)
     },
     countLabel: (count) => t('tracks.dragGhostCount', { count })
+  })
+
+  // Drag previews only affect the chart until the user drops the rows.
+  const flowOrder = computed(() => {
+    const index = insertRowIndex.value
+    if (index === null) return orderedPreviewIds.value
+    return (
+      buildReorderedIds(draggingIds.value, rowIndexToTrackIndex(index))?.next ??
+      orderedPreviewIds.value
+    )
   })
 
   function onRowDragStart(event: DragEvent, position: number) {
@@ -234,24 +207,8 @@ export function useSetAutoOrderManualEdit(params: {
     const nextWithIds = next.map((block) => (block.id.trim() ? block : { ...block, id: uuidV4() }))
     blocks.value = nextWithIds
     blocksDirty.value = true
-    if (previewOrderIds.value === null && tracks.value.length) {
-      const originalIds = tracks.value.map((song) => song.setItemId)
-      const normalizedOriginal = normalizeSetOrderBlocks(originalIds, nextWithIds)
-      const preservedInOriginal =
-        normalizedOriginal.length === nextWithIds.length &&
-        nextWithIds.every((block) =>
-          normalizedOriginal.some(
-            (item) =>
-              item.itemIds.length === block.itemIds.length &&
-              item.itemIds.every((id, idx) => id === block.itemIds[idx])
-          )
-        )
-      if (preservedInOriginal) {
-        onRecalculatePlans()
-      } else {
-        previewOrderIds.value = [...orderedPreviewIds.value]
-      }
-    }
+    // A lock edit changes which range undos are valid even if the order stays the same.
+    previewOrderIds.value = [...currentPreviewIds()]
     if (op === 'lock') selectedIds.value = [...itemIds]
     notice.value = t(
       op === 'lock' ? 'playlist.setAutoOrderBlockSaved' : 'playlist.setAutoOrderBlockRemoved'
@@ -333,11 +290,12 @@ export function useSetAutoOrderManualEdit(params: {
   }
 
   return {
+    flowOrder,
     ghostTransitionActive,
     isGhostSlotRow,
     resolveRowTransform,
     currentPreviewIds,
-    trackIndexToRowIndex,
+    selectPosition,
     selectPreviewRow,
     onRowDragStart,
     onRowDragEnd,

@@ -4,6 +4,7 @@ import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import SongListPaneChrome from './SongListPaneChrome.vue'
 import EmptyRecycleBinIcon from '@renderer/components/EmptyRecycleBinIcon.vue'
 import SetAutoOrderButton from './SetAutoOrderButton.vue'
+import SetHealthButton from './SetHealthButton.vue'
 import PioneerHistorySetAction from '../pioneerSongsArea/PioneerHistorySetAction.vue'
 import singleCheckbox from '@renderer/components/singleCheckbox.vue'
 import { t } from '@renderer/utils/translate'
@@ -78,6 +79,13 @@ const emit = defineEmits<{
         :playlist-uuid="playlistNode.uuid"
         :playlist-name="playlistNode.dirName"
       />
+      <SetHealthButton
+        v-if="playlistNode?.type === 'setList'"
+        :key="[runtime.libraryTree.uuid, pane, playlistNode.uuid].join('/')"
+        :pane="pane"
+        :playlist-uuid="playlistNode.uuid"
+        :playlist-name="playlistNode.dirName"
+      />
       <PioneerHistorySetAction
         v-if="historySource"
         :key="paneState.songListUUID"
@@ -127,12 +135,14 @@ const emit = defineEmits<{
     >
       <singleCheckbox
         v-model="compatibleKeyOnly"
+        :aria-label="t('tracks.compatibleKeyOnly')"
         :disabled="!compatibleKeyOnly && !hasHarmonicReference"
       >
         <span class="songs-pane-header__label-full">{{ t('tracks.compatibleKeyOnly') }}</span>
         <span class="songs-pane-header__label-compact">{{
           t('tracks.compatibleKeyOnlyCompact')
         }}</span>
+        <span class="songs-pane-header__label-key">{{ t('playlist.transition.labels.key') }}</span>
       </singleCheckbox>
     </bubbleBoxTrigger>
   </SongListPaneChrome>

@@ -62,20 +62,24 @@ const listRootKey = (value: string): string => {
 
 /**
  * 选出和当前文件大小、修改时间一致的完整曲目缓存。
- * 只有分析结果（analysisOnly）或连展示名都没有的缓存不能代替读标签。来源歌单的缓存优先。
+ * 健康检查不读标签，缺少展示行时仍能用匹配的分析缓存。来源歌单的缓存优先。
  */
 export const pickCurrentSetSongCache = (
   candidates: readonly SetSongCacheCandidate[],
   stats: { size: number; mtimeMs: number },
-  preferredListRoot: string
+  preferredListRoot: string,
+  allowAnalysisOnly = false
 ): SetSongCacheCandidate | null => {
-  const matches = candidates.filter(
+  let matches = candidates.filter(
     (candidate) =>
       !candidate.analysisOnly &&
       !hasFailedMp3Metadata(candidate.info) &&
       hasDisplayMetadata(candidate.info) &&
       sameFileStat(candidate, stats)
   )
+  if (allowAnalysisOnly && matches.length === 0) {
+    matches = candidates.filter((candidate) => sameFileStat(candidate, stats))
+  }
   if (matches.length === 0) return null
   const preferred = listRootKey(preferredListRoot)
   if (!preferred) return matches[0]
@@ -121,6 +125,7 @@ export const readSetSongCacheCandidates = (
   const result = new Map<string, SetSongCacheCandidate[]>()
   const db = getLibraryDb()
   const uniquePaths = [...new Set(filePaths.map((filePath) => filePath.trim()).filter(Boolean))]
+  if (strict && !db) throw new Error('SET song cache unavailable')
   if (!db || uniquePaths.length === 0) return result
 
   try {
@@ -176,8 +181,9 @@ export const readSetSongCacheCandidates = (
 }
 
 export const loadSetSongCacheCandidates = async (
-  filePaths: readonly string[]
-): Promise<Map<string, SetSongCacheCandidate[]>> => readSetSongCacheCandidates(filePaths)
+  filePaths: readonly string[],
+  strict = false
+): Promise<Map<string, SetSongCacheCandidate[]>> => readSetSongCacheCandidates(filePaths, strict)
 
 export async function readMissingSetComments(
   songs: Iterable<ISongInfo>

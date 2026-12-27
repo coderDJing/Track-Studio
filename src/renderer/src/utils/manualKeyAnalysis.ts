@@ -14,7 +14,10 @@ import {
 } from '@shared/analysisBpmRange'
 import type { AnalysisGridMode } from '@shared/analysisGridMode'
 import { t } from '@renderer/utils/translate'
-import type { TrackReanalysisSongHint } from '@shared/trackReanalysisSelection'
+import type {
+  ManualAnalysisTargets,
+  TrackReanalysisSongHint
+} from '@shared/trackReanalysisSelection'
 
 export {
   collectFilesNeedingSelectedAnalysis,
@@ -85,13 +88,8 @@ export const queueManualKeyAnalysisBatch = async (
   options?: {
     includeStructure?: boolean
     analysisGridMode?: AnalysisGridMode
-    analysisTargets?: {
-      key?: boolean
-      bpm?: boolean
-      waveform?: boolean
-      energy?: boolean
-      structure?: boolean
-    }
+    analysisTargets?: Partial<ManualAnalysisTargets>
+    analysisTargetsByFile?: ManualAnalysisTargets[]
   }
 ): Promise<ManualKeyAnalysisQueueResult> =>
   await window.electron.ipcRenderer.invoke('key-analysis:queue-manual-batch', {
@@ -101,7 +99,8 @@ export const queueManualKeyAnalysisBatch = async (
     analysisBpmRangeId,
     analysisGridMode: options?.analysisGridMode,
     includeStructure: options?.includeStructure,
-    analysisTargets: options?.analysisTargets
+    analysisTargets: options?.analysisTargets,
+    ...(options?.analysisTargetsByFile && { analysisTargetsByFile: options.analysisTargetsByFile })
   })
 
 type AnalysisRows = {

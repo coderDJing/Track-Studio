@@ -48,6 +48,9 @@ export function useSetAutoOrderSession(options: {
   selectionAnchor: Ref<number>
   selectionFocus: Ref<number>
   previewOrderIds: Ref<string[] | null>
+  baseOrder: ComputedRef<string[]>
+  songsInOrder: (ids: readonly string[]) => SetAutoOrderSong[]
+  rangeRunning: Ref<boolean>
   draggingIds: Ref<string[]>
   blocksDirty: Ref<boolean>
   plans: ShallowRef<SetAutoOrderPlans | undefined>
@@ -158,7 +161,7 @@ export function useSetAutoOrderSession(options: {
     }
   }
 
-  async function restorePreviewPosition(view: SetAutoOrderView) {
+  async function restorePreviewPosition(view: SetAutoOrderView, focus = true) {
     const host = viewport.value
     const table = host?.querySelector('table')
     if (!host || !table) return
@@ -176,14 +179,39 @@ export function useSetAutoOrderSession(options: {
     host.scrollLeft = view.scrollLeft
     host.scrollTop = top
     syncViewportMetrics()
+    if (!focus) return
     await nextTick()
     table.querySelector<HTMLButtonElement>(selector + ' button')?.focus({ preventScroll: true })
   }
 
+  async function centerPreviewRow(id: string) {
+    await nextTick()
+    const host = viewport.value
+    if (!host) return
+    const header = host.querySelector('thead')?.offsetHeight ?? 0
+    await restorePreviewPosition(
+      {
+        mode: mode.value,
+        rowKey: id,
+        rowOffset: Math.max(header, (host.clientHeight + header - rowHeight) / 2),
+        scrollTop: host.scrollTop,
+        scrollLeft: host.scrollLeft
+      },
+      false
+    )
+  }
+
+  // Keep locks created on a preview contiguous, while leaving source indices intact for apply.
+  const draft = () => ({
+    draftOrderIds: [...options.baseOrder.value],
+    draftBlocks: blocks.value.map(({ id, itemIds }) => ({ id, itemIds: [...itemIds] }))
+  })
+
   async function recalculateLocalPlans() {
     if (!tracks.value.length) return
     if (!options.usb && tracks.value.length <= 9) {
-      plans.value = buildSetAutoOrderPlans(tracks.value, blocks.value, currentOrderOptions())
+      const songs = blocksDirty.value ? options.songsInOrder(options.baseOrder.value) : tracks.value
+      plans.value = buildSetAutoOrderPlans(songs, blocks.value, currentOrderOptions())
       previewOrderIds.value = null
       return
     }
@@ -194,14 +222,7 @@ export function useSetAutoOrderSession(options: {
       const result = await invoke({
         action: 'preview',
         options: currentOrderOptions(),
-        ...(blocksDirty.value
-          ? {
-              draftBlocks: blocks.value.map((block) => ({
-                id: block.id,
-                itemIds: [...block.itemIds]
-              }))
-            }
-          : {})
+        ...(blocksDirty.value ? draft() : {})
       })
       if (disposed || seq !== previewRequestSeq) return
       if (result.status !== 'preview') {
@@ -214,6 +235,16 @@ export function useSetAutoOrderSession(options: {
         )
         return
       }
+      if (
+        result.tracks.length !== tracks.value.length ||
+        result.tracks.some((song, i) => song.setItemId !== tracks.value[i].setItemId)
+      ) {
+        previewError.value = 'retry'
+        notice.value = t('playlist.setAutoOrderPreviewConflict')
+        return
+      }
+      tracks.value = result.tracks
+      if (!blocksDirty.value) blocks.value = result.blocks ?? []
       plans.value = result.plans
       previewOrderIds.value = null
     } catch (error) {
@@ -241,9 +272,7 @@ export function useSetAutoOrderSession(options: {
     try {
       const result = await invoke({
         action: 'preview',
-        ...(preserveDraft && dirty
-          ? { draftBlocks: locks.map((b) => ({ id: b.id, itemIds: [...b.itemIds] })) }
-          : {}),
+        ...(preserveDraft && dirty ? draft() : {}),
         ...(isReload
           ? {
               options: {
@@ -409,7 +438,7 @@ export function useSetAutoOrderSession(options: {
   async function save(
     request: Extract<Parameters<typeof invoke>[0], { action: 'apply' | 'undo' }>
   ) {
-    if (busy.value || loading.value || !dialogVisible.value) return
+    if (busy.value || loading.value || options.rangeRunning.value || !dialogVisible.value) return
     const view = captureView()
     busy.value = true
     notice.value = ''
@@ -492,7 +521,13 @@ export function useSetAutoOrderSession(options: {
   }
 
   async function chooseMode(next: SetAutoOrderMode) {
-    if (next === mode.value || busy.value || loading.value || confirmingDiscard.value) return
+    if (
+      (next === mode.value && !previewOrderIds.value) ||
+      busy.value ||
+      loading.value ||
+      confirmingDiscard.value
+    )
+      return
     if (!(await confirmDiscardIfNeeded('switchMode')) || disposed) return
     mode.value = next
     if (blocksDirty.value || previewOrderIds.value) {
@@ -547,7 +582,7 @@ export function useSetAutoOrderSession(options: {
     undo,
     requestBridge,
     currentOrderOptions,
-    recalculateLocalPlans,
+    centerPreviewRow,
     loadPreview,
     close,
     locate,

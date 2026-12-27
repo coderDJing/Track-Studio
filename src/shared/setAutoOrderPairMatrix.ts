@@ -255,6 +255,12 @@ export function orderKeyDistance(a: string, b: string, harmonyMode: HarmonyMode 
   return harmonyDistance(a, b, harmonyMode)
 }
 
+// 对数换算后恰好 8% 的边界会有浮点误差，衔接提示和搜索矩阵共用阈值。
+const tempoThreshold = Math.log2(1.08)
+const logTolerance = 1e-12
+export const isSetOrderOctaveGap = (gap: number) =>
+  Math.abs(gap - 1) <= tempoThreshold + logTolerance
+
 export function compareOrderPair(
   a: OrderParsedTrack,
   b: OrderParsedTrack,
@@ -280,13 +286,13 @@ export function compareOrderPair(
     const gap = Math.abs(fromLogBpm - toLogBpm)
     const direct = gap * 24
     const octaveDistance = Math.abs(gap - 1)
-    const octave = octaveDistance <= Math.log2(1.08) ? octaveDistance * 24 + 1.25 : Infinity
+    const octave = isSetOrderOctaveGap(gap) ? octaveDistance * 24 + 1.25 : Infinity
     tempo = Math.min(12, direct, octave)
     if (a.uncertainDynamic || b.uncertainDynamic) {
       tempo = (tempo + 1.5) / 2
     } else {
       closeTempo = direct <= 1.1
-      if (direct <= octave && gap >= Math.log2(1.08)) hintGap = gap
+      if (direct <= octave && gap >= tempoThreshold - logTolerance) hintGap = gap
     }
   }
   const genre =
@@ -387,7 +393,6 @@ export function compileOrderPairMatrices(
   const tempoMul = 2 * (1 - keyPriority)
   const keyMul = 2 * keyPriority
   const energyMul = 2 * energyWeight
-  const log108 = Math.log2(1.08)
 
   for (let a = 0; a < n; a += 1) {
     const ta = tracks[a]
@@ -413,7 +418,7 @@ export function compileOrderPairMatrices(
         const gap = Math.abs(fromLog - toLog)
         const direct = gap * 24
         const octDist = Math.abs(gap - 1)
-        const octave = octDist <= log108 ? octDist * 24 + 1.25 : Infinity
+        const octave = isSetOrderOctaveGap(gap) ? octDist * 24 + 1.25 : Infinity
         tempo = Math.min(12, direct, octave)
         if (ta.uncertainDynamic || tb.uncertainDynamic) {
           tempo = (tempo + 1.5) / 2

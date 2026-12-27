@@ -85,6 +85,22 @@ it('keeps pins on a repeated track, publishes only after commit and can undo aft
   if (preview.status !== 'preview') throw new Error(preview.status)
   expect(preview.plans.modes.peak.orderedIds[0]).toBe(order[2])
   expect(preview.tracks.map((t) => t.setItemId)).toEqual(order)
+  const draft = await usb.invoke({
+    action: 'preview',
+    playlistUuid: 'p',
+    options: { keepFirst: false },
+    draftOrderIds: [order[1], order[2], order[0]]
+  })
+  if (draft.status !== 'preview') throw new Error(draft.status)
+  expect(draft.plans.modes.peak.orderedIds[0]).toBe(order[1])
+  expect(draft.tracks.map((t) => t.setItemId)).toEqual(order)
+  expect(
+    await usb.invoke({
+      action: 'preview',
+      playlistUuid: 'p',
+      draftOrderIds: [order[0], order[0], order[2]]
+    })
+  ).toEqual({ status: 'conflict' })
   const request = {
     playlistUuid: 'p',
     action: 'apply' as const,
@@ -105,5 +121,6 @@ it('keeps pins on a repeated track, publishes only after commit and can undo aft
     (await second.invoke({ action: 'undo', playlistUuid: 'p', undo: result.undo })).status
   ).toBe('restored')
   expect(usbOrderKeys(source.rootPath, rows)).toEqual(order)
+  expect(state.prefs?.blocks).toEqual([])
   expect(commits).toBe(2)
 })

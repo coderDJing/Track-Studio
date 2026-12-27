@@ -1,9 +1,7 @@
 import { createVNode, render } from 'vue'
 import { attachAppContext } from '@renderer/utils/appContext'
 import { useRuntimeStore, type SongsAreaPaneKey } from '@renderer/stores/runtime'
-import emitter from '@renderer/utils/mitt'
-import { t } from '@renderer/utils/translate'
-import type { FocusSongPayload } from './composables/useGlobalSearchFocus'
+import { createSetPaneLocator } from './setPaneLocator'
 import SetAutoOrderDialog from './SetAutoOrderDialog.vue'
 
 let open = false
@@ -17,7 +15,7 @@ export function openSetAutoOrderDialog(
   if (open) return
   open = true
   const runtime = useRuntimeStore()
-  const libraryUuid = runtime.libraryTree.uuid
+  const locate = createSetPaneLocator(playlistUuid, pane)
   const opener = document.activeElement
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -30,24 +28,10 @@ export function openSetAutoOrderDialog(
   }
   const onLocate = (rowKey: string) => {
     close(false)
-    if (
-      runtime.libraryTree.uuid !== libraryUuid ||
-      runtime.songsAreaPanels.panes[pane].songListUUID !== playlistUuid
-    ) {
-      emitter.emit('songsArea/clipboardHint', { message: t('playlist.setAutoOrderLocateMiss') })
-      return
-    }
-    runtime.setSongsAreaActivePane(pane)
-    emitter.emit('songsArea/focus-song', {
-      pane,
-      songListUUID: playlistUuid,
-      rowKey: usb ? usb.locate(rowKey) : rowKey,
-      filePath: usb?.media().find((s) => s.setItemId === rowKey)?.filePath,
-      flash: true,
-      waitForListStabilize: false,
-      onMiss: () =>
-        emitter.emit('songsArea/clipboardHint', { message: t('playlist.setAutoOrderLocateMiss') })
-    } satisfies FocusSongPayload)
+    locate(
+      usb ? usb.locate(rowKey) : rowKey,
+      usb?.media().find((s) => s.setItemId === rowKey)?.filePath
+    )
   }
   const vnode = createVNode(SetAutoOrderDialog, {
     playlistUuid,

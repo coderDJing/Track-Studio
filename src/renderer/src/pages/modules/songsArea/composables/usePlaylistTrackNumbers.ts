@@ -264,6 +264,7 @@ export const usePlaylistTrackNumbers = (params: UsePlaylistTrackNumbersParams) =
 
   return {
     trackNumberMutationPending,
+    hasActiveTrackFilters,
     canReorderPlaylistTracks,
     canRenumberPlaylistTracks,
     handlePlaylistReorder,

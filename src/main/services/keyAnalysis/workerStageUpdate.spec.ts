@@ -236,6 +236,71 @@ describe('worker pool dynamic progress publishing', () => {
     expect(Object.prototype.hasOwnProperty.call(event, 'dynamicGrid')).toBe(false)
   })
 
+  it('publishes the terminal stage only after the worker result has been persisted', async () => {
+    const harness = createHarness()
+    const job = harness.startJob({
+      fileSize: 999,
+      fileMtimeMs: 999,
+      needsBpm: false,
+      needsKey: true
+    })
+    let release!: () => void
+    const writing = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.mocked(harness.deps.persistence.persistKey).mockReturnValueOnce(writing)
+    await harness.sendProgress(job, { stage: 'analyze-start', elapsedMs: 10 })
+    await harness.sendProgress(job, { stage: 'job-done', elapsedMs: 20 })
+    await harness.sendResult(job, { keyText: '8A' })
+    expect(harness.deps.persistence.persistKey).toHaveBeenCalledOnce()
+    expect(harness.stageEvents.map((event) => event.stage)).toEqual(['analyze-start'])
+    release()
+    await vi.waitFor(() => expect(harness.stageEvents).toHaveLength(2))
+    expect(harness.stageEvents[1]).toMatchObject({ stage: 'job-done', manualBatchIds: ['batch-1'] })
+  })
+
+  it('waits for the actual error detail before reporting manual batch failure', async () => {
+    const harness = createHarness()
+    const job = harness.startJob({ fileSize: 999, fileMtimeMs: 999 })
+    await harness.sendProgress(job, { stage: 'job-error', elapsedMs: 20 })
+    expect(harness.stageEvents).toHaveLength(0)
+    await harness.sendResult(job, { bpmError: 'failed' })
+    expect(harness.stageEvents).toMatchObject([
+      {
+        stage: 'job-error',
+        manualBatchIds: ['batch-1'],
+        manualBatchFailed: true
+      }
+    ])
+  })
+
+  it('finishes the partial write before persisting the final result and settling', async () => {
+    const harness = createHarness()
+    const job = harness.startJob({
+      fileSize: 999,
+      fileMtimeMs: 999,
+      needsBpm: false,
+      needsKey: true
+    })
+    let release!: () => void
+    const writing = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.mocked(harness.deps.persistence.persistKey).mockReturnValueOnce(writing)
+    await harness.sendProgress(job, {
+      stage: 'analyze-done',
+      elapsedMs: 10,
+      partialResult: { keyText: '7A' }
+    })
+    await harness.sendResult(job, { keyText: '7A' })
+    expect(harness.deps.persistence.persistKey).toHaveBeenCalledOnce()
+    expect(harness.stageEvents.map((event) => event.stage)).toEqual(['analyze-done'])
+    release()
+    await vi.waitFor(() => expect(harness.stageEvents).toHaveLength(2))
+    expect(harness.deps.persistence.persistKey).toHaveBeenCalledTimes(2)
+    expect(harness.stageEvents[1]).toMatchObject({ stage: 'job-done', manualBatchIds: ['batch-1'] })
+  })
+
   it('does not leak sidecarPid through the internal progress hook payload', async () => {
     const harness = createHarness()
     const job = harness.startJob()

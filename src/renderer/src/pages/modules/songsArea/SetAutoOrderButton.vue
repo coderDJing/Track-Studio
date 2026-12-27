@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { t } from '@renderer/utils/translate'
+import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
 import { useRuntimeStore, type SongsAreaPaneKey } from '@renderer/stores/runtime'
 
 const props = defineProps<{ playlistUuid: string; playlistName: string; pane: SongsAreaPaneKey }>()
@@ -21,14 +22,18 @@ async function open(event: MouseEvent) {
 </script>
 
 <template>
-  <button
+  <bubbleBoxTrigger
+    tag="button"
+    :title="t('playlist.setAutoOrder')"
+    :aria-label="t('playlist.setAutoOrder')"
     type="button"
     class="button button--compact set-auto-order-button"
     aria-haspopup="dialog"
     @click.stop="open"
   >
-    {{ t('playlist.setAutoOrder') }}
-  </button>
+    <span class="full">{{ t('playlist.setAutoOrder') }}</span>
+    <span class="compact">{{ t('playlist.setAutoOrderCompact') }}</span>
+  </bubbleBoxTrigger>
 </template>
 
 <style scoped>
@@ -44,5 +49,19 @@ async function open(event: MouseEvent) {
 .set-auto-order-button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
+}
+
+.compact {
+  display: none;
+}
+
+@container songs-pane-header (max-width: 480px) {
+  .full {
+    display: none;
+  }
+
+  .compact {
+    display: inline;
+  }
 }
 </style>

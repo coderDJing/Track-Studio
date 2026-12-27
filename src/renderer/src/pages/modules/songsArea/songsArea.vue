@@ -40,12 +40,14 @@ import { beginQqPlaybackRequest } from '@renderer/utils/qqMusicCatalogView'
 import type { MoveSongsLibraryName } from '@renderer/pages/modules/songsArea/composables/useSelectAndMoveSongs'
 import { usePlaylistAnalysisPrompt } from '@renderer/pages/modules/songsArea/composables/usePlaylistAnalysisPrompt'
 import { useSongsAreaEmptyState } from '@renderer/pages/modules/songsArea/composables/useSongsAreaEmptyState'
-import { getSavedFilterTrackKey } from '@renderer/stores/savedSongFilters'
+import { useSongsAreaRowKeys } from './composables/useSongsAreaRowKeys'
 
 import selectSongListDialog from '@renderer/components/selectSongListDialog.vue'
 import welcomePage from '@renderer/components/welcomePage.vue'
 import RecentImports from './RecentImports.vue'
 import { usePlaylistImports } from './composables/usePlaylistImports'
+import PlaylistFlow from '@renderer/components/PlaylistFlow.vue'
+import { useSetPlaylistFlow } from './composables/useSetPlaylistFlow'
 import SongListHeader from './SongListHeader.vue'
 import { useOpenSavedFilterEditor } from './composables/useSavedFilterEditorRequest'
 import { useSavedFilterPane } from './composables/useSavedFilterPane'
@@ -162,42 +164,8 @@ const handleEmptyOverlayClick = () => {
   }
   void requestUserGuideStep('songsSource')
 }
-const isMixtapeListView = computed(
-  () => libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)?.type === 'mixtapeList'
-)
-const isSetListView = computed(
-  () => libraryUtils.getLibraryTreeByUUID(songsAreaState.songListUUID)?.type === 'setList'
-)
-const getRowKey = (song: ISongInfo) =>
-  savedFilterActive.value
-    ? getSavedFilterTrackKey(song)
-    : isMixtapeListView.value && song.mixtapeItemId
-      ? song.mixtapeItemId
-      : song.setItemId || song.filePath
-const resolveSelectedFilePaths = (keys?: string[]) => {
-  const selectedKeys = keys ?? songsAreaState.selectedSongFilePath
-  if (!isMixtapeListView.value && !isSetListView.value && !savedFilterActive.value)
-    return selectedKeys
-  const map = new Map<string, string>()
-  for (const item of songsAreaState.songInfoArr) {
-    if (item.mixtapeItemId) {
-      map.set(item.mixtapeItemId, item.filePath)
-    }
-    if (item.setItemId) {
-      map.set(item.setItemId, item.filePath)
-    }
-  }
-  return selectedKeys
-    .map((key) => map.get(key) || key)
-    .filter((p) => typeof p === 'string' && p.length > 0)
-}
-const songListRootDir = computed(() =>
-  songsAreaState.songListUUID === RECORDING_LIBRARY_UUID
-    ? 'library/RecordingLibrary'
-    : isMixtapeListView.value
-      ? ''
-      : libraryUtils.findDirPathByUuid(songsAreaState.songListUUID) || ''
-)
+const { isMixtapeListView, isSetListView, getRowKey, resolveSelectedFilePaths, songListRootDir } =
+  useSongsAreaRowKeys(songsAreaState, savedFilterActive)
 // 使用 shallowRef 承载原始列表，避免不必要的深层响应式开销
 const originalSongInfoArr = shallowRef<ISongInfo[]>([])
 
@@ -432,6 +400,7 @@ const {
 let songsListGuideWaitToken = 0
 const {
   trackNumberMutationPending,
+  hasActiveTrackFilters,
   canReorderPlaylistTracks,
   canRenumberPlaylistTracks,
   handlePlaylistReorder,
@@ -860,6 +829,22 @@ const { deckLocateTargets, locateDeckSong } = useSongsAreaDeckLocate({
   focusSong
 })
 
+const { flowSongs, selectFlowSong, activateFlowSong } = useSetPlaylistFlow({
+  enabled: () =>
+    isSetListView.value &&
+    !savedFilterActive.value &&
+    viewState.value === 'list' &&
+    lastAppliedSongListUUID.value === songsAreaState.songListUUID,
+  runtime,
+  songsAreaState,
+  activatePaneIfNeeded,
+  cancelPendingRepeatSingleClickDeselect,
+  cancelPendingShiftSelect,
+  scrollToIndexIfNeeded,
+  flash: triggerGlobalSearchFlash,
+  songDblClick
+})
+
 async function onMoveSongsDialogConfirmed(targetSongListUuid: string) {
   await handleMoveSongsConfirm(targetSongListUuid)
 }
@@ -879,6 +864,7 @@ const { hasClearableFilter, shouldShowEmptyState, emptyTitleText, emptyHintText 
     data-user-guide-target="songs-list"
     :class="{
       'has-import-batch': !!imports.active.value,
+      'has-playlist-flow': flowSongs.length > 0,
       'is-drop-target': paneDropHover,
       'is-drop-target-external': paneDropHoverMode === 'external'
     }"
@@ -891,6 +877,15 @@ const { hasClearableFilter, shouldShowEmptyState, emptyTitleText, emptyHintText 
     <RecentImports
       :model="imports"
       :ready="lastAppliedSongListUUID === songsAreaState.songListUUID"
+    />
+    <PlaylistFlow
+      v-if="flowSongs.length"
+      :songs="flowSongs"
+      :selected-ids="songsAreaState.selectedSongFilePath"
+      :playing-ids="playingSongFilePathsForRows"
+      :filtered="hasActiveTrackFilters"
+      @select="selectFlowSong"
+      @activate="activateFlowSong"
     />
     <Transition name="songs-area-switch" mode="out-in">
       <div v-if="viewState === 'welcome'" key="welcome" class="unselectable welcomeContainer">
@@ -1063,9 +1058,9 @@ const { hasClearableFilter, shouldShowEmptyState, emptyTitleText, emptyHintText 
 
     <ColumnHeaderContextMenu
       v-model="colRightClickMenuShow"
+      v-model:independent-settings="independentSettings"
       :target-event="triggeringColContextEvent"
       :columns="columnData"
-      v-model:independent-settings="independentSettings"
       :settings-hint-key="independentSettingsHint"
       :reset-settings-label-key="
         savedFilterActive

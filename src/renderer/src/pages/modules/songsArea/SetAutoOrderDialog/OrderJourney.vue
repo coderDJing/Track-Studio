@@ -3,101 +3,54 @@ import { computed } from 'vue'
 import { getSetAutoOrderEnergy, type SetAutoOrderSong } from '@shared/setAutoOrder'
 import { t } from '@renderer/utils/translate'
 
-const props = defineProps<{ preview: { song: SetAutoOrderSong }[]; index: number }>()
+const props = defineProps<{ preview: { song: SetAutoOrderSong }[]; disabled: boolean }>()
 const emit = defineEmits<{ locate: [index: number] }>()
-const curve = computed(() => {
-  const values = props.preview.map(({ song }) => ({
-    energy: getSetAutoOrderEnergy(song),
-    version: song.energyAlgorithmVersion
-  }))
-  const counts = new Map<number, number>()
-  for (const { energy, version } of values)
-    if (energy !== undefined && version) counts.set(version, (counts.get(version) ?? 0) + 1)
-  const version = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0]
-  let min = Infinity,
-    max = -Infinity,
-    peak = 0,
-    line = '',
-    gap = true,
-    points = ''
-  const width = Math.max(1, values.length - 1)
-  values.forEach(({ version: v, energy }, i) => {
-    if (energy === undefined || version !== v) {
-      gap = true
+// PlaylistFlow handles the full curve. Keep one-click peak location for the dominant energy version.
+const range = computed(() => {
+  const versions = new Map<number, { low: number; high: number; peak: number; count: number }>()
+  props.preview.forEach(({ song }, index) => {
+    const energy = getSetAutoOrderEnergy(song)
+    const version = song.energyAlgorithmVersion
+    if (energy === undefined || !version) return
+    const entry = versions.get(version)
+    if (!entry) {
+      versions.set(version, { low: energy, high: energy, peak: index + 1, count: 1 })
       return
     }
-    min = Math.min(min, energy)
-    if (energy > max) {
-      max = energy
-      peak = i + 1
+    entry.count++
+    entry.low = Math.min(energy, entry.low)
+    if (energy > entry.high) {
+      entry.high = energy
+      entry.peak = index + 1
     }
-    const x = (500 * i) / width,
-      y = 34 - 0.32 * energy
-    line += (gap ? 'M' : 'L') + x + ' ' + y
-    if (values.length < 100 || gap) points += 'M' + x + ' ' + y + 'h0.1'
-    gap = false
   })
-  return { line, points, min, max, peak, x: (500 * props.index) / width }
+  return [...versions.values()].sort((a, b) => b.count - a.count)[0]
 })
-function locate(e: MouseEvent) {
-  const svg = (e.currentTarget as HTMLElement).querySelector('svg')
-  if (!svg) return
-  const rect = svg.getBoundingClientRect()
-  emit(
-    'locate',
-    e.detail && rect.width > 0 && svg.contains(e.target as Node)
-      ? Math.round(
-          Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) *
-            (props.preview.length - 1)
-        )
-      : curve.value.peak - 1
-  )
-}
 </script>
+
 <template>
-  <button v-if="curve.peak" type="button" class="journey" @click="locate">
-    <svg viewBox="0 0 500 36" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 18H500" stroke="var(--border)" stroke-dasharray="3 4" />
-      <path
-        :d="curve.line"
-        fill="none"
-        stroke="var(--accent)"
-        stroke-width="1.8"
-        vector-effect="non-scaling-stroke"
-      />
-      <path
-        :d="curve.points"
-        stroke="var(--accent)"
-        stroke-width="4"
-        stroke-linecap="round"
-        vector-effect="non-scaling-stroke"
-      />
-      <path :d="'M' + curve.x + ' 0v36'" stroke="currentColor" />
-    </svg>
-    <span>{{
-      t('playlist.orderRange', { low: curve.min, high: curve.max, peak: curve.peak })
-    }}</span>
+  <button
+    v-if="range"
+    type="button"
+    class="journey"
+    :disabled="disabled"
+    @click="emit('locate', range.peak - 1)"
+  >
+    {{ t('playlist.orderRange', range) }}
   </button>
 </template>
+
 <style scoped>
 .journey {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  min-width: 110px;
-  gap: 10px;
-  color: var(--text);
+  margin-right: auto;
+  color: var(--accent-text);
   font-size: 12px;
   border: 0;
   background: transparent;
   cursor: pointer;
-  text-align: start;
 }
-.journey svg {
-  flex: 1;
-  width: 0;
-  height: 36px;
-  overflow: visible;
+.journey:enabled:hover {
+  text-decoration: underline;
 }
 .journey:focus-visible {
   outline: 1px solid var(--accent);
