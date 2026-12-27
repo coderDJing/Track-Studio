@@ -33,6 +33,7 @@ export default defineConfig({
             '**/IcloudLibraryPanel.spec.ts',
             '**/PioneerRecordings.spec.ts',
             '**/UsbCleanupDialog.spec.ts',
+            '**/Compatibility*.spec.ts',
             '**/usbCleanupMedia.spec.ts',
             '**/BottomInfoAreaTotalRow.i18n.spec.ts',
             '**/useWaveformPreviewPlayer.icloud.spec.ts'
@@ -62,6 +63,7 @@ export default defineConfig({
             '**/IcloudLibraryPanel.spec.ts',
             '**/PioneerRecordings.spec.ts',
             '**/UsbCleanupDialog.spec.ts',
+            '**/Compatibility*.spec.ts',
             '**/usbCleanupMedia.spec.ts',
             '**/BottomInfoAreaTotalRow.i18n.spec.ts',
             '**/useWaveformPreviewPlayer.icloud.spec.ts'

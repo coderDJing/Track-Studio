@@ -34,6 +34,9 @@ const props = defineProps<{
   hasPrevious: boolean
   hasNext: boolean
   disabled?: boolean
+  /** Compatibility scans do not own a cleanup scan's duration probe. */
+  skipDurationProbe?: boolean
+  hideSkipButtons?: boolean
 }>()
 const emit = defineEmits<{ previous: []; next: [] }>()
 const playing = ref(false)
@@ -72,6 +75,9 @@ const controls = computed(() => [
     run: () => emit('next')
   }
 ])
+const visibleControls = computed(() =>
+  props.hideSkipButtons ? controls.value.filter((item) => item.name === 'toggle') : controls.value
+)
 
 function setVolume(value: number) {
   volume.value = writeWindowVolume(MAIN_WINDOW_VOLUME_STORAGE_KEY, value)
@@ -148,7 +154,13 @@ watch(
     stop()
     failed.value = false
     duration.value = props.track?.durationSec ?? 0
-    if (!duration.value && props.track && !props.disabled && props.runId) {
+    if (
+      !props.skipDurationProbe &&
+      !duration.value &&
+      props.track &&
+      !props.disabled &&
+      props.runId
+    ) {
       cleanup(
         subscribeCleanupWaveform(
           { ...cleanupSource(props.drive, props.runId), id: props.track.id },
@@ -174,7 +186,7 @@ defineExpose({ play, toggle, stop })
 <template>
   <section class="cleanup-player">
     <BubbleBoxTrigger
-      v-for="action in controls"
+      v-for="action in visibleControls"
       :key="action.name"
       tag="button"
       wrapper-tag="span"

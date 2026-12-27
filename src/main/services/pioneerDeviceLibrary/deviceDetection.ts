@@ -720,6 +720,15 @@ async function ejectLinuxRemovableDrive(rootPath: string): Promise<PioneerDriveE
   return createDriveEjectSuccess(normalizedRoot)
 }
 
+/** A compatibility check must not create or hide identity markers on the drive. */
+export async function readPioneerVolumeFormat(rootPath: string): Promise<string> {
+  const normalizedRoot = normalizeDriveRoot(rootPath)
+  const listed = await listPlatformRemovableDrives()
+  return (
+    listed.rows.find((row) => normalizeDriveRoot(row.path) === normalizedRoot)?.fileSystem ?? ''
+  )
+}
+
 /** Write preflight must not create/hide identity markers while enumerating volumes. */
 export async function isPioneerUsbWriteRoot(rootPath: string): Promise<boolean> {
   if (process.platform !== 'win32' && process.platform !== 'darwin') return false

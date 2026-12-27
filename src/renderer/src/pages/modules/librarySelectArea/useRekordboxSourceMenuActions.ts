@@ -17,6 +17,7 @@ import {
 } from '@shared/djLibraryCollection'
 import { openUsbSync } from './openUsbSync'
 import { openUsbCleanup } from './usbCleanup/openUsbCleanup'
+import { openCompatibility } from './usbCompatibility/openCompatibility'
 import {
   buildSourceBusyMenuItem,
   clearPioneerDriveFrkbAnalysis,
@@ -198,6 +199,11 @@ export function useRekordboxSourceMenuActions(params: UseRekordboxSourceMenuActi
     if (result.menuName === 'pioneerUsb.manage') return openUsbSync(item, refreshPioneerDriveIcons)
     if (result.menuName === 'usbCleanup.title')
       return openUsbCleanup(item, refreshPioneerDriveIcons)
+    if (result.menuName === 'usbCompatibility.title' && item.libraryType !== 'engineLibrary')
+      return openCompatibility(
+        { rootPath: item.path, usbUuid: item.usbUuid ?? '', libraryType: item.libraryType },
+        item.tooltip
+      )
     if (result.menuName === 'pioneer.viewHistory') {
       await openPioneerDriveHistory(runtime, item, () => loadPioneerDriveTreeForMenu(item))
       return

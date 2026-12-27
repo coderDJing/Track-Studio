@@ -1,5 +1,6 @@
 import { registerUsbOrderHandlers } from './usbOrderHandlers'
 import { registerUsbCleanupHandlers } from './usbCleanupHandlers'
+import { registerUsbCompatibilityHandlers } from './usbCompatibilityHandlers'
 import { resolveDeviceWaveformStyle } from '../services/pioneerDeviceLibrary/waveformStyle'
 import { onSenderDestroyed } from './senderLifecycle'
 import path from 'node:path'
@@ -116,6 +117,7 @@ function trackUsbWrite<T>(
 export function registerPioneerDeviceLibraryHandlers() {
   registerUsbOrderHandlers()
   registerUsbCleanupHandlers()
+  registerUsbCompatibilityHandlers()
   ipcMain.handle(
     'pioneer-device-library:list-recordings',
     async (_, source: PioneerRecordingSource) => {

@@ -5,6 +5,8 @@ import { openDjPlaylist } from '@renderer/utils/djPlaylist'
 import emitter from '@renderer/utils/mitt'
 import { useExternalPlaylistContextMenu } from '@renderer/composables/externalLibrary/useExternalPlaylistContextMenu'
 import { findNodeById } from '@renderer/composables/rekordboxDesktop/useRekordboxTreeUtils'
+import { openCompatibility } from '../librarySelectArea/usbCompatibility/openCompatibility'
+import type { CatalogSource } from '@shared/usbCompatibilityCatalog'
 
 export function usePioneerPlaylistPaneNavigation(params: {
   runtime: ReturnType<typeof useRuntimeStore>
@@ -19,17 +21,42 @@ export function usePioneerPlaylistPaneNavigation(params: {
   const showNodeContextMenu: typeof showSourceMenu = async (nodeId, args) => {
     const sourceKey = runtime.pioneerDeviceLibrary.selectedSourceKey
     const node = findNodeById(params.treeNodes.value, nodeId)
+    const source = runtime.pioneerDeviceLibrary
+    const kind = source.selectedLibraryType
+    const check: CatalogSource | undefined =
+      node &&
+      node.id > 0 &&
+      !node.isFolder &&
+      !node.isHistory &&
+      !node.isAllTracks &&
+      !node.isPlayHistory &&
+      !node.isPlayHistoryNotice &&
+      !node.isSmartPlaylist &&
+      source.selectedSourceKind === 'usb' &&
+      (kind === 'deviceLibrary' || kind === 'oneLibrary')
+        ? {
+            rootPath: source.selectedSourceRootPath,
+            usbUuid: source.usbUuid ?? '',
+            libraryType: kind,
+            playlistId: node.id
+          }
+        : undefined
     const result = await showSourceMenu(nodeId, {
       ...args,
       menuArr:
         node && !node.isPlayHistoryNotice
           ? [
               [{ menuName: 'playlist.showInLeftPane' }, { menuName: 'playlist.showInRightPane' }],
+              ...(check ? [[{ menuName: 'usbCompatibility.title' as const }]] : []),
               ...args.menuArr
             ]
           : args.menuArr
     })
     if (sourceKey !== runtime.pioneerDeviceLibrary.selectedSourceKey) return 'cancel'
+    if (result !== 'cancel' && result.menuName === 'usbCompatibility.title' && check && node) {
+      await openCompatibility(check, source.selectedSourceName + ' / ' + node.name)
+      return 'cancel'
+    }
     if (
       result !== 'cancel' &&
       (result.menuName === 'playlist.showInLeftPane' ||

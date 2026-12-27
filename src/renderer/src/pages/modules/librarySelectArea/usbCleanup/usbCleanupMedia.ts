@@ -20,7 +20,10 @@ export function cleanupSource(drive: CleanupDrive, runId: string): UsbCleanupReq
   return { rootPath: drive.path, usbUuid: drive.usbUuid ?? '', runId }
 }
 
-export function cleanupAudioPath(drive: CleanupDrive, track: UsbCleanupItem) {
+export function cleanupAudioPath(
+  drive: Pick<CleanupDrive, 'path'>,
+  track: Pick<UsbCleanupItem, 'path'>
+) {
   const separator = drive.path.includes('\\') ? '\\' : '/'
   return drive.path.replace(/[\\/]+$/, '') + separator + track.path.replaceAll('/', separator)
 }

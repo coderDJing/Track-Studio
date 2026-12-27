@@ -43,7 +43,13 @@ export function showPioneerDriveContextMenu(
     menuArr: [
       ...(drive.libraryType === 'engineLibrary'
         ? []
-        : [[syncItem, buildSourceBusyMenuItem('usbCleanup.title', sourceBusy, readingReason)]]),
+        : [
+            [
+              syncItem,
+              buildSourceBusyMenuItem('usbCleanup.title', sourceBusy, readingReason),
+              buildSourceBusyMenuItem('usbCompatibility.title', sourceBusy, readingReason)
+            ]
+          ]),
       [buildSourceBusyMenuItem('pioneer.viewHistory', sourceBusy, readingReason)],
       [importArtistsItem],
       [buildSourceBusyMenuItem('similarTracks.menu', sourceBusy, readingReason)],
