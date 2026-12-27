@@ -3,6 +3,7 @@ const screens = {
   mix: 'mixtapeScreenshot',
   energy: 'screens/energy',
   order: 'screens/order',
+  bridge: 'screens/bridge',
   stem: 'screens/stem',
   dedup: 'screens/dedup',
   usb: 'screens/usb',

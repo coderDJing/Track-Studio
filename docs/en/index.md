@@ -2,7 +2,7 @@
 layout: false
 title: Track Studio – DJ Library Management & Mixing
 titleTemplate: false
-description: Try transitions on two decks, then arrange the full mix in Mixtape Studio. Compare track energy and auto-order a DJ set. Track Studio works with rekordbox, Engine DJ, Serato and Traktor on Windows and macOS.
+description: Compare track energy, auto-order a DJ set and find bridge tracks between must-plays. Try transitions on two decks and refine them in Mixtape Studio. Works with rekordbox, Engine DJ, Serato and Traktor on Windows and macOS.
 lastUpdated: false
 ---
 

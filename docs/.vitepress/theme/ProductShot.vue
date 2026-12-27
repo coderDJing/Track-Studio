@@ -139,8 +139,9 @@ html:not(.dark) .product-shot .dark-only {
 .shot-energy img {
   aspect-ratio: 1312 / 1050;
 }
-.shot-order img {
-  aspect-ratio: 1640 / 838;
+.shot-order img,
+.shot-bridge img {
+  aspect-ratio: 1640 / 1012;
 }
 .shot-stem img {
   aspect-ratio: 780 / 566;

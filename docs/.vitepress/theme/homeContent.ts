@@ -32,11 +32,20 @@ export const zhHome = {
     label: '自动排歌',
     title: '让整场 SET 逐渐升温',
     body: '选「渐强」和「速度与能量优先」，看看这三首歌怎么接。从《I Want Your Soul》排到《Low Rider》，速度只快了 1 BPM，持续推动力从 77 升到 84，再到 92。',
-    lock: '有几首歌已经试混得很顺？锁成一组，自动排歌时就会一起移动，组内顺序不变。压轴曲也能单独锁定。',
+    lock: '想从《I Want Your Soul》开场？勾选「锁定开场曲」。压轴曲也能单独锁定。已经试混好的几首歌可以锁成一组，排歌时一起移动。',
     modes: ['平稳', '渐强', '渐弱', '冲顶', '波浪'],
     alt: '自动排歌的渐强预览，三首曲目按持续推动力 77、84、92 排列，速度从 128 到 129 BPM',
     more: '查看 SET 编排方法',
     anchor: 'set-编排与演出前检查'
+  },
+  bridge: {
+    label: '智能搭桥',
+    title: '两首必放曲怎么接？',
+    body: '《Night Signal》是 122 BPM，《First Light》是 130 BPM。选中这两首歌，用「智能搭桥」从当前 SET 或精选库里找一首过桥曲。',
+    preview:
+      '这次挑出的是 126 BPM 的《Neon Lines》。有备选时，点双箭头就能换一首。确认应用后，新歌才会加入 SET。',
+    more: '了解智能搭桥',
+    alt: '智能搭桥预览，在两首必放曲之间插入精选库里的 Neon Lines，速度从 122 经 126 升至 130 BPM'
   },
   library: {
     title: '把散在各处的歌攒成一场',
@@ -96,7 +105,7 @@ export const zhHome = {
   },
   drives: {
     title: '带上 U 盘，也带回昨晚的现场',
-    body: '在 rekordbox 和 Engine DJ 演出盘上预听曲目、调整曲序，修改 Cue、Loop 和拍格。回到电脑，还能从演出历史找回临时换过的歌。',
+    body: '在 rekordbox 和 Engine DJ 演出盘上试听、调整曲序，修改 Cue、Loop 和拍格。想把一整张 rekordbox U 盘歌单带回电脑？用它新建 SET，或追加到已有的 SET。',
     more: '从 rekordbox U 盘导入歌单',
     alt: '演出盘上的曲目列表，显示预览波形、曲名、艺人、BPM 和调性',
     libraries: '接着用熟悉的 DJ 曲库'
@@ -151,11 +160,20 @@ export const enHome: typeof zhHome = {
     label: 'Auto-order tracks',
     title: 'Build up the room',
     body: 'Open with I Want Your Soul. Choose Build and prioritize BPM and energy. Three tracks in, the tempo has climbed just 1 BPM while the driving score goes from 77 to 84 to 92.',
-    lock: 'Got a blend you love? Lock those tracks together so they move as a pair. You can pin your closing track, too.',
+    lock: 'Choose Lock opener to keep that first track in place. You can pin the closer too. If a run of tracks already works, lock them together so they move as a block.',
     modes: ['Steady', 'Build', 'Wind down', 'Peak', 'Wave'],
     alt: 'Auto-order preview with three tracks moving from 128 to 129 BPM and driving scores of 77, 84 and 92',
     more: 'Explore SET planning',
     anchor: 'set-planning-and-pre-gig-checks'
+  },
+  bridge: {
+    label: 'Bridge tracks',
+    title: 'What goes between two must-plays?',
+    body: 'Night Signal plays at 122 BPM and First Light at 130. Select both and click Bridge tracks to search this SET or your Curated library.',
+    preview:
+      'At 126 BPM, Neon Lines lands halfway between them. Use the double arrow to try another match. New tracks join your SET only when you apply the order.',
+    more: 'Find a bridge track',
+    alt: 'Bridge preview with Neon Lines at 126 BPM between two must-plays at 122 and 130 BPM'
   },
   library: {
     title: 'Pull a set together',
@@ -216,7 +234,7 @@ export const enHome: typeof zhHome = {
   },
   drives: {
     title: 'Bring last night back on USB',
-    body: 'Preview tracks, change the running order and edit cues, loops and grids on rekordbox and Engine DJ drives. Back home, find the tracks you played on the fly.',
+    body: 'Audition tracks, reorder playlists and edit cues, loops and grids on rekordbox and Engine DJ drives. Back home, turn a rekordbox USB playlist into a new SET or add it to one you’re already planning.',
     more: 'Import a rekordbox USB playlist',
     alt: 'USB library track list with waveform previews, titles, artists, BPM and keys',
     libraries: 'Keep working in your DJ library'

@@ -167,6 +167,9 @@ html:not(.dark) .site-tools :is(.vpi-sun, .to-light) {
 #order {
   grid-template-columns: 56% 38%;
   padding-top: clamp(50px, 5.5vw, 84px);
+}
+#bridge {
+  padding-top: 0;
   padding-bottom: clamp(85px, 10vw, 144px);
 }
 .plan {
@@ -433,7 +436,8 @@ html:not(.dark) .site-tools :is(.vpi-sun, .to-light) {
     gap: 32px;
     padding-block: 50px;
   }
-  #order {
+  #order,
+  #bridge {
     padding-block: 18px 74px;
   }
   .plan {

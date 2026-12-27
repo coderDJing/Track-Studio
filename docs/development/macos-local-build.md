@@ -29,15 +29,17 @@ pnpm install
 pnpm run dev
 ```
 
-`pnpm run dev` 不是直接起 Electron，而是先跑 `scripts/run-frkb-dev.mjs` 的四段预检，
-任一段失败就退出，不会出现「界面起来了但分析功能全是坏的」这种半可用状态：
+`pnpm run dev` 会先运行 `scripts/run-frkb-dev.mjs`。脚本按以下顺序预检，任一步失败都会停止启动。
 
-1. `ensure-rust-package-native.mjs --mode dev` —— 缺产物时编译 `rust_package`
-2. `ensure-bundled-media-tools.mjs --mode dev` —— 准备随包 ffmpeg / ffprobe
-3. `ensure-rekordbox-desktop-runtime.mjs` —— 准备 Rekordbox 读写用的 Python 运行时
-4. `ensure-demucs-runtime.mjs --dev` —— 准备 Demucs / Beat This 分析运行时与模型
+1. `ensure-icloud-native.mjs` 准备 iCloud 原生模块。
+2. `ensure-vst-host.mjs` 准备 VST3 插件宿主。
+3. `ensure-rust-package-native.mjs --mode dev` 检查 Rust 原生模块，必要时准备 FFmpeg 静态库并编译。
+4. `ensure-bundled-media-tools.mjs --mode dev` 准备随包 ffmpeg 和 ffprobe。
+5. `ensure-rekordbox-desktop-runtime.mjs` 准备 rekordbox 读写用的 Python 运行时。
+6. `ensure-demucs-runtime.mjs --dev` 准备 Demucs 和 Beat This 分析运行时与模型。
+7. `electron-builder install-app-deps` 为当前 Electron 版本准备原生依赖。
 
-只想验证预检、不真正启动窗口：
+可单独运行预检，成功后直接退出，不打开应用窗口。
 
 ```bash
 node scripts/run-frkb-dev.mjs --preflight-only

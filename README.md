@@ -3,7 +3,7 @@
   <h1>Track Studio</h1>
   <p>Organize real audio files. Preview, analyze, and prepare music in one desktop workspace.</p>
   <p><a href="./README.md">English</a> · <a href="./readme/README_CN.md">简体中文</a></p>
-  <p><a href="https://github.com/coderDJing/Track-Studio/releases/latest">Download</a> · <a href="https://coderDJing.github.io/Track-Studio/">Website</a> · <a href="./docs/en/features.md">All features</a></p>
+  <p><a href="https://github.com/coderDJing/Track-Studio/releases/latest">Download</a> · <a href="https://coderdjing.github.io/Track-Studio/en/">Website</a> · <a href="https://coderdjing.github.io/Track-Studio/en/features">All features</a></p>
 </div>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <sub>Main workspace: dual-deck Beat Sync with outer phrase rails and Hot Cues above the library table with waveform previews, My Tags, and analysis locks.</sub>
 </p>
 
-Track Studio helps DJs and music collectors organize large collections without losing track of the files on disk. Library and playlist changes follow the real audio files, so the result remains usable outside the app.
+Track Studio helps DJs and collectors organize audio files on disk, so the folders stay usable outside the app. Pick the tracks you want to play, find a bridge between them and try the transitions on two decks.
 
 <p align="center">
   <picture>
@@ -28,7 +28,7 @@ Track Studio helps DJs and music collectors organize large collections without l
 
 ## Download
 
-Get the latest [Windows and macOS installers](https://github.com/coderDJing/Track-Studio/releases/latest), or visit the [website](https://coderDJing.github.io/Track-Studio/).
+Get the latest [Windows and macOS installers](https://github.com/coderDJing/Track-Studio/releases/latest), or visit the [website](https://coderdjing.github.io/Track-Studio/en/).
 
 - **Windows:** 10 or later (x64). The installer upgrades an existing installation in place.
 - **macOS:** 12 or later, signed with a Developer ID certificate and notarized by Apple. Intel Mac support is planned through summer 2027.
@@ -40,21 +40,26 @@ Already using FRKB? Track Studio keeps the same installation, settings, and musi
 
 ## What You Can Do
 
-- **Organize real files:** Build Filter, Curated, and SET playlists; stage tracks across libraries in the Crate; build smart playlists with AND/OR rule groups, negation, and relative dates; group tracks with My Tags; move or merge libraries; and restore deleted tracks from the recycle bin (even when the original playlist was renamed or moved, or to another target playlist).
-- **Plan and check SETs:** Paste a tracklist to match local files, import rekordbox USB playlists, auto-order with locked blocks, run full-decode pre-gig checks, locate every SET containing a track, and share offline `.frkbset` packages or numbered folders with M3U8 playlists.
-- **Deduplicate, analyze, and tag:** Match duplicates by audio content, analyze BPM, beat grids, key, psychoacoustic energy, and DJ sections, lock finished analysis, inspect suspected fake lossless/high-bitrate files, and run Collection Health checks (including duplicate cue merging, genre-spelling cleanup, and cover previews). Fill metadata and artwork via AcoustID, MusicBrainz, Discogs, or filenames.
+- **Organize real files** in Filter and Curated playlists. Collect tracks across libraries in the Crate and group them with My Tags. Smart playlists show match counts and support AND/OR groups, negation and relative dates. Move or merge libraries, and restore files from the recycle bin to the original playlist or another destination.
+- **Plan a SET** by pasting a tracklist to match local files or importing a rekordbox USB playlist into a new or existing SET. Lock the opener, closer or a run of tracks, then auto-order the rest. Use [Bridge tracks](https://coderdjing.github.io/Track-Studio/en/features#set-bridge) to find transitions between must-plays in the SET or your Curated library.
+- **Keep cues separate** for each entry, even when the same track appears twice. Choose which tracks inherit Hot Cues, Memory Cues and loops. Find every SET that uses a track and remove duplicate entries without deleting the original audio.
+- **Check the SET before a gig** by decoding each file end to end. Share an offline `.frkbset` package or a folder of numbered tracks with an M3U8 playlist.
+- **Analyze tempo, key, energy and song sections.** Try the experimental Dynamic beat grid for tracks that change tempo. Review flagged beats before syncing or exporting, then lock your analysis. Choose smoother playback or faster batch processing while you work.
+- **Clean up your library.** Match duplicates by audio content and check for suspected fake lossless or high-bitrate files. Use Collection Health to merge cues, standardize genre names and preview artwork. Fill missing tags and covers via AcoustID, MusicBrainz, Discogs or filenames.
 - **Repair BPM drift:** Analyze selected local tracks and correct drifting audio to a chosen steady BPM. Save a new version or overwrite the original after verification.
 - **Pull in NetEase Cloud Music and QQ Music:** Sign in via QR code inside the app to browse liked tracks, your own and saved playlists, and saved albums. Audition streams, download locally (up to master on NetEase or best available/FLAC on QQ Music), manage playlists and downloads, and copy into Filter, Curated, SET, or Mixtape with fingerprint matching to skip duplicates.
 - **Browse iCloud Drive (macOS):** Browse and audition audio files in iCloud Drive, copy tracks between iCloud Drive and your local library, and remove local downloads to free space.
 - **Choose compatible tracks:** Filter with a Camelot key wheel, match the current Master deck's key, and use Find Next Track in dual-deck mode with overview-waveform auditioning. Keep sorting, columns, and filters per playlist, and check the total duration of selected tracks.
 - **Listen and edit:** Browse RGB waveforms with outer phrase rails, audition two decks side by side with default Beat Sync, `-6 LUFS` R128 auto-gain, and `±12` semitone pitch shift, record mixes to WAV, and edit single-track audio (including saving pitch shifts and shifting all cues and loops together).
-- **Work with DJ libraries and USB drives:** Browse and edit Rekordbox desktop and USB, Engine DJ desktop and USB, Serato, and Traktor libraries. On Rekordbox USB, merge/sync Device Library and OneLibrary with conflict review, browse and import `PIONEER REC` recordings, and follow the drive's waveform style. Re-analyze tracks on Rekordbox and Engine DJ USB drives into `.frkb/analysis/` and write beat grids, key, and comment tag blocks back to the device; browse performance history and import direct USB sessions into SETs.
+- **Work with DJ libraries and USB drives** from rekordbox and Engine DJ, plus Serato and Traktor libraries. Click a folder name to see tracks from all its playlists and subfolders. On rekordbox USB, merge/sync Device Library and OneLibrary with conflict review, browse and import `PIONEER REC` recordings, and follow the drive's waveform style. Re-analyze tracks on Rekordbox and Engine DJ USB drives into `.frkb/analysis/` and write beat grids, key, and comment tag blocks back to the device. Browse performance history and import direct USB sessions into SETs.
 - **Sync across devices:** Sync both the Curated library and the SET library (including folder trees, audio, analysis, per-slot Hot Cues, locked blocks, and analysis locks) along with fingerprints and curated artists.
 - **Build mixes in Mixtape Studio:** Arrange sets across two main deck lanes plus up to 10 sample lanes and a voiceover/input lane, with timeline, tracklist, and cover-carousel views. Use Harmonize ordering, 19 transition presets, clash/gap/health checks, 53 built-in DJ FX, a stereo VST3 rack (Windows and macOS), master bus loudness targets (`−7.5` to `−16 LUFS`), and built-in transition SFX. Export WAV, FLAC, MP3, 1080p MP4 video, seamless per-track slices, Deck/4-stem buses, `.frkbmix` portable archives, and DAW/DJ sets (Ableton Live `.als`, Rekordbox XML, Engine DJ, Traktor NML, VirtualDJ XML, Serato Crate, M3U8, CUE, CSV, and chapters). Separate single tracks into 4 stems (vocals, drums, bass, other) via Demucs and export WAV.
 
-See the [complete feature guide](./docs/en/features.md) for workflows, supported formats, and the full capability list.
+See the [illustrated feature guide](https://coderdjing.github.io/Track-Studio/en/features) for workflows and supported formats.
 
 ## Development
+
+On macOS, install Homebrew FFmpeg (`brew install ffmpeg`) before the first build. See the [macOS setup guide (Chinese)](./docs/development/macos-local-build.md) for prerequisites and troubleshooting.
 
 ```bash
 pnpm install
@@ -63,12 +68,10 @@ pnpm run build:win # Windows
 pnpm run build:mac # macOS
 ```
 
-To build the Rust native module separately:
+To prepare the Rust module separately, run the release build check from the repository root. It sets up the native dependencies and compiles the module when needed.
 
 ```bash
-pnpm add -g @napi-rs/cli
-cd rust_package
-napi build --platform --release
+pnpm run rust-package:ensure:package
 ```
 
 ## Project and Contribution

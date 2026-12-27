@@ -206,6 +206,19 @@ const flows = [
         </div>
       </section>
 
+      <section class="site-width spotlight" id="bridge">
+        <div class="story">
+          <span class="kicker">{{ t.bridge.label }}</span>
+          <h2>{{ t.bridge.title }}</h2>
+          <p>{{ t.bridge.body }}</p>
+          <p>{{ t.bridge.preview }}</p>
+          <a class="more" :href="features('set-bridge')"
+            >{{ t.bridge.more }} <span aria-hidden="true">→</span></a
+          >
+        </div>
+        <ProductShot kind="bridge" :alt="t.bridge.alt" />
+      </section>
+
       <div class="site-width highlights" id="library">
         <section>
           <ProductShot kind="library" detail="tags" :alt="t.library.alt" />
