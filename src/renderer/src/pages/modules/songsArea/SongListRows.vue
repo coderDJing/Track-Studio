@@ -137,6 +137,7 @@ const props = defineProps({
   allowContextMenuWhenReadOnly: { type: Boolean, default: false },
   allowDblclickWhenReadOnly: { type: Boolean, default: false },
   allowWaveformPreviewWhenReadOnly: { type: Boolean, default: false },
+  isolateWaveformPreview: { type: Boolean, default: false },
   disableTrackAttributeEdit: { type: Boolean, default: false },
   reorderMode: {
     type: String as PropType<'none' | 'mixtape' | 'playlist'>,
@@ -677,6 +678,7 @@ const importBadgeColumn = computed(() =>
                     :song="item.song"
                     :row-key="getRowKey(item.song)"
                     :width-px="col.width"
+                    :isolate-preview="props.isolateWaveformPreview"
                     :can-preview-waveform="canPreviewWaveform"
                     :is-waveform-preview-active="isWaveformPreviewActive"
                     :handle-waveform-click="handleWaveformClick"

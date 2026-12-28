@@ -11,6 +11,7 @@ const emit = defineEmits<{ stop: [event: MouseEvent] }>()
 const surface = useTemplateRef<HTMLElement>('surface')
 
 const handleStop = (event: MouseEvent) => {
+  event.stopPropagation()
   if (event.detail === 0 && surface.value && surface.value.tabIndex >= 0) {
     surface.value.focus({ preventScroll: true })
   }

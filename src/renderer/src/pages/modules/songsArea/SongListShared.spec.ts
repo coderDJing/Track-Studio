@@ -14,6 +14,8 @@ import Stats from '../BottomInfoAreaTotalRow.vue'
 import { icloudOpen } from '@renderer/utils/icloudLibrary'
 import { icloudListPresentation } from '@renderer/utils/icloudListPresentation'
 import CoverImage from './SongListRows/CoverThumbnailImage.vue'
+import WaveformPreviewSurface from '@renderer/components/WaveformPreviewSurface.vue'
+import WaveformPreviewCell from './SongListRows/WaveformPreviewCell.vue'
 const fixture = vi.hoisted(() => ({
   runtime: {
     songsArea: {
@@ -52,6 +54,70 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
+it('stops audition without sending the button click back to the waveform', () => {
+  const root = new HostNode('root')
+  const stop = vi.fn()
+  const seek = vi.fn()
+  const app = renderer.createApp({
+    render: () =>
+      h(WaveformPreviewSurface, {
+        active: true,
+        playheadStyle: {},
+        onStop: stop,
+        onClick: seek
+      })
+  })
+  app.mount(root)
+  const button = nodes(root).find((node) => node.type === 'button')!
+  const event = new Event('click', { bubbles: true })
+  for (let node: HostNode | null = button; node; node = node.parent) {
+    const click = node.props.onClick as ((e: Event) => void) | undefined
+    click?.(event)
+    if (event.cancelBubble) break
+  }
+  expect(stop).toHaveBeenCalledWith(event)
+  expect(seek).not.toHaveBeenCalled()
+  app.unmount()
+})
+
+it.each([true, false])(
+  'keeps repeated waveform seeks separate from row actions when isolated=%s',
+  (isolatePreview) => {
+    const root = new HostNode('root')
+    const seek = vi.fn()
+    const song = { filePath: 'track.wav' } as ISongInfo
+    const app = renderer.createApp({
+      render: () =>
+        h(WaveformPreviewCell, {
+          song,
+          rowKey: 'track',
+          widthPx: 200,
+          canPreviewWaveform: true,
+          isolatePreview,
+          isWaveformPreviewActive: () => false,
+          handleWaveformClick: seek,
+          handleWaveformStopClick: vi.fn(),
+          handleHotCueClick: vi.fn(),
+          setWaveformCanvasRef: vi.fn(),
+          getWaveformPlaceholderText: () => '',
+          getWaveformPlaceholderTitle: () => '',
+          getWaveformPreviewPlayheadStyle: () => ({})
+        })
+    })
+    app.mount(root)
+    const surface = nodes(root).find((node) => node.props.class === 'cell-waveform')!
+    for (const [index, name] of ['onClick', 'onClick', 'onDblclick'].entries()) {
+      const event = { clientX: 30 + index * 50, stopPropagation: vi.fn() }
+      const handler = surface.props[name] as (e: typeof event) => void
+      handler(event)
+      expect(event.stopPropagation).toHaveBeenCalledTimes(isolatePreview ? 1 : 0)
+      if (name === 'onClick') expect(seek).toHaveBeenLastCalledWith(song, event)
+    }
+    expect(seek).toHaveBeenCalledTimes(2)
+    app.unmount()
+  }
+)
+
 it('uses the actual shared chrome for both title/search/clear, keeping Close only for ordinary panes', async () => {
   for (const closable of [true, false]) {
     const root = new HostNode('root'),

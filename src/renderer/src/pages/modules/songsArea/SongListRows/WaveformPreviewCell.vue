@@ -12,6 +12,7 @@ const props = defineProps<{
   rowKey: string
   widthPx: number
   canPreviewWaveform: boolean
+  isolatePreview?: boolean
   isWaveformPreviewActive: (filePath: string) => boolean
   handleWaveformClick: (song: ISongInfo, event: MouseEvent) => void
   handleWaveformStopClick: (event: MouseEvent) => void
@@ -21,6 +22,15 @@ const props = defineProps<{
   getWaveformPlaceholderTitle: (filePath: string) => string
   getWaveformPreviewPlayheadStyle: (filePath: string) => Record<string, string | undefined>
 }>()
+
+const isolatePreviewClick = (event: MouseEvent) => {
+  if (props.isolatePreview && props.canPreviewWaveform) event.stopPropagation()
+}
+
+const handleClick = (event: MouseEvent) => {
+  isolatePreviewClick(event)
+  if (props.canPreviewWaveform) props.handleWaveformClick(props.song, event)
+}
 
 const placeholderText = computed(() =>
   props.getWaveformPlaceholderText(props.song.filePath, props.song)
@@ -33,7 +43,8 @@ const placeholderTitle = computed(() => props.getWaveformPlaceholderTitle(props.
     :active="props.isWaveformPreviewActive(props.song.filePath)"
     :playhead-style="props.getWaveformPreviewPlayheadStyle(props.song.filePath)"
     :style="{ width: `var(--songs-col-waveformPreview, ${props.widthPx}px)` }"
-    @click="props.canPreviewWaveform && props.handleWaveformClick(props.song, $event)"
+    @click="handleClick"
+    @dblclick="isolatePreviewClick"
     @stop="props.canPreviewWaveform && props.handleWaveformStopClick($event)"
   >
     <canvas

@@ -394,6 +394,7 @@ tbody tr:not(.set-auto-order-hint, .set-order-spacer):active {
   box-shadow: 0 2px 8px var(--border);
 }
 .order-wave :deep(.cell-waveform) {
+  flex-direction: row-reverse;
   height: 28px;
   border: 0;
   padding: 0 3px;

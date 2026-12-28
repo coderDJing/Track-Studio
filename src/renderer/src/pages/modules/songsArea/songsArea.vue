@@ -944,6 +944,7 @@ const { hasClearableFilter, shouldShowEmptyState, emptyTitleText, emptyHintText 
                   :external-scroll-top="externalScrollTop"
                   :external-viewport-height="externalViewportHeight"
                   :song-list-root-dir="songListRootDir"
+                  :isolate-waveform-preview="isSetListView"
                   :enable-order-blocks="isSetListView"
                   :reorder-mode="
                     isMixtapeListView ? 'mixtape' : canReorderPlaylistTracks ? 'playlist' : 'none'
