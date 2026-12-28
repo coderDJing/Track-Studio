@@ -44,8 +44,9 @@ Two tracks can share a tempo and key yet feel very different. Compare **Groove**
 
 <ProductShot kind="energy" alt="Side-by-side energy panel screenshots for Tell Me What You Want and I Want Your Soul, both at 128 BPM" />
 
-- **Try the transition**. In the demo tracks, both drops score 86. Follow *I Want Your Soul* with *Tell Me What You Want* to move from a driving score of 77 to 84 at 128 BPM. Audition the breakdowns and drops to decide where to mix.
-- **Read the scores**. The Track Info & Energy Analysis panel and track list offer 13 scores from the `psychoacoustic-beatgrid-v18` model. Overall Energy and Dancefloor Energy are the defaults. Other fields cover danceability, groove, rhythmic activity, drive, drop impact, breakdown contrast, main section energy, high energy coverage, peak energy, dynamic range and confidence.
+- **Try the transition**. In the demo tracks, both drops score 86. Follow *I Want Your Soul* with *Tell Me What You Want* to move from a v19 Driving Score of 59 to 71 at 128 BPM. Audition the breakdowns and drops to decide where to mix.
+- **Read the scores**. The Track Info & Energy Analysis panel and track list offer 13 scores. Overall Energy and Dancefloor Energy are the defaults. Other fields cover danceability, groove, rhythmic activity, drive, drop impact, breakdown contrast, main section energy, high energy coverage, peak energy, dynamic range and confidence.
+- **Compare versions**. The screenshots show v18 results. The `psychoacoustic-beatgrid-v19` model measures drive by how well adjacent sections sustain their intensity. The impact of the rhythm returning contributes separately to Overall Energy. Existing v18 scores remain available. To update them, select the tracks and check **Energy** in **Re-analyze tracks**. Tempo corrections for energy scoring leave your playback grid intact.
 - **Audition a section**. Jump to INTRO, GROOVE, BUILD, DROP, BREAKDOWN, BRIDGE or OUTRO. On USB tracks without Track Studio analysis, you can still see the original rekordbox phrases when available.
 
 ## SET Planning and Pre-gig Checks

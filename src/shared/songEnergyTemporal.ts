@@ -22,6 +22,9 @@ const MAX_SEGMENT_SECONDS = 16
 const SEGMENT_EDGE_RATIO = 0.08
 const MAX_ADAPTIVE_EDGE_TRIM_RATIO = 0.38
 const HIGH_ENERGY_SCORE_THRESHOLD = 55
+const COVERAGE_START = 54
+const COVERAGE_FULL = 70
+const BOUNDARY_MARGIN = 4
 
 export const clampUnit = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value))
 export const clampEnergyScore = (value: number) => normalizeSongEnergyScore(value) ?? 0
@@ -34,7 +37,7 @@ export const meanNumbers = (values: readonly number[]) =>
 export const sortedFiniteNumbers = (values: readonly number[]) =>
   values.filter(Number.isFinite).sort((left, right) => left - right)
 
-export const percentileOfSortedNumbers = (sorted: readonly number[], ratio: number) => {
+export const percentileOfSortedNumbers = (sorted: ArrayLike<number>, ratio: number) => {
   if (sorted.length === 0) return 0
   return sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor(ratio * sorted.length)))]
 }
@@ -42,11 +45,36 @@ export const percentileOfSortedNumbers = (sorted: readonly number[], ratio: numb
 export const percentileNumber = (values: readonly number[], ratio: number) =>
   percentileOfSortedNumbers(sortedFiniteNumbers(values), ratio)
 
-export const topTailMean = (values: readonly number[], startRatio: number) => {
-  const sorted = sortedFiniteNumbers(values)
-  if (sorted.length === 0) return 0
-  const start = Math.max(0, Math.min(sorted.length - 1, Math.floor(startRatio * sorted.length)))
-  return meanNumbers(sorted.slice(start))
+const meanSortedTail = (sorted: ArrayLike<number>, ratio: number) => {
+  if (!sorted.length) return 0
+  const first = Math.max(0, Math.min(sorted.length - 1, Math.floor(ratio * sorted.length))) || 0
+  let sum = 0
+  for (let i = first; i < sorted.length; i++) sum += sorted[i]
+  return sum / (sorted.length - first)
+}
+
+export const topTailMean = (values: readonly number[], startRatio: number) =>
+  meanSortedTail(sortedFiniteNumbers(values), startRatio)
+
+// Each feature uses the same frame bounds. Reuse one private buffer so sorting a
+// window never reorders the recording or allocates a second copy of the tail.
+export function createEnergyWindowStats(start: number, end: number) {
+  const buffer = new Float64Array(end - start)
+  const order = (source: ArrayLike<number>) => {
+    const limit = Math.min(source.length, end)
+    let count = 0
+    for (let i = start; i < limit; i++) {
+      // Match sliceNumbers followed by sortedFiniteNumbers, including NaN and gaps.
+      const value = Number(source[i]) || 0
+      if (Number.isFinite(value)) buffer[count++] = value
+    }
+    return (count === buffer.length ? buffer : buffer.subarray(0, count)).sort()
+  }
+  return {
+    percentile: (source: ArrayLike<number>, ratio: number) =>
+      percentileOfSortedNumbers(order(source), ratio),
+    topTailMean: (source: ArrayLike<number>, ratio: number) => meanSortedTail(order(source), ratio)
+  }
 }
 
 export const sliceNumbers = (source: ArrayLike<number>, start: number, end: number): number[] => {
@@ -264,22 +292,86 @@ const summarizeSegmentRole = (params: {
   previousScore: number
   lowBoundary: number
   highBoundary: number
+  useV19: boolean
 }): SongEnergyCurveRole => {
   if (params.index < params.coreStart) return 'intro'
   if (params.index >= params.coreEnd) return 'outro'
-  const rise = params.score - params.previousScore
-  const fall = params.previousScore - params.score
-  if (rise >= 10 && params.score >= params.highBoundary) return 'drop'
-  if (fall >= 10 && params.score <= params.lowBoundary) return 'breakdown'
+  // v19 的曲线与计数共用去重后的转折，避免平滑把一次转折提前或重复标注。
+  if (!params.useV19) {
+    const rise = params.score - params.previousScore
+    const fall = params.previousScore - params.score
+    if (rise >= 10 && params.score >= params.highBoundary) return 'drop'
+    if (fall >= 10 && params.score <= params.lowBoundary) return 'breakdown'
+  }
   if (params.score >= params.highBoundary) return 'high'
   if (params.score <= params.lowBoundary) return 'build'
   return 'steady'
 }
 
+type EnergyTransition = {
+  role: 'drop' | 'breakdown'
+  peakIndex: number
+  lastIndex: number
+  strength: number
+}
+
+// 每个窗口的前后半段分别取与相邻窗口共有的能量。短暂冲高只有在相邻窗口
+// 也能维持时才会得到推动力加分。按秒加权以兼容动态拍格和不足 16 拍的尾段。
+const measureHeldEnergy = (
+  segments: readonly SongEnergyTemporalSegment[],
+  scores: readonly number[],
+  coreStart: number,
+  coreEnd: number
+) => {
+  let totalSeconds = 0
+  let weightedLevel = 0
+  for (let index = coreStart; index < coreEnd; index += 1) {
+    const seconds = segments[index].endSeconds - segments[index].startSeconds
+    const left = Math.min(scores[index], scores[Math.max(coreStart, index - 1)])
+    const right = Math.min(scores[index], scores[Math.min(coreEnd - 1, index + 1)])
+    weightedLevel += ((left + right) / 2) * seconds
+    totalSeconds += seconds
+  }
+  return weightedLevel / totalSeconds
+}
+
+const legacySlopeContribution = (scores: readonly number[]) => {
+  const positiveSlopes = scores
+    .slice(1)
+    .map((score, index) => score - scores[index])
+    .filter((slope) => slope > 0)
+  return meanNumbers(positiveSlopes.sort((left, right) => right - left).slice(0, 3)) * 1.8
+}
+
+// A drop can carry the energy of a track even if its breakdown lowers continuous
+// drive. Require a return of rhythmic activity that lasts into the next window.
+export const measureRhythmicReentry = (
+  segments: readonly (SongEnergyTemporalSegment & { lowPulse: number })[],
+  curve: readonly SongEnergyCurvePoint[]
+) => {
+  let best = 0
+  for (let i = 1; i + 1 < segments.length; i++) {
+    if (curve[i]?.role !== 'drop') continue
+    const before = segments[i - 1]
+    const current = segments[i]
+    const next = segments[i + 1]
+    const lift = Math.min(current.rhythmicScore, next.rhythmicScore) - before.rhythmicScore
+    // Require a change in the shape of the bass envelope, independent of gain.
+    const pulseLift = Math.min(current.lowPulse, next.lowPulse) - before.lowPulse
+    const held = Math.min(current.modelScore, next.modelScore)
+    const support = clampUnit((held - COVERAGE_START) / (COVERAGE_FULL - COVERAGE_START))
+    const high = Math.max(current.modelScore, next.modelScore)
+    const rhythmicReturn = clampUnit(Math.min(lift / 18, pulseLift / 0.5))
+    best = Math.max(best, high * support * rhythmicReturn)
+  }
+  return best
+}
+
 export const summarizeSongEnergyTemporalSegments = (
   segments: readonly SongEnergyTemporalSegment[],
   interpolateCoverage = false,
-  adaptiveIntroOutro = false
+  adaptiveIntroOutro = false,
+  useV19 = false
 ): SongEnergyTemporalSummary | null => {
   const validSegments = segments.filter(
     (segment) =>
@@ -304,8 +396,8 @@ export const summarizeSongEnergyTemporalSegments = (
         segment.lowFrequencyScore * 0.04
   const scores = validSegments.map((segment) => clampEnergyScore(segmentScore(segment)))
   const sortedScores = sortedFiniteNumbers(scores)
-  const lowBoundary = Math.min(100, percentileOfSortedNumbers(sortedScores, 0.35) + 4)
-  const highBoundary = Math.max(0, percentileOfSortedNumbers(sortedScores, 0.65) - 4)
+  const lowBoundary = Math.min(100, percentileOfSortedNumbers(sortedScores, 0.35) + BOUNDARY_MARGIN)
+  const highBoundary = Math.max(0, percentileOfSortedNumbers(sortedScores, 0.65) - BOUNDARY_MARGIN)
 
   const baseEdgeCount =
     validSegments.length >= 4
@@ -349,7 +441,9 @@ export const summarizeSongEnergyTemporalSegments = (
     const seconds = segment.endSeconds - segment.startSeconds
     coverageSpanSeconds += seconds
     if (adaptiveIntroOutro) {
-      const progressiveWeight = clampUnit((segmentScore(segment) - 54) / 16, 0, 1)
+      const progressiveWeight = clampUnit(
+        (segmentScore(segment) - COVERAGE_START) / (COVERAGE_FULL - COVERAGE_START)
+      )
       highEnergySeconds += seconds * progressiveWeight
       fractionalSeconds += seconds * progressiveWeight
     } else {
@@ -383,7 +477,8 @@ export const summarizeSongEnergyTemporalSegments = (
       score: smoothedScore,
       previousScore,
       lowBoundary,
-      highBoundary
+      highBoundary,
+      useV19
     })
     return {
       timeMs: Math.round((segment.startSeconds + segment.endSeconds) * 500),
@@ -392,12 +487,26 @@ export const summarizeSongEnergyTemporalSegments = (
     }
   })
 
-  const dropStrengths: number[] = []
-  const breakdownStrengths: number[] = []
+  const events: EnergyTransition[] = []
+  const recordTransition = (index: number, role: EnergyTransition['role'], strength: number) => {
+    const previous = events.at(-1)
+    // 单步与跨两步检测可能连续命中同一个边沿。只合并相邻同向命中，
+    // 保留最强的落点，遇到反向变化立即分开。
+    if (useV19 && previous?.role === role && previous.lastIndex === index - 1) {
+      previous.lastIndex = index
+      if (strength > previous.strength) {
+        previous.peakIndex = index
+        previous.strength = strength
+      }
+      return
+    }
+    events.push({ role, peakIndex: index, lastIndex: index, strength })
+  }
   const evidenceStrengths: number[] = []
   const transStart = adaptiveIntroOutro ? 1 : Math.max(1, coreStart)
   const transEnd = adaptiveIntroOutro ? validSegments.length : coreEnd
   const maxStep = adaptiveIntroOutro ? 2 : 1
+  const relativeHighBoundary = adaptiveIntroOutro ? Math.max(highBoundary, 46) : highBoundary
 
   for (let index = transStart; index < transEnd; index += 1) {
     let bestDrop = 0
@@ -425,12 +534,19 @@ export const summarizeSongEnergyTemporalSegments = (
         evidenceStrengths.push(Math.abs(evidenceRise))
       }
       const discount = step === 2 ? 0.88 : 1
-      const effectiveHighBoundary = adaptiveIntroOutro ? Math.max(highBoundary, 46) : highBoundary
+      // 强转折的高能侧若已达到满覆盖强度，且有相邻高能窗口支持，
+      // 允许它略低于曲内相对阈值。孤立尖峰和弱转折仍须通过相对阈值。
+      const strongTransition = Math.abs(transition) >= 18
+      const highNeighbor = transition > 0 ? scores[index + 1] : scores[prevIdx - 1]
+      const effectiveHighBoundary =
+        useV19 && strongTransition && highNeighbor >= COVERAGE_FULL - BOUNDARY_MARGIN
+          ? Math.min(relativeHighBoundary, COVERAGE_FULL)
+          : relativeHighBoundary
       if (
         previousScore <= lowBoundary &&
         currentScore >= effectiveHighBoundary &&
         transition >= 8 &&
-        (evidenceRise >= 5 || transition >= 18)
+        (evidenceRise >= 5 || strongTransition)
       ) {
         bestDrop = Math.max(bestDrop, (transition + Math.max(0, evidenceRise) * 0.5) * discount)
       }
@@ -438,7 +554,7 @@ export const summarizeSongEnergyTemporalSegments = (
         previousScore >= effectiveHighBoundary &&
         currentScore <= lowBoundary &&
         transition <= -8 &&
-        (evidenceFall >= 5 || transition <= -18)
+        (evidenceFall >= 5 || strongTransition)
       ) {
         bestBreakdown = Math.max(
           bestBreakdown,
@@ -446,10 +562,17 @@ export const summarizeSongEnergyTemporalSegments = (
         )
       }
     }
-    if (bestDrop > 0) dropStrengths.push(bestDrop)
-    if (bestBreakdown > 0) breakdownStrengths.push(bestBreakdown)
+    if (bestDrop > 0) recordTransition(index, 'drop', bestDrop)
+    if (bestBreakdown > 0) recordTransition(index, 'breakdown', bestBreakdown)
   }
 
+  const dropStrengths: number[] = []
+  const breakdownStrengths: number[] = []
+  for (const event of events) {
+    if (useV19) curve[event.peakIndex].role = event.role
+    if (event.role === 'drop') dropStrengths.push(event.strength)
+    else breakdownStrengths.push(event.strength)
+  }
   const strongestDrop = dropStrengths.length > 0 ? Math.max(...dropStrengths) : 0
   const strongestBreakdown = breakdownStrengths.length > 0 ? Math.max(...breakdownStrengths) : 0
   const topDrops = [...dropStrengths].sort((left, right) => right - left).slice(0, 3)
@@ -459,14 +582,11 @@ export const summarizeSongEnergyTemporalSegments = (
     strongestBreakdown * 2.4 + meanNumbers(topBreakdowns) * 0.8
   )
   const dynamicWeight = Math.min(1, rangeScore / 70)
-  const positiveSlopes = scores
-    .slice(1)
-    .map((score, index) => score - scores[index])
-    .filter((slope) => slope > 0)
-  const slopeContribution =
-    meanNumbers(positiveSlopes.sort((left, right) => right - left).slice(0, 3)) * 1.8
+  const continuityContribution = useV19
+    ? measureHeldEnergy(validSegments, scores, coreStart, coreEnd) * 0.3
+    : legacySlopeContribution(scores)
   const drivingWithCoverage = (coverage: number) =>
-    clampEnergyScore(sustainedScore * 0.35 + coverage * 0.35 + slopeContribution)
+    clampEnergyScore(sustainedScore * 0.35 + coverage * 0.35 + continuityContribution)
   const drivingScore = drivingWithCoverage(highEnergyCoverageScore)
   const structureEvidenceScore = clampEnergyScore(meanNumbers(evidenceStrengths) * 2.5)
   const representativeScore = adaptiveIntroOutro

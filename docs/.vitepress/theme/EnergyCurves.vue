@@ -1,23 +1,23 @@
 <script setup lang="ts">
 defineProps<{ driving: string; curve: string }>()
 
-// Equal 16-beat windows from the v18 analysis of the two bundled demo tracks.
+// 16-beat windows from the v19 analysis of the two bundled demo tracks.
 // Use the same 0–100 vertical scale and fit each song to its own duration.
 const tracks = [
   {
     title: 'Tell Me What You Want',
-    drive: 84,
+    drive: 71,
     scores: [
-      53, 54, 53, 58, 69, 70, 70, 70, 75, 77, 79, 79, 74, 72, 73, 65, 39, 37, 42, 53, 71, 78, 76,
-      69, 74, 78, 79, 76, 65, 61, 61, 52, 26, 13
+      52, 55, 53, 58, 69, 70, 70, 70, 75, 77, 79, 78, 74, 72, 73, 66, 39, 37, 43, 52, 71, 78, 76,
+      69, 74, 77, 79, 76, 65, 61, 60, 52, 26, 13
     ]
   },
   {
     title: 'I Want Your Soul',
-    drive: 77,
+    drive: 59,
     scores: [
-      59, 59, 64, 70, 71, 73, 74, 61, 24, 16, 23, 31, 39, 53, 71, 76, 77, 76, 75, 74, 70, 61, 31,
-      23, 29, 32, 34, 37, 48, 68, 75, 76, 77, 77, 76, 74, 68, 66, 64, 62, 59, 58
+      57, 58, 63, 69, 70, 72, 73, 61, 24, 16, 23, 31, 39, 53, 70, 75, 76, 75, 74, 73, 70, 61, 31,
+      23, 29, 32, 34, 37, 48, 68, 74, 75, 76, 76, 75, 73, 67, 65, 63, 61, 57, 55
     ]
   }
 ]

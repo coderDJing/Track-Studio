@@ -1,4 +1,4 @@
-import { createRealInputFft } from '../../shared/realInputFft'
+import { createOutOfPlaceRealInputFft } from '../../shared/realInputFft'
 import type { SongEnergyFeatureSequence } from '../../shared/songEnergyScoring'
 import { buildKickPowerEnvelope } from './songEnergyKickDrive'
 
@@ -36,7 +36,7 @@ type FrontendFrontendConfig = {
   bin800: number
   bin6000: number
   bin8000: number
-  transformRealFft: (real: Float64Array, imaginary: Float64Array) => void
+  transformRealFft: ReturnType<typeof createOutOfPlaceRealInputFft>
 }
 
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value))
@@ -127,52 +127,69 @@ const getFrontendConfig = (sampleRate: number): FrontendFrontendConfig => {
     bin800: Math.min(spectrumSize - 1, Math.round((800 * fftSize) / sampleRate)),
     bin6000: Math.min(spectrumSize - 1, Math.round((6000 * fftSize) / sampleRate)),
     bin8000: Math.round((8000 * fftSize) / sampleRate),
-    transformRealFft: createRealInputFft(fftSize)
+    transformRealFft: createOutOfPlaceRealInputFft(fftSize)
   }
   frontendConfigCache.set(sampleRate, config)
   return config
 }
 
+const ROUGHNESS_PEAK_COUNT = 16
+
 // Plomp-Levelt / Sethares critical-band dissonance weighted by Vassilakis amplitude-modulation depth.
 const computeFrameSpectralRoughness = (
-  magnitudes: Float64Array,
+  power: Float64Array,
   presencePower: number,
-  config: FrontendFrontendConfig
+  config: FrontendFrontendConfig,
+  magnitudes: Float64Array,
+  peaks: Uint16Array,
+  peakFreqs: Float64Array
 ): number => {
   if (presencePower <= 1e-8) return 0
-  const peakFreqs: number[] = []
-  const peakAmps: number[] = []
+  for (let bin = config.roughMinBin - 1; bin <= config.roughMaxBin + 1; bin++) {
+    magnitudes[bin] = Math.sqrt(power[bin])
+  }
+  // Keep the strongest 16 in descending order. Equal peaks retain the earlier bin.
+  let count = 0
   for (let bin = config.roughMinBin; bin <= config.roughMaxBin; bin += 1) {
     const a = magnitudes[bin]
     if (a <= 1e-5 || a < magnitudes[bin - 1] || a < magnitudes[bin + 1]) continue
+    if (count === peaks.length && a <= magnitudes[peaks[count - 1]]) continue
+    let pos = Math.min(count, peaks.length - 1)
+    while (pos > 0 && a > magnitudes[peaks[pos - 1]]) {
+      peaks[pos] = peaks[pos - 1]
+      pos--
+    }
+    peaks[pos] = bin
+    if (count < peaks.length) count++
+  }
+  if (count < 2) return 0
+
+  // Interpolation stays within half a bin. Sum in increasing frequency order
+  // so the floating-point additions match the original full peak sort.
+  if (count === peaks.length) peaks.sort()
+  else peaks.subarray(0, count).sort()
+  let ampSum = 0
+  for (let i = 0; i < count; i++) {
+    const bin = peaks[i]
+    const a = magnitudes[bin]
     const alpha = magnitudes[bin - 1]
     const gamma = magnitudes[bin + 1]
     const denom = alpha - 2 * a + gamma
     const delta = Math.abs(denom) > 1e-9 ? (0.5 * (alpha - gamma)) / denom : 0
-    peakFreqs.push(((bin + clamp(delta, -0.5, 0.5)) * config.sampleRate) / config.fftSize)
-    peakAmps.push(a)
+    peakFreqs[i] = ((bin + clamp(delta, -0.5, 0.5)) * config.sampleRate) / config.fftSize
+    ampSum += a
   }
-  if (peakFreqs.length < 2) return 0
-  let indices = peakAmps.map((_, index) => index)
-  if (indices.length > 16) {
-    indices.sort((left, right) => peakAmps[right] - peakAmps[left])
-    indices = indices.slice(0, 16).sort((left, right) => peakFreqs[left] - peakFreqs[right])
-  }
-  let ampSum = 0
-  for (const idx of indices) ampSum += peakAmps[idx]
   if (ampSum <= 1e-6) return 0
 
   let sum = 0
-  for (let ii = 0; ii < indices.length; ii += 1) {
-    const i = indices[ii]
+  for (let i = 0; i < count; i += 1) {
     const f1 = peakFreqs[i]
-    const a1 = peakAmps[i] / ampSum
+    const a1 = magnitudes[peaks[i]] / ampSum
     const s = 0.24 / (0.0207 * f1 + 18.96)
-    for (let jj = ii + 1; jj < indices.length; jj += 1) {
-      const j = indices[jj]
+    for (let j = i + 1; j < count; j += 1) {
       const df = peakFreqs[j] - f1
       if (df * s > 1.4) break
-      const a2 = peakAmps[j] / ampSum
+      const a2 = magnitudes[peaks[j]] / ampSum
       const dissonance = Math.exp(-3.5 * s * df) - Math.exp(-5.75 * s * df)
       if (dissonance <= 0) continue
       const modDepth = ((2 * Math.min(a1, a2)) / (a1 + a2)) ** 0.75
@@ -197,6 +214,7 @@ export const buildSongEnergyMelFrames = (
   const config = getFrontendConfig(sampleRate)
   const frameCount = Math.floor(samples.length / config.frameHopSize) + 1
   const frames = new Float32Array(frameCount * MEL_BAND_COUNT)
+  const windowed = new Float64Array(config.fftSize)
   const real = new Float64Array(config.fftSize)
   const imaginary = new Float64Array(config.fftSize)
   const powerSpectrum = new Float64Array(config.spectrumSize)
@@ -205,10 +223,9 @@ export const buildSongEnergyMelFrames = (
     const sampleStart = frameIndex * config.frameHopSize - config.fftHalfSize
     for (let index = 0; index < config.fftSize; index += 1) {
       const sample = samples[sampleStart + index] ?? 0
-      real[index] = (Number.isFinite(sample) ? sample : 0) * config.hannWindow[index]
-      imaginary[index] = 0
+      windowed[index] = (Number.isFinite(sample) ? sample : 0) * config.hannWindow[index]
     }
-    config.transformRealFft(real, imaginary)
+    config.transformRealFft(windowed, real, imaginary)
     for (let bin = 0; bin < config.spectrumSize; bin += 1) {
       powerSpectrum[bin] = real[bin] * real[bin] + imaginary[bin] * imaginary[bin]
     }
@@ -250,34 +267,34 @@ export const extractSongEnergyFeatureSequence = (params: {
   const highBandFlux = new Float32Array(frameCount)
   const roughness = new Float32Array(frameCount)
 
+  const windowed = new Float64Array(config.fftSize)
   const real = new Float64Array(config.fftSize)
   const imaginary = new Float64Array(config.fftSize)
   const powerSpectrum = new Float64Array(config.spectrumSize)
-  const magnitudes = new Float64Array(config.spectrumSize)
+  const magnitudes = new Float64Array(config.roughMaxBin + 2)
+  const peakBins = new Uint16Array(ROUGHNESS_PEAK_COUNT)
+  const peakFreqs = new Float64Array(ROUGHNESS_PEAK_COUNT)
   const prevMel = new Float64Array(MEL_BAND_COUNT)
 
   let lastRoughness = 0
   for (let frameIndex = 0; frameIndex < frameCount; frameIndex += 1) {
     const sampleStart = frameIndex * config.frameHopSize - config.fftHalfSize
+    const first = Math.max(0, -sampleStart)
+    const end = Math.min(config.fftSize, normalizedSamples.length - sampleStart)
+    if (first > 0) windowed.fill(0, 0, first)
+    if (end < config.fftSize) windowed.fill(0, end)
     let squareSum = 0
-    let validCount = 0
-    for (let index = 0; index < config.fftSize; index += 1) {
-      const sampleIdx = sampleStart + index
-      const raw =
-        sampleIdx >= 0 && sampleIdx < normalizedSamples.length ? normalizedSamples[sampleIdx] : 0
+    for (let index = first; index < end; index += 1) {
+      const raw = normalizedSamples[sampleStart + index]
       const sample = Number.isFinite(raw) ? raw : 0
-      if (sampleIdx >= 0 && sampleIdx < normalizedSamples.length) {
-        squareSum += sample * sample
-        validCount += 1
-      }
-      real[index] = sample * config.hannWindow[index]
-      imaginary[index] = 0
+      squareSum += sample * sample
+      windowed[index] = sample * config.hannWindow[index]
     }
+    const validCount = end - first
     frameRms[frameIndex] = validCount > 0 ? Math.sqrt(squareSum / validCount) : 0
 
-    config.transformRealFft(real, imaginary)
+    config.transformRealFft(windowed, real, imaginary)
     powerSpectrum[0] = real[0] * real[0] + imaginary[0] * imaginary[0]
-    magnitudes[0] = Math.sqrt(powerSpectrum[0])
 
     let kPower = 0
     let presencePower = 0
@@ -285,7 +302,6 @@ export const extractSongEnergyFeatureSequence = (params: {
     for (let bin = 1; bin < config.spectrumSize; bin += 1) {
       const power = real[bin] * real[bin] + imaginary[bin] * imaginary[bin]
       powerSpectrum[bin] = power
-      magnitudes[bin] = Math.sqrt(power)
       kPower += power * config.kWeightPower[bin]
       if (bin >= config.bin800 && bin <= config.bin6000) presencePower += power
       if (bin >= config.bin8000) airPower += power
@@ -296,9 +312,12 @@ export const extractSongEnergyFeatureSequence = (params: {
     airLevel[frameIndex] = Math.log10(1 + 2500 * (airPower / config.fftSize))
     if (frameIndex % 2 === 0) {
       lastRoughness = computeFrameSpectralRoughness(
-        magnitudes,
+        powerSpectrum,
         presencePower / config.fftSize,
-        config
+        config,
+        magnitudes,
+        peakBins,
+        peakFreqs
       )
     }
     roughness[frameIndex] = lastRoughness

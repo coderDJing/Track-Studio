@@ -74,6 +74,7 @@ import { createPackageWaveformFixture } from '../services/setPackage/waveformTes
 import { createSongBeatGridMapV2FromFixedGrid } from '../../shared/songBeatGridMapV2'
 import {
   CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  CURRENT_SONG_GROOVE_ALGORITHM_VERSION,
   CURRENT_SONG_ENERGY_MODEL
 } from '../../shared/songEnergy'
 import { CURRENT_SONG_STRUCTURE_ALGORITHM_VERSION } from '../../shared/songStructure'
@@ -190,6 +191,11 @@ async function sourceSong(file: string): Promise<ISongInfo> {
       medianScore: 6,
       peakScore: 8,
       rangeScore: 4,
+      grooveAlgorithmVersion: CURRENT_SONG_GROOVE_ALGORITHM_VERSION,
+      grooveScore: 12,
+      drivingScore: 8,
+      dropCount: 1,
+      breakdownCount: 0,
       confidence: 0.9,
       patchCount: 20,
       energyCurve: [{ timeMs: 0, score: 7, role: 'drop' }]
@@ -329,6 +335,8 @@ it.skipIf(!enabled)(
       'hotCues',
       'memoryCues',
       'key',
+      'energyScore',
+      'energyAlgorithmVersion',
       'energyAnalysis',
       'songStructure'
     ] as const)

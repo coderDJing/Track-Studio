@@ -3,6 +3,7 @@ import {
   CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
   buildSongEnergyScoreFromArousal,
   hasCurrentSongEnergyAnalysis,
+  hasUsableSongEnergyAnalysis,
   normalizeSongEnergyAnalysis
 } from '../../shared/songEnergy'
 import {
@@ -10,6 +11,7 @@ import {
   analyzeSongEnergyV12ForBenchmark,
   analyzeSongEnergyV14ForBenchmark,
   analyzeSongEnergyV15ForBenchmark,
+  analyzeSongEnergyV18ForBenchmark,
   analyzeSongEnergyWithModel,
   buildSongEnergyBeatLinesFromMap,
   buildSongEnergyMelFrames,
@@ -261,10 +263,10 @@ describe('songEnergyModel', () => {
       firstBeatMs: 0
     })
     expect(result?.analysis.patchCount).toBeGreaterThan(0)
-    expect(result?.energyAlgorithmVersion).toBe(18)
-    expect(result?.analysis.model).toBe('psychoacoustic-beatgrid-v18')
+    expect(result?.energyAlgorithmVersion).toBe(19)
+    expect(result?.analysis.model).toBe('psychoacoustic-beatgrid-v19')
     expect(normalizeSongEnergyAnalysis(result?.analysis)).toEqual(result?.analysis)
-    expect(result?.analysis.grooveAlgorithmVersion).toBe(3)
+    expect(result?.analysis.grooveAlgorithmVersion).toBe(4)
     expect(result?.analysis.grooveScore).toBeUndefined()
     expect(result?.analysis.energyCurve?.length).toBeGreaterThan(0)
     expect(result?.analysis.dancefloorScore).toBeGreaterThanOrEqual(0)
@@ -371,7 +373,14 @@ describe('songEnergyModel', () => {
       ...params,
       onKickDriveEvidence: current
     })
-    expect(currentResult?.energyAlgorithmVersion).toBe(18)
+    const v18 = await analyzeSongEnergyV18ForBenchmark(params)
+    expect(v18?.analysis.model).toBe('psychoacoustic-beatgrid-v18')
+    expect(v18?.analysis.grooveAlgorithmVersion).toBe(3)
+    expect(normalizeSongEnergyAnalysis(v18?.analysis)).toEqual(v18?.analysis)
+    expect(hasUsableSongEnergyAnalysis(v18)).toBe(true)
+    expect(hasCurrentSongEnergyAnalysis(v18)).toBe(false)
+    expect(hasCurrentSongEnergyAnalysis(currentResult)).toBe(true)
+    expect(currentResult?.energyAlgorithmVersion).toBe(19)
     expect(current.mock.calls[0][0].score).toBeGreaterThan(previous.mock.calls[0][0].score)
     expect(currentResult?.analysis.grooveScore).toEqual(v15?.analysis.grooveScore)
   })
@@ -409,8 +418,8 @@ describe('songEnergyModel', () => {
     const expected = analyzeSongEnergyKickDrive(samples, beatTimes)?.score
     expect(expected).toBeGreaterThan(80)
     expect(kickDrive).toHaveBeenCalledWith(expect.any(Array), expected)
-    expect(result?.energyAlgorithmVersion).toBe(18)
-    expect(result?.analysis.grooveAlgorithmVersion).toBe(3)
+    expect(result?.energyAlgorithmVersion).toBe(19)
+    expect(result?.analysis.grooveAlgorithmVersion).toBe(4)
     expect(result?.analysis.grooveScore).toEqual(expect.any(Number))
     expect(normalizeSongEnergyAnalysis(result?.analysis)?.grooveScore).toBe(
       result?.analysis.grooveScore

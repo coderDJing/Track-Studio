@@ -110,17 +110,46 @@ export const normalizeEnergyInputLevel = (
   const blockHop = Math.max(1, Math.round(0.1 * sampleRate))
   const blockRms: number[] = []
   let truePeak = 0
-  for (let index = 0; index < samples.length; index += 1) {
-    truePeak = Math.max(truePeak, Math.abs(Number(samples[index]) || 0))
-  }
-  for (let start = 0; start + blockSize <= samples.length; start += blockHop) {
-    let sumSquares = 0
-    for (let index = start; index < start + blockSize; index += 1) {
-      const sample = Number(samples[index]) || 0
-      sumSquares += sample * sample
-    }
+  const addBlock = (sumSquares: number) => {
     const rms = Math.sqrt(sumSquares / blockSize)
     if (rms > 1e-5) blockRms.push(rms)
+  }
+  if (blockSize === 4 * blockHop) {
+    // Four overlapping blocks share each sample. Keep their additions in sample
+    // order, including at the loudness gate. Subtracting prefix sums loses precision.
+    let oldest = 0
+    let second = 0
+    let third = 0
+    for (let start = 0; start < samples.length; start += blockHop) {
+      const end = Math.min(samples.length, start + blockHop)
+      let newest = 0
+      for (let index = start; index < end; index += 1) {
+        const sample = samples[index] || 0
+        truePeak = Math.max(truePeak, Math.abs(sample))
+        const power = sample * sample
+        oldest += power
+        second += power
+        third += power
+        newest += power
+      }
+      if (end >= blockSize && end === start + blockHop) addBlock(oldest)
+      oldest = second
+      second = third
+      third = newest
+    }
+  } else {
+    // At non-integral 100 ms strides the independently rounded boundaries differ.
+    for (let index = 0; index < samples.length; index += 1) {
+      truePeak = Math.max(truePeak, Math.abs(samples[index] || 0))
+    }
+    for (let start = 0; start + blockSize <= samples.length; start += blockHop) {
+      let sumSquares = 0
+      for (let index = start; index < start + blockSize; index += 1) {
+        const sample = samples[index] || 0
+        sumSquares += sample * sample
+      }
+      addBlock(sumSquares)
+    }
   }
   if (blockRms.length <= 0) return { samples, loudnessDb: -100, truePeakDb: -100 }
   const ungatedPower = mean(blockRms.map((value) => value * value))
@@ -165,7 +194,7 @@ const isActiveEnergyPatch = (
   return count > 0 && Math.sqrt(sumSquares / count) >= MIN_ACTIVE_PATCH_RMS
 }
 
-const collectActivePatchStarts = (
+export const collectActivePatchStarts = (
   samples: Float32Array,
   frameCount: number,
   sampleRate: number
@@ -317,7 +346,7 @@ export type SongEnergyModelInput = {
 
 const analyzeSongEnergy = async (
   params: SongEnergyModelInput,
-  version: 12 | 14 | 15 | 16 | typeof CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
+  version: 12 | 14 | 15 | 16 | 18 | typeof CURRENT_SONG_ENERGY_ALGORITHM_VERSION,
   normalizeInput?: (raw: Float32Array) => { samples: Float32Array },
   interpolateCoverage = false
 ): Promise<SongEnergyModelResult | null> => {
@@ -370,6 +399,9 @@ const analyzeSongEnergy = async (
 
 export const analyzeSongEnergyWithModel = (params: SongEnergyModelInput) =>
   analyzeSongEnergy(params, CURRENT_SONG_ENERGY_ALGORITHM_VERSION)
+
+export const analyzeSongEnergyV18ForBenchmark = (params: SongEnergyModelInput) =>
+  analyzeSongEnergy(params, 18)
 
 export const analyzeSongEnergyV16ForBenchmark = (params: SongEnergyModelInput) =>
   analyzeSongEnergy(params, 16)

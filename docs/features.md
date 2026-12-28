@@ -44,8 +44,9 @@ description: 在 Track Studio 中比较能量和段落，自动编排 SET，双�
 
 <ProductShot kind="energy" alt="两张能量侧栏截图并排对比 Tell Me What You Want 和 I Want Your Soul，两首都是 128 BPM" />
 
-- **试一组接歌**。示例曲《I Want Your Soul》和《Tell Me What You Want》的 Drop 冲击都是 86。按这个顺序放，速度保持在 128 BPM，持续推动力从 77 升到 84。再试听两首歌的 Breakdown 和 Drop，决定在哪个乐句切入。
-- **查看评分**。在歌曲列表和右侧「曲目信息与能量分析」侧栏查看 13 项评分。默认显示综合能量与舞池能量，还可查看舞蹈性、律动、节奏活跃度、持续推动力、Drop 冲击、Breakdown 对比、主体段落能量、高能量覆盖度、峰值能量、动态范围和能量置信度。评分由 `psychoacoustic-beatgrid-v18` 心理声学模型计算。
+- **试一组接歌**。示例曲《I Want Your Soul》和《Tell Me What You Want》的 Drop 冲击都是 86。按这个顺序放，速度保持在 128 BPM，按 v19 计算的持续推动力从 59 升到 71。再试听两首歌的 Breakdown 和 Drop，决定在哪个乐句切入。
+- **查看评分**。在歌曲列表和右侧「曲目信息与能量分析」侧栏查看 13 项评分。默认显示综合能量与舞池能量，还可查看舞蹈性、律动、节奏活跃度、持续推动力、Drop 冲击、Breakdown 对比、主体段落能量、高能量覆盖度、峰值能量、动态范围和能量置信度。
+- **对照版本**。本页截图使用 v18。新版 `psychoacoustic-beatgrid-v19` 根据连续段落维持的强度计算推动力。节奏回归时的冲击单独计入综合能量。已有 v18 评分仍可查看，选中曲目后在「重新分析曲目」中勾选「能量」即可更新。能量分析时的拍速校正不会修改播放网格。
 - **分段试听**。按 INTRO、GROOVE、BUILD、DROP、BREAKDOWN、BRIDGE、OUTRO 定位和试听区间。U 盘曲目没有 Track Studio 段落分析结果时，也能查看已有的 rekordbox 原生段落。
 
 ## SET 编排与演出前检查

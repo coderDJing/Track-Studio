@@ -152,18 +152,23 @@ export const resolveSongEnergyMapBpm = (beatGridMapAudio: unknown): number | und
 
 export const buildFixedSongEnergyBeatTimes = (
   grid: { bpm: number; firstBeatMs: number },
-  durationAudioSec: number
+  durationAudioSec: number,
+  alignToGridPrecision = true
 ): number[] => {
   const map = createSongBeatGridMapV2FromFixedGrid({ ...grid, downbeatBeatOffset: 0 })
   const lines = buildSongEnergyBeatLinesFromMap(map, durationAudioSec)
-  const firstBeatSec = grid.firstBeatMs / 1000
+  // Runtime grid lines are rounded to microseconds. Comparing raw milliseconds
+  // divided by 1000 can otherwise exclude the anchor (e.g. 35.779 ms).
+  const rawSec = grid.firstBeatMs / 1000
+  const firstBeatSec = alignToGridPrecision ? Number(rawSec.toFixed(6)) : rawSec
   return lines?.filter((line) => line.sec >= firstBeatSec).map((line) => line.sec) ?? []
 }
 
 export const resolveSongEnergyBeatTimeline = (
   timeline: SongEnergyBeatTimeline,
   durationSec: number,
-  allowGridless = false
+  allowGridless = false,
+  alignToGridPrecision = true
 ): {
   beatLines?: readonly SongEnergyBeatLine[]
   beatTimes: number[]
@@ -204,7 +209,7 @@ export const resolveSongEnergyBeatTimeline = (
     return { beatTimes: [], effectiveBpm: timeline.bpm, firstBeatMs: timeline.firstBeatMs }
   }
   return {
-    beatTimes: buildFixedSongEnergyBeatTimes(fixedGrid, durationSec),
+    beatTimes: buildFixedSongEnergyBeatTimes(fixedGrid, durationSec, alignToGridPrecision),
     effectiveBpm: fixedGrid.bpm,
     firstBeatMs: fixedGrid.firstBeatMs
   }

@@ -339,8 +339,8 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
     const jsonResult = scoreSongEnergyFeatures(plainFeatures, plainTimeline)
     expect(jsonResult).not.toBeNull()
     expect(jsonResult!.energyAlgorithmVersion).toBe(CURRENT_SONG_ENERGY_ALGORITHM_VERSION)
-    expect(jsonResult!.energyAlgorithmVersion).toBe(18)
-    expect(jsonResult!.analysis.model).toBe('psychoacoustic-beatgrid-v18')
+    expect(jsonResult!.energyAlgorithmVersion).toBe(19)
+    expect(jsonResult!.analysis.model).toBe('psychoacoustic-beatgrid-v19')
 
     // TypedArray input must yield 1:1 identical JSON output for cross-platform parity
     const typedFeatures: SongEnergyFeatureSequence = {
@@ -362,7 +362,10 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
     expect(Math.abs(typedResult!.energyScore - jsonResult!.energyScore)).toBeLessThanOrEqual(1)
     expect(scoreSongEnergyFeatures(plainFeatures, plainTimeline)).toEqual(jsonResult)
     expect(JSON.parse(JSON.stringify(jsonResult))).toEqual(jsonResult)
-    expect(jsonResult!.energyScore).toBe(60)
+    expect(
+      scoreSongEnergyFeatures(plainFeatures, plainTimeline, { version: 18 })?.energyScore
+    ).toBe(60)
+    expect(jsonResult!.energyScore).toBe(61)
     expect(jsonResult!.analysis.peakScore).toBeGreaterThanOrEqual(
       jsonResult!.analysis.mainSectionScore ?? 0
     )
@@ -394,10 +397,22 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
   })
 
   it('captures structural drop/breakdown contrast on Peak-Time Drop and sparse non-4/4 groove on Breakbeat/Dubstep', () => {
-    const peakDrop = scoreSongEnergyFeatures(extractFeatures(buildPeakTimeDrop(48, 128)), {
-      bpm: 128,
-      firstBeatMs: 0
+    const features = extractFeatures(buildPeakTimeDrop(48, 128))
+    const timeline = { bpm: 128, firstBeatMs: 0 }
+    const previous = scoreSongEnergyFeatures(features, timeline, { version: 18 })!
+    let impact = 0
+    let sum = 0
+    const peakDrop = scoreSongEnergyFeatures(features, timeline, {
+      onScoreContributions(parts) {
+        impact = parts.impact ?? 0
+        sum = Object.values(parts).reduce((total, value) => total + value, 0)
+      }
     })!
+    expect(Math.round(sum)).toBe(peakDrop.energyScore)
+    expect(impact).toBeGreaterThan(0)
+    expect(peakDrop.analysis.drivingScore).toBeLessThan(previous.analysis.drivingScore!)
+    expect(peakDrop.analysis.dropCount).toBe(1)
+    expect(peakDrop.analysis.breakdownCount).toBe(1)
     expect(peakDrop.energyScore).toBeGreaterThanOrEqual(76)
     expect(peakDrop.analysis.dropScore).toBeGreaterThanOrEqual(80)
     expect(peakDrop.analysis.breakdownScore).toBeGreaterThanOrEqual(80)
@@ -416,6 +431,29 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
     expect(breakbeat.energyScore).toBeGreaterThanOrEqual(70)
     expect(breakbeat.analysis.grooveScore).toBeGreaterThanOrEqual(80)
     expect(breakbeat.analysis.highEnergyCoverageScore).toBeGreaterThanOrEqual(80)
+  })
+
+  it('keeps quiet and silent internal phrases on the timeline without rewarding gain recovery', () => {
+    const audio = buildMinimalTechno(64, 120)
+    const timeline = { bpm: 120, firstBeatMs: 0 }
+    const steady = scoreSongEnergyFeatures(extractFeatures(audio), timeline)!
+    for (const gain of [0.5, 0]) {
+      const clip = audio.slice()
+      for (let i = 24 * SR; i < 40 * SR; i++) clip[i] *= gain
+      let impact: number | undefined
+      const dip = scoreSongEnergyFeatures(extractFeatures(clip), timeline, {
+        onScoreContributions(parts) {
+          impact = parts.impact
+        }
+      })!
+      if (gain > 0) expect(impact).toBe(0)
+      expect(dip.analysis.energyCurve).toHaveLength(8)
+      expect(dip.analysis.highEnergyCoverageScore).toBeLessThan(75)
+      expect(dip.analysis.drivingScore).toBeLessThan(steady.analysis.drivingScore! - 10)
+      expect(dip.analysis.dropCount).toBe(1)
+      expect(dip.analysis.breakdownCount).toBe(1)
+      expect(dip.energyScore).toBeLessThan(steady.energyScore)
+    }
   })
 
   it('separates High-Tension Vocal/Rock from high-loudness static Ambient/Pad without false Ambient inflation', () => {
@@ -507,7 +545,7 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
     ).toBeGreaterThanOrEqual(8)
   })
 
-  it('retires defective v17 cached energy while preserving historical v16 and current v18 caches, and rejects invalid frameIntervalSec', () => {
+  it('retires v17 while preserving v16, v18 and current caches, and rejects invalid frameIntervalSec', () => {
     expect(isRetiredSongEnergyVersion(17)).toBe(true)
     expect(isRetiredSongEnergyVersion(16)).toBe(false)
     expect(isRetiredSongEnergyVersion(CURRENT_SONG_ENERGY_ALGORITHM_VERSION)).toBe(false)
@@ -538,6 +576,7 @@ describe('pure cross-platform songEnergyScoring core & golden benchmarks', () =>
     ).toBeUndefined()
 
     expect(hasUsableSongEnergyAnalysis({ energyScore: 74, energyAlgorithmVersion: 16 })).toBe(true)
+    expect(hasUsableSongEnergyAnalysis({ energyScore: 74, energyAlgorithmVersion: 18 })).toBe(true)
     expect(
       hasUsableSongEnergyAnalysis({
         energyScore: 74,

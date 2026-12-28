@@ -1,5 +1,5 @@
-export const CURRENT_SONG_ENERGY_ALGORITHM_VERSION = 18
-export const CURRENT_SONG_GROOVE_ALGORITHM_VERSION = 3
+export const CURRENT_SONG_ENERGY_ALGORITHM_VERSION = 19
+export const CURRENT_SONG_GROOVE_ALGORITHM_VERSION = 4
 
 export const SONG_ENERGY_MODELS = {
   5: 'musicnn-deam-emomusic',
@@ -15,7 +15,8 @@ export const SONG_ENERGY_MODELS = {
   15: 'musicnn-deam-emomusic-structure-v15',
   16: 'musicnn-deam-emomusic-structure-v16',
   17: 'psychoacoustic-beatgrid-v17',
-  18: 'psychoacoustic-beatgrid-v18'
+  18: 'psychoacoustic-beatgrid-v18',
+  19: 'psychoacoustic-beatgrid-v19'
 } as const
 
 export const CURRENT_SONG_ENERGY_MODEL = SONG_ENERGY_MODELS[CURRENT_SONG_ENERGY_ALGORITHM_VERSION]

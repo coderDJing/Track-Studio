@@ -10,6 +10,7 @@ import {
   SONG_ENERGY_MODEL_SAMPLE_RATE as rate
 } from '../src/main/workers/songEnergyMel'
 import { analyzeSongEnergyV14ForBenchmark } from '../src/main/workers/songEnergyModel'
+import { benchmarkEnergyDemos, benchmarkEnergyManifest } from './lib/songEnergyComparison'
 import { scoreShortEnergyClip } from './lib/songEnergyShortClipCandidate'
 import {
   buildEnergyBenchmarkGrid,
@@ -50,12 +51,23 @@ const brightness = (pcm: Float32Array) => {
 }
 
 async function run() {
-  const [input, output, pkg, gainArg = '0'] = process.argv.slice(2)
-  const gainDb = Number(gainArg)
-  if (!pkg || !Number.isFinite(gainDb))
-    throw new Error(
-      '用法：tsx scripts/benchmark_song_energy_perception.ts <manifest> <output> <essentia.js 目录> [增益 dB]'
-    )
+  const args = process.argv.slice(2)
+  const [input, output, pkg, gainArg] = args
+  const usage = [
+    'pnpm exec tsx scripts/benchmark_song_energy_perception.ts',
+    '  --demo [output.json]                   示例曲 v18/v19 对照',
+    '  <manifest> <output> [--gain -12]       听感数据集 v18/v19 对照',
+    '  <manifest> <output> <essentia.js 目录> [增益 dB]   历史 v14 实验'
+  ].join('\n')
+  if (input === '--demo' && args.length <= 2) return benchmarkEnergyDemos(output)
+  const gainDb = Number(gainArg ?? 0)
+  if (!input || input.startsWith('--') || !output || !Number.isFinite(gainDb) || args.length > 4)
+    throw new Error(usage)
+  if (!pkg || (pkg === '--gain' && gainArg !== undefined))
+    return benchmarkEnergyManifest(input, output, gainDb)
+  if (pkg.startsWith('--')) throw new Error(usage)
+
+  // Keep the original positional Essentia.js experiment on its 16 kHz input.
   const req = createRequire(import.meta.url)
   const api = req(resolve(pkg)) as {
     Essentia: new (wasm: unknown) => Essentia

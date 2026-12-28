@@ -189,7 +189,12 @@ export const buildAlignedSongGrooveBeats = (
   const flux = buildGrooveFluxFromMel(mel)
   const offset = estimateGrooveGridOffset(flux.onsets, sourceBeats, frameIntervalSec)
   const beatTimes = offset === 0 ? sourceBeats : sourceBeats.map((time) => time + offset)
-  return { beatTimes, cells: buildGrooveBeatsFromFlux(flux, beatTimes, frameIntervalSec) }
+  return {
+    beatTimes,
+    cells: buildGrooveBeatsFromFlux(flux, beatTimes, frameIntervalSec),
+    onsets: flux.onsets,
+    onsetOffsetFrames: FLUX_LAG / 2
+  }
 }
 
 const normalizedGrooveBar = (
@@ -531,7 +536,8 @@ export function scoreWeakKickGrooveFromPattern(
   alignedTimes: readonly number[],
   cells: readonly RhythmBeat[],
   includePcen = true,
-  precomputedPcenCells?: readonly RhythmBeat[]
+  precomputedPcenCells?: readonly RhythmBeat[],
+  lowPulseByBeat?: Float32Array
 ): SongEnergyKickDrive {
   const baseline = pattern.relaxed
   if (pattern.offbeatWeight < 0.5) return baseline
@@ -563,7 +569,8 @@ export function scoreWeakKickGrooveFromPattern(
     for (const i of window.indices) {
       const { timeSeconds, score } = baseline.beats[i]
       const budget = 12 * headroom * (1 - score / 100)
-      combined[i] = { timeSeconds, score: score + budget * combinedRepetition }
+      const pulse = lowPulseByBeat?.[pattern.indices.get(timeSeconds)!] ?? 1
+      combined[i] = { timeSeconds, score: score + budget * combinedRepetition * pulse }
     }
   }
   return {
