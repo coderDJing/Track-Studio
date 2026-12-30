@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { resolveWaveformHotCues } from '@renderer/utils/setHotCuePreview'
 import HotCueMarkersLayer from '@renderer/components/HotCueMarkersLayer.vue'
 import MemoryCueMarkersLayer from '@renderer/components/MemoryCueMarkersLayer.vue'
 import bubbleBoxTrigger from '@renderer/components/bubbleBoxTrigger.vue'
@@ -65,7 +66,7 @@ const placeholderTitle = computed(() => props.getWaveformPlaceholderTitle(props.
       size="tiny"
     />
     <HotCueMarkersLayer
-      :hot-cues="props.song.hotCues || []"
+      :hot-cues="resolveWaveformHotCues(props.song)"
       :visible-duration-sec="parseDurationToSeconds(props.song.duration)"
       anchor="top"
       size="tiny"

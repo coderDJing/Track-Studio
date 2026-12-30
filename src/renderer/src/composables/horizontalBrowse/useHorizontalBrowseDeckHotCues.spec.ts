@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed } from 'vue'
+import { resolveWaveformHotCues } from '@renderer/utils/setHotCuePreview'
 import type { ISongHotCue, ISongInfo } from 'src/types/globals'
 import { useHorizontalBrowseDeckHotCues } from './useHorizontalBrowseDeckHotCues'
 import { useHorizontalBrowseDeckQuantize } from './useHorizontalBrowseDeckQuantize'
@@ -108,6 +110,31 @@ describe('useHorizontalBrowseDeckHotCues optimistic UI and background persistenc
       expect(getSong()?.hotCues?.map((cue) => cue.sec)).toEqual(expected)
     }
   )
+
+  it('previews pending SET edits only on the matching row until the last write settles', async () => {
+    const { hotCues, getSong } = createFixture('chosen')
+    const row = { ...getSong()! }
+    const preview = computed(() => resolveWaveformHotCues(row).map((cue) => cue.slot))
+    expect(preview.value).toEqual([])
+    invoke.mockResolvedValueOnce({ hotCues: [{ slot: 0, sec: 16.25 }] })
+    invoke.mockRejectedValueOnce(new Error('write failed'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const first = hotCues.handleDeckHotCuePress('top', 0)
+    expect(preview.value).toEqual([0])
+    expect(resolveWaveformHotCues({ ...row, setItemId: 'another' })).toEqual([])
+    expect(resolveWaveformHotCues({ ...row, filePath: 'other.mp3' })).toEqual([])
+    const second = hotCues.handleDeckHotCuePress('top', 1)
+    row.hotCues = [{ slot: 0, sec: 16.25 }]
+    await first
+    expect(preview.value).toEqual([0, 1])
+    await second
+    expect(preview.value).toEqual([0])
+    invoke.mockRejectedValueOnce(new Error('delete failed'))
+    const deletion = hotCues.handleDeckHotCueDelete('top', 0)
+    expect(preview.value).toEqual([])
+    await deletion
+    expect(preview.value).toEqual([0])
+  })
 
   it('keeps optimistic and confirmed Hot Cues on the selected SET occurrence', async () => {
     const { hotCues, setDeckSong, getSong } = createFixture('chosen')

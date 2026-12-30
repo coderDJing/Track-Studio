@@ -1,4 +1,5 @@
 import { matchesUsbEditScope } from '@shared/pioneerUsbEditing'
+import { previewSetHotCues } from '@renderer/utils/setHotCuePreview'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import {
   areSongHotCuesEqual,
@@ -97,6 +98,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
   const enqueueLocalHotCueWrite = (
     song: ISongInfo,
     previousHotCues: ISongHotCue[] | undefined,
+    optimisticHotCues: ISongHotCue[],
     task: () => Promise<{ hotCues?: ISongHotCue[] } | null>
   ) => {
     const key = song.setItemId || rendererFilePathKey(song.filePath)
@@ -111,6 +113,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
     }
     const queueState = state
     queueState.pendingCount += 1
+    const clearPreview = previewSetHotCues(song, optimisticHotCues)
 
     const run = async () => {
       try {
@@ -128,6 +131,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
           patchMatchingDecksHotCues(song, queueState.confirmedHotCues)
         }
       } finally {
+        clearPreview?.()
         queueState.pendingCount = Math.max(0, queueState.pendingCount - 1)
         if (queueState.pendingCount === 0) {
           writeQueues.delete(key)
@@ -217,6 +221,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
     await enqueueLocalHotCueWrite(
       song,
       previousHotCues,
+      optimisticHotCues,
       () =>
         window.electron.ipcRenderer.invoke('song:set-hot-cue', {
           filePath: song.filePath,
@@ -261,6 +266,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
     await enqueueLocalHotCueWrite(
       song,
       previousHotCues,
+      optimisticHotCues,
       () =>
         window.electron.ipcRenderer.invoke('song:delete-hot-cue', {
           filePath: song.filePath,
