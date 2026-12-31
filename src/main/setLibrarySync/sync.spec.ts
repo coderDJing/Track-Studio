@@ -78,6 +78,7 @@ import * as setListHandlers from '../ipc/setListHandlers'
 import { emptySetSnapshot, mergeSetSnapshots } from '../../shared/setLibrarySync'
 import { scanSetLibrary, type SetLocalScan } from './scan'
 import { applySetSnapshot, getSetAsset } from './apply'
+import { getSetDownloadDirectory } from './downloadCache'
 import { downloadBlobFile } from '../curatedLibrarySync/apiClient'
 import { commitSetTree, recoverSetTreeTransaction } from './treeTransaction'
 import { writeSetSyncBase, readSetSyncBase } from './state'
@@ -403,14 +404,15 @@ it('removes only newly created custody audio when apply is cancelled before comm
 it('continues a cancelled download instead of rejecting its partial cache file', async () => {
   const payload = Buffer.from('complete verified audio bytes')
   const asset = { sha256: createHash('sha256').update(payload).digest('hex'), size: payload.length }
-  const destination = path.join(temporary, asset.sha256)
-  await fs.writeFile(destination, payload.subarray(0, 8))
+  const scanDirectory = path.join(temporary, '.set-sync-cache', 'scan-' + randomUUID())
+  const destination = path.join(getSetDownloadDirectory(scanDirectory, userKey), asset.sha256)
+  await fs.outputFile(destination, payload.subarray(0, 8))
   vi.mocked(downloadBlobFile).mockImplementationOnce(async (params) => {
     expect(params.userKey).toBe(userKey)
     expect(await fs.readFile(params.destPath)).toEqual(payload.subarray(0, 8))
     await fs.appendFile(params.destPath, payload.subarray(8))
   })
-  await expect(getSetAsset(asset, temporary, new Map(), userKey, signal())).resolves.toBe(
+  await expect(getSetAsset(asset, scanDirectory, new Map(), userKey, signal())).resolves.toBe(
     destination
   )
   expect(await fs.readFile(destination)).toEqual(payload)

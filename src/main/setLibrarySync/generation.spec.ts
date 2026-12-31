@@ -3,7 +3,11 @@ import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { readSetContentGeneration } from './generation'
+import {
+  installSetScanInvalidation,
+  readSetContentGeneration,
+  SET_SCAN_REFERENCE
+} from './generation'
 
 const directories: string[] = []
 afterEach(() => {
@@ -22,9 +26,10 @@ const create = () => {
     'song_cache',
     'unified_display_waveform_cache',
     'waveform_surface_cache',
-    'meta'
+    'external_analysis_cache'
   ])
     db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, payload BLOB)`)
+  db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
   return db
 }
 
@@ -55,7 +60,8 @@ it('detects all content writes while unchanged checks do not read cache tables',
       'track_analysis_locks',
       'song_cache',
       'unified_display_waveform_cache',
-      'waveform_surface_cache'
+      'waveform_surface_cache',
+      'external_analysis_cache'
     ]) {
       // A waveform replacement must invalidate the scan even if its file stat/timestamp is unchanged.
       for (const sql of [
@@ -84,6 +90,9 @@ it('detects external commits and distinct connections, but permits a rolled-back
   const db = create()
   const external = new Database(db.name)
   try {
+    installSetScanInvalidation(db)
+    const published = db.prepare('SELECT value FROM meta WHERE key = ?')
+    db.prepare('INSERT INTO meta VALUES (?, ?)').run(SET_SCAN_REFERENCE, 'current')
     const before = readSetContentGeneration(db)
     expect(() =>
       db.transaction(() => {
@@ -92,7 +101,9 @@ it('detects external commits and distinct connections, but permits a rolled-back
       })()
     ).toThrow('rollback')
     expect(readSetContentGeneration(db)).toBe(before)
+    expect(published.get(SET_SCAN_REFERENCE)).toEqual({ value: 'current' })
     external.exec("INSERT INTO song_cache VALUES ('cue-cleared', x'00')")
+    expect(published.get(SET_SCAN_REFERENCE)).toBeUndefined()
     expect(readSetContentGeneration(db)).not.toBe(before)
     expect(readSetContentGeneration(external)).not.toBe(readSetContentGeneration(db))
   } finally {

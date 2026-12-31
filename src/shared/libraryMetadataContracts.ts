@@ -48,6 +48,7 @@ export const LIBRARY_METADATA_CONTRACTS: readonly LibraryMetadataContract[] = [
   { kind: 'exact', key: 'managed_audio_cleanup_v1', strategy: 'local' },
   { kind: 'exact', key: 'set_library_sync_enabled_v1', strategy: 'local' },
   { kind: 'exact', key: 'set_library_sync_base_v1', strategy: 'local' },
+  { kind: 'exact', key: 'set_library_sync_scan_v1', strategy: 'local' },
   { kind: 'exact', key: 'set_library_sync_tree_transaction_v1', strategy: 'local' },
   { kind: 'exact', key: 'set_library_sync_pending_cleanup_v1', strategy: 'local' },
   { kind: 'exact', key: 'curated_library_sync_last_applied_revision', strategy: 'local' },

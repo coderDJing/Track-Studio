@@ -89,9 +89,14 @@ describe('copyLibraryTree', () => {
     const scan = path.join(cache, 'scan-oFcLUH')
     await fs.mkdir(scan, { recursive: true })
     await fs.writeFile(path.join(scan, 'metadata'), 'temporary')
+    await fs.writeFile(path.join(cache, 'sync.lock'), '')
+    const currentScan = path.join(cache, 'scan-11111111-1111-4111-8111-111111111111')
+    await fs.mkdir(currentScan)
+    await fs.writeFile(path.join(currentScan, 'manifest.json'), 'temporary')
     const keep = [
       'library/SetLibrary/__set_custody__/song.wav',
       'library/.set-sync-cache/scan-oFcLUH/song.wav',
+      '.set-sync-cache/downloads-v1/account/partial',
       '.set-sync-cache/tree-journal.json',
       '.set-sync-cache/tree-previous/.frkb.uuid'
     ]

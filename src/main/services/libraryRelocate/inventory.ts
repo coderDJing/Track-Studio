@@ -3,6 +3,7 @@ import { open, statfs } from 'node:fs/promises'
 import path from 'node:path'
 import { MANIFEST_FILE_NAME } from '../../databaseManifest'
 import { cueSignature } from '../../setLibrarySync/trackedCues'
+import { LEGACY_SCAN_NAME, SCAN_NAME, SCAN_LOCK } from '../../setLibrarySync/scanStorage'
 import {
   LIBRARY_RELOCATE_DEST_MARKER,
   LIBRARY_RELOCATE_MERGE_MARKERS,
@@ -94,16 +95,18 @@ export const collectLibraryInventory = async (
     }
     for (const entry of entries) {
       if (isIgnoredRelocateName(entry.name)) continue
-      // 只跳过 SET 扫描用 mkdtemp 创建的临时目录，保留同级的树事务日志和恢复目录。
+      // 仅跳过两代 SET 扫描临时目录和空锁文件，保留事务恢复、断点下载等数据。
       if (
         dirPath === setCacheRoot &&
         entry.isDirectory() &&
-        /^scan-[a-zA-Z0-9]{6}$/.test(entry.name)
+        (LEGACY_SCAN_NAME.test(entry.name) || SCAN_NAME.test(entry.name))
       ) {
         continue
       }
       const absPath = path.join(dirPath, entry.name)
       const stat = await fs.lstat(absPath)
+      if (dirPath === setCacheRoot && entry.name === SCAN_LOCK && stat.isFile() && !stat.size)
+        continue
       if (entry.isDirectory() && stat.isDirectory()) {
         if (absPath !== setCacheRoot) directories.push(path.relative(root, absPath))
         await walk(absPath)

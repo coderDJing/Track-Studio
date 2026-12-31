@@ -8,6 +8,7 @@ import { stopCuratedLibraryLiveSync } from '../../curatedLibrarySync/liveSync'
 import { cancelCuratedLibrarySync } from '../../curatedLibrarySync/engine'
 import { waitForCloudWorkIdle } from '../../curatedLibrarySync/queue'
 import { cancelSetLibrarySync } from '../../setLibrarySync/engine'
+import { waitForSetScanCleanup } from '../../setLibrarySync/scanCleanup'
 import {
   discardPendingLibraryTreeReconcile,
   stopLibraryTreeWatcher,
@@ -195,6 +196,7 @@ const quiesceLibraryRuntime = async (): Promise<void> => {
   cancelSetLibrarySync()
   await cancelCuratedLibrarySync()
   await waitForCloudWorkIdle()
+  await waitForSetScanCleanup()
   discardPendingLibraryTreeReconcile()
   const treeIdle = await waitForLibraryTreeWatcherIdle(30000)
   if (!treeIdle) {

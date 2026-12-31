@@ -6,6 +6,8 @@ import { getCoreFsDirName } from '../coreLibraries'
 import store from '../store'
 import { invalidateLibraryNodeCache } from '../libraryNodeCache'
 import type { SetLocalScan } from './scan'
+import { cacheRoot, lockSetCache, publishedScanName } from './scanStorage'
+import { scheduleSetScanCleanup } from './scanCleanup'
 import { SET_SYNC_ROOT, sameSetValue, type SetSyncSnapshot } from '../../shared/setLibrarySync'
 
 type Action =
@@ -64,6 +66,28 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 const isUuid = (uuid: unknown): uuid is string =>
   typeof uuid === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(uuid)
+
+/** Also retire old scans for libraries where automatic sync is now disabled. */
+export async function initializeSetSyncCache(library: string): Promise<void> {
+  const root = cacheRoot(library)
+  if (!fs.existsSync(root)) return
+  let unlock: () => void
+  try {
+    unlock = lockSetCache(root)
+  } catch (error) {
+    // Never roll back another instance's live transaction. Without a journal,
+    // a busy or read-only cache only defers housekeeping.
+    if (fs.existsSync(path.join(root, 'tree-journal.json'))) throw error
+    return
+  }
+  try {
+    await recoverSetTreeTransaction(library)
+    const db = initLibraryDb(library)
+    if (db) await scheduleSetScanCleanup(root, publishedScanName(db))
+  } finally {
+    unlock()
+  }
+}
 
 export async function recoverSetTreeTransaction(libraryDir = store.databaseDir): Promise<void> {
   if (!libraryDir) return

@@ -53,6 +53,7 @@ import {
 } from '../../shared/setLibrarySync'
 import { hashFileSha256 } from '../curatedLibrarySync/hashFile'
 import { downloadBlobFile } from '../curatedLibrarySync/apiClient'
+import { prepareSetDownload } from './downloadCache'
 import { commitSetTree } from './treeTransaction'
 import { assertSetDiskUnchanged, setDiskSignature, setLocalGuard, type SetLocalScan } from './scan'
 import { readSetCues, withSetCues, type SetItemCues } from '../services/setItemCues'
@@ -63,7 +64,7 @@ import { findSetItemsByFilePath, listSetItemsByIds } from '../setListDb'
 
 export async function getSetAsset(
   asset: SetSyncAsset,
-  directory: string,
+  scanDirectory: string,
   local: Map<string, string>,
   userKey: string,
   signal: AbortSignal,
@@ -72,16 +73,10 @@ export async function getSetAsset(
   signal.throwIfAborted()
   const available = local.get(asset.sha256)
   if (available) return available
-  const target = path.join(directory, asset.sha256)
-  if (await fs.pathExists(target)) {
-    const stat = await fs.stat(target)
-    if (stat.size === asset.size && (await hashFileSha256(target, signal)) === asset.sha256)
-      return target
-    // The downloader writes partial bytes at this cache path. Preserve short files for Range
-    // continuation; complete/corrupt cache entries must be fetched and verified again.
-    signal.throwIfAborted()
-    if (stat.size >= asset.size) await fs.remove(target)
-  }
+  const { target, ready } = await prepareSetDownload(asset, scanDirectory, userKey, signal)
+  if (ready) return target
+  signal.throwIfAborted()
+  assertContext?.()
   await downloadBlobFile({
     ...asset,
     scope: 'set',

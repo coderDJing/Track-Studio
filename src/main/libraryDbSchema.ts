@@ -1,4 +1,5 @@
 import { applyCuratedLibrarySyncSchema } from './curatedLibrarySync/schema'
+import { installSetScanInvalidation } from './setLibrarySync/generation'
 import { applyNeteaseSchema } from './netease/schema'
 import { ensurePlaylistImportSchema } from './services/playlistImportBatchStore'
 import { ensureQualityCacheSchema } from './services/audioQualityDetection/schema'
@@ -1091,6 +1092,7 @@ export function applyLibraryDbSchema(instance: SqliteDatabase, userVersion: numb
     ON track_analysis_locks(frkb_file_path_key_mode(file_path, 1));`)
   applyTrackVersionSchema(instance)
   applyCuratedLibrarySyncSchema(instance)
+  installSetScanInvalidation(instance)
   // 网易云音乐库：独立表族，幂等 DDL，不升 user_version（旧版本忽略这几张表即可）
   applyNeteaseSchema(instance)
 }

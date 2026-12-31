@@ -29,6 +29,8 @@ import { listAnalysisLocks } from '../services/analysisLocks'
 import { mainFilePathKey } from '../filePathComparison'
 import { runWithConcurrency } from '../utils'
 import { resolveSetItemAbsPath } from '../services/setCustody'
+import { discardUnpublishedScan } from './scanCleanup'
+import { ensureCacheRoot } from './scanStorage'
 
 export type SetLocalItem = {
   id: string
@@ -124,7 +126,9 @@ export function setLocalGuard(): string {
 
 export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan> {
   const library = store.databaseDir
-  const directory = await fs.mkdtemp(path.join(await ensureCacheRoot(), 'scan-'))
+  signal.throwIfAborted()
+  const directory = path.join(await ensureCacheRoot(library), `scan-${randomUUID()}`)
+  await fs.mkdir(directory, { mode: 0o700 })
   try {
     if (store.databaseDir !== library) throw new Error('SET_SYNC_LOCAL_CHANGED')
     const tree = readSetTree()
@@ -246,8 +250,10 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
           size: data.byteLength
         }
         const metadataPath = path.join(directory, analysis.sha256)
-        await fs.writeFile(metadataPath, data)
-        files.set(analysis.sha256, metadataPath)
+        if (!files.has(analysis.sha256)) {
+          await fs.writeFile(metadataPath, data, { flag: 'wx' })
+          files.set(analysis.sha256, metadataPath)
+        }
         records.set(row.id, {
           id: row.id,
           filePath: row.file_path,
@@ -279,13 +285,7 @@ export async function scanSetLibrary(signal: AbortSignal): Promise<SetLocalScan>
     assertSetDiskUnchanged(result)
     return result
   } catch (error) {
-    await fs.remove(directory)
+    await discardUnpublishedScan(directory)
     throw error
   }
-}
-
-export async function ensureCacheRoot(): Promise<string> {
-  const root = path.join(store.databaseDir, '.set-sync-cache')
-  await fs.ensureDir(root)
-  return root
 }

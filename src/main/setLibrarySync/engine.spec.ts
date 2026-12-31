@@ -15,12 +15,26 @@ const mocks = vi.hoisted(() => ({
   base: vi.fn(),
   upload: vi.fn(),
   lock: vi.fn(),
-  disk: vi.fn()
+  disk: vi.fn(),
+  unlock: vi.fn(),
+  cacheLock: vi.fn(),
+  clearDownloads: vi.fn()
 }))
+vi.mock('./scanStorage', () => ({
+  ensureCacheRoot: async () => 'cache',
+  lockSetCache: mocks.cacheLock
+}))
+vi.mock('./scanCleanup', () => ({
+  discardUnpublishedScan: vi.fn(),
+  scheduleSetScanCleanup: vi.fn()
+}))
+vi.mock('./scanManifest', () => ({
+  restoreSetScan: async () => null,
+  publishSetScan: vi.fn(),
+  isPublishedScan: () => true
+}))
+vi.mock('./downloadCache', () => ({ clearSetDownloads: mocks.clearDownloads }))
 vi.mock('electron', () => ({ powerMonitor: { on: vi.fn() } }))
-vi.mock('fs-extra', () => ({
-  default: { remove: vi.fn(), statSync: () => ({ size: 1, mtimeMs: 1, ctimeMs: 1 }) }
-}))
 vi.mock('../store', () => ({ default: { databaseDir: 'test-library', settingConfig: {} } }))
 vi.mock('../window/mainWindow', () => ({ default: { instance: null } }))
 vi.mock('../log', () => ({ log: { error: vi.fn() } }))
@@ -37,6 +51,7 @@ vi.mock('../services/libraryRelocate/journal', () => ({
 }))
 vi.mock('./scan', () => ({
   scanSetLibrary: mocks.scan,
+  setDiskSignature: () => 'signature',
   setLocalGuard: () => mocks.guard,
   assertSetDiskUnchanged: mocks.disk
 }))
@@ -64,6 +79,7 @@ const scanned = (snapshot = content()) => ({
   snapshot,
   directory: 'scan',
   files: new Map<string, string>(),
+  disk: new Map<string, string>(),
   guard: 'same'
 })
 beforeEach(() => {
@@ -78,6 +94,7 @@ beforeEach(() => {
   mocks.libraryLocked = false
   mocks.disk.mockImplementation(() => {})
   mocks.lock.mockImplementation(() => vi.fn())
+  mocks.cacheLock.mockImplementation(() => mocks.unlock)
   mocks.scan.mockResolvedValue(scanned())
   mocks.base.mockReturnValue(emptySetSnapshot())
   mocks.request.mockImplementation(async (endpoint, body) =>
@@ -94,6 +111,30 @@ it('coalesces concurrent starts and returns the terminal state after releasing m
   expect(mocks.scan).toHaveBeenCalledTimes(1)
   expect(mocks.apply).toHaveBeenCalledTimes(1)
   expect(mocks.lock.mock.results[0].value).toHaveBeenCalledTimes(1)
+  expect(mocks.cacheLock).toHaveBeenCalledOnce()
+  expect(mocks.unlock).toHaveBeenCalledOnce()
+  expect(mocks.clearDownloads).toHaveBeenCalledWith('scan', 'key')
+})
+it('holds the cache lock through apply and keeps downloads when cancelled', async () => {
+  const engine = await import('./engine')
+  mocks.apply.mockImplementationOnce(async () => {
+    expect(mocks.unlock).not.toHaveBeenCalled()
+    engine.cancelSetLibrarySync()
+    throw new Error('interrupted')
+  })
+  expect((await engine.enqueueSetLibrarySync()).result).toBe('cancelled')
+  expect(mocks.unlock).toHaveBeenCalledOnce()
+  expect(mocks.clearDownloads).not.toHaveBeenCalled()
+})
+it('does no work while another instance owns the library cache', async () => {
+  mocks.cacheLock.mockImplementationOnce(() => {
+    throw new Error('SET_SYNC_BUSY_LIBRARY')
+  })
+  const engine = await import('./engine')
+  expect((await engine.enqueueSetLibrarySync()).error).toBe('SET_SYNC_BUSY_LIBRARY')
+  expect(mocks.scan).not.toHaveBeenCalled()
+  expect(mocks.request).not.toHaveBeenCalled()
+  expect(mocks.unlock).not.toHaveBeenCalled()
 })
 it('pauses on concurrent order edits before uploading or changing local data', async () => {
   mocks.base.mockReturnValue(content(1, 1))
@@ -393,6 +434,9 @@ it('stops after one rescan when the library keeps changing', async () => {
   })
   expect(mocks.scan).toHaveBeenCalledTimes(2)
   expect(mocks.apply).toHaveBeenCalledTimes(2)
+  expect(mocks.cacheLock).toHaveBeenCalledOnce()
+  expect(mocks.unlock).toHaveBeenCalledOnce()
+  expect(mocks.clearDownloads).not.toHaveBeenCalled()
 })
 
 it('reports a completed push when the retried apply needs no further changes', async () => {

@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import path from 'node:path'
 import fs from 'fs-extra'
 import {
   stableSetJson,
@@ -12,6 +11,7 @@ import {
 import { analysisBaseline, mergeSetAnalysis, readAnalysis } from './analysisMerge'
 import { readSetAnalysisBases } from './state'
 import { getSetAsset } from './apply'
+import { writeMergedSetAnalysis } from './downloadCache'
 import type { SetLocalScan } from './scan'
 
 type Merge = { snapshot: SetSyncSnapshot; conflicts: SetSyncConflict[] }
@@ -59,8 +59,7 @@ export async function resolveSetAnalysis(
     const bytes = Buffer.from(stableSetJson(data))
     const asset = { sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length }
     if (!scan.files.has(asset.sha256) && asset.sha256 !== cloudSha) {
-      const file = path.join(scan.directory, asset.sha256)
-      await fs.writeFile(file, bytes)
+      const file = await writeMergedSetAnalysis(scan.directory, asset.sha256, bytes)
       register(asset, file)
     }
     return asset
