@@ -1,4 +1,5 @@
 import { UsbPdbContainer, type UsbPdbRow } from './usbPdbContainer'
+import type { UsbCatalog } from './usbCatalog'
 
 /**
  * These settings contain column IDs, never track IDs. Menu layout corroborated
@@ -111,7 +112,10 @@ export const readUsbPdbExportMetadata = (db: UsbPdbContainer, row: UsbPdbRow) =>
     db.u16(row, 0) !== 0x280 ||
     db.u32(row, 8) !== 0 ||
     versionOffset !== 25 ||
-    nameOffset !== 30
+    !(
+      nameOffset === 30 ||
+      (nameOffset === 32 && db.u16(row, 30) === 0 && [0x40, 0x90].includes(db.u8(row, 32)))
+    )
   ) {
     throw new Error(unsupported)
   }
@@ -126,4 +130,68 @@ export const readUsbPdbExportMetadata = (db: UsbPdbContainer, row: UsbPdbRow) =>
     throw new Error(unsupported)
   }
   return { createdDate, dbVersion, deviceName }
+}
+
+// A previous writer decoded flags=2 (visible and selected) as hidden, while
+// retaining the nonzero position. Another wrote the selection in the last word.
+// Require agreement of every other setting and both independent SQL snapshots.
+// This is only called for an already changing, managed Device Library.
+export function alignVerifiedUsbSort(
+  bytes: Buffer,
+  one: UsbCatalog | undefined,
+  base: UsbCatalog | undefined
+): Buffer {
+  if (
+    !Array.isArray(one?.sort) ||
+    !Array.isArray(base?.sort) ||
+    one.sort.length !== COLUMN_DEFAULTS.size ||
+    base.sort.length !== one.sort.length
+  )
+    return bytes
+  const selected = one.sort.filter((item) => item.isSelectedAsSubColumn === 1)
+  if (selected.length !== 1 || selected[0].isVisible !== 1) return bytes
+  const db = new UsbPdbContainer(bytes)
+  if (!db.hasTable(18) || !db.hasTable(16)) return bytes
+  const rows = db.rows(18)
+  if (rows.length !== one.sort.length) return bytes
+  const seen = new Set<number>()
+  const order = new Set<number>()
+  let change: UsbPdbRow | undefined
+  for (const row of rows) {
+    if (row.end - row.offset !== 8) return bytes
+    const id = db.u16(row, 2)
+    const menu = db.u16(row, 0)
+    if (seen.has(id) || COLUMN_DEFAULTS.get(menu)?.[0] !== id) return bytes
+    seen.add(id)
+    const live = one.sort.find((item) => item.sort_id === id)
+    const saved = base.sort.find((item) => item.sort_id === id)
+    const position = db.u8(row, 5)
+    if (
+      !live ||
+      !saved ||
+      live.menuItem_id !== menu ||
+      saved.menuItem_id !== menu ||
+      live.sequenceNo !== position ||
+      saved.sequenceNo !== position ||
+      live.isVisible !== Number(position > 0) ||
+      live.isVisible !== saved.isVisible ||
+      live.isSelectedAsSubColumn !== saved.isSelectedAsSubColumn ||
+      (live.isSelectedAsSubColumn !== 0 && live.isSelectedAsSubColumn !== 1)
+    )
+      return bytes
+    if (position) {
+      if (order.has(position)) return bytes
+      order.add(position)
+    }
+    const flags = db.u8(row, 4)
+    const extra = db.u16(row, 6)
+    if (live.isSelectedAsSubColumn === 1) {
+      if (!((flags === 1 && extra === 0) || (flags === 0 && extra === 1))) return bytes
+      change = row
+    } else if (flags !== Number(!position) || extra !== 0) return bytes
+  }
+  if (!change || Math.max(...order) !== order.size) return bytes
+  db.patchU32(change, 4, 2 | (db.u8(change, 5) << 8))
+  if (!isKnownUsbPdbSettingsTable(db, 18)) return bytes
+  return db.toBuffer()
 }

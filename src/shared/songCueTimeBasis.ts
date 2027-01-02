@@ -28,6 +28,19 @@ const usesSourceAudioTime = (source: unknown) => {
   return name === 'rekordbox' || name === 'djstudio'
 }
 
+/** Convert player positions to whole source milliseconds once, including both loop endpoints. */
+export const resolveCueSourceTimes = (
+  cue: { sec: number; loopEndSec?: number; source?: string },
+  timeBasisOffsetMs?: number
+) => {
+  const offset = usesSourceAudioTime(cue.source) ? 0 : resolveTimeBasisOffsetSec(timeBasisOffsetMs)
+  const sourceSec = (sec: number) => Math.max(0, Math.round((sec - offset) * 1000)) / 1000
+  return {
+    sec: sourceSec(cue.sec),
+    ...(cue.loopEndSec === undefined ? {} : { loopEndSec: sourceSec(cue.loopEndSec) })
+  }
+}
+
 export const resolveSongCueTimelineSec = (
   seconds: unknown,
   cue: { source?: unknown } | null | undefined,

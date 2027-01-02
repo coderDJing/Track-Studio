@@ -92,7 +92,7 @@ function fromBeats(beats: readonly TimedBeat[], trackBpm?: number): AnalysisBeat
   }
 }
 
-function trackTempo(map: SongBeatGridMapV2, durationSec: number): number {
+export function trackTempo(map: SongBeatGridMapV2, durationSec: number): number {
   if (map.clips.every((clip) => clip.bpm === map.clips[0].bpm)) return map.clips[0].bpm
   let integral = 0
   for (const [index, clip] of map.clips.entries()) {

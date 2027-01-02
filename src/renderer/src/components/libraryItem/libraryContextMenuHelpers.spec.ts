@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   buildLibraryContextMenuArr,
   canRevealLibraryRootInExplorer,
-  collectSetPlaylistMissingAnalysisFiles
+  collectSetPlaylistMissingAnalysisFiles,
+  resolveUsbPlaylistSource
 } from './libraryContextMenuHelpers'
 import type { IDir } from 'src/types/globals'
 
@@ -44,6 +45,52 @@ const buildMenu = (options: {
     libraryName: options.libraryName,
     creatingSongListUUID: options.creatingSongListUUID || ''
   })
+
+describe('U 盘整单导出', () => {
+  const options = (type: IDir['type'], libraryName: string) => ({
+    dirData: makeNode(type, ' Weekend '),
+    libraryName,
+    libraryAreaSelected: libraryName,
+    creatingSongListUUID: ''
+  })
+
+  it.each(['FilterLibrary', 'CuratedLibrary', 'RecordingLibrary', 'SetLibrary'])(
+    '%s 单张歌单只在导出子菜单出现一次',
+    (library) => {
+      const type = library === 'SetLibrary' ? 'setList' : 'songList'
+      const input = options(type, library)
+      const menu = buildLibraryContextMenuArr(input)
+      const submenu = menu.flat().find((item) => item.menuName === 'common.menuExport')
+      expect(submenu?.children?.map((child) => child.menuName)).toContain('usbImport.menu')
+      expect(menuNames(menu).filter((name) => name === 'usbImport.menu')).toHaveLength(1)
+      expect(resolveUsbPlaylistSource(input)).toEqual({ type, uuid: 'node-uuid', name: 'Weekend' })
+      expect(menuNames(buildLibraryContextMenuArr({ ...input, multiple: true }))).not.toContain(
+        'usbImport.menu'
+      )
+    }
+  )
+
+  it('目录、虚拟节点、回收站及创建中的歌单不能整单导出', () => {
+    const local = options('songList', 'CuratedLibrary')
+    for (const input of [
+      options('library', 'FilterLibrary'),
+      options('dir', 'CuratedLibrary'),
+      options('dir', 'SetLibrary'),
+      options('mixtapeList', 'MixtapeLibrary'),
+      options('songList', 'NeteaseLibrary'),
+      options('songList', 'QqMusicLibrary'),
+      options('songList', 'IcloudLibrary'),
+      options('songList', 'RecycleBin'),
+      { ...local, dirData: { ...local.dirData, uuid: 'netease:pl:1' } },
+      { ...local, creatingSongListUUID: local.dirData.uuid },
+      { ...local, dirData: makeNode('songList', ' ') },
+      { ...local, libraryAreaSelected: 'RecycleBin' }
+    ]) {
+      expect(menuNames(buildLibraryContextMenuArr(input))).not.toContain('usbImport.menu')
+      expect(resolveUsbPlaylistSource(input)).toBeNull()
+    }
+  })
+})
 
 describe('buildLibraryContextMenuArr / 在文件资源浏览器中显示', () => {
   it.each(['FilterLibrary', 'CuratedLibrary', 'RecordingLibrary'])(

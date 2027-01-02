@@ -88,6 +88,9 @@ function readCue(db: UsbPdbContainer, row: UsbPdbRow) {
     cue_id: db.u32(row, 36),
     content_id: db.u32(row, 32),
     kind,
+    // Bank pads have no Active Loop flag. Keep that distinction when creating
+    // OneLibrary from an existing Device Library.
+    isActiveLoop: kind === 101 ? null : 0,
     inUsec: start * 1000,
     outUsec: end === 0xffffffff ? -1 : end * 1000,
     cueComment: '',
@@ -184,14 +187,14 @@ export function readDeviceCatalog(bytes: Buffer, extended?: Buffer): UsbCatalog 
       category_id: db.u16(r, 2),
       menuItem_id: db.u16(r, 0),
       sequenceNo: db.u16(r, 6),
-      isVisible: Number(db.u8(r, 5) !== 1 && db.u16(r, 0) !== 22)
+      isVisible: Number((db.u8(r, 5) & 1) === 0)
     })),
     sort: db.rows(18).map((r) => ({
       sort_id: db.u16(r, 2),
       menuItem_id: db.u16(r, 0),
       sequenceNo: db.u8(r, 5),
-      isVisible: Number(!db.u8(r, 4)),
-      isSelectedAsSubColumn: db.u16(r, 6)
+      isVisible: Number((db.u8(r, 4) & 1) === 0),
+      isSelectedAsSubColumn: db.u8(r, 4) === 2 ? 1 : db.u16(r, 6)
     })),
     myTag: ext
       ? ext.rows(3).map((r) => ({

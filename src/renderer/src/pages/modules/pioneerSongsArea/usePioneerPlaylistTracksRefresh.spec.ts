@@ -158,6 +158,48 @@ beforeEach(() => {
 })
 
 describe('USB playlist refresh', () => {
+  it('selects only the dragged occurrence even when it crosses another copy of the track', async () => {
+    const state = fixture()
+    const before = [makeTrack(1, 1), makeTrack(2, 2), makeTrack(1, 3), makeTrack(3, 4)]
+    state.originalTracks.value = before
+    await state.applyFiltersAndSorting()
+    state.selectedRowKeys.value = [before[0].rowKey]
+    diskTracks = [makeTrack(2, 1), makeTrack(1, 2), makeTrack(3, 3), makeTrack(1, 4)]
+    await state.refreshPlaylistTracks({
+      reuseRuntime: true,
+      previousRowKeysInNewOrder: [1, 2, 3, 0].map((i) => before[i].rowKey)
+    })
+    expect(state.selectedRowKeys.value).toEqual([diskTracks[3].rowKey])
+    await state.refreshPlaylistTracks()
+    expect(state.selectedRowKeys.value).toEqual([diskTracks[3].rowKey])
+  })
+
+  it('drops the removed position without transferring its selection to an identical track', async () => {
+    const state = fixture()
+    const before = [makeTrack(1, 1), makeTrack(1, 2), makeTrack(2, 3), makeTrack(1, 4)]
+    state.originalTracks.value = before
+    await state.applyFiltersAndSorting()
+    state.selectedRowKeys.value = [before[0].rowKey, before[3].rowKey]
+    diskTracks = [makeTrack(1, 1), makeTrack(2, 2), makeTrack(1, 3)]
+    await state.refreshPlaylistTracks({
+      previousRowKeysInNewOrder: before.slice(1).map((track) => track.rowKey)
+    })
+    expect(state.selectedRowKeys.value).toEqual([diskTracks[2].rowKey])
+  })
+
+  it('discards a stale reorder when a competing refresh removed one occurrence', async () => {
+    const state = fixture()
+    const before = [makeTrack(1, 1), makeTrack(2, 2), makeTrack(1, 3)]
+    state.originalTracks.value = before
+    await state.applyFiltersAndSorting()
+    state.selectedRowKeys.value = [before[0].rowKey, before[1].rowKey]
+    diskTracks = [makeTrack(2, 1), makeTrack(1, 2)]
+    await state.refreshPlaylistTracks({
+      previousRowKeysInNewOrder: [before[0].rowKey, before[1].rowKey]
+    })
+    expect(state.selectedRowKeys.value).toEqual([diskTracks[0].rowKey])
+  })
+
   it('rechecks a missing file on double-click and preserves the verified USB track identity', async () => {
     const state = fixture()
     state.originalTracks.value = diskTracks

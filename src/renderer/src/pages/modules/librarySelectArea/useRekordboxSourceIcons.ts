@@ -17,6 +17,8 @@ import {
 import { t } from '@renderer/utils/translate'
 import { showLegacyEngineLibrary } from '@renderer/utils/legacyEngineLibrary'
 import emitter from '@renderer/utils/mitt'
+import { openUsbImport } from '@renderer/utils/openUsbImport'
+import { isUsbImportDrag, usbImportDropFiles } from '@renderer/utils/usbImportDrop'
 import { buildRekordboxSourceChannel } from '@shared/rekordboxSources'
 import { importCuratedArtistsFromPioneerSource } from '@renderer/composables/rekordboxDesktop/useImportCuratedArtists'
 import {
@@ -24,7 +26,11 @@ import {
   useRekordboxRuntimeDownload
 } from './rekordboxRuntimeDownload'
 import { buildPioneerDriveEjectErrorContent } from './pioneerDriveEjectError'
-import { buildPioneerDriveIcons, groupPioneerDriveIcons } from './groupPioneerDriveIcons'
+import {
+  buildPioneerDriveIcons,
+  driveImportTarget,
+  groupPioneerDriveIcons
+} from './groupPioneerDriveIcons'
 import { useRekordboxSourceMenuActions } from './useRekordboxSourceMenuActions'
 import {
   buildDesktopSourceIcon,
@@ -65,6 +71,7 @@ type RekordboxSourceTreeLoadResult = {
 
 export type PioneerDriveIcon = HoverableIcon & {
   legacyEngineVersion?: string
+  badge?: 'DL' | 'One' | '↻' | '!'
   syncState?: import('@shared/pioneerUsbSync').UsbSyncState
   key: string
   usbUuid?: string
@@ -73,10 +80,13 @@ export type PioneerDriveIcon = HoverableIcon & {
   libraryType: UsbBrowseLibraryType
 }
 
+export type PioneerDriveItem =
+  PioneerDriveIcon | (Omit<PioneerDriveIcon, 'libraryType'> & { libraryType: 'blank' })
+
 export type PioneerDriveGroup = {
   key: string
   path: string
-  icons: PioneerDriveIcon[]
+  icons: PioneerDriveItem[]
 }
 
 export type RekordboxDesktopIcon = HoverableIcon & {
@@ -114,7 +124,10 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     emitLibrarySelectedChange
   } = options
 
-  const pioneerDriveIcons = ref<PioneerDriveIcon[]>([])
+  const driveItems = ref<PioneerDriveItem[]>([])
+  const pioneerDriveIcons = computed(() =>
+    driveItems.value.filter((item): item is PioneerDriveIcon => item.libraryType !== 'blank')
+  )
   const desktopLibraryIcon = ref<RekordboxDesktopIcon | null>(null)
   // 仅当 probe 明确缺 Python runtime 时出现可发现入口；其它不可用原因保持原行为。
   const desktopRuntimeMissing = ref(false)
@@ -126,7 +139,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   let selectedDesktopCheckInFlight: Promise<void> | null = null
 
   const pioneerDriveGroups = computed<PioneerDriveGroup[]>(() =>
-    groupPioneerDriveIcons(pioneerDriveIcons.value)
+    groupPioneerDriveIcons(driveItems.value)
   )
 
   const normalizePhysicalPathKey = (value: string) =>
@@ -143,7 +156,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     wholeLibraryArtistImportBusy.value?.physicalSourceKey ===
     resolvePhysicalSourceKey(sourceKind, rootPath)
 
-  const isImportingPioneerDriveIcon = (item: PioneerDriveIcon) =>
+  const isImportingPioneerDriveIcon = (item: PioneerDriveItem) =>
     isSamePhysicalImportSource('usb', item.path)
 
   const isImportingDesktopLibraryIcon = computed(() =>
@@ -366,12 +379,32 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
         buildRekordboxSourceChannel('usb', 'list-removable-drives'),
         { forceRefresh: options.force === true }
       )
-      const nextIcons = buildPioneerDriveIcons(result, usbDriveIconAsset)
-      if (JSON.stringify(pioneerDriveIcons.value) !== JSON.stringify(nextIcons)) {
-        pioneerDriveIcons.value = nextIcons
-        notifyInterruptedDrives(nextIcons, previousIcons, refreshPioneerDriveIcons)
+      const items = buildPioneerDriveIcons(result, usbDriveIconAsset)
+      if (JSON.stringify(driveItems.value) !== JSON.stringify(items)) {
+        driveItems.value = items
+        notifyInterruptedDrives(pioneerDriveIcons.value, previousIcons, refreshPioneerDriveIcons)
       }
 
+      const nextIcons = pioneerDriveIcons.value
+      // The sidebar and each open pane own separate browser state. Refresh
+      // only their labels, without reopening the playlist or changing selection.
+      const { single, left, right } = runtime.songsAreaPanels.panes
+      for (const browser of [
+        runtime.pioneerDeviceLibrary,
+        single.djPlaylist?.browser,
+        left.djPlaylist?.browser,
+        right.djPlaylist?.browser
+      ]) {
+        if (browser?.selectedSourceKind !== 'usb') continue
+        const current = nextIcons.find((icon) => icon.key === browser.selectedSourceKey)
+        if (
+          current &&
+          current.libraryType === browser.selectedLibraryType &&
+          sameRendererFilePath(current.path, browser.selectedSourceRootPath) &&
+          current.tooltip !== browser.selectedSourceName
+        )
+          browser.selectedSourceName = current.tooltip
+      }
       const nextCacheKeys = new Set(
         nextIcons.map((icon) => resolvePioneerDriveSourceCacheKey(icon)).filter(Boolean)
       )
@@ -400,7 +433,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       }
     } catch (error) {
       console.error('[librarySelectArea] refresh pioneer drives failed', error)
-      pioneerDriveIcons.value = []
+      driveItems.value = []
     }
   }
 
@@ -494,8 +527,36 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     runtime.externalDjLibrary.selectedSourcePath = ''
   }
 
-  const clickPioneerDriveIcon = async (item: PioneerDriveIcon) => {
+  const loadUsbTree = (
+    item: PioneerDriveIcon,
+    preferredPlaylistId: number,
+    hasCachedTree: boolean
+  ) =>
+    loadSourceTree({
+      sourceKind: 'usb',
+      sourceKey: item.key,
+      sourceCacheKey: resolvePioneerDriveSourceCacheKey(item),
+      rootPath: item.path,
+      libraryType: item.libraryType,
+      usbUuid: item.usbUuid,
+      preferredPlaylistId,
+      hasCachedTree,
+      fallbackSourceName: item.tooltip,
+      loadTree: () =>
+        window.electron.ipcRenderer.invoke(
+          buildRekordboxSourceChannel('usb', 'load-tree'),
+          item.path,
+          item.libraryType,
+          item.usbUuid
+        ) as Promise<RekordboxSourceTreeLoadResult>,
+      loadTreeFailedMessage: t('pioneer.loadTreeFailed'),
+      resolveSourceName: (result) => String(result?.driveName || '').trim() || item.tooltip,
+      resolveRootPath: () => item.path
+    })
+
+  const clickPioneerDriveIcon = async (item: PioneerDriveItem) => {
     if (!item.path || isEjectingPioneerDriveIcon(item)) return
+    if (item.libraryType === 'blank') return openUsbImport({ rootPath: item.path })
     if (item.legacyEngineVersion) return showLegacyEngineLibrary(item.legacyEngineVersion)
     if (item.syncState === 'interrupted') return openUsbSync(item, refreshPioneerDriveIcons)
     options.onLibraryActivated?.()
@@ -530,27 +591,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
       return
     }
 
-    const task = loadSourceTree({
-      sourceKind: 'usb',
-      sourceKey: item.key,
-      sourceCacheKey,
-      rootPath: item.path,
-      libraryType: item.libraryType,
-      usbUuid: item.usbUuid,
-      preferredPlaylistId,
-      hasCachedTree: Boolean(cachedTree),
-      fallbackSourceName: item.tooltip,
-      loadTree: () =>
-        window.electron.ipcRenderer.invoke(
-          buildRekordboxSourceChannel('usb', 'load-tree'),
-          item.path,
-          item.libraryType,
-          item.usbUuid
-        ) as Promise<RekordboxSourceTreeLoadResult>,
-      loadTreeFailedMessage: t('pioneer.loadTreeFailed'),
-      resolveSourceName: (result) => String(result?.driveName || '').trim() || item.tooltip,
-      resolveRootPath: () => item.path
-    })
+    const task = loadUsbTree(item, preferredPlaylistId, Boolean(cachedTree))
     if (!cachedTree) {
       await task
     } else {
@@ -702,15 +743,35 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     })
   }
 
-  const isEjectingPioneerDriveIcon = (item: PioneerDriveIcon) =>
+  const isEjectingPioneerDriveIcon = (item: PioneerDriveItem) =>
     ejectingDriveKeys.value.includes(normalizePhysicalPathKey(item.path))
 
-  const isSelectedPioneerDrive = (item: PioneerDriveIcon) =>
+  const usbDropKey = ref('')
+  const clearUsbDrop = () => {
+    usbDropKey.value = ''
+  }
+  const usbDragTarget = (item: PioneerDriveItem) =>
+    !isEjectingPioneerDriveIcon(item) && !isImportingPioneerDriveIcon(item)
+      ? driveImportTarget(item)
+      : undefined
+  const dragOverUsbDrive = (event: DragEvent, item: PioneerDriveItem) => {
+    usbDropKey.value = usbDragTarget(item) && isUsbImportDrag(event, runtime) ? item.key : ''
+    if (event.dataTransfer) event.dataTransfer.dropEffect = usbDropKey.value ? 'copy' : 'none'
+  }
+  const dropOnUsbDrive = async (event: DragEvent, item: PioneerDriveItem) => {
+    clearUsbDrop()
+    const target = usbDragTarget(item)
+    if (!target) return
+    const filePaths = usbImportDropFiles(event, runtime)
+    if (filePaths.length) await openUsbImport({ ...target, filePaths })
+  }
+
+  const isSelectedPioneerDrive = (item: PioneerDriveItem) =>
     runtime.pioneerDeviceLibrary.selectedSourceKind === 'usb' &&
     normalizePhysicalPathKey(runtime.pioneerDeviceLibrary.selectedSourceRootPath) ===
       normalizePhysicalPathKey(item.path)
 
-  const suspendSelectedPioneerDriveBeforeEject = async (item: PioneerDriveIcon) => {
+  const suspendSelectedPioneerDriveBeforeEject = async (item: PioneerDriveItem) => {
     if (!isSelectedPioneerDrive(item)) return null
 
     const snapshot = snapshotSelection()
@@ -730,7 +791,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   const isSelectionStillSuspended = () =>
     !runtime.pioneerDeviceLibrary.selectedSourceKey && !runtime.externalDjLibrary.selectedSourceKey
 
-  const ejectPioneerDriveIcon = async (item: PioneerDriveIcon) => {
+  const ejectPioneerDriveIcon = async (item: PioneerDriveItem) => {
     if (isEjectingPioneerDriveIcon(item)) return
     const driveKey = normalizePhysicalPathKey(item.path)
     ejectingDriveKeys.value = [...ejectingDriveKeys.value, driveKey]
@@ -763,9 +824,10 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
         clearSelection()
         switchBackToFilterLibraryAfterExit()
       }
-      pioneerDriveIcons.value = pioneerDriveIcons.value.filter((icon) => {
+      driveItems.value = driveItems.value.filter((icon) => {
         if (normalizePhysicalPathKey(icon.path) !== driveKey) return true
-        clearRekordboxSourceCache(resolvePioneerDriveSourceCacheKey(icon))
+        if (icon.libraryType !== 'blank')
+          clearRekordboxSourceCache(resolvePioneerDriveSourceCacheKey(icon))
         return false
       })
       await refreshPioneerDriveIcons({ force: true })
@@ -827,7 +889,7 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     refreshPioneerDriveIcons
   })
 
-  const isSelectedPioneerDriveIcon = (item: PioneerDriveIcon) =>
+  const isSelectedPioneerDriveIcon = (item: PioneerDriveItem) =>
     runtime.libraryAreaSelected === 'PioneerDeviceLibrary' &&
     runtime.pioneerDeviceLibrary.selectedSourceKind === 'usb' &&
     runtime.pioneerDeviceLibrary.selectedSourceKey === item.key
@@ -863,7 +925,65 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
     checkSelectedDesktopLibrary()
   }
 
+  // Playlist edits can consume a pending sync. The import flow already
+  // performs its own refresh, so only handle local playlist writes here.
+  let statusRefresh: Promise<void> | undefined
+  const handlePlaylistWrite = async (payload: unknown) => {
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      !('originToken' in payload) ||
+      !('rootPath' in payload)
+    )
+      return
+    const { rootPath } = payload
+    if (typeof rootPath !== 'string') return
+    const pending = () =>
+      pioneerDriveIcons.value.some(
+        (icon) => icon.syncState === 'pending' && sameRendererFilePath(icon.path, rootPath)
+      )
+    if (!pending()) return
+    await refreshInFlight
+    if (!pending()) return
+    statusRefresh ??= refreshPioneerDriveIcons({ force: true }).finally(() => {
+      statusRefresh = undefined
+    })
+    await statusRefresh
+  }
+
+  const handleUsbImported = async (payload: unknown) => {
+    const sourceKey = runtime.pioneerDeviceLibrary.selectedSourceKey
+    const token = sourceTreeRequestToken
+    await refreshInFlight
+    await refreshPioneerDriveIcons({ force: true })
+    const item = pioneerDriveIcons.value.find(isSelectedPioneerDriveIcon)
+    const library = runtime.pioneerDeviceLibrary
+    if (
+      !item ||
+      item.libraryType === 'engineLibrary' ||
+      item.key !== sourceKey ||
+      item.usbUuid !== library.usbUuid ||
+      item.libraryType !== library.selectedLibraryType ||
+      token !== sourceTreeRequestToken ||
+      !payload ||
+      typeof payload !== 'object' ||
+      !('rootPath' in payload) ||
+      !sameRendererFilePath(payload.rootPath, item.path)
+    )
+      return
+
+    // 已打开的同库窗格会响应 pioneerUsb/changed。仅浏览侧栏时单独重读，不重新激活设备。
+    const { panes, splitEnabled } = runtime.songsAreaPanels
+    const visible = splitEnabled ? [panes.left, panes.right] : [panes.single]
+    if (visible.some((pane) => pane.djPlaylist?.browser.selectedSourceKey === item.key)) return
+    await loadUsbTree(item, library.selectedPlaylistId, library.treeNodes.length > 0)
+  }
+
   onMounted(() => {
+    emitter.on('pioneerUsb/changed', handlePlaylistWrite)
+    emitter.on('pioneerUsb/imported', handleUsbImported)
+    window.addEventListener('blur', clearUsbDrop)
+    window.addEventListener('dragend', clearUsbDrop, true)
     void refreshRekordboxSourceIcons({ force: true })
     refreshTimer = setInterval(() => {
       void refreshRekordboxSourceIcons()
@@ -875,6 +995,10 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   })
 
   onUnmounted(() => {
+    emitter.off('pioneerUsb/changed', handlePlaylistWrite)
+    emitter.off('pioneerUsb/imported', handleUsbImported)
+    window.removeEventListener('blur', clearUsbDrop)
+    window.removeEventListener('dragend', clearUsbDrop, true)
     if (refreshTimer) {
       clearInterval(refreshTimer)
       refreshTimer = null
@@ -896,6 +1020,10 @@ export function useRekordboxSourceIcons(options: UseRekordboxSourceIconsOptions)
   return {
     pioneerDriveIcons,
     pioneerDriveGroups,
+    usbDropKey,
+    clearUsbDrop,
+    dragOverUsbDrive,
+    dropOnUsbDrive,
     desktopLibraryIcon,
     desktopRuntimeMissing,
     desktopRuntimeDownloading,

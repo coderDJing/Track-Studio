@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { activeLoopInput } from './horizontalBrowseActiveLoop'
 import { sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import type { ISongInfo } from 'src/types/globals'
 import { startHorizontalBrowseUserTiming } from '@renderer/composables/horizontalBrowse/horizontalBrowseUserTiming'
@@ -171,6 +172,7 @@ export const createHorizontalBrowseNativeTransport = () => {
       title: payload.song?.title || payload.song?.fileName || '',
       ...beatGrid,
       ...deckPitch(deck, payload.song),
+      ...activeLoopInput(payload.song),
       timeBasisOffsetMs: Number(payload.song?.timeBasisOffsetMs) || 0,
       durationSec: Number(payload.durationSec) || 0,
       currentSec: Number(payload.currentSec) || 0,
@@ -202,6 +204,7 @@ export const createHorizontalBrowseNativeTransport = () => {
         title: payload.top.song?.title || payload.top.song?.fileName || '',
         ...topBeatGrid,
         ...deckPitch('top', payload.top.song),
+        ...activeLoopInput(payload.top.song),
         timeBasisOffsetMs: Number(payload.top.song?.timeBasisOffsetMs) || 0,
         durationSec: Number(payload.top.durationSec) || 0,
         currentSec: Number(payload.top.currentSec) || 0,
@@ -215,6 +218,7 @@ export const createHorizontalBrowseNativeTransport = () => {
         title: payload.bottom.song?.title || payload.bottom.song?.fileName || '',
         ...bottomBeatGrid,
         ...deckPitch('bottom', payload.bottom.song),
+        ...activeLoopInput(payload.bottom.song),
         timeBasisOffsetMs: Number(payload.bottom.song?.timeBasisOffsetMs) || 0,
         durationSec: Number(payload.bottom.durationSec) || 0,
         currentSec: Number(payload.bottom.currentSec) || 0,

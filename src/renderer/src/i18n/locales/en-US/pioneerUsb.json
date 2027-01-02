@@ -1,5 +1,6 @@
 {
   "pioneerUsb": {
+    "newDrive": "Import tracks and create both rekordbox libraries",
     "clearFrkbAnalysis": "Clear FRKB analysis data",
     "clearFrkbAnalysisConfirm": "FRKB analysis stored in .frkb on this USB drive for {count} tracks (about {size}) will be deleted. Native Rekordbox / Engine library data is not affected.",
     "clearFrkbAnalysisEmpty": "This USB drive has no FRKB analysis data stored in .frkb",

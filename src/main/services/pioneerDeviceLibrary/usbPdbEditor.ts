@@ -2,7 +2,11 @@ import { orderedUsbEntries, resolveUsbRemoval, usbMemberPermutation } from './us
 import { UsbPdbContainer, type UsbPdbRow } from './usbPdbContainer'
 import { isKnownUsbPdbSettingsTable, readUsbPdbExportMetadata } from './usbPdbSettings'
 import { pruneUsbPdbBankTracks, readUsbPdbBanks } from './usbPdbBanks'
-import { checkExtensionTracks, deviceText } from './usbDeviceGeneration'
+import {
+  checkExtensionTracks,
+  deviceText,
+  rebuildPdbTrackRowWithOverrides
+} from './usbDeviceGeneration'
 import { resolvePioneerUsbKeyAssignment, type UsbKeyTableRow } from './usbKeyResolution'
 import { upsertFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
 import { DJ_USB_MAX_COMMENT_LENGTH } from '../../../shared/djFrkbCommentTags'
@@ -15,49 +19,7 @@ const COLORS = 6
 const TRACK_INFO_UPDATE_COUNT_SLOT = 2
 const TRACK_COMMENT_SLOT = 16
 
-const alignBuffer4 = (parts: Buffer[]): Buffer => {
-  const size = parts.reduce((total, part) => total + part.length, 0)
-  return Buffer.concat(parts, Math.ceil(size / 4) * 4)
-}
-
-const PDB_MAX_SINGLE_ROW_BYTES = 4020
 const PDB_TRACK_STRING_SLOT_COUNT = 21
-
-const rebuildPdbTrackRowWithOverrides = (
-  db: UsbPdbContainer,
-  row: UsbPdbRow,
-  options: {
-    headMutator?: (head: Buffer) => void
-    stringSlots?: ReadonlyMap<number, string>
-  }
-): Buffer => {
-  db.requireRowBytes(row, 0, 136)
-  const head = Buffer.from(db.rowBytes(row, 0, 94))
-  options.headMutator?.(head)
-  let data: Buffer = Buffer.alloc(0)
-  const offsets: Buffer[] = []
-  for (let i = 0; i < PDB_TRACK_STRING_SLOT_COUNT; i++) {
-    const override = options.stringSlots?.get(i)
-    const part =
-      override !== undefined
-        ? deviceText(override)
-        : db.rawStringBytes(row, db.u16(row, 94 + i * 2))
-    if (!(part[0] & 1)) data = alignBuffer4([data])
-    const stringOffset = 136 + data.length
-    if (stringOffset > 0xffff) {
-      throw new Error('PDB 曲目行字符串偏移超出 DeviceSQL 上限，已取消写入以保护 U 盘')
-    }
-    const offsetBuf = Buffer.alloc(2)
-    offsetBuf.writeUInt16LE(stringOffset)
-    offsets.push(offsetBuf)
-    data = Buffer.concat([data, part])
-  }
-  const rebuilt = alignBuffer4([head, ...offsets, data])
-  if (rebuilt.length > PDB_MAX_SINGLE_ROW_BYTES) {
-    throw new Error('PDB 曲目记录超出单页安全容量，已取消写入以保护 U 盘')
-  }
-  return rebuilt
-}
 
 const rebuildPdbTrackRowWithStringSlot = (
   db: UsbPdbContainer,
@@ -97,6 +59,10 @@ export class UsbPdbEditor {
 
   snapshot(): UsbLibrarySnapshot {
     return this.readSnapshot(this.db)
+  }
+
+  readArtworkPaths(): string[] {
+    return this.db.rows(ARTWORK).map((row) => this.db.string(row, 4))
   }
 
   readKeys(): UsbKeyTableRow[] {
@@ -299,12 +265,13 @@ export class UsbPdbEditor {
       }
     >
   ): void {
+    const fields = new Map<number, Record<number, number>>()
     for (const update of mutation.gridUpdates) {
       if (update.bpm100 === undefined) continue
       const row = db.rows(TRACKS).find((item) => db.u32(item, 0x48) === update.trackId)
       if (!row || !Number.isInteger(update.bpm100) || update.bpm100 < 1 || update.bpm100 > 65535)
         throw new Error('无效的网格 BPM')
-      db.patchU32(row, 0x38, update.bpm100)
+      fields.set(update.trackId, { 0x38: update.bpm100 })
     }
     if (mutation.keyUpdates.length) {
       requireInvariant(db.hasTable(KEYS), `required table ${KEYS} missing`)
@@ -333,8 +300,15 @@ export class UsbPdbEditor {
           db.appendRow(KEYS, record)
           currentKeys.push({ id: assigned.keyId, name: assigned.keyName })
         }
-        db.patchU32(row, 0x20, assigned.keyId)
+        fields.set(update.trackId, { ...fields.get(update.trackId), 0x20: assigned.keyId })
       }
+    }
+    if (fields.size) {
+      for (const row of db.rows(TRACKS)) {
+        const changes = fields.get(db.u32(row, 0x48))
+        if (changes) db.replaceRecord(row, changes, true)
+      }
+      db.refresh()
     }
     for (const update of mutation.commentUpdates) {
       const row = db.rows(TRACKS).find((item) => db.u32(item, 0x48) === update.trackId)
@@ -355,6 +329,7 @@ export class UsbPdbEditor {
         db.appendRow(TRACKS, rebuilt, true)
       }
     }
+    if (mutation.commentUpdates.length) db.refresh()
     if (mutation.attributeUpdates.length) {
       const definedColors = new Set<number>()
       if (db.hasTable(COLORS)) {
@@ -413,6 +388,11 @@ export class UsbPdbEditor {
           expectedColorId: nextColorId,
           expectedInfoCount: nextInfoCount
         })
+        const comment = expectedCommentRows.get(update.trackId)
+        if (comment) {
+          comment.head4To94 = expectedHead
+          comment.strings[TRACK_INFO_UPDATE_COUNT_SLOT] = nextInfoCount
+        }
         const rebuilt = rebuildPdbTrackRowWithOverrides(db, row, {
           headMutator: (head) => {
             head[88] = nextColorId
@@ -424,6 +404,7 @@ export class UsbPdbEditor {
         db.appendRow(TRACKS, rebuilt, true)
       }
     }
+    if (mutation.attributeUpdates.length) db.refresh()
     const before = this.readSnapshot(db)
     const tracks = new Set(before.tracks.map((track) => track.id))
     const playlists = new Map(before.playlists.map((playlist) => [playlist.id, playlist]))
@@ -438,7 +419,6 @@ export class UsbPdbEditor {
       )
     }
     if (deletedTracks.size) this.validateTrackDeletionTables(db)
-    if (deletedTracks.size) pruneUsbPdbBankTracks(db, tracks, deletedTracks)
     const requirePlaylist = (id: number): void => {
       requireInvariant(
         !!playlists.get(id) && !playlists.get(id)!.isFolder && !deletedPlaylists.has(id),
@@ -453,46 +433,74 @@ export class UsbPdbEditor {
       for (const row of resolveUsbRemoval(rows, removal)) existing.add(row.entryIndex)
       removed.set(removal.playlistId, existing)
     }
-    const compactPlaylists = new Set<number>()
-    for (const row of db.rows(ENTRIES)) {
-      const playlistId = db.u32(row, 8)
-      const trackId = db.u32(row, 4)
-      if (
-        deletedPlaylists.has(playlistId) ||
-        deletedTracks.has(trackId) ||
-        removed.get(playlistId)?.has(db.u32(row, 0))
-      ) {
-        db.deleteRow(row)
-        if (!deletedPlaylists.has(playlistId)) compactPlaylists.add(playlistId)
+    if (deletedPlaylists.size) {
+      const parents = new Set([...deletedPlaylists].map((id) => playlists.get(id)!.parentId))
+      const entries = db.rows(ENTRIES).filter((row) => deletedPlaylists.has(db.u32(row, 8)))
+      for (const row of db.rows(PLAYLISTS))
+        if (deletedPlaylists.has(db.u32(row, 12))) db.deleteRow(row)
+      if (entries.length) {
+        db.finishTransaction()
+        for (const row of entries) db.deleteRow(row)
+        db.finishTransaction()
+      } else db.refresh()
+      for (const parent of parents) {
+        const siblings = db
+          .rows(PLAYLISTS)
+          .filter((row) => db.u32(row, 0) === parent)
+          .sort((a, b) => db.u32(a, 8) - db.u32(b, 8) || db.u32(a, 12) - db.u32(b, 12))
+        siblings.forEach((row, position) => db.replaceRecord(row, { 8: position }))
       }
+      db.finishTransaction()
     }
-    for (const row of db.rows(PLAYLISTS)) {
-      if (deletedPlaylists.has(db.u32(row, 12))) db.deleteRow(row)
-    }
-    for (const row of db.rows(TRACKS)) {
-      if (deletedTracks.has(db.u32(row, 0x48))) db.deleteRow(row)
-    }
-    if (deletedTracks.size) this.pruneDeletedTrackArtwork(db, deletedTracks)
-    for (const row of db.rows(HISTORY_ENTRIES)) {
-      if (deletedTracks.has(db.u32(row, 0))) db.deleteRow(row)
-    }
+    const compactPlaylists = new Set(removed.keys())
     if (deletedTracks.size) {
-      for (const row of db.rows(19)) {
-        readUsbPdbExportMetadata(db, row)
-        db.patchU32(row, 4, tracks.size - deletedTracks.size)
+      pruneUsbPdbBankTracks(db, tracks, deletedTracks)
+      this.pruneDeletedTrackArtwork(db, deletedTracks)
+      const byId = new Map(db.rows(TRACKS).map((row) => [db.u32(row, 0x48), row]))
+      const groupRows = (type: number, at: number) => {
+        const groups = new Map<number, UsbPdbRow[]>()
+        for (const row of db.rows(type)) {
+          const id = db.u32(row, at)
+          if (!deletedTracks.has(id)) continue
+          const rows = groups.get(id) ?? []
+          rows.push(row)
+          groups.set(id, rows)
+        }
+        return groups
+      }
+      const history = groupRows(HISTORY_ENTRIES, 0)
+      const membership = groupRows(ENTRIES, 4)
+      let remaining = tracks.size
+      // A content deletion, its membership removals and each affected list's
+      // renumbering have distinct page histories, even for a batch selection.
+      for (const id of deletedTracks) {
+        db.deleteRow(byId.get(id)!)
+        for (const row of history.get(id) ?? []) db.deleteRow(row)
+        remaining--
+        for (const row of db.rows(19)) {
+          readUsbPdbExportMetadata(db, row)
+          db.replaceRecord(row, { 4: remaining }, true)
+        }
+        db.finishTransaction()
+        for (const row of membership.get(id) ?? []) {
+          compactPlaylists.add(db.u32(row, 8))
+          db.deleteRow(row)
+        }
+        db.finishTransaction()
       }
     }
-    db.refresh()
-    // Native rekordbox compacts surviving positions after removing membership;
-    // leave unrelated playlists (including existing gaps) byte-for-byte intact.
+    // Leave unrelated playlists (including existing gaps) byte-for-byte intact.
     for (const playlistId of compactPlaylists) {
       const rows = db
         .rows(ENTRIES)
         .filter((row) => db.u32(row, 8) === playlistId)
         .sort((a, b) => db.u32(a, 0) - db.u32(b, 0))
-      rows.forEach((row, index) => {
-        if (db.u32(row, 0) !== index + 1) db.patchU32(row, 0, index + 1)
-      })
+      let position = 0
+      for (const row of rows) {
+        if (removed.get(playlistId)?.has(db.u32(row, 0))) db.deleteRow(row)
+        else db.replaceRecord(row, { 0: ++position })
+      }
+      db.finishTransaction()
     }
     const members = new Map<number, Set<number>>()
     const nextPositions = new Map<number, number>()

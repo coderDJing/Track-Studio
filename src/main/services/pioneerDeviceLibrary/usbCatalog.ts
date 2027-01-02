@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { usbCatalogSchema } from './usbCatalogSchema'
 import {
+  checkpointUsbOneLibraryWal,
+  enableUsbOneLibraryWal,
   openUsbOneLibraryDatabase,
   quoteUsbSqlIdentifier as quote,
   USB_ONE_LIBRARY_KEY,
@@ -115,15 +117,18 @@ export function supportedExport(property: CatalogRow) {
   )
 }
 
+const deviceSchema = usbCatalogSchema.replace(', appName varchar, appVersion varchar', '')
+
 // A newer patch build must have exactly the supported DDL, including constraints and indexes.
-function matchesExportSchema(db: UsbOneLibraryDatabase) {
+function matchesExportSchema(db: UsbOneLibraryDatabase, sixColumnProperty = false) {
   const normalize = (sql: string) =>
     sql
       .toLowerCase()
       .replace(/\s+/g, ' ')
       .replace(/\s*([(),])\s*/g, '$1')
       .trim()
-  const expected = usbCatalogSchema.split(';').map(normalize).filter(Boolean).sort()
+  const schema = sixColumnProperty ? deviceSchema : usbCatalogSchema
+  const expected = schema.split(';').map(normalize).filter(Boolean).sort()
   const actual = db
     .prepare("SELECT sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL")
     .all()
@@ -131,12 +136,33 @@ function matchesExportSchema(db: UsbOneLibraryDatabase) {
     .sort()
   return JSON.stringify(actual) === JSON.stringify(expected)
 }
-export function readSqlCatalog(
+
+type SqlCatalogReadOptions = { snapshot?: boolean; onLegacy?: () => void }
+
+export function readSqlCatalog(file: string, options: SqlCatalogReadOptions = {}): UsbCatalog {
+  return readCatalog(file, options, 'source')
+}
+
+function readCatalog(
   file: string,
-  options: { snapshot?: boolean; onLegacy?: () => void } = {}
+  options: SqlCatalogReadOptions,
+  mode: 'source' | 'updated' | 'unchanged'
 ): UsbCatalog {
-  const db = openUsbOneLibraryDatabase(file, true)
+  // 仅在本模块刚关闭的私有输出上允许 SQLite 自行清理读回时产生的空 WAL 和 SHM。
+  // 普通只读连接在 Windows 上关闭后会留下这两个临时文件。
+  if (mode !== 'source') {
+    for (const suffix of ['-wal', '-journal']) {
+      const stat = fs.statSync(file + suffix, { throwIfNoEntry: false })
+      if (stat && stat.size > 0) throw new Error('OneLibrary 暂存库关闭后仍有独立事务文件')
+    }
+  }
+  const db = openUsbOneLibraryDatabase(file, mode === 'source')
   try {
+    if (mode !== 'source') {
+      db.pragma('query_only = ON')
+      if (mode === 'updated' && db.pragma('journal_mode', { simple: true }) !== 'wal')
+        throw new Error('OneLibrary 暂存库未保留 WAL 模式')
+    }
     validateUsbOneLibraryIntegrity(db)
     const schema = usbOneLibrarySchema(db)
     if (
@@ -161,8 +187,13 @@ export function readSqlCatalog(
       result[name] = db.prepare('SELECT * FROM ' + quote(name)).all()
       if (legacyProperty) {
         if (options.snapshot) throw new Error('未验证的旧版曲库不能作为同步快照')
+        if (
+          ['1000', '10000'].includes(String(result.property[0]?.dbVersion)) &&
+          !matchesExportSchema(db, true)
+        )
+          throw new Error('无法确认旧版 OneLibrary 结构')
         options.onLegacy?.()
-        // Values for explicit conversion only. A legacy source may never establish a common base.
+        // In memory only. Never treat these synthetic fields as proof of a shared base.
         for (const row of result.property)
           Object.assign(row, { appName: 'rekordbox', appVersion: '70300' })
       }
@@ -190,11 +221,14 @@ export function catalogDigest(c: UsbCatalog, tables = catalogTables) {
   return hash.digest('hex')
 }
 
-function populate(db: UsbOneLibraryDatabase, c: UsbCatalog) {
-  db.exec(usbCatalogSchema)
+function populate(db: UsbOneLibraryDatabase, c: UsbCatalog, sixColumns: boolean) {
+  db.exec(sixColumns ? deviceSchema : usbCatalogSchema)
   db.transaction(() => {
     for (const name of catalogTables) {
-      const fields = catalogColumns[name]
+      const fields =
+        sixColumns && name === 'property'
+          ? catalogColumns.property.slice(0, 6)
+          : catalogColumns[name]
       const insert = db.prepare(
         'INSERT INTO ' + quote(name) + ' VALUES (' + fields.map(() => '?').join(',') + ')'
       )
@@ -205,8 +239,19 @@ function populate(db: UsbOneLibraryDatabase, c: UsbCatalog) {
 }
 
 /** Creates only a fresh, private staged file. Never executes SQL supplied by the device. */
-export function createSqlCatalog(file: string, c: UsbCatalog) {
+export function createSqlCatalog(
+  file: string,
+  c: UsbCatalog,
+  format: 'full' | 'device7216' = 'full'
+) {
   validateCatalog(c)
+  if (
+    format === 'device7216' &&
+    (c.property[0].dbVersion !== '1000' ||
+      c.property[0].appName !== 'rekordbox' ||
+      c.property[0].appVersion !== '70300')
+  )
+    throw new Error('新建六列 OneLibrary 的版本不匹配')
   const Constructor = require('better-sqlite3-multiple-ciphers') as UsbOneLibraryDatabaseConstructor
   fs.closeSync(fs.openSync(file, 'wx', 0o600))
   const db = new Constructor(file)
@@ -214,50 +259,68 @@ export function createSqlCatalog(file: string, c: UsbCatalog) {
     db.pragma("cipher = 'sqlcipher'")
     db.pragma('legacy = 4')
     db.pragma("key = '" + USB_ONE_LIBRARY_KEY + "'")
-    db.pragma('journal_mode = DELETE')
-    populate(db, c)
+    enableUsbOneLibraryWal(db)
+    populate(db, c, format === 'device7216')
+    checkpointUsbOneLibraryWal(db)
   } finally {
     db.close()
   }
-  if (catalogDigest(readSqlCatalog(file)) !== catalogDigest(c))
+  if (catalogDigest(readCatalog(file, {}, 'updated')) !== catalogDigest(c))
     throw new Error('新建 OneLibrary 读回不一致')
 }
 
-// Update a private copy, preserving the source encryption profile, indexes and
-// older property schema. Only rebuild tables changed by the reconciliation.
+// The three membership tables have no PRIMARY KEY. Their native row identity
+// is the owner and slot, including when a track occurs more than once.
+const membershipKeys = new Map([
+  ['playlist_content', ['playlist_id', 'sequenceNo']],
+  ['history_content', ['history_id', 'sequenceNo']],
+  ['hotCueBankList_cue', ['hotCueBankList_id', 'sequenceNo']]
+])
+
+// Update a private copy, preserving the source encryption profile, indexes,
+// rowids of retained slots, and older property schema.
 export function patchSqlCatalog(file: string, previous: UsbCatalog, next: UsbCatalog) {
+  validateCatalog(previous)
   validateCatalog(next)
   const db = openUsbOneLibraryDatabase(file, false)
+  let changedTables = false
   try {
     const schema = usbOneLibrarySchema(db)
-    if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete')
-      throw new Error('无法合并暂存库事务')
     db.transaction(() => {
       for (const name of catalogTables) {
         if (catalogDigest(previous, [name]) === catalogDigest(next, [name])) continue
+        changedTables = true
         const columns = schema.get(name)!.map((column) => column.name)
-        const keys = schema.get(name)!.filter((field) => field.pk)
-        const key = keys.length === 1 ? keys[0].name : undefined
+        const primary = schema.get(name)!.filter((field) => field.pk)
+        const keys = primary.length === 1 ? [primary[0].name] : membershipKeys.get(name)
         let changed = next[name]
-        if (key) {
-          const before = new Map(previous[name].map((row) => [row[key], row]))
-          const retained = new Set(next[name].map((row) => row[key]))
-          const remove = db.prepare('DELETE FROM ' + quote(name) + ' WHERE ' + quote(key) + ' = ?')
-          for (const id of before.keys()) if (!retained.has(id)) remove.run(id)
+        if (keys) {
+          const params = (row: CatalogRow) => keys.map((key) => row[key] ?? null)
+          const identity = (row: CatalogRow) => JSON.stringify(params(row))
+          const before = new Map(previous[name].map((row) => [identity(row), row]))
+          const retained = new Set(next[name].map(identity))
+          if (before.size !== previous[name].length || retained.size !== next[name].length)
+            throw new Error('曲库行标识重复 ' + name)
+          const where = ' WHERE ' + keys.map((key) => quote(key) + ' IS ?').join(' AND ')
+          const remove = db.prepare('DELETE FROM ' + quote(name) + where)
+          for (const [id, row] of before)
+            if (!retained.has(id) && remove.run(...params(row)).changes !== 1)
+              throw new Error('曲库记录删除未命中 ' + name)
           const update = db.prepare(
             'UPDATE ' +
               quote(name) +
               ' SET ' +
               columns.map((c) => quote(c) + ' = ?').join(',') +
-              ' WHERE ' +
-              quote(key) +
-              ' = ?'
+              where
           )
           changed = next[name].filter((row) => {
-            const old = before.get(row[key])
+            const old = before.get(identity(row))
             if (!old) return true
-            if (columns.some((c) => old[c] !== row[c]))
-              update.run(...columns.map((c) => row[c] ?? null), row[key])
+            if (
+              columns.some((c) => old[c] !== row[c]) &&
+              update.run(...columns.map((c) => row[c] ?? null), ...params(old)).changes !== 1
+            )
+              throw new Error('曲库记录更新未命中 ' + name)
             return false
           })
         } else db.exec('DELETE FROM ' + quote(name))
@@ -273,10 +336,14 @@ export function patchSqlCatalog(file: string, previous: UsbCatalog, next: UsbCat
         for (const row of changed) insert.run(...columns.map((key) => row[key] ?? null))
       }
     }).immediate()
+    if (changedTables) {
+      enableUsbOneLibraryWal(db)
+      checkpointUsbOneLibraryWal(db)
+    }
     validateUsbOneLibraryIntegrity(db)
   } finally {
     db.close()
   }
-  if (catalogDigest(readSqlCatalog(file)) !== catalogDigest(next))
-    throw new Error('曲库修改后读回不一致')
+  const saved = readCatalog(file, {}, changedTables ? 'updated' : 'unchanged')
+  if (catalogDigest(saved) !== catalogDigest(next)) throw new Error('曲库修改后读回不一致')
 }

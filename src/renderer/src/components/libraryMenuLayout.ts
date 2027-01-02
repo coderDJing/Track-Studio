@@ -65,6 +65,7 @@ export function arrangeLibraryMenu(groups: IMenu[][], scope: 'tracks' | 'playlis
     ...section(
       'common.menuExport',
       'tracks.exportTracks',
+      'usbImport.menu',
       'savedFilters.exportToFolder',
       'library.exportSetPackage',
       'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks',

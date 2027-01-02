@@ -46,6 +46,8 @@ const usb = vi.hoisted(() => ({
   apply: vi.fn<() => Promise<boolean>>(),
   previewArtwork: vi.fn(),
   applyArtwork: vi.fn(),
+  previewMedia: vi.fn(),
+  applyMedia: vi.fn(),
   pick: vi.fn(),
   preview: vi.fn<() => { token: string }>(),
   waveform: vi.fn<() => Promise<string>>(),
@@ -66,6 +68,12 @@ vi.mock('../services/pioneerDeviceLibrary/usbCleanupArtwork', () => ({
     canPreview = (id: string) => id === 'art'
     preview = usb.previewArtwork
     apply = usb.applyArtwork
+  }
+}))
+vi.mock('../services/pioneerDeviceLibrary/usbMediaRepair', () => ({
+  UsbMediaRepair: class {
+    preview = usb.previewMedia
+    apply = usb.applyMedia
   }
 }))
 vi.mock('node:fs/promises', () => ({ default: { stat: usb.stat } }))
@@ -165,6 +173,65 @@ afterEach(() => {
 })
 
 describe('U 盘清理 IPC 会话', () => {
+  it('自动修复只接收当前窗口的单次令牌，忽略调用方提交的文件路径', async () => {
+    const req = { runId: request.runId, token: 'ok', path: '../bad' }
+    usb.previewMedia.mockResolvedValue({ token: 'ok' })
+    usb.applyMedia.mockImplementation(async (_token, _signal, guard) => {
+      await guard()
+      return { renamed: 1, created: 2 }
+    })
+    usb.inspect.mockResolvedValueOnce(state(false))
+    await scan()
+    expect(await invoke(sender, 'media-preview', req)).toEqual(rejected)
+    await scan()
+    await scan(other)
+    expect(await invoke(sender, 'media-apply', req)).toEqual(rejected)
+    expect(await invoke(sender, 'media-preview', req)).toEqual({
+      ok: true,
+      result: { token: 'ok' }
+    })
+    expect(await invoke(other, 'media-apply', req)).toEqual(rejected)
+    expect(await invoke(sender, 'media-apply', req)).toEqual({
+      ok: true,
+      result: { renamed: 1, created: 2 }
+    })
+    expect(usb.applyMedia).toHaveBeenCalledWith(
+      'ok',
+      expect.any(AbortSignal),
+      expect.any(Function),
+      expect.any(Function)
+    )
+    expect(await invoke(sender, 'media-apply', req)).toEqual(rejected)
+    expect(usb.applyMedia).toHaveBeenCalledOnce()
+  })
+
+  it('没有安全修复项、换盘或停止核对时均不允许发布', async () => {
+    const req = { runId: request.runId, token: 'ok' }
+    await scan()
+    usb.previewMedia.mockResolvedValueOnce({ token: '' }).mockResolvedValue({ token: 'ok' })
+    await invoke(sender, 'media-preview', req)
+    expect(await invoke(sender, 'media-apply', req)).toEqual(rejected)
+    await invoke(sender, 'media-preview', req)
+    usb.drive.mockResolvedValueOnce({ root: rootPath, deviceIdentity: 'another' })
+    expect(await invoke(sender, 'media-apply', req)).toEqual(rejected)
+    await scan()
+    const started = gate(),
+      stopped = gate()
+    usb.previewMedia.mockImplementationOnce(async () => {
+      started.release()
+      await stopped.ready
+      return { token: 'ok' }
+    })
+    const pending = invoke(sender, 'media-preview', req)
+    await started.ready
+    expect(await prepare()).toEqual(rejected)
+    await invoke(sender, 'cancel', request.runId)
+    stopped.release()
+    expect(await pending).toEqual(rejected)
+    expect(await invoke(sender, 'media-apply', req)).toEqual(rejected)
+    expect(usb.applyMedia).not.toHaveBeenCalled()
+  })
+
   it('只能使用当前窗口的完整扫描和主进程选择的图片，修复成功后令牌失效', async () => {
     const preview = { runId: request.runId, id: 'art', file: 'fake.jpg' }
     const write = { runId: request.runId, selections: [{ id: 'art', token: 'preview' }] }

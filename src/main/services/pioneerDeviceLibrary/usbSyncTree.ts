@@ -70,17 +70,37 @@ export function catalogTree(c: UsbCatalog): UsbNode[] {
 }
 export function storeTree(c: UsbCatalog, nodes: UsbNode[]) {
   validateTree(nodes)
+  const previous = new Map(c.playlist.map((row) => [n(row, 'playlist_id'), row]))
+  const members = new Map<number, UsbCatalog[string]>()
+  for (const row of c.playlist_content) {
+    const id = n(row, 'playlist_id')
+    const group = members.get(id) ?? []
+    group.push(row)
+    members.set(id, group)
+  }
   c.playlist = nodes.map((node) => ({
+    ...previous.get(node.id),
     playlist_id: node.id,
     playlist_id_parent: node.parent,
     name: node.name,
     sequenceNo: node.order,
     attribute: Number(node.folder),
-    image_id: node.image
+    image_id: node.image || (previous.get(node.id)?.image_id === 0 ? 0 : null)
   }))
-  c.playlist_content = nodes.flatMap((node) =>
-    node.members.map((content_id, i) => ({ playlist_id: node.id, content_id, sequenceNo: i + 1 }))
-  )
+  c.playlist_content = nodes.flatMap((node) => {
+    const slots = members.get(node.id) ?? []
+    slots.sort((a, b) => n(a, 'sequenceNo') - n(b, 'sequenceNo'))
+    if (
+      slots.length === node.members.length &&
+      slots.every((row, i) => row.content_id === node.members[i])
+    )
+      return slots
+    return node.members.map((content_id, i) => ({
+      playlist_id: node.id,
+      content_id,
+      sequenceNo: i + 1
+    }))
+  })
 }
 
 export function editUsbTree(source: UsbNode[], op: UsbTreeEdit) {

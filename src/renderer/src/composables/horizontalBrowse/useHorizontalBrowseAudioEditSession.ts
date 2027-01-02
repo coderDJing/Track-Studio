@@ -1,6 +1,6 @@
 import { cueShiftBounds, offsetCues } from '@shared/cueShift'
 import { cuePair, type CuePair } from '@shared/cueOwnership'
-import { isSameMemoryCueIdentity } from '@shared/memoryCues'
+import { isSameMemoryCueIdentity, setSongActiveLoop } from '@shared/memoryCues'
 import { computed, ref, watch, type Ref } from 'vue'
 import type { ISongHotCue, ISongInfo, ISongMemoryCue } from 'src/types/globals'
 import {
@@ -541,6 +541,14 @@ export const useHorizontalBrowseAudioEditSession = (
     return true
   }
 
+  const setActiveLoop = (sec: number, loopEndSec: number, activeLoop: boolean) => {
+    const next = setSongActiveLoop(memoryCues.value, sec, loopEndSec, activeLoop)
+    pushUndo()
+    memoryCues.value = next
+    errorMessage.value = ''
+    return true
+  }
+
   const deleteMemoryCue = (sec: number, identity?: { isLoop?: boolean; loopEndSec?: number }) => {
     const hasIdentity =
       identity !== undefined && (identity.isLoop !== undefined || identity.loopEndSec !== undefined)
@@ -879,6 +887,7 @@ export const useHorizontalBrowseAudioEditSession = (
     setHotCue,
     deleteHotCue,
     setMemoryCue,
+    setActiveLoop,
     deleteMemoryCue,
     copySelection,
     cutSelection,

@@ -105,6 +105,7 @@ export type HorizontalBrowseModeShellWaveformStackModel = {
   handleDeckBpmInputBlur: DeckToolbarInteractions['handleDeckBpmInputBlur']
   handleDeckBpmTap: DeckToolbarInteractions['handleDeckBpmTap']
   handleDeckMemoryCueCreate: DeckMemoryCues['handleDeckMemoryCueCreate']
+  handleDeckActiveLoop: DeckMemoryCues['handleDeckActiveLoop']
   handleDeckSelectWholeAdjustment: DeckToolbarInteractions['handleDeckSelectWholeAdjustment']
   handleDeckSplitAfterPlayhead: DeckToolbarInteractions['handleDeckSplitAfterPlayhead']
   handleDeckDeleteBoundary: DeckToolbarInteractions['handleDeckDeleteBoundary']

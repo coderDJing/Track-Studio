@@ -103,14 +103,46 @@ fn synchronize(mut data: &[u8], header: Header) -> Sync {
   Sync::Locked
 }
 
+// A trailing ID3v1 block may be followed by private binary data containing
+// isolated sync words. Only trust it if the MPEG index confirms both the
+// packet count and byte boundary. Some encoders use another channel mode for
+// their Info frame, so remember this index before synchronization.
+fn declared_end(data: &[u8], header: Header) -> Option<(usize, usize)> {
+  if header.layer != 3 {
+    return None;
+  }
+  let start = header.payload_prefix + header.side_bytes;
+  let tag = data.get(start..start + 16)?;
+  if !(tag.starts_with(b"Info") || tag.starts_with(b"Xing")) || tag[7] & 3 != 3 {
+    return None;
+  }
+  let count = u32::from_be_bytes(tag[8..12].try_into().ok()?) as usize;
+  let bytes = u32::from_be_bytes(tag[12..16].try_into().ok()?) as usize;
+  let tail = data.get(bytes..)?;
+  if tail.len() < 128 || !tail.starts_with(b"TAG") {
+    return None;
+  }
+  Some((count, bytes))
+}
+
 pub(super) fn scan(data: &[u8]) -> Result<FrameMap, String> {
   let mut spans: Vec<Range<usize>> = Vec::new();
   let mut format: Option<Header> = None;
   let mut metadata = false;
+  let mut expected_end = None;
+  let mut tagged_prefix = None;
   let mut misses = 0;
   let mut start = 0;
   while start + 4 <= data.len() {
     let tail = &data[start..];
+    if let (Some(_), Some((count, end))) = (format, expected_end) {
+      if end == start
+        && spans.len() == count + usize::from(metadata)
+        && spans.last().is_some_and(|s| s.end == start)
+      {
+        tagged_prefix = Some(spans.len());
+      }
+    }
     if tail.starts_with(b"ID3") {
       if tail.len() >= 5 && matches!((tail[3], tail[4]), (2 | 3 | 4, 0) | (3, 1)) {
         let bytes = tail.get(6..10).ok_or("Truncated MP3 ID3 length")?;
@@ -132,6 +164,7 @@ pub(super) fn scan(data: &[u8]) -> Result<FrameMap, String> {
             format = None;
             misses = 0;
             metadata = false;
+            tagged_prefix = None;
             continue;
           }
           if misses == 4 {
@@ -139,12 +172,18 @@ pub(super) fn scan(data: &[u8]) -> Result<FrameMap, String> {
           }
           misses += 1;
         } else {
+          if tagged_prefix.is_some() && matches!(synchronize(tail, h), Sync::Locked) {
+            tagged_prefix = None;
+          }
           spans.push(start..start + h.bytes);
           start += h.bytes;
           misses = 0;
           continue;
         }
       } else {
+        if let Some((count, bytes)) = declared_end(tail, h) {
+          expected_end = Some((count, start + bytes));
+        }
         match synchronize(tail, h) {
           Sync::End => break,
           Sync::Locked => {
@@ -182,6 +221,12 @@ pub(super) fn scan(data: &[u8]) -> Result<FrameMap, String> {
     .checked_mul(header.samples)
     .ok_or("MPEG sample extent overflow")?;
   spans.pop();
+  // The analysis clock counts all accepted packet headers, including the last
+  // delayed interval. Never feed isolated private data to the audio decoder.
+  // AudioFrames::finish supplies silence for unrendered intervals.
+  if let Some(prefix) = tagged_prefix {
+    spans.truncate(prefix);
+  }
   if metadata {
     spans.remove(0);
   }

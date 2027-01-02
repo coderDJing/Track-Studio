@@ -384,6 +384,10 @@ async function handleIconContextmenu(event: MouseEvent, item: Icon) {
 
 const {
   pioneerDriveGroups,
+  usbDropKey,
+  clearUsbDrop,
+  dragOverUsbDrive,
+  dropOnUsbDrive,
   desktopLibraryIcon,
   desktopRuntimeMissing,
   desktopRuntimeDownloading,
@@ -691,7 +695,9 @@ watch(
     audience: runtime.setting.userGuideAudience,
     hasDesktop: Boolean(desktopLibraryIcon.value),
     usbCount: pioneerDriveGroups.value.filter((group) =>
-      group.icons.some((icon) => icon.libraryType !== 'engineLibrary')
+      group.icons.some(
+        (icon) => icon.libraryType !== 'engineLibrary' && icon.libraryType !== 'blank'
+      )
     ).length
   }),
   ({ mode, audience, hasDesktop, usbCount }) => {
@@ -973,14 +979,21 @@ watch(
                   :aria-label="item.tooltip"
                   class="iconBox iconBox--device iconBox--device-group"
                   :data-user-guide-target="
-                    item.libraryType === 'engineLibrary' ? undefined : 'usb-library'
+                    item.libraryType === 'engineLibrary' || item.libraryType === 'blank'
+                      ? undefined
+                      : 'usb-library'
                   "
                   :class="{
+                    'is-blank': item.libraryType === 'blank',
+                    'is-usb-drop': usbDropKey === item.key,
                     'is-ejecting': isEjectingPioneerDriveIcon(item),
                     'is-importing': isImportingPioneerDriveIcon(item)
                   }"
                   @click="isEjectingPioneerDriveIcon(item) ? null : clickPioneerDriveIcon(item)"
                   @contextmenu.stop.prevent="handlePioneerDriveContextmenu($event, item)"
+                  @dragover.stop.prevent="dragOverUsbDrive($event, item)"
+                  @dragleave="clearUsbDrop"
+                  @drop.stop.prevent="dropOnUsbDrive($event, item)"
                   @mouseover="iconMouseover(item)"
                   @mouseout="iconMouseout(item)"
                 >
@@ -1003,6 +1016,16 @@ watch(
                         }
                       ]"
                     ></span>
+                    <span
+                      v-if="item.badge"
+                      class="usbStatus"
+                      :class="{
+                        'usbStatus--pending': item.badge === '↻',
+                        'usbStatus--warning': item.badge === '!'
+                      }"
+                      aria-hidden="true"
+                      >{{ item.badge }}</span
+                    >
                   </span>
                 </button>
                 <bubbleBox

@@ -42,16 +42,19 @@ export async function validCleanupArtwork(handle: FileHandle, size: number) {
 
 export type AnalysisCheck = { owner?: string; hasCue: boolean; valid: boolean }
 
-function parseOwner(bytes: Buffer) {
+function parseOwner(bytes: Buffer, recorded?: ReadonlyMap<string, { path: string }>) {
   const value = bytes.swap16().toString('utf16le').replace(/\0+$/, '')
-  if (!value || /[:\0\ufffd]/.test(value) || /(^|[\\/])\.{1,2}([\\/]|$)/.test(value)) return
-  return cleanupKey(value)
+  if (!value || /[:\0]/.test(value) || /(^|[\\/])\.{1,2}([\\/]|$)/.test(value)) return
+  const key = cleanupKey(value)
+  if (value.includes('\ufffd') && recorded?.get(key)?.path !== value.replace(/^\//, '')) return
+  return key
 }
 
 export async function inspectCleanupAnalysis(
   handle: FileHandle,
   size: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  recorded?: ReadonlyMap<string, { path: string }>
 ): Promise<AnalysisCheck> {
   const result: AnalysisCheck = { hasCue: false, valid: false }
   if (size < 24 || size > 0xffffffff) return result
@@ -80,7 +83,7 @@ export async function inspectCleanupAnalysis(
         at + 16 + bytes <= first.length
           ? Buffer.from(first.subarray(at + 16, at + 16 + bytes))
           : await readBytes(handle, at + 16, bytes)
-      const owner = parseOwner(data)
+      const owner = parseOwner(data, recorded)
       if (!owner || (result.owner && result.owner !== owner)) return result
       result.owner = owner
     } else if (kind === 'PCOB' || kind === 'PCO2') {

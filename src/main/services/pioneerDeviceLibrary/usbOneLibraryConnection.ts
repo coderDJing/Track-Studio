@@ -161,3 +161,19 @@ export function validateUsbOneLibraryIntegrity(db: UsbOneLibraryDatabase): void 
     throw new Error('OneLibrary 外键检查失败')
   }
 }
+
+// 7.2.16 的六列和八列设备库关闭后都保留 WAL 模式。只对独立暂存库调用。
+export function enableUsbOneLibraryWal(db: UsbOneLibraryDatabase): void {
+  if (db.pragma('journal_mode = WAL', { simple: true }) !== 'wal') {
+    throw new Error('无法启用 OneLibrary 暂存库 WAL 模式')
+  }
+}
+
+// 保留 WAL 模式和依赖 WAL 文件是两回事。发布只复制主文件，最后一笔事务必须已合入。
+export function checkpointUsbOneLibraryWal(db: UsbOneLibraryDatabase): void {
+  // integrity_check 可能已使用临时库。明确只核对将发布的主库。
+  const result = db.prepare('PRAGMA main.wal_checkpoint(TRUNCATE)').get()
+  if (result?.busy !== 0 || result.log !== 0 || result.checkpointed !== 0) {
+    throw new Error('OneLibrary 暂存库仍有未合入的 WAL 事务')
+  }
+}

@@ -37,6 +37,9 @@ export type HorizontalBrowseTransportDeckInput = {
   auditionOriginalKey?: boolean
   cachedIntegratedLufs?: number
   cachedPeakDb?: number
+  activeLoopStartSec?: number
+  activeLoopEndSec?: number
+  activeLoopBeats?: number
 }
 
 export type HorizontalBrowseTransportBeatGridInput = {

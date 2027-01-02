@@ -1,4 +1,6 @@
 import { analyzeStructure } from '../../shared/songStructureEngine/analyze'
+import { trackTempo } from '../../shared/songStructureEngine/beatGridInput'
+import { analysisPcmBeats, usesAnalysisPcm } from '../services/structurePcmGrid'
 import type { StructureKernels } from '../../shared/songStructureEngine/dspKernels'
 import {
   projectStructure,
@@ -22,6 +24,7 @@ export interface StructureWorkerOptions {
 }
 
 export type StructureBinding = StructureKernels & {
+  decodeAudioFileNativePcm: typeof import('rust_package').decodeAudioFileNativePcm
   decodeStructureAudio(path: string): { samples: Int16Array; rate: number; channels: number }
 }
 
@@ -86,16 +89,31 @@ export function analyzeWorkerStructure(
   })
   try {
     const dsp = binding()
+    const audio = dsp.decodeStructureAudio(filePath)
+    const aligned = usesAnalysisPcm(filePath, map)
+      ? analysisPcmBeats(filePath, map, offset, audio, dsp.decodeAudioFileNativePcm)
+      : null
     const output = analyzeStructure(
-      { kind: 'timeline', map, trackBpm, timeBasisOffsetMs: offset },
-      () => dsp.decodeStructureAudio(filePath),
+      aligned
+        ? {
+            kind: 'beats',
+            beats: aligned.beats,
+            trackBpm:
+              trackBpm ??
+              trackTempo(map, audio.samples.length / (2 * audio.rate) + aligned.playbackOffsetSec)
+          }
+        : { kind: 'timeline', map, trackBpm, timeBasisOffsetMs: offset },
+      () => audio,
       dsp
     )
     if (output.status === 'omitted')
       return { structureBeatGridMap: map, structureAttempt: attempt('omitted', output.reason) }
+    const grid = aligned
+      ? { ...output.grid, playbackOffsetSec: aligned.playbackOffsetSec }
+      : output.grid
     return {
       structureBeatGridMap: map,
-      songStructure: projectStructure(output.structure, output.grid, output.durationSec, input)
+      songStructure: projectStructure(output.structure, grid, output.durationSec, input)
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

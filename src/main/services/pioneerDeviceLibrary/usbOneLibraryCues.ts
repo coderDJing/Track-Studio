@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { pioneerUsbCueColorIndex } from '../../../shared/pioneerUsbCueColors'
 import { isValidPioneerUsbLoopBeatPair } from '../../../shared/pioneerUsbLoopBeats'
 import type { PioneerUsbCue } from '../../../shared/pioneerUsbWrite'
 import {
@@ -40,11 +41,7 @@ function cueUsec(cue: PioneerUsbCue, end = false): number {
   return Math.round(sec * 1e6)
 }
 
-function normalizeCues(
-  hotCues: PioneerUsbCue[],
-  memoryCues: PioneerUsbCue[],
-  requirePaletteIndex: boolean
-) {
+function normalizeCues(hotCues: PioneerUsbCue[], memoryCues: PioneerUsbCue[]) {
   if (hotCues.length > 8 || memoryCues.length > 10) throw new Error('超过设备 Cue 数量上限')
   const slots = new Set<number>()
   let activeCount = 0
@@ -76,16 +73,14 @@ function normalizeCues(
     ) {
       throw new Error('Cue 颜色索引无效')
     }
-    if (requirePaletteIndex && cue.color && cue.colorIndex === undefined) {
-      throw new Error('OneLibrary Cue 颜色需要提供对应的 colorIndex')
-    }
+    const colorIndex = pioneerUsbCueColorIndex(cue, kind > 0)
     if (
       cue.comment !== undefined &&
       (typeof cue.comment !== 'string' || cue.comment.length > 255)
     ) {
       throw new Error('Cue 备注不能超过 255 个字符')
     }
-    return { cue, kind, inUsec, outUsec }
+    return { cue, kind, inUsec, outUsec, colorIndex }
   })
 }
 
@@ -120,7 +115,7 @@ export function replaceUsbOneLibraryCues(
   // 该 profile 以 ANLZ 保存歌曲标点；不能为了更新 ANLZ 而凭空建立带未知 seek 的 SQL 行。
   // OneLibrary 直接编辑 Hot Cue 的原生前后样本确认，SQL 所有表和修改计数均保持不变。
   // 上层负责修改 DAT/EXT/2EX；此处只校验，不能凭空写入标记或同步计数。
-  const requested = normalizeCues(hotCues, memoryCues, !anlzOnly)
+  const requested = normalizeCues(hotCues, memoryCues)
   if (anlzOnly) {
     const content = db
       .prepare('SELECT analysisDataFilePath FROM content WHERE content_id = ?')
@@ -146,7 +141,7 @@ export function replaceUsbOneLibraryCues(
   }
   const assignedIds = new Set<number>()
   let nextId = Number(db.prepare('SELECT COALESCE(MAX(cue_id), 0) AS id FROM cue').get()?.id) + 1
-  const replacements = requested.map(({ cue, kind, inUsec, outUsec }) => {
+  const replacements = requested.map(({ cue, kind, inUsec, outUsec, colorIndex }) => {
     // 编辑器读取 ANLZ 的毫秒位置，SQL 原生位置还可能含微秒余数。
     // 一个毫秒显示位置只允许对应一个原生 seek 模板；保留其原始微秒，不能从显示时间重算定位。
     const templates = current.filter(
@@ -220,8 +215,10 @@ export function replaceUsbOneLibraryCues(
     replacement[field('content_id')] = trackId
     replacement[field('kind')] = kind
     replacement[field('cueComment')] = cue.comment ?? value(identity || template, 'cueComment')
+    // A reused seek template can belong to a different slot or even a different
+    // kind. Its palette index is meaningful only for an existing cue identity.
     replacement[field('colorTableIndex')] =
-      cue.colorIndex ?? value(identity || template, 'colorTableIndex')
+      colorIndex ?? (identity ? value(identity, 'colorTableIndex') : 0)
     replacement[field('isActiveLoop')] =
       kind > 0 || outUsec === -1
         ? 0

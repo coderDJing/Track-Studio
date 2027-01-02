@@ -191,6 +191,7 @@ export const useHorizontalBrowseDeckLoopController = (
   }
 
   const resolveDeckLoopDisabled = (deck: DeckKey) => {
+    if (params.resolveTransportDeckSnapshot(deck).loopActive) return false
     const song = params.resolveDeckSong(deck)
     if (deckBeatGridLookup[deck].runtime.value?.lines.length) {
       return false
@@ -362,7 +363,7 @@ export const useHorizontalBrowseDeckLoopController = (
       await params.nativeTransport.clearLoop(deck)
       return null
     }
-    await params.nativeTransport.setLoopFromRange(deck, cueSec, loopEndSec)
+    await params.nativeTransport.setLoopFromRange(deck, cueSec, loopEndSec, true)
     if (isCurrent && !isCurrent()) return null
     const loopRange = resolveDeckLoopRange(deck)
     if (loopRange) {

@@ -1,14 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { usePioneerUsbPlaylistDrop } from './usePioneerUsbPlaylistDrop'
 import type { IPioneerPlaylistTreeNode, ISongInfo } from 'src/types/globals'
-const { write } = vi.hoisted(() => ({ write: vi.fn() }))
+const { write, openUsbImport } = vi.hoisted(() => ({ write: vi.fn(), openUsbImport: vi.fn() }))
+vi.mock('@renderer/utils/openUsbImport', () => ({ openUsbImport }))
 vi.mock('@renderer/utils/pioneerUsbWrite', () => ({
   prepareAndApplyPioneerUsbWrite: write,
   showPioneerUsbWriteError: vi.fn()
 }))
 vi.mock('@renderer/utils/translate', () => ({ t: (key: string) => key }))
-const fixture = () => {
+const fixture = (targetType = 'oneLibrary') => {
   type Params = Parameters<typeof usePioneerUsbPlaylistDrop>[0]
   const songs = [7, 8].map(
     (trackId) =>
@@ -33,7 +34,7 @@ const fixture = () => {
       runtime,
       enabled: ref(true),
       rootPath: ref('D:\\'),
-      libraryType: ref('oneLibrary')
+      libraryType: ref(targetType)
     })
   }
 }
@@ -42,6 +43,9 @@ const event = { dataTransfer: { dropEffect: 'none' } } as DragEvent
 beforeEach(() => {
   vi.resetAllMocks()
   write.mockResolvedValue({ deletedTrackCount: 0 })
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 describe('dragging existing USB songs into another playlist', () => {
   it('adds membership without removing or copying source tracks', async () => {
@@ -70,7 +74,67 @@ describe('dragging existing USB songs into another playlist', () => {
         state.songs[0].pioneerUsbSource!.libraryType = 'deviceLibrary'
       await state.drop(event, invalid === 'folder' ? { ...node, isFolder: true } : node)
       expect(write).not.toHaveBeenCalled()
+      expect(openUsbImport).not.toHaveBeenCalled()
       expect(state.pending.value).toBe(false)
     }
   )
+})
+
+describe('import by dragging audio to a USB playlist', () => {
+  it.each(['deviceLibrary', 'oneLibrary'])(
+    'respects the selected %s and playlist',
+    async (libraryType) => {
+      const state = fixture(libraryType)
+      const files = ['C:\\Music\\a.mp3', 'C:\\Music\\b.wav']
+      state.runtime.externalLibraryDrag = null
+      state.runtime.draggingSongFilePaths = files
+      expect(state.dragOver(event, node)).toBe(true)
+      expect(state.targetId.value).toBe(node.id)
+      await state.drop(event, node)
+      expect(openUsbImport).toHaveBeenCalledExactlyOnceWith({
+        rootPath: 'D:\\',
+        libraryType,
+        playlistId: node.id,
+        filePaths: files
+      })
+      expect(state.pending.value).toBe(false)
+      expect(write).not.toHaveBeenCalled()
+    }
+  )
+  it('reads native file objects at drop and ignores text payloads', async () => {
+    const state = fixture()
+    state.runtime.songDragActive = false
+    state.runtime.externalLibraryDrag = null
+    vi.stubGlobal('window', { api: { showFilesPath: () => '/Users/Test/Music/demo.wav' } })
+    const external = { dataTransfer: { types: ['Files'], files: [{}] } } as unknown as DragEvent
+    expect(state.dragOver(external, node)).toBe(true)
+    await state.drop(external, node)
+    expect(openUsbImport).toHaveBeenCalledWith(
+      expect.objectContaining({ filePaths: ['/Users/Test/Music/demo.wav'] })
+    )
+    expect(await state.drop(event, node)).toBe(false)
+    expect(openUsbImport).toHaveBeenCalledOnce()
+  })
+  it('keeps folders, history, smart playlists, Engine DJ and restricted drags out of import', async () => {
+    for (const library of ['oneLibrary', 'engineLibrary']) {
+      const state = fixture(library)
+      state.runtime.externalLibraryDrag = null
+      state.runtime.draggingSongFilePaths = ['C:/Music/test.mp3']
+      for (const attrs of [
+        { isHistory: true },
+        { isFolder: true },
+        { isSmartPlaylist: true },
+        { isAllTracks: true }
+      ])
+        await state.drop(event, { ...node, ...attrs })
+      if (library === 'engineLibrary') await state.drop(event, node)
+      state.runtime.songDragCartOnly = true
+      await state.drop(event, node)
+      state.runtime.songDragCartOnly = false
+      state.runtime.draggingSongFilePaths.push('https://example.test/music')
+      await state.drop(event, node)
+    }
+    expect(openUsbImport).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+  })
 })

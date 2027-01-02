@@ -3,6 +3,9 @@ import type { BigIntStats } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { libraryAudioFileExtensions } from '../../../shared/audioFormats'
+import { isUsbArtworkTarget } from '../../../shared/pioneerUsbCleanup'
+import { indexAudioRepairs, indexCoverRepairs, type MediaRepairIndex } from './usbMediaRepairIndex'
+import { usbArtworkPair } from './usbArtworkPaths'
 import type {
   UsbCleanupIssue,
   UsbCleanupIssueTrack,
@@ -31,6 +34,7 @@ type ScanFile = {
 type AddItem = (item: Omit<UsbCleanupItem, 'id'>) => void
 type Progress = (update: Omit<UsbCleanupProgress, 'runId'>) => void
 export type CleanupScanResult = UsbCleanupReport & {
+  media: MediaRepairIndex
   revision: string
   hashes: Map<string, string | null>
   catalogRevision: string
@@ -52,7 +56,8 @@ const analysisPath = (key: string) =>
 const analysisStem = (key: string) => key.replace(/\.[^./]+$/, '')
 // A Device Library cover, its OneLibrary counterpart and their _m thumbnails
 // share a number within a directory. Only use this relation for protection.
-const artworkFamily = (key: string) => key.replace(/\/[ab](\d+)(?:_m)?\.jpg$/, '/a$1.jpg')
+const artworkFamily = (key: string) =>
+  key.replace(/\/[ab](\d+)(?:_m)?\.jpg$/, '/a$1.jpg').replace(/\/c(\d+)_m\.jpg$/, '/c$1.jpg')
 export const cleanupFileProof = (stat: BigIntStats) =>
   [stat.dev, stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -177,7 +182,8 @@ async function collectFiles(
     try {
       if (cleanupFileProof(await handle.stat({ bigint: true })) !== proof)
         throw new Error('文件已变化')
-      if (analysis) entry.analysis = await inspectCleanupAnalysis(handle, bytes, signal)
+      if (analysis)
+        entry.analysis = await inspectCleanupAnalysis(handle, bytes, signal, inventory.tracks)
       else {
         entry.artworkValid = await validCleanupArtwork(handle, bytes)
         if (!entry.artworkValid) report.issue(relative, 'invalidArtwork')
@@ -207,6 +213,9 @@ async function collectFiles(
       if (visited.has(key)) throw new Error('多个目录的设备路径无法区分')
       visited.add(key)
       const names = (await fs.readdir(dir)).sort()
+      const rawNames = names.some((name) => name.includes('\ufffd'))
+        ? await fs.readdir(dir, { encoding: 'buffer' })
+        : []
       if (!names.length && !rootsOnly.has(relative) && !hidden(key)) {
         proofs.set(relative, cleanupFileProof(stat))
         report.add({ path: relative, kind: 'directory', bytes: 0 })
@@ -219,7 +228,13 @@ async function collectFiles(
           const child = relative + '/' + name
           try {
             if (name.startsWith('._') || name === '.DS_Store') return
-            if (/[\\:\0\ufffd]/.test(name)) throw new Error('设备文件名无效')
+            if (/[\\:\0]/.test(name)) throw new Error('设备文件名无效')
+            if (
+              name.includes('\ufffd') &&
+              (inventory.tracks.get(cleanupKey(child))?.path !== child ||
+                !rawNames.some((raw) => raw.equals(Buffer.from(name))))
+            )
+              throw new Error('无法核对含特殊字符的原始文件名')
             const childStat = await fs.lstat(path.join(root, child), { bigint: true })
             if (childStat.isDirectory() && !childStat.isSymbolicLink()) pending.push(child)
             else await inspect(child, childStat)
@@ -244,7 +259,13 @@ async function collectFiles(
 
 type Collection = Awaited<ReturnType<typeof collectFiles>>
 
-function classify(inventory: Inventory, collection: Collection, report: Reporter, images = false) {
+function classify(
+  inventory: Inventory,
+  collection: Collection,
+  report: Reporter,
+  media: MediaRepairIndex,
+  images = false
+) {
   const { files, failures } = collection
   const { tracks, analysis, artwork, engineKeys, referenced } = inventory
   const failed = (key: string) => {
@@ -257,10 +278,27 @@ function classify(inventory: Inventory, collection: Collection, report: Reporter
   }
   if (images) {
     const liveArtwork = new Set([...artwork.keys()].map(artworkFamily))
-    for (const [key, cover] of artwork) missing(key, cover.path, 'missingArtwork')
+    media.artwork = indexCoverRepairs(inventory, files)
+    for (const [key, cover] of artwork) {
+      missing(key, cover.path, 'missingArtwork')
+      if (!files.get(key)?.artworkValid || !isUsbArtworkTarget(cover.path) || !cover.owners.size)
+        continue
+      const companion = usbArtworkPair(cover.path)[1]
+      const other = cleanupKey(companion)
+      if (!files.has(other) && !artwork.has(other) && !failed(other)) {
+        report.add({
+          kind: 'issue',
+          issue: 'missingArtwork',
+          path: companion,
+          artworkPrimary: cover.path,
+          issueTracks: [...cover.owners.values()],
+          bytes: 0
+        })
+      }
+    }
     for (const [key, file] of files) {
       if (!file.artworkValid || liveArtwork.has(artworkFamily(key)) || referenced.has(key)) continue
-      if (!/\/[ab]\d+\.(?:jpe?g|gif|png|webp)$/i.test(key)) {
+      if (!/\/[abc]\d+\.(?:jpe?g|gif|png|webp)$/i.test(key)) {
         report.issue(file.path, 'protected', '非标准封面文件名')
         continue
       }
@@ -268,6 +306,8 @@ function classify(inventory: Inventory, collection: Collection, report: Reporter
     }
     return
   }
+  const { audio, protect } = indexAudioRepairs(inventory, files)
+  media.audio = audio
   const groups = new Map<string, ScanFile[]>()
   const members = new Map<string, Set<string>>()
   const knownAudio = new Set<string>()
@@ -367,6 +407,10 @@ function classify(inventory: Inventory, collection: Collection, report: Reporter
   }
   for (const [key, file] of files) {
     if (!audioPath(key) || referenced.has(key) || hidden(key)) continue
+    if (protect.has(key)) {
+      report.issue(file.path, 'protected', '可能是曲库中缺失的音频，请先核对文件名')
+      continue
+    }
     if (knownAudio.has(alias(key))) {
       report.issue(file.path, 'protected', '音频路径存在歧义')
       continue
@@ -395,6 +439,7 @@ export async function scanUsbCleanup(
   )
   const capacity = await fs.statfs(root)
   const result: CleanupScanResult = {
+    media: { audio: [], artwork: [] },
     items: report.items,
     totalBytes: capacity.bsize * capacity.blocks,
     freeBytes: capacity.bsize * capacity.bavail,
@@ -432,14 +477,18 @@ export async function scanUsbCleanup(
     )
     signal.throwIfAborted()
     await inventory.verify()
+    for (const [key, track] of inventory.tracks) {
+      if (key.includes('\ufffd') && collection.files.get(key)?.path !== track.path)
+        throw new Error('无法核对含特殊字符的原始文件名')
+    }
     result.audioSizes = collection.audioSizes
-    classify(inventory, collection, report)
+    classify(inventory, collection, report, result.media)
     // Make audio available for audition while artwork and local caches are
     // still being examined. Writes require the final, verified inventory.
     report.update(true)
     const images = await collectFiles(root, artworkRoots, inventory, report, signal)
     await inventory.verify()
-    classify(inventory, images, report, true)
+    classify(inventory, images, report, result.media, true)
     const revision = createHash('sha256').update(JSON.stringify([...inventory.hashes]))
     for (const group of [collection, images]) {
       for (const name of [...group.proofs.keys()].sort()) {

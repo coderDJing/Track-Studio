@@ -22,7 +22,8 @@ import {
   textField as s
 } from './usbCatalog'
 import { deviceMergeView, sameSyncContent } from './usbSyncComparison'
-import { TruncatedDeviceDatabase } from './usbPdbContainer'
+import { deviceReferenceView } from './usbReferenceProjection'
+import { TruncatedDeviceDatabase, UsbPdbContainer } from './usbPdbContainer'
 import { DamagedOneLibrary } from './usbOneLibraryConnection'
 import { readDeviceCatalog } from './usbDeviceCatalog'
 import {
@@ -31,8 +32,11 @@ import {
   generateDeviceExtension
 } from './usbDeviceGeneration'
 import { patchDeviceCatalog } from './usbCatalogPatch'
+import { alignVerifiedUsbSort } from './usbPdbSettings'
 import { initialUsbMerge } from './usbInitialMerge'
 import { reconcileUsbCatalog, synchronizedCatalogs } from './usbReconcile'
+import { verifiedNativeAppend } from './usbNativeAppend'
+import { verifiedNativeRefresh, verifiedNativeTagInitialization } from './usbNativeRefresh'
 import { catalogTree, editUsbTree, storeTree } from './usbSyncTree'
 import {
   assertUsbFileContainment,
@@ -127,6 +131,47 @@ export async function loadSyncDisk(
   return disk
 }
 
+// 7.2.16 rewrites the device name and menu preferences when closing a drive.
+// Only compare this projection for the 6+8 column pair. Leave ratings, colors,
+// grids and folder/member edits to the same three-way reconciliation as the
+// full schema. Never relax identity, dictionaries, counters or cue checks.
+function matchesLegacySnapshot(one: UsbCatalog, base: UsbCatalog) {
+  const allowEdits = one.content.length > 0 && base.content.length === one.content.length
+  const project = (c: UsbCatalog) => ({
+    ...c,
+    ...(allowEdits
+      ? {
+          content: c.content.map((row) => ({
+            ...row,
+            rating: undefined,
+            color_id: undefined,
+            analysisDataFilePath: undefined
+          })),
+          playlist: [],
+          playlist_content: [],
+          history: [],
+          history_content: []
+        }
+      : {}),
+    property: c.property.map((r) => ({ ...r, deviceName: undefined })),
+    category: c.category.map((r) => ({ ...r, isVisible: undefined })),
+    sort: c.sort.map((r) => ({ ...r, sequenceNo: undefined, isVisible: undefined }))
+  })
+  for (const c of [one, base]) {
+    if (
+      typeof c.property[0].deviceName !== 'string' ||
+      c.property[0].deviceName.includes('\0') ||
+      [...c.category, ...c.sort].some((r) => r.isVisible !== 0 && r.isVisible !== 1) ||
+      c.sort.some(
+        ({ sequenceNo: n }) =>
+          typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0 || n > c.sort.length
+      )
+    )
+      return catalogDigest(one) === catalogDigest(base)
+  }
+  return catalogDigest(project(one)) === catalogDigest(project(base))
+}
+
 function verifyExtension(ext: Buffer, catalog: UsbCatalog) {
   const generated = generateDevice(catalog)
   if (!synchronizedCatalogs(readDeviceCatalog(generated.device, ext), catalog))
@@ -160,9 +205,35 @@ export function planDisk(
     report.detail ??= '未找到可验证的曲库或同步快照'
     return { report }
   }
+  const legacy7216 = disk.legacyOne && one?.property[0].dbVersion === '10000'
+  // A six-column 1000 export may coexist with the original eight-column snapshot.
+  // Require an on-device baseline and verify all identity columns including counters.
+  const legacySnapshot =
+    disk.legacyOne &&
+    one?.property[0].dbVersion === '1000' &&
+    device &&
+    disk.ext &&
+    base &&
+    hashes.get(baseName) &&
+    !disk.recoveredBase &&
+    !disk.errors.length
+  let refreshed = false
+  const unchangedLegacy = legacySnapshot && matchesLegacySnapshot(one, base)
+  if (legacySnapshot && !unchangedLegacy) {
+    try {
+      refreshed =
+        verifiedNativeTagInitialization(device, one, base) ||
+        verifiedNativeRefresh(device, one, base)
+    } catch (error) {
+      report.detail = errorText(error)
+      return { report }
+    }
+  }
+  const matchedLegacyPair = unchangedLegacy || refreshed
   if (
     one &&
-    ((disk.legacyOne && (base || hashes.get(baseName))) || !supportedExport(one.property[0]))
+    ((disk.legacyOne && (base || hashes.get(baseName)) && !matchedLegacyPair) ||
+      (!legacy7216 && !supportedExport(one.property[0])))
   ) {
     const props = one.property[0]
     report.detail =
@@ -173,9 +244,12 @@ export function planDisk(
     if (!hashes.get(baseName) && !disk.recoveredBase) {
       if (disk.errors.length) return { report }
       if (!device || !one) {
-        if (!device && disk.ext) verifyExtension(disk.ext, current)
-        else if (!device && includeDetails) generateDevice(current)
-        return result('single', ['complete'], current)
+        const source = legacy7216 ? structuredClone(current) : current
+        // Only explicit completion upgrades a six-column export to a managed pair.
+        if (legacy7216) source.property[0].dbVersion = '1000'
+        if (!device && disk.ext) verifyExtension(disk.ext, source)
+        else if (!device && includeDetails) generateDevice(source)
+        return result('single', ['complete'], source)
       }
       const plan = initialUsbMerge(device, one, choices)
       report.conflicts = plan.conflicts
@@ -195,14 +269,23 @@ export function planDisk(
       const projected = disk.ext
         ? device
         : readDeviceCatalog(disk.pdb!, generateDeviceExtension(one))
-      const plan = reconcileUsbCatalog(projected, one, base, choices)
+      const nativeUpdate =
+        !!disk.ext &&
+        !disk.recoveredBase &&
+        !disk.errors.length &&
+        !!hashes.get(baseName) &&
+        (refreshed ||
+          verifiedNativeAppend(projected, one, base) ||
+          (!disk.legacyOne && verifiedNativeRefresh(projected, one, base)))
+      const plan = reconcileUsbCatalog(projected, one, nativeUpdate ? one : base, choices)
       report.conflicts = plan.conflicts
       if (includeDetails && plan.conflicts.length)
         buildUsbComparison(report, plan.conflicts, projected, one, base)
       if (disk.recoveredBase || !disk.ext) return result('repair', ['repair'], plan.catalog)
+      const pending = plan.changed || nativeUpdate
       return result(
-        plan.conflicts.length ? 'conflict' : plan.changed ? 'pending' : 'unified',
-        plan.changed || plan.conflicts.length ? ['sync'] : [],
+        plan.conflicts.length ? 'conflict' : pending ? 'pending' : 'unified',
+        pending || plan.conflicts.length ? ['sync'] : [],
         plan.catalog
       )
     }
@@ -359,7 +442,10 @@ export async function stageSyncCatalog(
   disk: Disk,
   catalog: UsbCatalog,
   action: UsbSyncAction | 'edit',
-  target: 'deviceLibrary' | 'oneLibrary' | 'both' = 'both'
+  target: 'deviceLibrary' | 'oneLibrary' | 'both' = 'both',
+  deviceOutput?: UsbCatalog,
+  movedId?: number,
+  sourceEdits?: ReadonlySet<number>
 ) {
   reportUsbProgress({ stage: 'stageCatalog' })
   const { hashes, directory, stage, device, one } = disk
@@ -377,26 +463,62 @@ export async function stageSyncCatalog(
     await put(name, file)
   }
   if (target !== 'oneLibrary') {
+    const requested = deviceOutput ?? catalog
+    const output =
+      device && !deviceOutput && target === 'both' && action !== 'merge'
+        ? deviceReferenceView(device, requested, one)
+        : requested
     let bytes = disk.pdb,
       ext = disk.ext
     if (!device || !bytes || action === 'merge') {
       // Rebuilding the PDB must not overwrite a distinct Device Library name.
-      const generated = generateDevice(device ? deviceMergeView(catalog, device) : catalog)
+      const generated = generateDevice(device ? deviceMergeView(output, device) : output)
       bytes = generated.device
       if (!ext || action === 'merge') ext = generated.extended
     } else {
-      if (ext && catalog.content.length > device.content.length)
-        ext = appendExtensionTracks(ext, device, catalog)
-      if (!ext && target === 'both') ext = generateDeviceExtension(catalog)
-      if (!synchronizedCatalogs(device, catalog)) bytes = patchDeviceCatalog(bytes, device, catalog)
+      if (ext && output.content.length > device.content.length)
+        ext = appendExtensionTracks(ext, device, output)
+      if (!ext && (target === 'both' || deviceOutput)) ext = generateDeviceExtension(output)
+      if (
+        !synchronizedCatalogs(device, output) ||
+        (deviceOutput && catalogDigest(device) !== catalogDigest(output))
+      ) {
+        const patch = (input: Buffer) =>
+          patchDeviceCatalog(input, device, output, movedId, sourceEdits)
+        bytes =
+          catalogDigest(device, ['content']) === catalogDigest(output, ['content'])
+            ? patch(bytes)
+            : UsbPdbContainer.editTracks(bytes, patch)
+      }
     }
-    if (!synchronizedCatalogs(readDeviceCatalog(bytes, ext), catalog))
+    if (target === 'both' && action !== 'merge' && disk.pdb && !bytes.equals(disk.pdb))
+      bytes = alignVerifiedUsbSort(bytes, one, disk.base)
+    bytes = UsbPdbContainer.preparePublication(bytes, disk.pdb)
+    if (ext) {
+      ext = UsbPdbContainer.preparePublication(ext, disk.ext)
+      if (disk.pdb && !bytes.equals(disk.pdb)) ext = UsbPdbContainer.closeCompanion(ext)
+    }
+    const saved = readDeviceCatalog(bytes, ext)
+    if (
+      !synchronizedCatalogs(saved, output) ||
+      (target === 'both' && !synchronizedCatalogs(saved, catalog))
+    )
       throw new Error('旧曲库保存后核对失败')
     await write(pdbName, bytes)
     if (ext) await write(extName, ext)
   }
   if (target !== 'deviceLibrary') {
-    const convert = target === 'both' && disk.legacyOne
+    // A new 7.2.16 volume uses the native six-column property table, while
+    // the independent sync snapshot must always have its full provenance.
+    const fresh =
+      action === 'edit' &&
+      target === 'both' &&
+      !disk.base &&
+      !device &&
+      !one &&
+      ![...hashes.values()].some(Boolean)
+    const preserveLegacy = fresh || (disk.legacyOne && !!disk.base)
+    const convert = target === 'both' && disk.legacyOne && !preserveLegacy
     const outputDigest = catalogDigest(catalog)
     const matches = !convert && one && catalogDigest(one) === outputDigest
     let sql = path.join(stage, 'source-' + oneName)
@@ -405,15 +527,20 @@ export async function stageSyncCatalog(
       if (!convert && one && action !== 'merge') {
         await fs.copyFile(path.join(stage, 'source-' + oneName), sql)
         patchSqlCatalog(sql, one, catalog)
-      } else createSqlCatalog(sql, catalog)
+      } else createSqlCatalog(sql, catalog, fresh ? 'device7216' : 'full')
     }
     // 内容相同也可能已有 WAL 合入副本。主库和旁路文件必须在同一笔写入中处理。
     await put(oneName, sql)
     if (
       target === 'both' &&
       (disk.recoveredBase || !disk.base || catalogDigest(disk.base) !== outputDigest)
-    )
-      await put(baseName, sql)
+    ) {
+      if (preserveLegacy) {
+        const snapshot = path.join(stage, 'target-' + baseName)
+        createSqlCatalog(snapshot, catalog)
+        await put(baseName, snapshot)
+      } else await put(baseName, sql)
+    }
   }
   return { replacements, deletions }
 }
@@ -433,5 +560,12 @@ export function planTreeEdit(
   if (!c) throw new Error(disk.errors.join('\n') || '找不到所选曲库')
   const catalog = structuredClone(c)
   storeTree(catalog, editUsbTree(catalogTree(c), edit))
-  return stageSyncCatalog(disk, catalog, 'edit', separate ? library : 'both')
+  return stageSyncCatalog(
+    disk,
+    catalog,
+    'edit',
+    separate ? library : 'both',
+    undefined,
+    edit.type === 'move' ? edit.id : undefined
+  )
 }

@@ -1,6 +1,7 @@
 import type { EngineMemoryCueAddress, ISongMemoryCue } from '../types/globals'
 import { normalizeCueOrder, normalizeCueSeconds } from './cuePosition'
 import { normalizePioneerUsbLoopBeatFields } from './pioneerUsbLoopBeats'
+import { pioneerCueIndexedColor } from './pioneerUsbCueColors'
 
 const REKORDBOX_DEFAULT_MEMORY_CUE_COLOR = '#df4d4d'
 
@@ -14,9 +15,8 @@ export const normalizeSongMemoryCueSec = normalizeCueSeconds
 
 export const resolveSongMemoryCueDisplayColor = (cue: ISongMemoryCue) =>
   normalizeCueText(cue?.color) ||
-  (normalizeCueText(cue?.source) === 'rekordbox'
-    ? REKORDBOX_DEFAULT_MEMORY_CUE_COLOR
-    : REKORDBOX_DEFAULT_MEMORY_CUE_COLOR)
+  (cue && !cue.engineCue && pioneerCueIndexedColor(cue, false)) ||
+  REKORDBOX_DEFAULT_MEMORY_CUE_COLOR
 
 export function isEngineMemoryCueAddress(value: unknown): value is EngineMemoryCueAddress {
   if (!value || typeof value !== 'object' || !('kind' in value)) return false
@@ -118,6 +118,31 @@ export const isSameMemoryCueIdentity = (left: ISongMemoryCue, right: ISongMemory
     Math.abs(left.sec - right.sec) <= MEMORY_CUE_EPSILON_SEC &&
     Math.abs(leftLoopEndSec - rightLoopEndSec) <= MEMORY_CUE_EPSILON_SEC
   )
+}
+
+/** Select an existing memory loop without recreating a stale selection or rewriting its metadata. */
+export const setSongActiveLoop = (
+  cues: ISongMemoryCue[] | undefined,
+  sec: number,
+  loopEndSec: number,
+  activeLoop: boolean
+) => {
+  if (
+    !Number.isFinite(sec) ||
+    sec < 0 ||
+    !Number.isFinite(loopEndSec) ||
+    loopEndSec <= sec + MEMORY_CUE_EPSILON_SEC ||
+    typeof activeLoop !== 'boolean'
+  )
+    throw new Error('无效 Active Loop')
+  const identity = { sec, isLoop: true, loopEndSec }
+  const target = cues?.find((cue) => isSameMemoryCueIdentity(cue, identity))
+  if (!cues || !target) throw new Error('目标 Memory Loop 已变更，请重新读取曲目')
+  return cues.map((cue) => {
+    if (cue === target) return { ...cue, activeLoop }
+    if (activeLoop && cue.activeLoop && !cue.engineCue) return { ...cue, activeLoop: false }
+    return cue
+  })
 }
 
 const compareMemoryCue = (left: ISongMemoryCue, right: ISongMemoryCue) => {

@@ -5,6 +5,7 @@ import type { ISongMemoryCue } from '../../types/globals'
 import {
   normalizeSongMemoryCueSec,
   removeSongMemoryCue,
+  setSongActiveLoop,
   upsertSongMemoryCue,
   upsertSongMemoryCueDefinition
 } from '../../shared/memoryCues'
@@ -42,6 +43,9 @@ export function registerMemoryCueHandlers() {
         durationSec?: number
         isLoop?: boolean
         loopEndSec?: number
+        loopNumerator?: number
+        loopDenominator?: number
+        activeLoop?: boolean
       }
     ) => {
       assertLibraryMergeMutationAllowed()
@@ -53,19 +57,33 @@ export function registerMemoryCueHandlers() {
         const setItemId = payload?.setItemId
         const itemCues = setItemId ? getSetItemCues(setItemId, filePath) : null
         const current = itemCues ?? (await loadSharedSongMemoryCueDefinition(filePath))
-        const memoryCues =
-          payload?.isLoop &&
-          normalizeSongMemoryCueSec(payload?.loopEndSec, payload?.durationSec) !== null
-            ? upsertSongMemoryCueDefinition(
-                current?.memoryCues,
-                {
-                  sec,
-                  isLoop: true,
-                  loopEndSec: payload?.loopEndSec
-                },
-                payload?.durationSec
-              )
-            : upsertSongMemoryCue(current?.memoryCues, sec, payload?.durationSec)
+        let memoryCues: ISongMemoryCue[]
+        if (payload?.activeLoop !== undefined) {
+          if (!payload.isLoop || payload.loopEndSec === undefined)
+            throw new Error('无效 Active Loop')
+          memoryCues = setSongActiveLoop(
+            current?.memoryCues,
+            sec,
+            payload.loopEndSec,
+            payload.activeLoop
+          )
+        } else {
+          memoryCues =
+            payload?.isLoop &&
+            normalizeSongMemoryCueSec(payload?.loopEndSec, payload?.durationSec) !== null
+              ? upsertSongMemoryCueDefinition(
+                  current?.memoryCues,
+                  {
+                    sec,
+                    isLoop: true,
+                    loopEndSec: payload.loopEndSec,
+                    loopNumerator: payload.loopNumerator,
+                    loopDenominator: payload.loopDenominator
+                  },
+                  payload?.durationSec
+                )
+              : upsertSongMemoryCue(current?.memoryCues, sec, payload?.durationSec)
+        }
         if (setItemId && itemCues) {
           saveSetItemCues(setItemId, { ...itemCues, memoryCues })
           const result = { filePath, setItemId, memoryCues }

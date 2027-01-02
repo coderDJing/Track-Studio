@@ -78,6 +78,7 @@ export default defineConfig({
             __dirname,
             'src/main/workers/pioneerDeviceLibraryWorker.ts'
           ),
+          usbImportWorker: resolve(__dirname, 'src/main/workers/usbImportWorker.ts'),
           mixtapeRawWaveformWorker: resolve(
             __dirname,
             'src/main/workers/mixtapeRawWaveformWorker.ts'
@@ -145,6 +146,9 @@ export default defineConfig({
             }
             if (chunk.name === 'pioneerDeviceLibraryWorker') {
               return 'workers/pioneerDeviceLibraryWorker.js'
+            }
+            if (chunk.name === 'usbImportWorker') {
+              return 'workers/usbImportWorker.js'
             }
             if (chunk.name === 'mixtapeRawWaveformWorker') {
               return 'workers/mixtapeRawWaveformWorker.js'

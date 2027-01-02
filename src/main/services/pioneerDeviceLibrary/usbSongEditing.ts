@@ -6,10 +6,14 @@ import type {
   PioneerUsbSongEditResult
 } from '../../../shared/pioneerUsbEditing'
 import { upsertSongHotCueDefinition } from '../../../shared/hotCues'
+import {
+  pioneerUsbCueColorIndex,
+  pioneerUsbMemoryCueDisplayColor
+} from '../../../shared/pioneerUsbCueColors'
 import { isValidFrkbEnergyCommentTag } from '../../../shared/djFrkbAnalysis'
 import { isValidTrackColorId, isValidTrackRating } from '../../../shared/trackAttributes'
 import { resolveCanonicalClassicKey } from '../../../shared/keyDisplay'
-import { upsertSongMemoryCueDefinition } from '../../../shared/memoryCues'
+import { setSongActiveLoop, upsertSongMemoryCueDefinition } from '../../../shared/memoryCues'
 import {
   createSongBeatGridMapV2FromRekordboxEntries,
   normalizeSongBeatGridMapV2
@@ -115,6 +119,7 @@ export const createUsbSongEditResolver =
       const previous = hotCues.find((cue) => cue.slot === edit.cue.slot)
       const updated = upsertSongHotCueDefinition(previous ? [previous] : [], {
         ...edit.cue,
+        colorIndex: pioneerUsbCueColorIndex(edit.cue, true),
         source: 'rekordbox'
       })[0]
       if (edit.cue.comment === undefined) updated.comment = previous?.comment
@@ -134,10 +139,18 @@ export const createUsbSongEditResolver =
         ...edit.cue,
         source: 'rekordbox'
       })[0]
+      const colorIndex = pioneerUsbCueColorIndex(edit.cue, false)
+      if (colorIndex !== undefined) {
+        updated.colorIndex = colorIndex
+        Object.assign(updated, pioneerUsbMemoryCueDisplayColor(colorIndex))
+      }
       if (previous) updated.comment = previous.comment
       memoryCues = [...memoryCues.filter((cue) => cue !== previous), updated].sort(
         (a, b) => a.sec - b.sec
       )
+    }
+    if (edit.kind === 'set-active-loop') {
+      memoryCues = setSongActiveLoop(memoryCues, edit.sec, edit.loopEndSec, edit.activeLoop)
     }
     if (edit.kind === 'delete-memory-cue') {
       const hasIdentity = edit.isLoop !== undefined || edit.loopEndSec !== undefined
@@ -176,6 +189,7 @@ const runEdit = async (
         'set-hot-cue',
         'delete-hot-cue',
         'add-memory-cue',
+        'set-active-loop',
         'delete-memory-cue',
         'shift-grid',
         'replace-grid',
@@ -188,6 +202,10 @@ const runEdit = async (
     const edit = request.edit
     if (edit.kind === 'set-hot-cue') validateUsbCues([edit.cue], [])
     if (edit.kind === 'add-memory-cue') validateUsbCues([], [edit.cue])
+    if (edit.kind === 'set-active-loop') {
+      if (source.libraryType === 'engineLibrary') throw new Error('此操作只支持 rekordbox')
+      validateUsbCues([], [edit], source.libraryType)
+    }
     if (
       edit.kind === 'delete-hot-cue' &&
       (!Number.isSafeInteger(edit.slot) || edit.slot < 0 || edit.slot > 7)

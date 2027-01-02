@@ -18,6 +18,7 @@ from bridge_reads import (
 )
 from bridge_history import load_rekordbox_history
 from bridge_my_tags import read_tags
+from bridge_usb_sources import read_usb_sources
 
 from bridge_playlist_writes import (
     _build_append_existing_playlist_tracks_payload,
@@ -138,6 +139,7 @@ def _handle_create_folder(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 COMMANDS = {
     "read-my-tags": read_tags,
+    "read-usb-sources": read_usb_sources,
     "probe": _handle_probe,
     "probe-write": _handle_probe_write,
     "load-tree": _handle_load_tree,
@@ -165,7 +167,7 @@ def _execute_request(request: Dict[str, Any]) -> None:
         raise ValueError("payload must be a JSON object")
     # The desktop app explicitly opts into live writes after warning the user.
     # Keep direct bridge clients, including dataset scripts, on the upstream guard.
-    if command not in ("probe", "probe-write", "load-tree", "load-playlist-tracks", "load-history") and payload.get("allowRunning") is True:
+    if command not in ("probe", "probe-write", "load-tree", "load-playlist-tracks", "load-history", "read-usb-sources") and payload.get("allowRunning") is True:
         with patch("pyrekordbox.masterdb.database.get_rekordbox_pid", return_value=0):
             result = COMMANDS[command](payload)
     else:

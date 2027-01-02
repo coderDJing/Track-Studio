@@ -2,6 +2,8 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import type {
   UsbArtworkApplyRequest,
   UsbArtworkApplied,
+  UsbMediaRepairApplied,
+  UsbMediaRepairPreview,
   UsbCleanupItem,
   UsbCleanupPlan,
   UsbCleanupProgress,
@@ -27,13 +29,11 @@ export function useUsbCleanup(drive: PioneerDriveIcon) {
   const ipc = window.electron.ipcRenderer
   const source = { rootPath: drive.path, usbUuid: drive.usbUuid ?? '' }
   const runId = ref('')
-  const mode = ref<'idle' | 'scanning' | 'preparing' | 'applying'>('idle')
+  const mode = ref<'idle' | 'scanning' | 'preparing' | 'applying' | 'identifying'>('idle')
   const changed = ref(false)
   const actionBusy = ref(false)
   const repairing = ref(false)
-  const busy = computed(
-    () => actionBusy.value || mode.value === 'preparing' || mode.value === 'applying'
-  )
+  const busy = computed(() => actionBusy.value || !['idle', 'scanning'].includes(mode.value))
   const scanning = computed(() => mode.value === 'scanning')
   const report = shallowRef<UsbCleanupReport>()
   const progress = shallowRef<UsbCleanupProgress>()
@@ -42,11 +42,17 @@ export function useUsbCleanup(drive: PioneerDriveIcon) {
   const summary = computed(() => summarize(items.value, checked.value))
   const selectedTracks = computed(() => summary.value.selection.filter(isAudio))
   const plan = shallowRef<UsbCleanupPlan>()
+  const mediaPlan = shallowRef<UsbMediaRepairPreview>()
   const error = ref('')
   const notice = ref('')
   const complete = computed(() => !!runId.value && !!report.value?.complete && !error.value)
   const canPrepare = computed(
-    () => complete.value && !busy.value && !plan.value && summary.value.selection.length > 0
+    () =>
+      complete.value &&
+      !busy.value &&
+      !plan.value &&
+      !mediaPlan.value &&
+      summary.value.selection.length > 0
   )
 
   // Coalesce streamed batches; only the final report can enable a mutation.
@@ -81,6 +87,7 @@ export function useUsbCleanup(drive: PioneerDriveIcon) {
     runId.value = ''
     mode.value = 'idle'
     plan.value = undefined
+    mediaPlan.value = undefined
     if (id) {
       void ipc.invoke('pioneer-device-library:cleanup-cancel', id).catch((err: unknown) => {
         console.error('[usb-cleanup] cancel failed', err)
@@ -162,6 +169,73 @@ export function useUsbCleanup(drive: PioneerDriveIcon) {
     changed.value = true
     clearRekordboxSourceCachesByKind('usb')
     emitter.emit('pioneerUsb/changed', { rootPath: drive.path })
+  }
+
+  function stopIdentifying() {
+    if (mode.value !== 'identifying') return
+    release()
+    void scan(tr('media.stopped'))
+  }
+
+  async function identifyMedia() {
+    if (!complete.value || busy.value || plan.value || repairing.value || mediaPlan.value) return
+    const id = runId.value
+    notice.value = ''
+    mode.value = 'identifying'
+    progress.value = { runId: id, phase: 'identify', checked: 0 }
+    try {
+      const response: UsbCleanupResponse<UsbMediaRepairPreview> = await ipc.invoke(
+        'pioneer-device-library:cleanup-media-preview',
+        { runId: id }
+      )
+      if (runId.value === id) mediaPlan.value = unwrap(response)
+    } catch (err) {
+      if (runId.value === id) invalidate(err)
+    } finally {
+      if (runId.value === id) mode.value = 'idle'
+    }
+  }
+
+  async function applyMedia() {
+    const preview = mediaPlan.value
+    if (!complete.value || busy.value || !preview?.token) return
+    const id = runId.value
+    mode.value = 'applying'
+    progress.value = { runId: id, phase: 'verify', checked: 0 }
+    let applied: UsbMediaRepairApplied | undefined
+    let failure = ''
+    try {
+      const response: UsbCleanupResponse<UsbMediaRepairApplied> = await ipc.invoke(
+        'pioneer-device-library:cleanup-media-apply',
+        { runId: id, token: preview.token }
+      )
+      applied = unwrap(response)
+    } catch (err) {
+      failure = [tr('media.failed'), message(err)].filter(Boolean).join(' · ')
+    }
+    if (runId.value !== id) return
+    release()
+    notifyChanged()
+    const fresh = await scan(failure || tr('media.checking'))
+    if (!applied) return
+    if (!fresh || fresh !== report.value) {
+      if (error.value) notice.value = tr('media.unverified')
+      return
+    }
+    const targets = new Set(
+      [
+        ...preview.renames.map((entry) => entry.to),
+        ...preview.artwork.map((entry) => entry.path)
+      ].map((p) => p.toLowerCase())
+    )
+    const verified =
+      fresh.complete &&
+      applied.renamed === preview.renames.length &&
+      applied.created === preview.artwork.length &&
+      !fresh.items.some((item) => item.issue && targets.has(item.path.toLowerCase()))
+    notice.value = verified
+      ? tr('media.done', { ...applied, skipped: preview.skipped.length })
+      : tr('media.unverified')
   }
 
   async function repairArtwork(selections: UsbArtworkApplyRequest['selections'], paths: string[]) {
@@ -274,6 +348,10 @@ export function useUsbCleanup(drive: PioneerDriveIcon) {
     apply,
     repairing,
     repairArtwork,
+    mediaPlan,
+    identifyMedia,
+    stopIdentifying,
+    applyMedia,
     notifyChanged
   }
 }

@@ -37,6 +37,7 @@ export type PioneerUsbSongEdit =
   | { kind: 'set-hot-cue'; cue: ISongHotCue }
   | { kind: 'delete-hot-cue'; slot: number }
   | { kind: 'add-memory-cue'; cue: ISongMemoryCue; newLoop?: boolean }
+  | { kind: 'set-active-loop'; sec: number; loopEndSec: number; activeLoop: boolean }
   | {
       kind: 'delete-memory-cue'
       sec: number

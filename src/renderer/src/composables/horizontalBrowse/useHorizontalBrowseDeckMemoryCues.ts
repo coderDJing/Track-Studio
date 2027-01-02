@@ -1,3 +1,5 @@
+import { normalizePioneerUsbLoopBeatFields } from '@shared/pioneerUsbLoopBeats'
+import { resolveCueSourceTimes } from '@shared/songCueTimeBasis'
 import { matchesUsbEditScope } from '@shared/pioneerUsbEditing'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
 import {
@@ -6,6 +8,7 @@ import {
   normalizeSongMemoryCues,
   removeSongMemoryCue,
   sameEngineMemoryCueAddress,
+  setSongActiveLoop,
   upsertSongMemoryCue,
   upsertSongMemoryCueDefinition
 } from '@shared/memoryCues'
@@ -32,7 +35,10 @@ type UseHorizontalBrowseDeckMemoryCuesParams = {
   buildDeckStoredCueDefinition: (
     deck: DeckKey,
     forceMain?: boolean
-  ) => Pick<ISongMemoryCue, 'sec' | 'isLoop' | 'loopEndSec'> | null
+  ) => Pick<
+    ISongMemoryCue,
+    'sec' | 'isLoop' | 'loopEndSec' | 'loopNumerator' | 'loopDenominator'
+  > | null
   handleDeckMemoryCueRecall: (
     deck: DeckKey,
     cue: Pick<ISongMemoryCue, 'sec' | 'isLoop' | 'loopEndSec' | 'source'>
@@ -150,11 +156,7 @@ export const useHorizontalBrowseDeckMemoryCues = (
         cue: {
           ...cueDefinition,
           ...(engine && (address || main) ? { engineCue: address ?? { kind: 'main' } } : {}),
-          sec: Math.round(cueDefinition.sec * 1000) / 1000,
-          loopEndSec:
-            cueDefinition.loopEndSec === undefined
-              ? undefined
-              : Math.round(cueDefinition.loopEndSec * 1000) / 1000
+          ...resolveCueSourceTimes(cueDefinition, engine ? 0 : song.timeBasisOffsetMs)
         }
       })
       if (!result || !matchesUsbEditScope(params.resolveDeckSong(deck), result.usbScope)) return
@@ -169,6 +171,7 @@ export const useHorizontalBrowseDeckMemoryCues = (
         ? upsertSongMemoryCueDefinition(previousMemoryCues, {
             sec: cueDefinition.sec,
             isLoop: true,
+            ...normalizePioneerUsbLoopBeatFields(cueDefinition, true),
             loopEndSec: cueDefinition.loopEndSec
           })
         : upsertSongMemoryCue(previousMemoryCues, cueDefinition.sec)
@@ -184,7 +187,53 @@ export const useHorizontalBrowseDeckMemoryCues = (
           ...(song.setItemId ? { setItemId: song.setItemId } : {}),
           sec: cueDefinition.sec,
           isLoop: cueDefinition.isLoop,
+          ...normalizePioneerUsbLoopBeatFields(cueDefinition, Boolean(cueDefinition.isLoop)),
           loopEndSec: cueDefinition.loopEndSec
+        }) as Promise<{ memoryCues?: ISongMemoryCue[] } | null>
+    )
+  }
+
+  const handleDeckActiveLoop = async (
+    deck: DeckKey,
+    sec: number,
+    loopEndSec: number,
+    activeLoop: boolean
+  ) => {
+    const song = params.resolveDeckSong(deck)
+    if (!song || !canEditSongCues(song) || song.pioneerUsbSource?.libraryType === 'engineLibrary')
+      return
+    if (isEditablePioneerUsbSong(song)) {
+      const result = await editPioneerUsbSong(song, {
+        kind: 'set-active-loop',
+        sec,
+        loopEndSec,
+        activeLoop
+      })
+      if (!result?.memoryCues) return
+      for (const target of ['top', 'bottom'] as const) {
+        const current = params.resolveDeckSong(target)
+        if (
+          matchesUsbEditScope(current, result.usbScope) &&
+          sameRendererFilePath(current?.filePath, song.filePath)
+        )
+          patchDeckSongMemoryCues(target, result.memoryCues)
+      }
+      return
+    }
+
+    const previous = song.memoryCues
+    patchMatchingDecksMemoryCues(song, setSongActiveLoop(previous, sec, loopEndSec, activeLoop))
+    await enqueueLocalMemoryCueWrite(
+      song,
+      previous,
+      () =>
+        window.electron.ipcRenderer.invoke('song:add-memory-cue', {
+          filePath: song.filePath,
+          ...(song.setItemId ? { setItemId: song.setItemId } : {}),
+          sec,
+          isLoop: true,
+          loopEndSec,
+          activeLoop
         }) as Promise<{ memoryCues?: ISongMemoryCue[] } | null>
     )
   }
@@ -295,6 +344,7 @@ export const useHorizontalBrowseDeckMemoryCues = (
   }
 
   return {
+    handleDeckActiveLoop,
     handleDeckMemoryCueCreate,
     handleDeckMemoryCueDelete,
     handleDeckMemoryCueRecallPress,

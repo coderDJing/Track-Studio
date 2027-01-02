@@ -29,6 +29,34 @@ const grid = () => {
 }
 
 describe('USB analysis writes', () => {
+  it('keeps native colors, handles RGB-only memory edits and permits explicit clearing', () => {
+    const full = (bytes: Buffer, hot: boolean) =>
+      parseUsbAnlz(bytes)
+        .sections.find((tag) => tag.kind === 'PCO2' && tag.bytes.readUInt32BE(12) === Number(hot))!
+        .bytes.subarray(20)
+    const hot = [
+      { slot: 0, sec: 1, source: 'rekordbox', color: '#30d26e' },
+      { slot: 1, sec: 2, source: 'rekordbox', color: '#554433' },
+      { slot: 2, sec: 3, colorIndex: 6, color: '#abcdef' },
+      { slot: 3, sec: 4, colorIndex: 0, color: '#305aff' }
+    ]
+    const before = writeUsbAnlzCues(document(), '.EXT', hot, [
+      { sec: 1, colorIndex: 8, color: '#00ff00' }
+    ])
+    const encoded = full(before, true)
+    expect([0, 1, 2, 3].map((i) => encoded.readUInt32BE(48 * i + 44))).toEqual([
+      0, 0x00554433, 0x06abcdef, 0x00305aff
+    ])
+    expect(full(before, false)[28]).toBe(8)
+    expect(writeUsbAnlzCues(before, '.EXT', hot, [{ sec: 1 }])).toEqual(before)
+    const edited = writeUsbAnlzCues(before, '.EXT', hot, [{ sec: 1, color: '#00FF00' }])
+    expect(full(edited, false)[28]).toBe(5)
+    const cleared = writeUsbAnlzCues(edited, '.EXT', hot, [
+      { sec: 1, colorIndex: 0, color: '#00FF00' }
+    ])
+    expect(full(cleared, false)[28]).toBe(0)
+    expect(full(cleared, true)).toEqual(encoded)
+  })
   it('keeps SQL and ANLZ cue positions on the same millisecond precision', () => {
     expect(() => validateUsbCues([{ slot: 0, sec: 1.2345 }], [])).toThrow('毫秒')
     expect(() => validateUsbCues([], [{ sec: 1, loopEndSec: 2.0001 }])).toThrow('毫秒')

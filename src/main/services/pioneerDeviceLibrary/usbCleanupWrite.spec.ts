@@ -6,9 +6,18 @@ import { testUsbCatalog } from './usbSyncFixtures'
 import { UsbPdbContainer } from './usbPdbContainer'
 import { pruneUsbPdbExtTracks } from './usbPdbEditor'
 
-it('只对主库编号一一匹配且布局完全已知的扩展记录增删', () => {
+it('追加时保留旧扩展表，删除时只清理实际存在且布局已知的扩展记录', () => {
   const catalog = testUsbCatalog([1])
-  const bytes = generateDeviceExtension(catalog)
+  const legacy = new UsbPdbContainer(generateDeviceExtension(catalog))
+  expect(legacy.rows(6)).toHaveLength(0)
+  for (const id of [1, 2]) {
+    const record = Buffer.alloc(52)
+    record.writeUInt32LE(0x6e0)
+    record.writeUInt32LE(id, 24)
+    record.set([3, 33, 34, 35, 36, 3, 3, 3, 3], 28)
+    legacy.appendRow(6, record, true)
+  }
+  const bytes = legacy.toBuffer()
   const ids = (buffer: Buffer) => {
     const db = new UsbPdbContainer(buffer)
     return db.rows(6).map((row) => db.u32(row, 24))
@@ -16,7 +25,11 @@ it('只对主库编号一一匹配且布局完全已知的扩展记录增删', (
   const reduced = pruneUsbPdbExtTracks(bytes, [2], [1, 2])
   expect(ids(reduced)).toEqual([1])
   const singleton = { ...catalog, content: catalog.content.slice(0, 1) }
-  expect(ids(appendExtensionTracks(reduced, singleton, catalog))).toEqual([1, 2])
+  const appended = appendExtensionTracks(reduced, singleton, catalog)
+  expect(appended.equals(reduced)).toBe(true)
+  expect(pruneUsbPdbExtTracks(appended, [2], [1, 2]).equals(appended)).toBe(true)
+  expect(ids(pruneUsbPdbExtTracks(appended, [1], [1, 2]))).toEqual([])
+  expect(() => appendExtensionTracks(bytes, catalog, singleton)).toThrow()
   expect(() => pruneUsbPdbExtTracks(bytes, [2], [1, 3])).toThrow()
   const modified = Buffer.from(bytes)
   const row = new UsbPdbContainer(bytes).rows(6)[0]

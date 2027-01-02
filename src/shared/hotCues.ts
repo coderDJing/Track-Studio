@@ -2,6 +2,7 @@ import type { ISongHotCue } from '../types/globals'
 import { resolveNearestUnifiedSongBeatGridLine } from './songBeatGridRuntime'
 import { normalizeCueOrder, normalizeCueSeconds, parseCueNumber } from './cuePosition'
 import { normalizePioneerUsbLoopBeatFields } from './pioneerUsbLoopBeats'
+import { isPioneerUsbDefaultHotColor, pioneerCueIndexedColor } from './pioneerUsbCueColors'
 
 export const HOT_CUE_SLOT_COUNT = 8
 const HOT_CUE_SLOT_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const
@@ -43,13 +44,17 @@ const resolveSongHotCueColor = (slot: number) =>
 export const resolveSongHotCueDisplayLabel = (cue: ISongHotCue) =>
   normalizeCueText(cue?.label) || resolveSongHotCueLabel(cue?.slot ?? 0)
 
-export const resolveSongHotCueDisplayColor = (cue: ISongHotCue) =>
-  cue?.isLoop
-    ? REKORDBOX_LOOP_HOT_CUE_COLOR
-    : normalizeCueColor(cue?.color) ||
-      (normalizeCueSource(cue?.source) === 'rekordbox'
-        ? REKORDBOX_DEFAULT_HOT_CUE_COLOR
-        : resolveSongHotCueColor(cue?.slot ?? 0))
+export const resolveSongHotCueDisplayColor = (cue: ISongHotCue) => {
+  const color = normalizeCueColor(cue?.color) || (cue && pioneerCueIndexedColor(cue, true))
+  if (cue?.isLoop && (!color || isPioneerUsbDefaultHotColor(cue)))
+    return REKORDBOX_LOOP_HOT_CUE_COLOR
+  return (
+    color ||
+    (normalizeCueSource(cue?.source) === 'rekordbox'
+      ? REKORDBOX_DEFAULT_HOT_CUE_COLOR
+      : resolveSongHotCueColor(cue?.slot ?? 0))
+  )
+}
 
 export const normalizeSongHotCueSlot = (value: unknown) => {
   const numeric = parseCueNumber(value)

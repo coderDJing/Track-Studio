@@ -67,6 +67,9 @@ pub struct HorizontalBrowseTransportDeckInput {
   pub audition_original_key: Option<bool>,
   pub cached_integrated_lufs: Option<f64>,
   pub cached_peak_db: Option<f64>,
+  pub active_loop_start_sec: Option<f64>,
+  pub active_loop_end_sec: Option<f64>,
+  pub active_loop_beats: Option<f64>,
 }
 
 #[napi(object)]

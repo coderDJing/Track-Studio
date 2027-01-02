@@ -1,6 +1,7 @@
 // pnpm exec vitest run studioSourceSections
 import { expect, it } from 'vitest'
 import { normalizeSongStructureAnalysis } from '@shared/songStructure'
+import { structureAlgorithmVersion } from '@shared/songStructureEngine/projection'
 import { createSongBeatGridMapV2FromFixedGrid } from '@shared/songBeatGridMapV2'
 import { planMixtapeStudioPlacement } from './mixtapeStudioPlacement'
 import { parseSnapshot } from './mixtapeTrackSnapshot'
@@ -46,7 +47,7 @@ function projected(beatGridSignature: string, offset = 0) {
     },
     durationSec: 120 + offset,
     source: 'algorithmic',
-    algorithmVersion: 33,
+    algorithmVersion: structureAlgorithmVersion,
     formatVersion: 3,
     tempoHundredths: 12000,
     mood: 'mid',

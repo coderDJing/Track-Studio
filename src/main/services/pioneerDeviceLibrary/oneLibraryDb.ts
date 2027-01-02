@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import type {
   PioneerHistorySession,
   PioneerPlaylistNodeRecord,
@@ -75,7 +78,7 @@ const getSqliteDatabaseCtor = (): SqliteDatabaseCtor => {
     return require('better-sqlite3-multiple-ciphers') as SqliteDatabaseCtor
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error || 'unknown error')
-    throw new Error(`better-sqlite3-multiple-ciphers 不可用: ${detail}`)
+    throw new Error(`better-sqlite3-multiple-ciphers 不可用: ${detail}`, { cause: error })
   }
 }
 
@@ -118,6 +121,52 @@ const openOneLibraryDatabase = (databasePath: string): SqliteDatabase => {
   throw new Error(lastError?.message || '无法打开 OneLibrary 数据库')
 }
 
+// SQLite can create -shm and an empty -wal on the source volume even when
+// opened read-only. Only the private copy may acquire those files.
+async function readRevision(file: string, optional = false) {
+  try {
+    const stat = await fs.lstat(file, { bigint: true })
+    if (!stat.isFile()) throw new Error('OneLibrary 只支持常规数据库文件')
+    const { dev, ino, size, mtimeNs, ctimeNs } = stat
+    return { size, identity: [dev, ino, size, mtimeNs, ctimeNs].join(':') }
+  } catch (error) {
+    if (optional && (error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+async function readOneLibraryCopy<T>(file: string, read: (db: SqliteDatabase) => T): Promise<T> {
+  const revision = () =>
+    Promise.all([
+      readRevision(file),
+      readRevision(file + '-wal', true),
+      readRevision(file + '-journal', true)
+    ])
+  const before = await revision()
+  if (before[2]?.size)
+    throw new Error('OneLibrary 有未完成的事务，请在 rekordbox 中正常弹出设备后重试')
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-one-read-'))
+  const copy = path.join(dir, 'exportLibrary.db')
+  try {
+    await fs.copyFile(file, copy, fs.constants.COPYFILE_EXCL)
+    // A nonempty WAL can contain committed changes. SQLite rebuilds the
+    // shared memory index locally, so never bring across the source's SHM.
+    if (before[1]?.size) await fs.copyFile(file + '-wal', copy + '-wal', fs.constants.COPYFILE_EXCL)
+    const after = await revision()
+    if (before.some((item, i) => item?.identity !== after[i]?.identity)) {
+      throw new Error('读取期间 U 盘已更新，请重试')
+    }
+    const db = openOneLibraryDatabase(copy)
+    try {
+      return read(db)
+    } finally {
+      db.close()
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+}
+
 const toSafeNumber = (value: unknown) => {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : 0
@@ -147,9 +196,10 @@ export const normalizeOneLibraryPlaylistTreeRows = (
     }
   })
 
-export function readOneLibraryPlaylistTree(databasePath: string): PioneerPlaylistTreeLoadResult {
-  const db = openOneLibraryDatabase(databasePath)
-  try {
+export function readOneLibraryPlaylistTree(
+  databasePath: string
+): Promise<PioneerPlaylistTreeLoadResult> {
+  return readOneLibraryCopy(databasePath, (db) => {
     const rows = db
       .prepare(
         `
@@ -174,9 +224,7 @@ export function readOneLibraryPlaylistTree(databasePath: string): PioneerPlaylis
       playlistTotal: nodes.filter((node) => !node.isFolder).length,
       nodes
     }
-  } finally {
-    db.close()
-  }
+  })
 }
 
 export function readOneLibraryPlaylistTracks(
@@ -184,9 +232,8 @@ export function readOneLibraryPlaylistTracks(
   playlistId: number,
   isHistory = false,
   options?: { includeMissingEntries?: boolean }
-): PioneerPlaylistTrackLoadResult {
-  const db = openOneLibraryDatabase(databasePath)
-  try {
+): Promise<PioneerPlaylistTrackLoadResult> {
+  return readOneLibraryCopy(databasePath, (db) => {
     const parentTable = isHistory ? 'history' : 'playlist'
     const entriesTable = isHistory ? 'history_content' : 'playlist_content'
     const parentKey = isHistory ? 'history_id' : 'playlist_id'
@@ -403,14 +450,11 @@ export function readOneLibraryPlaylistTracks(
       tracks,
       colorNames
     }
-  } finally {
-    db.close()
-  }
+  })
 }
 
-export function readOneLibraryHistory(databasePath: string): PioneerHistorySession[] {
-  const db = openOneLibraryDatabase(databasePath)
-  try {
+export function readOneLibraryHistory(databasePath: string): Promise<PioneerHistorySession[]> {
+  return readOneLibraryCopy(databasePath, (db) => {
     const tableCount = db
       .prepare(
         "SELECT count(*) AS count FROM sqlite_master WHERE name IN ('history', 'history_content') AND type = 'table'"
@@ -428,7 +472,5 @@ export function readOneLibraryHistory(databasePath: string): PioneerHistorySessi
       )
       .all()
       .map((row) => ({ id: toSafeNumber(row.id), name: toSafeText(row.name) }))
-  } finally {
-    db.close()
-  }
+  })
 }

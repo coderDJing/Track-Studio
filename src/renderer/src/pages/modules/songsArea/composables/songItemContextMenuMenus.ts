@@ -50,6 +50,7 @@ export const createDefaultMenuArr = (
 ): IMenu[][] => [
   [{ menuName: 'tracks.exportTracks' }],
   [
+    { menuName: 'usbImport.menu' },
     { menuName: 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks' },
     { menuName: 'rekordboxXmlExport.menuExportSelectedTracks' },
     { menuName: 'library.writeToSeratoPlaylist' },

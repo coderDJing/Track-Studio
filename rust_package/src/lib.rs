@@ -54,6 +54,8 @@ pub use crate::ffmpeg_decode::{
 };
 mod horizontal_browse_transport;
 mod mixxx_waveform;
+mod usb_waveform;
+pub use usb_waveform::*;
 mod mixtape_loudness;
 mod pioneer_anlz_raw;
 mod pioneer_cues;

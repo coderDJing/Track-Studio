@@ -11,6 +11,7 @@ import UsbCleanupActions from './UsbCleanupActions.vue'
 import UsbCleanupReview from './UsbCleanupReview.vue'
 import UsbCleanupList from './UsbCleanupList.vue'
 import UsbArtworkRepair from './UsbArtworkRepair.vue'
+import UsbMediaRepairReview from './UsbMediaRepairReview.vue'
 import { useUsbCleanup } from './useUsbCleanup'
 import { tr, art, artworkRows, formatSpace, changeSelection, isResidue } from './usbCleanupRows'
 
@@ -47,10 +48,21 @@ const {
   apply,
   repairing,
   repairArtwork,
+  mediaPlan,
+  identifyMedia,
+  stopIdentifying,
+  applyMedia,
   notifyChanged
 } = useUsbCleanup(props.drive)
 const kind = ref<UsbCleanupKind>('unassigned')
 const artwork = computed(() => artworkRows(items.value))
+const hasMissing = computed(
+  () =>
+    complete.value &&
+    items.value.some(
+      (i) => i.issue === 'missingAudio' || (i.issue === 'missingArtwork' && i.issueTracks?.length)
+    )
+)
 const driveLabel = computed(() => props.drive.tooltip + ' · ' + props.drive.path)
 const usedSpace = computed(() =>
   report.value ? Math.max(0, report.value.totalBytes - report.value.freeBytes) : 0
@@ -91,7 +103,16 @@ function chooseCategory(next: UsbCleanupKind) {
 }
 
 function requestClose() {
-  if (closing.value || busy.value) return
+  if (closing.value) return
+  if (mode.value === 'identifying') {
+    stopIdentifying()
+    return
+  }
+  if (busy.value) return
+  if (mediaPlan.value) {
+    mediaPlan.value = undefined
+    return
+  }
   if (repairing.value) {
     repairing.value = false
     return
@@ -115,6 +136,20 @@ function openRepair() {
   notice.value = ''
   repairing.value = true
 }
+function openMedia() {
+  if (readOnly.value || !hasMissing.value) return
+  list.value?.stop()
+  void identifyMedia()
+}
+async function confirmMedia() {
+  if (readOnly.value || !mediaPlan.value?.token) return
+  runtime.isProgressing = true
+  try {
+    await applyMedia()
+  } finally {
+    runtime.isProgressing = false
+  }
+}
 async function confirmRepair(selections: UsbArtworkApplyRequest['selections'], paths: string[]) {
   if (!repairing.value || readOnly.value || !selections.length) return
   runtime.isProgressing = true
@@ -124,12 +159,15 @@ async function confirmRepair(selections: UsbArtworkApplyRequest['selections'], p
     runtime.isProgressing = false
   }
 }
-watch(plan, async (next) => {
-  await nextTick()
-  const button = next ? back.value : preview.value
-  if (button && !button.disabled) button.focus({ preventScroll: true })
-  else shell.value?.focus({ preventScroll: true })
-})
+watch(
+  () => plan.value ?? mediaPlan.value,
+  async (next) => {
+    await nextTick()
+    const button = next ? back.value : preview.value
+    if (button && !button.disabled) button.focus({ preventScroll: true })
+    else shell.value?.focus({ preventScroll: true })
+  }
+)
 function setActionBusy(value: boolean) {
   if (value) {
     list.value?.stop()
@@ -192,7 +230,7 @@ async function deleteConfirmed() {
       @keydown.esc="handleEscape"
     >
       <div :id="titleId" class="dialog-title dialog-header">
-        {{ repairing ? art('title') : tr(plan ? 'review' : 'title') }}
+        {{ repairing ? art('title') : tr(mediaPlan ? 'media.title' : plan ? 'review' : 'title') }}
       </div>
       <div class="overview">
         <BubbleBoxTrigger class="source" :title="driveLabel" :only-when-overflow="true">{{
@@ -211,13 +249,25 @@ async function deleteConfirmed() {
           {{ tr('stop') }}
         </button>
         <button
-          v-else-if="!busy && !plan && !repairing"
+          v-else-if="mode === 'identifying'"
           type="button"
           class="button"
-          @click="rescan"
+          @click="stopIdentifying"
         >
-          {{ tr('refresh') }}
+          {{ tr('media.stop') }}
         </button>
+        <template v-else-if="!busy && !plan && !repairing && !mediaPlan">
+          <BubbleBoxTrigger
+            v-if="hasMissing"
+            tag="span"
+            :title="readOnly ? disabledHint : tr('media.openHint')"
+          >
+            <button type="button" class="button" :disabled="readOnly" @click="openMedia">
+              {{ tr('media.open') }}
+            </button>
+          </BubbleBoxTrigger>
+          <button type="button" class="button" @click="rescan">{{ tr('refresh') }}</button>
+        </template>
       </div>
       <div v-if="mode !== 'idle' || (actionBusy && progress)" class="status" role="status">
         <span>{{ phaseLabel }}</span>
@@ -226,7 +276,9 @@ async function deleteConfirmed() {
           :max="progress?.total || 1"
           :value="progress?.total ? progress.checked : undefined"
         />
-        <span>{{ mode === 'scanning' ? tr('readOnly') : t('pioneerUsb.keepConnected') }}</span>
+        <span>{{
+          scanning || mode === 'identifying' ? tr('readOnly') : t('pioneerUsb.keepConnected')
+        }}</span>
       </div>
       <div v-if="error" role="alert" class="status failure">
         {{ error }} · {{ tr('incomplete') }}
@@ -236,6 +288,7 @@ async function deleteConfirmed() {
       </div>
       <div v-if="notice" class="status" role="status">{{ notice }}</div>
       <UsbCleanupReview v-if="plan" class="content" :plan="plan" :summary="summary" />
+      <UsbMediaRepairReview v-if="mediaPlan" class="content" :plan="mediaPlan" />
       <UsbArtworkRepair
         v-if="repairing"
         class="content"
@@ -247,9 +300,9 @@ async function deleteConfirmed() {
         @confirm="confirmRepair"
       />
       <div
-        v-show="!plan && !repairing"
+        v-show="!plan && !repairing && !mediaPlan"
         class="content workspace"
-        :inert="busy || !!plan || repairing"
+        :inert="busy || !!plan || repairing || !!mediaPlan"
       >
         <nav :aria-label="tr('categories')">
           <button
@@ -281,7 +334,7 @@ async function deleteConfirmed() {
           :checked="checked"
           :drive="drive"
           :run-id="runId"
-          :busy="busy || !!plan || repairing"
+          :busy="busy || !!plan || repairing || !!mediaPlan"
           :scanning="scanning"
           :repair-count="artwork.repairable.length"
           :repair-disabled="readOnly ? disabledHint || tr('wait') : ''"
@@ -289,7 +342,7 @@ async function deleteConfirmed() {
           @select="checked = $event"
         />
       </div>
-      <div v-if="!plan && !repairing" class="selection">
+      <div v-if="!plan && !repairing && !mediaPlan" class="selection">
         <BubbleBoxTrigger tag="span" :title="tr('residueHint')">
           <button
             type="button"
@@ -311,7 +364,23 @@ async function deleteConfirmed() {
         <strong>{{ selectedLabel }}</strong>
       </div>
       <div v-if="!repairing" class="dialog-footer">
-        <template v-if="plan">
+        <template v-if="mediaPlan">
+          <span v-if="mediaPlan.token" class="warning">{{ t('pioneerUsb.keepConnected') }}</span>
+          <button ref="back" class="button" type="button" :disabled="busy" @click="requestClose">
+            {{ tr('back') }}
+          </button>
+          <BubbleBoxTrigger v-if="mediaPlan.token" tag="span" :title="readOnly ? disabledHint : ''">
+            <button
+              class="button button--primary"
+              type="button"
+              :disabled="readOnly"
+              @click="confirmMedia"
+            >
+              {{ tr('media.apply') }}
+            </button>
+          </BubbleBoxTrigger>
+        </template>
+        <template v-else-if="plan">
           <span class="warning">{{ t('pioneerUsb.keepConnected') }}</span>
           <button
             ref="back"

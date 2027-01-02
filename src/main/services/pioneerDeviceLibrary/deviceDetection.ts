@@ -16,6 +16,7 @@ import type {
 import { probeEngineLibrary } from '../engineDj/detection'
 import { getPioneerDeviceWorkerPool } from './workerPool'
 import { ensurePioneerUsbIdentity } from './usbIdentity'
+import { catalogNames } from './usbCatalogFiles'
 import { probeWindowsUsbWriteRoot } from './windowsUsbWriteProbe'
 import {
   listWindowsRemovableVolumes,
@@ -36,6 +37,7 @@ type BaseDriveRow = {
   driveTypeLabel: string
   isUsb: boolean
   isRemovable: boolean
+  readOnly?: boolean
 }
 
 type RemovableDriveListing = { rows: BaseDriveRow[]; complete: boolean }
@@ -441,10 +443,11 @@ async function listMacRemovableDrives(): Promise<BaseDriveRow[]> {
         if (!mountPoint) continue
 
         const normalizedMountPoint = normalizeDriveRoot(mountPoint)
-        if (!normalizedMountPoint) continue
+        if (normalizedMountPoint !== rootPath) continue
 
         const protocol = String(info?.BusProtocol || info?.Protocol || '').trim()
         const protocolLower = protocol.toLowerCase()
+        if (info?.DiskImageKind || /disk image|virtual|network/.test(protocolLower)) continue
         const internal = Boolean(info?.Internal)
         const ejectable = Boolean(info?.Ejectable)
         const isUsb = protocolLower.includes('usb')
@@ -473,6 +476,9 @@ async function listMacRemovableDrives(): Promise<BaseDriveRow[]> {
           freeSpace: toSafeInt(info?.FreeSpace),
           driveType: null,
           driveTypeLabel: protocol || (ejectable ? 'ejectable' : 'external'),
+          readOnly: Boolean(
+            info?.MediaReadOnly || info?.VolumeReadOnly || info?.Writable === false
+          ),
           isUsb,
           isRemovable: true
         })
@@ -720,6 +726,43 @@ async function ejectLinuxRemovableDrive(rootPath: string): Promise<PioneerDriveE
   return createDriveEjectSuccess(normalizedRoot)
 }
 
+// Only classify volumes returned by the native removable-drive enumeration.
+// Existing library detection is independent of initial setup eligibility.
+export function isPlainUsbVolume(
+  row: BaseDriveRow,
+  platform = process.platform,
+  systemDrive = process.env.SystemDrive
+) {
+  if (!row.isRemovable || row.readOnly || !row.size || !row.fileSystem.trim()) return false
+  if (platform === 'win32')
+    return (
+      !!systemDrive &&
+      /^[a-z]:\/$/i.test(row.path) &&
+      row.path.slice(0, 2).toUpperCase() !== systemDrive.toUpperCase() &&
+      (row.driveType === 2 || (row.driveType === 3 && row.isUsb))
+    )
+  return platform === 'darwin' && /^\/Volumes\/[^/]+$/.test(row.path)
+}
+
+// Only ENOENT represents an absent directory. Do not offer to initialize a
+// damaged library, an inaccessible folder, or a directory junction.
+export async function canInitializePioneerLibrary(root: string) {
+  const volume = await fs.lstat(root).catch(() => null)
+  if (!volume?.isDirectory() || volume.isSymbolicLink()) return false
+  const pioneer = path.join(root, 'PIONEER')
+  const directory = path.join(pioneer, 'rekordbox')
+  try {
+    for (const folder of [pioneer, directory]) {
+      const info = await fs.lstat(folder)
+      if (!info.isDirectory() || info.isSymbolicLink()) return false
+    }
+    const names = new Set((await fs.readdir(directory)).map((name) => name.toLowerCase()))
+    return !catalogNames.some((name) => names.has(name.toLowerCase()))
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+}
+
 /** A compatibility check must not create or hide identity markers on the drive. */
 export async function readPioneerVolumeFormat(rootPath: string): Promise<string> {
   const normalizedRoot = normalizeDriveRoot(rootPath)
@@ -727,6 +770,27 @@ export async function readPioneerVolumeFormat(rootPath: string): Promise<string>
   return (
     listed.rows.find((row) => normalizeDriveRoot(row.path) === normalizedRoot)?.fileSystem ?? ''
   )
+}
+
+/** Import eligibility is checked independently of the selected renderer icon. */
+export async function readUsbImportVolume(rootPath: string) {
+  const normalizedRoot = normalizeDriveRoot(rootPath)
+  const listed = await listPlatformRemovableDrives()
+  const volume = listed.rows.find((row) => normalizeDriveRoot(row.path) === normalizedRoot)
+  if (!volume || !isPlainUsbVolume(volume)) throw new Error('请选择可写入的外接 U 盘')
+  const pioneer = await probePioneerDeviceLibraryRoot(rootPath)
+  if (!pioneer.libraryTypes.length) {
+    const engine = await probeEngineLibrary(rootPath, (root) =>
+      getPioneerDeviceWorkerPool().readLegacyEngineVersion(root)
+    )
+    if (
+      engine.available ||
+      engine.legacyEngineVersion ||
+      !(await canInitializePioneerLibrary(rootPath))
+    )
+      throw new Error('请先核对设备上已有的曲库')
+  }
+  return volume.fileSystem
 }
 
 /** Write preflight must not create/hide identity markers while enumerating volumes. */
@@ -770,7 +834,19 @@ export async function listPioneerRemovableDrives(
         const syncExists =
           pioneer.rekordboxFolderPath &&
           (await fs.pathExists(path.join(pioneer.rekordboxFolderPath, 'exportSyncCore.db')))
-        const isDevice = Boolean(pioneer.libraryTypes.length || syncExists)
+        // The first import may have been interrupted before publishing either
+        // catalog. Keep the recovery action reachable even on such a drive.
+        const isDevice = Boolean(
+          pioneer.libraryTypes.length ||
+          syncExists ||
+          (await usbRecovery()?.hasPending(baseRow.path))
+        )
+        const isPioneerImportCandidate =
+          !isDevice &&
+          !engine.available &&
+          !engine.legacyEngineVersion &&
+          isPlainUsbVolume(baseRow) &&
+          (await canInitializePioneerLibrary(baseRow.path))
         const identity = isDevice ? await ensurePioneerUsbIdentity(baseRow.path) : null
         const sync = isDevice
           ? await cachedUsbSyncState(
@@ -791,6 +867,7 @@ export async function listPioneerRemovableDrives(
           frkbUsbIdFilePath: identity?.filePath || undefined,
           frkbUsbIdPersisted: identity?.persisted,
           isPioneerDeviceLibrary: isDevice,
+          isPioneerImportCandidate,
           supportedLibraryTypes:
             syncState === 'unified' ||
             syncState === 'pending' ||

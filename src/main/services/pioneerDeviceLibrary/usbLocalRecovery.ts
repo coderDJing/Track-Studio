@@ -13,6 +13,8 @@ import {
   syncUsbFile,
   usbFileHash,
   usbRelativePath,
+  UsbMediaRolledBack,
+  validateMediaEntries,
   type UsbReplacement
 } from './usbWriteFiles'
 import type { UsbSyncReport } from '../../../shared/pioneerUsbSync'
@@ -22,6 +24,7 @@ type Operation = {
   id: string
   uuid: string
   entries: Proof[]
+  mediaRepair?: boolean
   undoable: boolean
   mode: 'save' | 'restore' | 'undo'
 }
@@ -33,6 +36,7 @@ type Save = {
   deletions: string[]
   undoable?: boolean
   dependencies?: ReadonlySet<string>
+  beforePublish?: () => Promise<void>
 }
 type Pending = {
   root: string
@@ -177,6 +181,13 @@ export class UsbRecoveryStore {
     } = check
     if (outcome === 'saved' ? !atEnd : !atStart) throw new Error(issue)
     const directory = this.directory(uuid)
+    if (check.operation.mediaRepair) {
+      // Repairs never change the catalogs. Keep the user's existing sync
+      // checkpoint and undo receipt. Release both temporary audio copies.
+      await fs.unlink(path.join(directory, 'pending.json'))
+      await fs.rm(folder, { recursive: true, force: true }).catch(() => undefined)
+      return
+    }
     const snapshot = Array.from(check.map.entries()).find(
       ([file]) => path.basename(file) === 'exportSyncCore.db'
     )
@@ -240,6 +251,7 @@ export class UsbRecoveryStore {
     for (const file of deletions) changed.set(file, null)
     const entries: Proof[] = new Array(expected.size)
     const operation: Operation = { id, uuid, entries, undoable: !!save.undoable, mode: 'save' }
+    if (replacements.some((entry) => entry.mediaRepair)) operation.mediaRepair = true
     try {
       await mapUsbFiles(
         [...expected],
@@ -269,10 +281,40 @@ export class UsbRecoveryStore {
       throw error
     }
     try {
-      await commitUsbFiles(root, replacements, deletions, expected, false, id, save.dependencies)
+      await commitUsbFiles(
+        root,
+        replacements,
+        deletions,
+        expected,
+        false,
+        id,
+        save.dependencies,
+        save.beforePublish
+      )
       await this.settle(await this.verify(root, operation, 'readback'), 'saved')
     } catch (error) {
-      const check = await this.verify(root, operation).catch(() => undefined)
+      // An unrelated file may now exist at a target we never created. A live
+      // rollback verified our own changes and left that file untouched.
+      if (
+        error instanceof UsbMediaRolledBack &&
+        (await readPioneerUsbUuid(root)) === uuid &&
+        (await this.pending(uuid))?.id === id
+      ) {
+        await fs.unlink(path.join(this.directory(uuid), 'pending.json'))
+        await fs.rm(folder, { recursive: true, force: true }).catch(() => undefined)
+        throw error
+      }
+      // A matching end state with an unfinished on-device journal still
+      // needs reconciliation. Keep the local copies and pending operation.
+      const unresolved =
+        operation.mediaRepair &&
+        (await fs.lstat(journalFolder(root)).then(
+          () => true,
+          (e: NodeJS.ErrnoException) => e.code !== 'ENOENT'
+        ))
+      const check = unresolved
+        ? undefined
+        : await this.verify(root, operation).catch(() => undefined)
       if (check?.atEnd) {
         await this.settle(check, 'saved')
         return
@@ -382,13 +424,25 @@ export class UsbRecoveryStore {
     const journal = await read<{ operationId?: string }>(path.join(directory, 'journal.json'))
     if (journal && journal.operationId !== op.id) throw new Error(issue)
     const side = action === 'continue' ? 'after' : 'before'
-    // Each publication is a single rename. Both choices can resume on the next mount.
+    // Both choices can resume on the next mount. In either direction, restore
+    // and verify all missing audio before removing any surviving name.
     await fs.mkdir(directory, { recursive: true })
     const temp = path.join(directory, 'local-' + op.id + '.tmp')
     await assertUsbFileContainment(root, temp)
-    const changes = [...op.entries.entries()].filter(
-      ([, entry]) =>
-        entry.changed && check.map.get(resolveUsbFile(root, entry.relative)) !== entry[side]
+    const edits = [...op.entries.entries()].filter(([, item]) => item.changed)
+    const copies = new Map<Proof, Proof>()
+    if (op.mediaRepair) {
+      edits.sort(([, a], [, b]) => Number(a.after === null) - Number(b.after === null))
+      for (const [oldIndex, newIndex] of validateMediaEntries(edits.map(([, entry]) => entry))) {
+        const oldName = edits[oldIndex][1],
+          newName = edits[newIndex][1]
+        if (side === 'after') copies.set(oldName, newName)
+        else copies.set(newName, oldName)
+      }
+      if (side === 'before') edits.reverse()
+    }
+    const changes = edits.filter(
+      ([, entry]) => check.map.get(resolveUsbFile(root, entry.relative)) !== entry[side]
     )
     let completed = 0
     for (const [index, entry] of changes) {
@@ -398,13 +452,30 @@ export class UsbRecoveryStore {
       await fs.rm(temp, { force: true })
       if (wanted) await checkedCopy(localFile(check.folder, side, index), temp, wanted)
       await assertUsbFileContainment(root, target)
+      if (wanted && entry.before === null) {
+        // A disconnect can occur before the first audio/analysis subfolder was made.
+        await fs.mkdir(path.dirname(target), { recursive: true })
+        await assertUsbFileContainment(root, target)
+      }
       if (
         (await readPioneerUsbUuid(root)) !== uuid ||
         (await optionalUsbFileHash(target)) !== check.map.get(target)
       )
         throw new Error(issue)
-      if (wanted) await fs.rename(temp, target)
-      else await fs.unlink(target)
+      if (wanted && op.mediaRepair) {
+        await fs.copyFile(temp, target, fs.constants.COPYFILE_EXCL)
+        await syncUsbFile(target)
+        if ((await usbFileHash(target)) !== wanted) throw new Error(issue)
+      } else if (wanted) await fs.rename(temp, target)
+      else {
+        const other = copies.get(entry)
+        if (other) {
+          const destination = resolveUsbFile(root, other.relative)
+          await assertUsbFileContainment(root, destination)
+          if ((await usbFileHash(destination)) !== other[side]) throw new Error(issue)
+        }
+        await fs.unlink(target)
+      }
     }
     if (completed) reportUsbProgress({ stage: 'restoreFiles', completed, total: changes.length })
     const verified = await this.verify(root, op, 'readback')

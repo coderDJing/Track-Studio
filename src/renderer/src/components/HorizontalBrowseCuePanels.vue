@@ -50,6 +50,10 @@ const emit = defineEmits<{
   (event: 'hotcue-delete', payload: { deck: DeckKey; slot: number }): void
   (event: 'engine-cue-update', payload: { deck: DeckKey; engineCue: EngineMemoryCueAddress }): void
   (
+    event: 'memorycue-active',
+    payload: { deck: DeckKey; sec: number; loopEndSec: number; activeLoop: boolean }
+  ): void
+  (
     event: 'memorycue-press',
     payload: {
       deck: DeckKey
@@ -114,11 +118,16 @@ const buildMemoryRows = (items?: ISongMemoryCue[] | null) =>
       engineCue: item.engineCue,
       label: engineMemoryCueLabel(item.engineCue),
       isLoop,
+      activeLoop: isLoop && item.activeLoop === true,
+      loopAction: t(
+        item.activeLoop ? 'horizontalBrowse.disableActiveLoop' : 'horizontalBrowse.enableActiveLoop'
+      ),
       loopEndSec: isLoop ? item.loopEndSec : undefined,
       timeText: formatSongMemoryCueTime(item.sec),
       color: resolveSongMemoryCueDisplayColor(item),
       title: [
         engineMemoryCueLabel(item.engineCue) || 'Memory Cue',
+        isLoop && item.activeLoop ? 'Active Loop' : '',
         formatSongMemoryCueTime(item.sec),
         item.isLoop && item.loopEndSec ? `Loop ${formatSongMemoryCueTime(item.loopEndSec)}` : '',
         item.comment !== engineMemoryCueLabel(item.engineCue) ? item.comment : ''
@@ -303,6 +312,7 @@ const handleMemoryCueDelete = async (
               class="cue-panel__memory-row"
               :class="{
                 'has-engine-address': memoryCue.engineCue,
+                'has-loop-action': memoryCue.isLoop && !memoryCue.engineCue,
                 'is-reference':
                   panel.deck === 'top' && props.referenceId === 'memory-' + memoryCue.key
               }"
@@ -332,7 +342,11 @@ const handleMemoryCueDelete = async (
                   }}</span>
                   <span class="cue-panel__time-inline">
                     <span class="cue-panel__time-text">{{ memoryCue.timeText }}</span>
-                    <span v-if="memoryCue.isLoop" class="cue-panel__loop-icon" aria-hidden="true">
+                    <span
+                      v-if="memoryCue.isLoop && memoryCue.engineCue"
+                      class="cue-panel__loop-icon"
+                      aria-hidden="true"
+                    >
                       <svg viewBox="0 0 16 16" focusable="false">
                         <path
                           d="M3 5.5h7.5l-1.75-1.75M13 10.5H5.5l1.75 1.75M12.5 5.5v5M3.5 10.5v-5"
@@ -341,6 +355,30 @@ const handleMemoryCueDelete = async (
                     </span>
                   </span>
                 </span>
+              </bubbleBoxTrigger>
+              <bubbleBoxTrigger
+                v-if="!memoryCue.engineCue && memoryCue.loopEndSec !== undefined"
+                tag="button"
+                wrapper-tag="span"
+                wrapper-class="cue-panel__action-wrap"
+                type="button"
+                class="cue-panel__active-loop"
+                :title="memoryCue.loopAction"
+                :aria-label="memoryCue.loopAction + ' · ' + memoryCue.timeText"
+                :aria-pressed="memoryCue.activeLoop"
+                :disabled="!panel.memoryCueEditable"
+                @click.stop="
+                  emit('memorycue-active', {
+                    deck: panel.deck,
+                    sec: memoryCue.sec,
+                    loopEndSec: memoryCue.loopEndSec,
+                    activeLoop: !memoryCue.activeLoop
+                  })
+                "
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                  <path d="M3 5.5h7.5l-1.75-1.75M13 10.5H5.5l1.75 1.75M12.5 5.5v5M3.5 10.5v-5" />
+                </svg>
               </bubbleBoxTrigger>
               <bubbleBoxTrigger
                 v-if="memoryCue.engineCue"
@@ -519,7 +557,8 @@ const handleMemoryCueDelete = async (
   box-sizing: border-box;
 }
 
-.cue-panel__memory-row.has-engine-address {
+.cue-panel__memory-row.has-engine-address,
+.cue-panel__memory-row.has-loop-action {
   grid-template-columns: minmax(0, 1fr) 14px 12px;
 }
 
@@ -726,12 +765,41 @@ const handleMemoryCueDelete = async (
   pointer-events: none;
 }
 
+.cue-panel__active-loop {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  color: var(--text-weak);
+  background: transparent;
+  cursor: pointer;
+}
+
+.cue-panel__active-loop:enabled:hover,
+.cue-panel__active-loop:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+  color: var(--text);
+}
+
+.cue-panel__active-loop[aria-pressed='true'] {
+  color: var(--shell-active-control-text);
+  background: var(--shell-active-control-bg);
+}
+
+.cue-panel__active-loop:disabled {
+  cursor: default;
+}
+
+.cue-panel__active-loop svg,
 .cue-panel__loop-icon svg {
   display: block;
   width: 100%;
   height: 100%;
 }
 
+.cue-panel__active-loop path,
 .cue-panel__loop-icon path {
   fill: none;
   stroke: currentColor;

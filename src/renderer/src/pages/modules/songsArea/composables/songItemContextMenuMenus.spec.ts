@@ -20,6 +20,16 @@ const menuNames = (groups: Array<Array<{ menuName: string }>>): string[] =>
   groups.flat().map((item) => item.menuName)
 
 describe('library menu layout', () => {
+  it('offers USB export for local tracks and SET selections without exposing stream-only URLs', () => {
+    for (const items of [createDefaultMenuArr('local'), createSavedFilterMenuArr('SetLibrary')]) {
+      const layout = arrangeLibraryMenu(items, 'tracks')
+      const menu = layout.flat().find((m) => m.menuName === 'common.menuExport')
+      expect(menu?.children?.map((m) => m.menuName)).toContain('usbImport.menu')
+    }
+    expect(menuNames(createNeteaseStreamMenuArr(false))).not.toContain('usbImport.menu')
+    expect(menuNames(createNeteaseSetStreamMenuArr())).not.toContain('usbImport.menu')
+  })
+
   const leaves = (items: IMenu[]): string[] =>
     items.flatMap((item) => (item.children ? leaves(item.children) : [item.menuName]))
 

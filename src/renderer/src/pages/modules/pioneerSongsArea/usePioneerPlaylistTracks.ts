@@ -58,6 +58,49 @@ type FetchPlaylistTracksParams = {
   libraryType: string
   revision?: string
   preserveVisible?: boolean
+  previousRowKeysInNewOrder?: string[]
+}
+
+// A USB playlist may refer to the same track more than once. The entry index
+// in each row key changes when a member moves, so track IDs alone are ambiguous.
+const remapSelectedRows = (
+  before: IPioneerPlaylistTrack[],
+  after: IPioneerPlaylistTrack[],
+  selected: string[],
+  previousRowKeysInNewOrder?: string[]
+) => {
+  if (!selected.length) return []
+  const keys = new Set(selected)
+  if (previousRowKeysInNewOrder) {
+    const ids = new Map(before.map((row) => [row.rowKey, row.trackId]))
+    if (
+      previousRowKeysInNewOrder.length === after.length &&
+      previousRowKeysInNewOrder.every((key, i) => ids.get(key) === after[i].trackId)
+    ) {
+      return after.filter((_, i) => keys.has(previousRowKeysInNewOrder[i])).map((row) => row.rowKey)
+    }
+  }
+  // A background refresh has no edit history. Match the same occurrence and
+  // drop ambiguous selections when the number of occurrences has changed.
+  const counts = new Map<number, number>()
+  const picks = new Map<number, Set<number>>()
+  for (const row of before) {
+    const index = counts.get(row.trackId) ?? 0
+    counts.set(row.trackId, index + 1)
+    if (!keys.has(row.rowKey)) continue
+    const indices = picks.get(row.trackId) ?? new Set<number>()
+    indices.add(index)
+    picks.set(row.trackId, indices)
+  }
+  const seen = new Map<number, number>()
+  const matches = after.filter((row) => {
+    const index = seen.get(row.trackId) ?? 0
+    seen.set(row.trackId, index + 1)
+    return picks.get(row.trackId)?.has(index)
+  })
+  return matches
+    .filter(({ trackId }) => seen.get(trackId) === counts.get(trackId))
+    .map((row) => row.rowKey)
 }
 
 const normalizePath = (value: unknown) => rendererFilePathKey(String(value || ''))
@@ -452,11 +495,12 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
 
       if (params.partial && params.partial.value !== Boolean(result?.partial))
         params.partial.value = Boolean(result?.partial)
-      const selectedTrackIds = preserveView
-        ? new Set(
-            params.originalTracks.value
-              .filter((track) => params.selectedRowKeys.value.includes(track.rowKey))
-              .map((track) => track.trackId)
+      const nextKeys = preserveView
+        ? remapSelectedRows(
+            params.originalTracks.value,
+            tracks,
+            params.selectedRowKeys.value,
+            fetchParams.previousRowKeysInNewOrder
           )
         : null
       let tracksChanged = !preserveView
@@ -498,10 +542,7 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
       }
       if (!params.isCurrentPlaylistLoadTarget(sourceCacheKey, playlistId)) return
       if (requestToken !== playlistTracksRequestToken) return
-      if (selectedTrackIds) {
-        const nextKeys = params.originalTracks.value
-          .filter((track) => selectedTrackIds.has(track.trackId))
-          .map((track) => track.rowKey)
+      if (nextKeys) {
         if (JSON.stringify(nextKeys) !== JSON.stringify(params.selectedRowKeys.value))
           params.selectedRowKeys.value = nextKeys
       }
@@ -745,7 +786,17 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
   let refreshRunning: Promise<void> | null = null
   let refreshReuseRuntime = false
   let activeRefreshReuseRuntime = true
-  const refreshPlaylistTracks = async (options?: { reuseRuntime?: boolean }): Promise<void> => {
+  let pendingOrder: { before: IPioneerPlaylistTrack[]; keys: string[] } | undefined
+  const refreshPlaylistTracks = async (options?: {
+    reuseRuntime?: boolean
+    previousRowKeysInNewOrder?: string[]
+  }): Promise<void> => {
+    if (options?.previousRowKeysInNewOrder) {
+      pendingOrder = {
+        before: params.originalTracks.value,
+        keys: options.previousRowKeysInNewOrder
+      }
+    }
     refreshReuseRuntime =
       options?.reuseRuntime === true &&
       (!refreshRequested || refreshReuseRuntime) &&
@@ -768,7 +819,9 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
             sourceCacheKey,
             sourceKind: params.selectedSourceKind.value || 'usb',
             externalKind: params.selectedExternalKind.value,
-            libraryType: params.selectedLibraryType.value
+            libraryType: params.selectedLibraryType.value,
+            previousRowKeysInNewOrder:
+              pendingOrder?.before === params.originalTracks.value ? pendingOrder.keys : undefined
           },
           true,
           reuseRuntime
@@ -779,6 +832,7 @@ export const usePioneerPlaylistTracks = (params: UsePioneerPlaylistTracksParams)
       await refreshRunning
     } finally {
       refreshRunning = null
+      pendingOrder = undefined
     }
   }
 

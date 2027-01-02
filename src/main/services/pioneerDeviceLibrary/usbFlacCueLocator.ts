@@ -172,7 +172,7 @@ const sampleRates = [
 const depths = [0, 8, 12, 0, 16, 20, 24, 32]
 
 /** A complete, contiguous frame index is required; no sync-byte searching or guessed offsets. */
-export const createUsbFlacCueLocator = (bytes: Buffer): UsbFlacCueLocator => {
+export const readUsbFlacAudioIndex = (bytes: Buffer) => {
   const stream = streamInfo(bytes)
   const frames: UsbFlacCuePosition[] = []
   let offset = stream.offset
@@ -246,7 +246,7 @@ export const createUsbFlacCueLocator = (bytes: Buffer): UsbFlacCueLocator => {
     offset = bits.position / 8
   }
   if (samples !== stream.total || !frames.length) invalid()
-  return (timeMs) => {
+  const locate: UsbFlacCueLocator = (timeMs) => {
     if (!Number.isSafeInteger(timeMs) || timeMs < 0)
       throw new Error('FLAC Cue 时间必须为非负整数毫秒')
     // Preserve the native double-operation order before floor, including exact frame boundaries.
@@ -261,4 +261,8 @@ export const createUsbFlacCueLocator = (bytes: Buffer): UsbFlacCueLocator => {
     }
     return { ...frames[low] }
   }
+  return { frames, samples, locate }
 }
+
+export const createUsbFlacCueLocator = (bytes: Buffer): UsbFlacCueLocator =>
+  readUsbFlacAudioIndex(bytes).locate

@@ -3,6 +3,7 @@ import { arrangeLibraryMenu } from '@renderer/components/libraryMenuLayout'
 import { collectFilesForAudioConvert } from '@renderer/utils/audioConvertActions'
 import { collectMissingAnalysisFilesFromSongs } from '@renderer/utils/manualKeyAnalysis'
 import { t } from '@renderer/utils/translate'
+import { isNeteaseVirtualUuid } from '@shared/netease'
 import { mapMixtapeSnapshotToSongInfo } from '@renderer/composables/mixtape/mixtapeSnapshotSongMapper'
 import type { MixtapeAppendSourceEntry } from '@renderer/utils/mixtapePlaylistAppend'
 import type { IBatchRenameTrackInput, IDir, IMenu, ISongInfo } from 'src/types/globals'
@@ -30,6 +31,35 @@ type BuildLibraryContextMenuOptions = {
   libraryAreaSelected: string
   libraryName: string
   creatingSongListUUID: string
+  multiple?: boolean
+}
+
+export type UsbPlaylistSource = { uuid: string; name: string; type: 'songList' | 'setList' }
+
+export const resolveUsbPlaylistSource = ({
+  dirData,
+  libraryAreaSelected,
+  libraryName,
+  creatingSongListUUID,
+  multiple
+}: BuildLibraryContextMenuOptions): UsbPlaylistSource | null => {
+  if (
+    multiple ||
+    libraryAreaSelected !== libraryName ||
+    !dirData?.uuid ||
+    dirData.uuid === creatingSongListUUID ||
+    isNeteaseVirtualUuid(dirData.uuid) ||
+    !dirData.dirName.trim()
+  )
+    return null
+  const { type, uuid, dirName } = dirData
+  if (
+    (type === 'setList' && libraryName === 'SetLibrary') ||
+    (type === 'songList' &&
+      ['FilterLibrary', 'CuratedLibrary', 'RecordingLibrary'].includes(libraryName))
+  )
+    return { type, uuid, name: dirName.trim() }
+  return null
 }
 
 const canShowMissingAnalysisMenu = (
@@ -171,8 +201,11 @@ const availableLibraryActions = ({
   ]
 }
 
-export const buildLibraryContextMenuArr = (options: BuildLibraryContextMenuOptions): IMenu[][] =>
-  arrangeLibraryMenu(availableLibraryActions(options), 'playlist')
+export const buildLibraryContextMenuArr = (options: BuildLibraryContextMenuOptions): IMenu[][] => {
+  const actions = availableLibraryActions(options)
+  if (resolveUsbPlaylistSource(options)) actions.push([{ menuName: 'usbImport.menu' }])
+  return arrangeLibraryMenu(actions, 'playlist')
+}
 
 export const collectSongListUuids = (uuids: string[]): string[] => {
   const seen = new Set<string>()

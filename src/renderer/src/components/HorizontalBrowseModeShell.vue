@@ -665,12 +665,7 @@ const { handleDeckHotCuePress, handleDeckHotCueDelete, handleSongHotCuesUpdated 
     syncDeckRenderState,
     isDeckLoopActive
   })
-const {
-  handleDeckMemoryCueCreate,
-  handleDeckMemoryCueDelete,
-  handleDeckMemoryCueRecallPress,
-  handleSongMemoryCuesUpdated
-} = useHorizontalBrowseDeckMemoryCues({
+const { handleSongMemoryCuesUpdated, ...deckMemoryActions } = useHorizontalBrowseDeckMemoryCues({
   resolveDeckSong,
   setDeckSong,
   buildDeckStoredCueDefinition,
@@ -918,7 +913,6 @@ const waveformStackModel: HorizontalBrowseModeShellWaveformStackModel = {
   handleDeckBpmInputLive,
   handleDeckBpmInputBlur,
   handleDeckBpmTap,
-  handleDeckMemoryCueCreate,
   handleDeckSelectWholeAdjustment,
   handleDeckSplitAfterPlayhead,
   handleDeckDeleteBoundary,
@@ -944,8 +938,7 @@ const waveformStackModel: HorizontalBrowseModeShellWaveformStackModel = {
   handleEditWaveformLoadingChange,
   handleDeckHotCuePress,
   handleDeckHotCueDelete,
-  handleDeckMemoryCueRecallPress,
-  handleDeckMemoryCueDelete
+  ...deckMemoryActions
 }
 
 useHorizontalBrowseShellLifecycle({

@@ -1,6 +1,55 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct ActiveMemoryLoop {
+  pub(super) start: f64,
+  end: f64,
+  beats: Option<f64>,
+}
+
 impl HorizontalBrowseTransportEngine {
+  pub(super) fn update_active_memory_loop(
+    &mut self,
+    deck: DeckId,
+    file_changed: bool,
+    payload: &HorizontalBrowseTransportDeckInput,
+  ) {
+    let marker = payload
+      .active_loop_start_sec
+      .zip(payload.active_loop_end_sec)
+      .filter(|&(start, end)| {
+        !payload.file_path.as_deref().unwrap_or("").trim().is_empty()
+          && start.is_finite()
+          && start >= 0.0
+          && end.is_finite()
+          && end - start > HORIZONTAL_BROWSE_LOOP_POSITION_EPSILON_SEC
+      })
+      .map(|(start, end)| ActiveMemoryLoop {
+        start,
+        end,
+        beats: payload
+          .active_loop_beats
+          .filter(|v| HORIZONTAL_BROWSE_LOOP_BEAT_VALUES.contains(v)),
+      });
+    if file_changed || self.deck(deck).memory_loop != marker {
+      if file_changed || self.deck(deck).loop_from_memory {
+        self.deactivate_loop(deck);
+      }
+      self.deck_mut(deck).skip_memory_entry_frame = false;
+      self.deck_mut(deck).memory_loop = marker;
+    }
+  }
+
+  // Only actual forward audio samples can cross the in point. Seeking, a paused
+  // playhead, and clearing a live loop from inside it must never re-trigger it.
+  pub(super) fn enter_active_memory_loop(&mut self, deck: DeckId, marker: ActiveMemoryLoop) {
+    if !self.set_loop_from_range(deck, marker.start, marker.end, true) {
+      return;
+    }
+    self.deck_mut(deck).loop_from_memory = true;
+    self.mark_state_changed();
+  }
+
   // Loops use the original grid regardless of the sync half/double setting.
   fn loop_beat_at_sec(&self, deck: DeckId, grid: BeatGridSnapshot, sec: f64) -> Option<f64> {
     let state = self.deck(deck);
@@ -80,6 +129,14 @@ impl HorizontalBrowseTransportEngine {
 
   pub(super) fn deactivate_loop(&mut self, deck: DeckId) {
     let target = self.deck_mut(deck);
+    // A buffer can end exactly at the wrapped in point. An explicit exit there
+    // must survive the next output frame, even when playback was paused.
+    if target.loop_active {
+      target.skip_memory_entry_frame = target
+        .memory_loop
+        .is_some_and(|marker| target.current_sec == marker.start);
+    }
+    target.loop_from_memory = false;
     target.loop_active = false;
     target.loop_pending_entry = false;
     target.loop_start_beat_index = None;
@@ -89,6 +146,7 @@ impl HorizontalBrowseTransportEngine {
   }
 
   pub(super) fn activate_loop_from_anchor(&mut self, deck: DeckId, anchor_sec: f64) -> bool {
+    self.deck_mut(deck).loop_from_memory = false;
     self.deck_mut(deck).loop_pending_entry = false;
     let Some(grid) = self.original_beat_grid(deck) else {
       self.deactivate_loop(deck);
@@ -132,6 +190,7 @@ impl HorizontalBrowseTransportEngine {
   }
 
   pub(super) fn step_loop_beats(&mut self, deck: DeckId, direction: i32) {
+    self.deck_mut(deck).loop_from_memory = false;
     let current_value = self.deck(deck).loop_beat_value;
     let current_index = Self::resolve_loop_beat_value_index(current_value);
     let next_index = (current_index as i32 + direction)
@@ -199,15 +258,12 @@ impl HorizontalBrowseTransportEngine {
     end_sec: f64,
     preserve_exact_range: bool,
   ) -> bool {
+    self.deck_mut(deck).loop_from_memory = false;
     self.deck_mut(deck).loop_pending_entry = false;
     let grid = if preserve_exact_range {
       self.original_beat_grid_at_sec(deck, start_sec)
     } else {
       self.original_beat_grid(deck)
-    };
-    let Some(grid) = grid else {
-      self.deactivate_loop(deck);
-      return false;
     };
     let duration_sec = end_sec - start_sec;
     if !start_sec.is_finite()
@@ -218,15 +274,30 @@ impl HorizontalBrowseTransportEngine {
       self.deactivate_loop(deck);
       return false;
     }
-    let (Some(start_beat), Some(end_beat)) = (
-      self.loop_beat_at_sec(deck, grid, start_sec),
-      self.loop_beat_at_sec(deck, grid, end_sec),
-    ) else {
+    let (start_beat, raw_beat_value) = if let Some(grid) = grid {
+      let (Some(start), Some(end)) = (
+        self.loop_beat_at_sec(deck, grid, start_sec),
+        self.loop_beat_at_sec(deck, grid, end_sec),
+      ) else {
+        self.deactivate_loop(deck);
+        return false;
+      };
+      (start, end - start)
+    } else if preserve_exact_range {
+      // A saved range is self-contained. Without a grid, stepping scales the
+      // recorded duration rather than manufacturing a BPM.
+      (0.0, 1.0)
+    } else {
       self.deactivate_loop(deck);
       return false;
     };
     let start_beat_index = start_beat.round() as i32;
-    let raw_beat_value = end_beat - start_beat;
+    let raw_beat_value = self
+      .deck(deck)
+      .memory_loop
+      .filter(|marker| preserve_exact_range && marker.start == start_sec && marker.end == end_sec)
+      .and_then(|marker| marker.beats)
+      .unwrap_or(raw_beat_value);
     if !raw_beat_value.is_finite() || raw_beat_value <= 0.0 {
       self.deactivate_loop(deck);
       return false;
@@ -262,7 +333,7 @@ impl HorizontalBrowseTransportEngine {
     // of this beat even when the other deck is stopped or Sync is off.
     let gap = self.deck(deck).loop_start_sec - self.deck(deck).current_sec;
     if gap > 0.0
-      && gap <= grid.beat_sec * 0.5 + 1e-9
+      && grid.is_some_and(|grid| gap <= grid.beat_sec * 0.5 + 1e-9)
       && self.is_playing_audible_at(deck, self.last_now_ms)
     {
       self.deck_mut(deck).loop_pending_entry = true;

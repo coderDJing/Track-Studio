@@ -863,6 +863,7 @@ export function useSongItemContextMenu(
       case 'library.addToMixtape':
         return { action: 'openSelectSongListDialog', libraryName: 'MixtapeLibrary' }
       case 'tracks.exportTracks':
+      case 'usbImport.menu':
       case 'rekordboxXmlExport.menuExportSelectedTracks':
       case 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks':
       case 'library.writeToSeratoPlaylist':

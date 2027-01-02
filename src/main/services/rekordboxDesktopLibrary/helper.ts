@@ -23,6 +23,7 @@ const ENV_BRIDGE = 'FRKB_REKORDBOX_DESKTOP_BRIDGE'
 
 type RekordboxDesktopHelperCommand =
   | 'read-my-tags'
+  | 'read-usb-sources'
   | 'probe'
   | 'probe-write'
   | 'load-tree'
@@ -612,6 +613,7 @@ export async function runRekordboxDesktopHelper<TResult, TPayload extends Record
   }
   const readCommands: RekordboxDesktopHelperCommand[] = [
     'read-my-tags',
+    'read-usb-sources',
     'probe',
     'probe-write',
     'load-tree',

@@ -12,6 +12,10 @@ import {
 } from '../../../shared/pioneerUsbCleanup'
 import { inspectCleanup, selectedCleanupItems } from './usbCleanup'
 import { UsbArtworkRepair } from './usbCleanupArtwork'
+import { encodeUsbArtwork } from './usbCleanupArtworkImage'
+import { configureUsbRecovery, usbRecovery } from './usbLocalRecovery'
+import { UsbMediaRepair } from './usbMediaRepair'
+import { resolveRepairCovers } from './usbMediaRepairCovers'
 import { pdbEntry, pdbFixture, pdbNamedRow, pdbPlaylist, pdbTrack } from './usbPdbFixtures'
 
 vi.mock('electron', () => ({ app: { isPackaged: false } }))
@@ -111,6 +115,131 @@ async function disk(shared = false, existing = false) {
     repair.apply([{ id, token }], signal, guard, update)
   return { file, write, scan, state, groups, repair, database, preview, apply, id }
 }
+
+async function automatic(shared = false) {
+  const drive = await disk(shared)
+  const local = await fs.mkdtemp(path.join(os.tmpdir(), 'frkb-auto-cover-'))
+  roots.push(local)
+  configureUsbRecovery(local)
+  const uuid = 'ab29c131-68d7-4b1f-a7bf-68d62dd1ad90'
+  await drive.write('.frkb-usb-id.json', Buffer.from(JSON.stringify({ version: 1, uuid })))
+  const scan = () => inspectCleanup(drive.file(''), uuid, signal, progress)
+  const prepare = async () => {
+    const state = await scan()
+    const repair = new UsbMediaRepair(state)
+    const plan = await repair.preview(signal, progress)
+    return { state, plan, apply: () => repair.apply(plan.token, signal, guard, progress) }
+  }
+  return { ...drive, scan, prepare }
+}
+
+describe('自动修复按实际曲目引用补图', () => {
+  it('自动跳过没有内嵌封面和没有曲目引用的记录，保留两种尺寸的新图', async () => {
+    const { file, prepare, database } = await automatic()
+    const { plan, apply } = await prepare()
+    expect(plan.artwork).toEqual([
+      { path: base, source: 'embedded' },
+      { path: companion, source: 'embedded' }
+    ])
+    expect(plan.skipped.map((item) => item.reason)).toEqual(['noArtwork', 'noArtwork'])
+    await expect(fs.stat(file(base))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await apply()).toEqual({ created: 2, renamed: 0 })
+    const pair = await encodeUsbArtwork(red)
+    expect(await fs.readFile(file(base))).toEqual(pair.small)
+    expect(await fs.readFile(file(companion))).toEqual(pair.medium)
+    expect(await fs.readFile(file('Contents/1.mp3'))).toEqual(tagged(red))
+    expect(await fs.readFile(file(db))).toEqual(database)
+    expect((await prepare()).plan.token).toBe('')
+  })
+
+  it.each(['small', 'medium'] as const)('已有 %s 时只写缺少的另一张，保留原文件', async (kept) => {
+    const { write, file, prepare } = await automatic()
+    const pair = await encodeUsbArtwork(red)
+    const existing = kept === 'small' ? base : companion
+    const missing = kept === 'small' ? companion : base
+    await write(existing, pair[kept])
+    const before = await fs.stat(file(existing), { bigint: true })
+    const { state, plan, apply } = await prepare()
+    expect(plan.artwork).toEqual([{ path: missing, source: 'embedded' }])
+    if (kept === 'small') {
+      const group = groupArtworkIssues(state.report.items).find((g) => g.items[0].path === missing)!
+      expect(group.supported).toBe(true)
+      expect(await new UsbArtworkRepair(state).preview(group.id, signal)).toMatchObject({
+        paths: [companion]
+      })
+    }
+    expect(await apply()).toEqual({ renamed: 0, created: 1 })
+    expect((await fs.stat(file(existing), { bigint: true })).mtimeNs).toBe(before.mtimeNs)
+    expect(await fs.readFile(file(base))).toEqual(pair.small)
+    expect(await fs.readFile(file(companion))).toEqual(pair.medium)
+    expect((await prepare()).plan.token).toBe('')
+  })
+
+  it('同一首歌只有一套图时原样复制，交叉残缺且图源冲突时拒绝合并', async () => {
+    const a = await encodeUsbArtwork(red)
+    const b = await encodeUsbArtwork(blue)
+    const other = dir + 'b99.jpg',
+      larger = dir + 'b99_m.jpg'
+    const group = {
+      owners: ['Contents/music.mp3'],
+      existing: [base, companion],
+      missing: [other, larger]
+    }
+    const read = async (file: string) =>
+      file === base ? a.small : file === companion ? a.medium : b.medium
+    const none = async () => null
+    expect(await resolveRepairCovers(group, read, none)).toEqual([
+      { path: other, source: 'library', bytes: a.small },
+      { path: larger, source: 'library', bytes: a.medium }
+    ])
+    const split = { ...group, existing: [base, larger], missing: [companion, other] }
+    expect(await resolveRepairCovers(split, read, async () => red)).toBe('conflict')
+    const partial = { ...group, existing: [base], missing: [companion] }
+    expect(await resolveRepairCovers(partial, read, async () => blue)).toMatchObject([
+      { path: companion, source: 'companion' }
+    ])
+  })
+
+  it.each([true, false])(
+    '发布中出现第三方文件，只撤回自己写的图片（字节相同 %s）',
+    async (equal) => {
+      const { write, file, prepare } = await automatic()
+      const { apply } = await prepare()
+      const other = equal ? (await encodeUsbArtwork(red)).medium : blue
+      const copy = fs.copyFile.bind(fs)
+      let triggered = false
+      const spy = vi.spyOn(fs, 'copyFile').mockImplementation(async (src, dest, flags) => {
+        if (dest === file(companion) && !triggered) {
+          triggered = true
+          await write(companion, other)
+        }
+        await copy(src, dest, flags)
+      })
+      try {
+        await expect(apply()).rejects.toThrow()
+        expect(triggered).toBe(true)
+        expect(await fs.readFile(file(companion))).toEqual(other)
+        await expect(fs.stat(file(base))).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(await usbRecovery()?.hasPending(file(''))).toBe(false)
+      } finally {
+        spy.mockRestore()
+      }
+    }
+  )
+
+  it('同图多首歌冲突时不写，预览后出现文件时拒绝覆盖', async () => {
+    const shared = await automatic(true)
+    const conflict = await shared.prepare()
+    expect(conflict.plan.token).toBe('')
+    expect(conflict.plan.skipped.map((item) => item.reason)).toEqual(['conflict', 'conflict'])
+    const { write, prepare, file } = await automatic()
+    const { apply } = await prepare()
+    await write(companion, blue)
+    await expect(apply()).rejects.toThrow()
+    expect(await fs.readFile(file(companion))).toEqual(blue)
+    await expect(fs.stat(file(base))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
 
 describe('补齐设备封面', () => {
   it('只根据相同的音频路径集合合并双库，不按标题或图片编号猜测', () => {

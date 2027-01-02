@@ -2,6 +2,7 @@ import type { Ref } from 'vue'
 import type { IPioneerPlaylistTreeNode } from 'src/types/globals'
 import type { useRuntimeStore } from '@renderer/stores/runtime'
 import { openDjPlaylist } from '@renderer/utils/djPlaylist'
+import { openUsbImport } from '@renderer/utils/openUsbImport'
 import emitter from '@renderer/utils/mitt'
 import { useExternalPlaylistContextMenu } from '@renderer/composables/externalLibrary/useExternalPlaylistContextMenu'
 import { findNodeById } from '@renderer/composables/rekordboxDesktop/useRekordboxTreeUtils'
@@ -47,12 +48,24 @@ export function usePioneerPlaylistPaneNavigation(params: {
         node && !node.isPlayHistoryNotice
           ? [
               [{ menuName: 'playlist.showInLeftPane' }, { menuName: 'playlist.showInRightPane' }],
-              ...(check ? [[{ menuName: 'usbCompatibility.title' as const }]] : []),
+              ...(check
+                ? [
+                    [
+                      { menuName: 'tracks.importTracks' as const },
+                      { menuName: 'usbCompatibility.title' as const }
+                    ]
+                  ]
+                : []),
               ...args.menuArr
             ]
           : args.menuArr
     })
     if (sourceKey !== runtime.pioneerDeviceLibrary.selectedSourceKey) return 'cancel'
+    if (result !== 'cancel' && result.menuName === 'tracks.importTracks' && check) {
+      const { rootPath, libraryType, playlistId } = check
+      await openUsbImport({ rootPath, libraryType, playlistId })
+      return 'cancel'
+    }
     if (result !== 'cancel' && result.menuName === 'usbCompatibility.title' && check && node) {
       await openCompatibility(check, source.selectedSourceName + ' / ' + node.name)
       return 'cancel'

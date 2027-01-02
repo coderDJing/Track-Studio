@@ -30,6 +30,8 @@ export type UsbCleanupItem = {
   issue?: UsbCleanupIssue
   /** An empty list means the catalog artwork record has no track references. */
   issueTracks?: UsbCleanupIssueTrack[]
+  /** Present only for a missing companion of an indexed primary. */
+  artworkPrimary?: string
   detail?: string
   title?: string
   artist?: string
@@ -44,7 +46,7 @@ export type UsbCleanupItem = {
 }
 export type UsbCleanupProgress = {
   runId: string
-  phase: 'library' | 'files' | 'verify' | 'commit' | 'repair'
+  phase: 'library' | 'files' | 'verify' | 'commit' | 'repair' | 'identify' | 'restoreMedia'
   checked: number
   total?: number
   items?: UsbCleanupItem[]
@@ -94,9 +96,27 @@ export type UsbArtworkApplyRequest = {
 }
 export type UsbArtworkApplied = { groups: number; files: number }
 
+export type UsbMediaRepairSkip =
+  | 'noCandidate'
+  | 'ambiguous'
+  | 'catalog'
+  | 'analysis'
+  | 'waveform'
+  | 'decode'
+  | 'noArtwork'
+  | 'conflict'
+  | 'unsupported'
+export type UsbMediaRepairPreview = {
+  token: string
+  renames: { from: string; to: string }[]
+  artwork: { path: string; source: 'embedded' | 'library' | 'companion' }[]
+  skipped: { path: string; reason: UsbMediaRepairSkip }[]
+}
+export type UsbMediaRepairApplied = { renamed: number; created: number }
+
 /** Only standard exported JPEGs have a known companion name and dimensions. */
 export const isUsbArtworkTarget = (relative: string) =>
-  /^PIONEER\/(?:rekordbox\/)?Artwork\/(?:\d+\/)?[ab]\d+\.jpg$/i.test(relative)
+  /^PIONEER\/(?:rekordbox\/)?Artwork\/(?:\d+\/)?[abc]\d+\.jpg$/i.test(relative)
 
 /** The libraries can reuse image IDs for unrelated songs. Match complete sets
  * of audio paths, never titles or the numeric part of an artwork filename. */
@@ -106,7 +126,7 @@ export function groupArtworkIssues(items: readonly UsbCleanupItem[]): UsbArtwork
     const tracks = item.issueTracks
     if (item.kind !== 'issue' || item.issue !== 'missingArtwork' || !tracks?.length) continue
     const owners = tracks.map((t) => t.audioPath?.toLowerCase().normalize('NFC')).sort()
-    const supported = owners.every(Boolean) && isUsbArtworkTarget(item.path)
+    const supported = owners.every(Boolean) && isUsbArtworkTarget(item.artworkPrimary ?? item.path)
     const key = supported ? JSON.stringify(owners) : item.id
     const group = groups.get(key)
     if (group) group.items.push(item)

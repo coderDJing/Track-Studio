@@ -43,7 +43,10 @@ export const usePioneerUsbPlaylistActions = (params: {
   selectedSourceCacheKey: Ref<string>
   selectedPlaylistNode: Ref<IPioneerPlaylistTreeNode | null>
   onTreeUpdated?: (nodes: IPioneerPlaylistTreeNode[], selectedId: number) => void
-  refreshPlaylistTracks: (options?: { reuseRuntime?: boolean }) => Promise<void>
+  refreshPlaylistTracks: (options?: {
+    reuseRuntime?: boolean
+    previousRowKeysInNewOrder?: string[]
+  }) => Promise<void>
 }) => {
   const usbMutationPending = ref(false)
   let disposed = false
@@ -85,8 +88,17 @@ export const usePioneerUsbPlaylistActions = (params: {
   }
   const refreshAfterWrite = async (
     context: NonNullable<ReturnType<typeof captureContext>>,
-    options?: { reorderOnly?: boolean; reuseRuntime?: boolean }
+    options?: {
+      reorderOnly?: boolean
+      reuseRuntime?: boolean
+      previousRowKeysInNewOrder?: string[]
+    }
   ) => {
+    const refresh = () =>
+      params.refreshPlaylistTracks({
+        reuseRuntime: options?.reuseRuntime === true,
+        previousRowKeysInNewOrder: options?.previousRowKeysInNewOrder
+      })
     await window.electron.ipcRenderer.invoke(
       'pioneer-device-library:wait-for-writes',
       context.rootPath
@@ -99,7 +111,7 @@ export const usePioneerUsbPlaylistActions = (params: {
         params.selectedSourceCacheKey.value === context.sourceCacheKey &&
         params.selectedPlaylistId.value === context.playlistId
       )
-        await params.refreshPlaylistTracks({ reuseRuntime: true })
+        await refresh()
       return
     }
     const loadTreeArgs: [string, PioneerUsbLibraryType] | [string, PioneerUsbLibraryType, string] =
@@ -140,8 +152,7 @@ export const usePioneerUsbPlaylistActions = (params: {
         if (!selectedId && navigator.selectedPlaylistId === context.playlistId)
           navigator.selectedPlaylistId = 0
       }
-      if (selectedId && params.selectedPlaylistId.value === context.playlistId)
-        await params.refreshPlaylistTracks({ reuseRuntime: options?.reuseRuntime === true })
+      if (selectedId && params.selectedPlaylistId.value === context.playlistId) await refresh()
       return
     }
     if (JSON.stringify(params.runtime.pioneerDeviceLibrary.treeNodes) !== JSON.stringify(nodes)) {
@@ -151,13 +162,13 @@ export const usePioneerUsbPlaylistActions = (params: {
       params.runtime.pioneerDeviceLibrary.selectedPlaylistId = 0
       return
     }
-    if (params.selectedPlaylistId.value === context.playlistId)
-      await params.refreshPlaylistTracks({ reuseRuntime: options?.reuseRuntime === true })
+    if (params.selectedPlaylistId.value === context.playlistId) await refresh()
   }
   const runOperation = async (
     operation: PioneerUsbWriteOperation,
     label: string,
-    context: NonNullable<ReturnType<typeof captureContext>>
+    context: NonNullable<ReturnType<typeof captureContext>>,
+    previousRowKeysInNewOrder?: string[]
   ) => {
     if (usbMutationPending.value) return false
     usbMutationPending.value = true
@@ -180,6 +191,7 @@ export const usePioneerUsbPlaylistActions = (params: {
       try {
         await refreshAfterWrite(context, {
           reorderOnly: operation.kind === 'reorder',
+          previousRowKeysInNewOrder,
           reuseRuntime: true
         })
       } catch (error) {
@@ -291,7 +303,10 @@ export const usePioneerUsbPlaylistActions = (params: {
             ? 'rekordboxDesktop.removeTracksFromPlaylistAction'
             : 'common.delete'
         ),
-        context
+        context,
+        kind === 'remove-from-playlist'
+          ? original.filter((track) => !keys.has(track.rowKey)).map((track) => track.rowKey)
+          : undefined
       )
     } catch (error) {
       await showPioneerUsbWriteError(error)
@@ -369,7 +384,8 @@ export const usePioneerUsbPlaylistActions = (params: {
           trackIds: trackIds.filter((id): id is number => id !== undefined)
         },
         `${t('pioneerUsb.reorder')}: ${context.playlistName}`,
-        context
+        context,
+        orderedSongs.map((song) => song.mixtapeItemId || '')
       )
     } catch (error) {
       await showPioneerUsbWriteError(error)

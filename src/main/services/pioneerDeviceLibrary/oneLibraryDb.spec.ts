@@ -1,8 +1,25 @@
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   OneLibraryPlaylistNotFoundError,
   normalizeOneLibraryPlaylistTreeRows
 } from './oneLibraryDb'
+
+it('reads committed WAL rows without creating sidecars on the device', () => {
+  const result = spawnSync(
+    require('electron') as string,
+    ['--require', 'tsx/cjs', path.join(import.meta.dirname, 'oneLibraryBrowse.fixture.ts')],
+    {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000
+    }
+  )
+  expect(result.error).toBeUndefined()
+  expect(result.status, result.stderr).toBe(0)
+}, 35000)
 
 describe('normalizeOneLibraryPlaylistTreeRows', () => {
   it('preserves sequence number zero so the first playlist remains first', () => {

@@ -1,5 +1,6 @@
 {
   "pioneerUsb": {
+    "newDrive": "导入曲目并创建 rekordbox 双库",
     "clearFrkbAnalysis": "清除 FRKB 分析数据",
     "clearFrkbAnalysisConfirm": "将删除这块 U 盘 .frkb 目录中保存的 {count} 首曲目 FRKB 分析结果（约 {size}）。Rekordbox / Engine 曲库原有数据不受影响。",
     "clearFrkbAnalysisEmpty": "这块 U 盘没有保存过 FRKB 分析结果",

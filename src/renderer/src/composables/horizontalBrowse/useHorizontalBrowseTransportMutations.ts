@@ -1,4 +1,5 @@
-import { nextTick } from 'vue'
+import { nextTick, watch } from 'vue'
+import { activeLoopInput } from './horizontalBrowseActiveLoop'
 import type { ISongInfo } from 'src/types/globals'
 import type {
   HorizontalBrowseDeckKey,
@@ -158,6 +159,33 @@ export const useHorizontalBrowseTransportMutations = (
       params.syncDeckRenderState()
     }
   }
+
+  // Cues may arrive after a deck has loaded, and can be edited during playback.
+  // A file change already sends the full state through the normal load path.
+  watch(
+    () =>
+      (['top', 'bottom'] as const).map((deck) => {
+        const song = params.resolveDeckSong(deck)
+        return { file: song?.filePath, range: activeLoopInput(song) }
+      }),
+    async (current, previous) => {
+      const changed = current.some(({ file, range }, index) => {
+        const old = previous[index]
+        return (
+          file &&
+          file === old.file &&
+          (range.activeLoopStartSec !== old.range.activeLoopStartSec ||
+            range.activeLoopEndSec !== old.range.activeLoopEndSec ||
+            range.activeLoopBeats !== old.range.activeLoopBeats)
+        )
+      })
+      if (changed)
+        await commitDeckStatesToNative(undefined, {
+          allowPhaseAlignment: false,
+          syncRenderState: false
+        })
+    }
+  )
 
   const toggleDeckMaster = async (deck: DeckKey, isCurrent?: () => boolean) => {
     params.touchDeckInteraction(deck)

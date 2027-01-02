@@ -28,6 +28,115 @@ it('ignores only local preferences and counters without changing exact proofs', 
   expect(() => sameSyncContent(one, base)).toThrow(/版本/)
 })
 
+it('accepts the native close preferences on a six-column export with a real snapshot', () => {
+  const base = testUsbCatalog()
+  base.category.push({ category_id: 1, menuItem_id: 2, isVisible: 1, sequenceNo: 1 })
+  base.sort.push({
+    sort_id: 0,
+    menuItem_id: 2,
+    isVisible: 1,
+    sequenceNo: 1,
+    isSelectedAsSubColumn: 0
+  })
+  const one = structuredClone(base)
+  one.property[0].deviceName = 'Stage'
+  one.category[0].isVisible = 0
+  one.sort[0].isVisible = 0
+  one.sort[0].sequenceNo = 0
+  const disk = {
+    root: '',
+    stage: '',
+    directory: '',
+    revision: 'test',
+    errors: [],
+    legacyOne: true,
+    hashes: new Map([['exportSyncCore.db', 'real']]),
+    base,
+    one,
+    device: structuredClone(base),
+    ext: Buffer.from('test')
+  }
+  const result = planDisk(disk)
+  expect(result.report.state).toBe('unified')
+  expect(result.catalog?.property[0].deviceName).toBe('Stage')
+  expect(result.catalog?.sort).toEqual(one.sort)
+  expect(result.catalog?.category).toEqual(one.category)
+  expect(planDisk({ ...disk, recoveredBase: true }).report.state).toBe('protected')
+  for (const [table, key, value] of [
+    ['property', 'backGroundColorType', 7],
+    ['content', 'title', 'changed'],
+    ['content', 'cueUpdateCount', 12345],
+    ['category', 'menuItem_id', 4],
+    ['sort', 'sequenceNo', -2],
+    ['sort', 'isVisible', 3]
+  ] as const) {
+    const changed = structuredClone(one)
+    changed[table][0][key] = value
+    expect(planDisk({ ...disk, one: changed }).report.state).toBe('protected')
+  }
+})
+
+it('preserves first-mount My Tag initialization and the SQL-only KEY subcolumn', () => {
+  const base = testUsbCatalog()
+  base.sort.push({
+    sort_id: 12,
+    menuItem_id: 11,
+    isVisible: 1,
+    sequenceNo: 1,
+    isSelectedAsSubColumn: 0
+  })
+  const device = structuredClone(base)
+  device.property[0].myTagMasterDBID = 0xf0000001
+  device.myTag.push(
+    { myTag_id: 1, myTag_id_parent: 0, sequenceNo: 0, attribute: 1, name: 'Genre' },
+    { myTag_id: 88, myTag_id_parent: 1, sequenceNo: 0, attribute: 0, name: 'House' }
+  )
+  const one = structuredClone(device)
+  one.myTag.reverse()
+  one.sort[0].isSelectedAsSubColumn = 1
+  const disk = {
+    root: '',
+    stage: '',
+    directory: '',
+    revision: 'test',
+    errors: [],
+    legacyOne: true,
+    hashes: new Map([['exportSyncCore.db', 'real']]),
+    base,
+    one,
+    device,
+    ext: Buffer.from('test')
+  }
+  const before = catalogDigest(base)
+  const result = planDisk(disk)
+  expect(result.report.state).toBe('pending')
+  expect(result.report.conflicts).toEqual([])
+  expect(catalogDigest(result.catalog!)).toBe(catalogDigest(one))
+  expect(catalogDigest(base)).toBe(before)
+  expect(planDisk({ ...disk, base: structuredClone(one) }).report.state).toBe('unified')
+  expect(planDisk({ ...disk, recoveredBase: true }).report.state).toBe('protected')
+  for (const mutate of [
+    (d: typeof disk) => (d.one.myTag[0].name = 'Different'),
+    (d: typeof disk) => (d.device.property[0].myTagMasterDBID = 2),
+    (d: typeof disk) => (d.base.property[0].myTagMasterDBID = 1),
+    (d: typeof disk) => (d.one.content[0].cueUpdateCount = 123),
+    (d: typeof disk) => (d.one.sort[0].isSelectedAsSubColumn = 2),
+    (d: typeof disk) => (d.one.sort[0].sequenceNo = 2),
+    (d: typeof disk) => (d.device.sort[0].isVisible = 0),
+    (d: typeof disk) => d.base.myTag.push(d.device.myTag[0]),
+    (d: typeof disk) => {
+      for (const live of [d.device, d.one]) live.myTag_content.push({ myTag_id: 88, content_id: 1 })
+    },
+    (d: typeof disk) => {
+      for (const live of [d.device, d.one]) live.playlist_content.pop()
+    }
+  ]) {
+    const copy = structuredClone(disk)
+    mutate(copy)
+    expect(planDisk(copy).report.state).toBe('protected')
+  }
+})
+
 it('compares actual membership order including repeats, retaining valid sparse indices', () => {
   const base = testUsbCatalog()
   const one = structuredClone(base)

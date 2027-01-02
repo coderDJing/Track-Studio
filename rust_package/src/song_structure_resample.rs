@@ -38,7 +38,6 @@ fn bessel_series(half_argument: f64, weights: &[f64; 22]) -> f64 {
 struct PhaseBank {
   input_step: usize,
   phases: Vec<[f32; TAPS]>,
-  history: usize,
 }
 
 impl PhaseBank {
@@ -80,23 +79,7 @@ impl PhaseBank {
       })
       .collect();
 
-    // Prime using complete rate-conversion cycles in a 30-frame preroll. The
-    // final emitted frame can precede the next cycle by several input frames.
-    let mut gcd = input_step;
-    let mut divisor = phase_count;
-    while divisor != 0 {
-      (gcd, divisor) = (divisor, gcd % divisor);
-    }
-    let history = if input_step / gcd > 30 {
-      TAPS - 1
-    } else {
-      TAPS.saturating_sub(input_step.div_ceil(phase_count))
-    };
-    Self {
-      input_step,
-      phases,
-      history,
-    }
+    Self { input_step, phases }
   }
 }
 
@@ -152,7 +135,9 @@ pub fn analysis_pcm(samples: &[f32], source: u32) -> Result<Vec<i16>, String> {
     .par_chunks_mut(2)
     .enumerate()
     .for_each(|(index, output)| {
-      let start = (index * bank.input_step / period) as isize - bank.history as isize;
+      // The last tap is the current source sample for every phase. Shortening
+      // the history for decimation reads future input on the first frame.
+      let start = (index * bank.input_step / period) as isize - (TAPS - 1) as isize;
       let taps = &bank.phases[index % period];
       if start >= 0 && (start as usize + TAPS) * 2 <= samples.len() {
         convolve(&samples[start as usize * 2..][..2 * TAPS], taps, output);
@@ -175,12 +160,34 @@ mod tests {
   use super::*;
 
   #[test]
-  fn initial_history_depends_on_rate_ratio() {
-    for (source, expected) in [(22_050, 28), (32_000, 28), (88_200, 27), (192_000, 25)] {
-      assert_eq!(
-        phase_bank(source, analysis_rate(source).unwrap()).history,
-        expected
-      );
+  fn two_impulses_anchor_the_phase_of_the_decimation_filter() {
+    let mut stereo = [0.0; 512];
+    stereo[0] = -1.0;
+    stereo[22] = 0.25;
+    for (source, expected) in [
+      (
+        96_000,
+        [
+          0, 3, -11, 3, 100, -511, 1888, -13971, -5247, 1930, -675, -150, 1214, 3511, -475, 128,
+        ],
+      ),
+      (
+        88_200,
+        [
+          0, -24, 122, -374, 876, -1764, 3542, -15796, -3561, 647, 77, -393, 1076, 3853, -858, 441,
+        ],
+      ),
+      (
+        192_000,
+        [
+          0, -26, 472, -3447, -5695, 410, 1398, 860, -118, 6, 0, 0, 0, 0, 0, 0,
+        ],
+      ),
+    ] {
+      let pcm = analysis_pcm(&stereo, source).unwrap();
+      let left: Vec<_> = pcm.iter().copied().step_by(2).take(16).collect();
+      assert_eq!(left, expected, "{source} Hz");
+      assert!(pcm.iter().skip(1).step_by(2).all(|&v| v == 0));
     }
   }
 

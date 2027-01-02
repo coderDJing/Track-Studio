@@ -17,6 +17,7 @@ import {
   type CatalogRow
 } from './usbCatalog'
 import { catalogTree, storeTree, same, UsbChoices, reconcileTree } from './usbSyncTree'
+import { deviceReferenceView } from './usbReferenceProjection'
 
 function sortedRows(c: UsbCatalog, table: string, fields: string[]) {
   return c[table].map((row) => JSON.stringify(fields.map((key) => row[key] ?? 0))).sort()
@@ -92,14 +93,15 @@ function differentReference(a: UsbCatalog, b: UsbCatalog) {
 }
 
 export function synchronizedCatalogs(a: UsbCatalog, b: UsbCatalog) {
+  const view = deviceReferenceView(a, b)
   return (
-    compatibleRecords(a, b, 'content', [
+    compatibleRecords(a, view, 'content', [
       ...trackFields,
       'analysisDataFilePath',
       'rating',
       'color_id'
     ]) &&
-    !differentReference(a, b) &&
+    !differentReference(a, view) &&
     compatibleRecords(a, b, 'playlist', playlistFields) &&
     compatibleRecords(a, b, 'history', historyFields) &&
     sameBankRecords(a, b) &&
@@ -195,6 +197,28 @@ function compatibleDeviceCues(device: UsbCatalog, one: UsbCatalog) {
   })
 }
 
+// On a 7.2.16 playlist replacement the SQL side alone can mark the same
+// analysis as re-exported. Accept the observed pair together, never arbitrary
+// flag changes. Preserve both live values and compare all other fields normally.
+function nativeReexport(device: CatalogRow, one: CatalogRow, prior: CatalogRow) {
+  return (
+    prior.analysedBits === 41 &&
+    prior.contentLink === 0x0c0700 &&
+    device.analysedBits === prior.analysedBits &&
+    device.contentLink === prior.contentLink &&
+    one.analysedBits === 105 &&
+    one.contentLink === 0x0d0700 &&
+    n(one, 'masterDbId') > 0 &&
+    n(one, 'masterContentId') > 0 &&
+    !!s(one, 'analysisDataFilePath') &&
+    one.analysisDataFilePath === prior.analysisDataFilePath &&
+    one.analysisDataFilePath === device.analysisDataFilePath &&
+    ['cueUpdateCount', 'analysisDataUpdateCount', 'informationUpdateCount'].every(
+      (field) => n(one, field) === n(device, field)
+    )
+  )
+}
+
 export function reconcileUsbCatalog(
   device: UsbCatalog,
   one: UsbCatalog,
@@ -207,20 +231,21 @@ export function reconcileUsbCatalog(
   )
   const current = syncContent(one)
   const baseline = syncContent(base)
+  const projected = deviceReferenceView(device, one)
   if (!one.content.length && !one.playlist.length && !same(current.property, baseline.property))
     throw new Error('空曲库没有共同来源')
   if (
-    !compatibleRecords(device, one, 'content', trackFields) ||
+    !compatibleRecords(device, projected, 'content', trackFields) ||
     !compatibleRecords(one, base, 'content', trackFields)
   ) {
     const field = trackFields.find(
       (key) =>
-        !compatibleRecords(device, one, 'content', ['content_id', key]) ||
+        !compatibleRecords(device, projected, 'content', ['content_id', key]) ||
         !compatibleRecords(one, base, 'content', ['content_id', key])
     )
     throw new Error('曲目或来源不匹配 ' + (field ?? 'content'))
   }
-  const reference = differentReference(device, one)
+  const reference = differentReference(device, projected)
   if (reference) throw new Error('曲目关联记录不匹配 ' + reference)
   if (!sameBankRecords(device, one) || !compatibleDeviceCues(device, one))
     throw new Error('设备标点或 Hot Cue Bank 不匹配')
@@ -247,11 +272,13 @@ export function reconcileUsbCatalog(
     const id = n(row, 'content_id'),
       left = d.get(id)!,
       prior = b.get(id)!
+    const reexported = nativeReexport(left, row, prior)
     for (const key of Object.keys(row)) {
       const l = key === 'color_id' ? (left[key] ?? 0) : left[key],
         r = key === 'color_id' ? (row[key] ?? 0) : row[key],
         before = key === 'color_id' ? (prior[key] ?? 0) : prior[key]
       if (localTrackFields.has(key)) continue
+      if (reexported && (key === 'analysedBits' || key === 'contentLink')) continue
       if (key !== 'rating' && key !== 'color_id' && key !== 'analysisDataFilePath') {
         if (r !== before) throw new Error('快照与 OneLibrary 曲目字段不一致 ' + key)
         continue

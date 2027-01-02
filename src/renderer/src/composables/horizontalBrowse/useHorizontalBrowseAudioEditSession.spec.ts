@@ -35,6 +35,18 @@ const createSession = (overrides?: Partial<ISongInfo>) => {
 }
 
 describe('useHorizontalBrowseAudioEditSession', () => {
+  it('switches Active Loop as a single undoable edit without touching the source', () => {
+    const cues = [
+      { sec: 1, loopEndSec: 2, isLoop: true, activeLoop: true },
+      { sec: 3, loopEndSec: 4, isLoop: true, activeLoop: false }
+    ]
+    const { session } = createSession({ memoryCues: cues })
+    session.setActiveLoop(3, 4, true)
+    expect(session.memoryCues.value.map((point) => point.activeLoop)).toEqual([false, true])
+    expect(session.readSourceCues().memoryCues).toMatchObject(cues)
+    expect(session.undo()).toBe(true)
+    expect(session.memoryCues.value).toMatchObject(cues)
+  })
   it('keeps the source Cue baseline separate from draft, history and new versions', async () => {
     const { song, session } = createSession()
     song.value.hotCues = [{ slot: 2, sec: 5 }]

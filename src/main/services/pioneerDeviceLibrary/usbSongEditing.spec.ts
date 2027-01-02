@@ -93,6 +93,38 @@ const resolve = async () => {
 }
 
 describe('USB player edits use fresh native cues in the commit snapshot', () => {
+  it('switches the active loop on the latest device snapshot without rewriting other fields', async () => {
+    request.edit = { kind: 'set-active-loop', sec: 40, loopEndSec: 42, activeLoop: true }
+    const data = native()
+    const old = data.memoryCues[0]
+    data.memoryCues.push({ ...old, loopTimeSec: 42, loopNumerator: 4, activeLoop: false })
+    read.mockImplementationOnce(async (_files: string[], progress: (item: unknown) => void) =>
+      progress({ dump: data })
+    )
+    const { result, operation } = await resolve()
+    expect(operation.kind).toBe('set-cues')
+    expect(result.hotCues?.[0].comment).toBe('  keep native spacing  ')
+    expect(result.memoryCues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          loopEndSec: 44,
+          activeLoop: false,
+          loopNumerator: 8,
+          comment: '  memory  '
+        }),
+        expect.objectContaining({
+          loopEndSec: 42,
+          activeLoop: true,
+          loopNumerator: 4,
+          comment: '  memory  '
+        })
+      ])
+    )
+  })
+  it('rejects a memory loop removed since the panel loaded', async () => {
+    request.edit = { kind: 'set-active-loop', sec: 40, loopEndSec: 42, activeLoop: true }
+    await expect(resolve()).rejects.toThrow('Memory Loop')
+  })
   it('adds one Hot Cue while preserving an unrelated loop, active memory loop and exact comments', async () => {
     const { operation, result } = await resolve()
     expect(operation.kind).toBe('set-cues')
@@ -128,6 +160,25 @@ describe('USB player edits use fresh native cues in the commit snapshot', () => 
     expect(result.memoryCues).toHaveLength(2)
     expect(result.memoryCues?.[1]).toMatchObject({ sec: 40, activeLoop: true })
     expect(result.hotCues?.[0].comment).toBe('  keep native spacing  ')
+  })
+  it('returns the stored palette color for an RGB-only memory edit without changing loop state', async () => {
+    request.edit = {
+      kind: 'add-memory-cue',
+      cue: { sec: 40, isLoop: true, loopEndSec: 44, color: '#00ff00' }
+    }
+    const { result } = await resolve()
+    expect(result.memoryCues?.[0]).toMatchObject({
+      colorIndex: 5,
+      colorName: 'green',
+      color: '#41d36f',
+      activeLoop: true,
+      comment: '  memory  '
+    })
+  })
+  it('resolves the local Hot Cue color before marking the point as a device cue', async () => {
+    request.edit = { kind: 'set-hot-cue', cue: { slot: 0, sec: 12, color: '#305aff' } }
+    const { result } = await resolve()
+    expect(result.hotCues?.[0]).toMatchObject({ colorIndex: 1, color: '#305aff' })
   })
   it('rejects a changed track identity before reading or modifying any file', async () => {
     request.filePath = path.join(directory, 'Contents', 'other.mp3')

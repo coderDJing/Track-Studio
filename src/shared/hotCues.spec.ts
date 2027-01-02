@@ -3,6 +3,7 @@ import {
   areSongHotCuesEqual,
   formatSongHotCueTime,
   normalizeSongHotCues,
+  resolveSongHotCueDisplayColor,
   upsertSongHotCue,
   upsertSongHotCueDefinition
 } from './hotCues'
@@ -17,6 +18,22 @@ const loop = {
 }
 
 describe('hot cue loop beat metadata', () => {
+  it('renders index-only Hot Loops without assigning colors to default or foreign slots', () => {
+    expect(resolveSongHotCueDisplayColor({ ...loop, colorIndex: 7 })).toBe('#50aee8')
+    expect(resolveSongHotCueDisplayColor({ ...loop, colorIndex: 0 })).toBe('#f2994a')
+    expect(resolveSongHotCueDisplayColor({ ...loop, colorIndex: 7, source: 'engine' })).toBe(
+      '#f2994a'
+    )
+  })
+
+  it('displays custom loop colors while preserving the default orange on uncolored loops', () => {
+    expect(resolveSongHotCueDisplayColor(loop)).toBe('#f2994a')
+    const native = { ...loop, source: 'rekordbox', color: '#30d26e' }
+    expect(resolveSongHotCueDisplayColor(native)).toBe('#f2994a')
+    expect(resolveSongHotCueDisplayColor({ ...native, colorIndex: 19 })).toBe('#30d26e')
+    expect(resolveSongHotCueDisplayColor({ ...native, color: '#123456' })).toBe('#123456')
+    expect(resolveSongHotCueDisplayColor({ ...loop, color: '#00ff00' })).toBe('#00ff00')
+  })
   it('preserves native beats and detects beat-only changes during list comparison', () => {
     expect(normalizeSongHotCues([loop])[0]).toMatchObject(loop)
     expect(areSongHotCuesEqual([loop], [{ ...loop, loopNumerator: 4 }])).toBe(false)

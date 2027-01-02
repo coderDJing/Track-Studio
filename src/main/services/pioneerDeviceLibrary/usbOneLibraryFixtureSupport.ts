@@ -1,9 +1,28 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  openUsbOneLibraryDatabase,
   USB_ONE_LIBRARY_KEY,
   type UsbOneLibraryDatabaseConstructor
 } from './usbOneLibraryConnection'
+
+// SQLite 只读打开 WAL 库也可能产生空日志。先核对落盘文件，再只复制主库验收。
+export function copyPublishedOneLibrary(file: string, directory: string): string {
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    assert.equal(fs.existsSync(file + suffix), false, file + suffix)
+  }
+  const copy = path.join(directory, randomUUID() + '.db')
+  fs.copyFileSync(file, copy, fs.constants.COPYFILE_EXCL)
+  const db = openUsbOneLibraryDatabase(copy, true)
+  try {
+    assert.equal(db.pragma('journal_mode', { simple: true }), 'wal')
+  } finally {
+    db.close()
+  }
+  return copy
+}
 
 /** Synthetic encrypted device database; never import a real library as a test fixture. */
 export function createUsbOneLibraryFixture(

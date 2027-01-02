@@ -9,8 +9,12 @@ import {
   readUsbOneLibraryKeys,
   readUsbOneLibrarySnapshot
 } from './usbOneLibrary'
-import { openUsbOneLibraryDatabase } from './usbOneLibraryConnection'
-import { createUsbOneLibraryFixture } from './usbOneLibraryFixtureSupport'
+import {
+  checkpointUsbOneLibraryWal,
+  enableUsbOneLibraryWal,
+  openUsbOneLibraryDatabase
+} from './usbOneLibraryConnection'
+import { copyPublishedOneLibrary, createUsbOneLibraryFixture } from './usbOneLibraryFixtureSupport'
 import { assertNativeBankCueProfileCases } from './usbOneLibraryBankCue.fixture'
 import { hashPioneerHistoryEntries, removeOneLibraryHistoryCopy } from './usbHistoryWrite'
 
@@ -35,6 +39,31 @@ function query<T>(databasePath: string, sql: string): T[] {
   } finally {
     db.close()
   }
+}
+
+function assertBusyCheckpointStopsPublication() {
+  const file = copyFixture('blocked-wal')
+  const writer = openUsbOneLibraryDatabase(file, false)
+  try {
+    writer.pragma('busy_timeout = 1')
+    enableUsbOneLibraryWal(writer)
+    const reader = openUsbOneLibraryDatabase(file, true)
+    try {
+      reader.exec('BEGIN')
+      reader.prepare('SELECT name FROM playlist WHERE playlist_id = 11').get()
+      writer.exec("UPDATE playlist SET name = 'Busy' WHERE playlist_id = 11")
+      assert.throws(() => checkpointUsbOneLibraryWal(writer), /未合入/)
+    } finally {
+      reader.close()
+    }
+    checkpointUsbOneLibraryWal(writer)
+  } finally {
+    writer.close()
+  }
+  const copy = copyPublishedOneLibrary(file, directory)
+  assert.deepEqual(query(copy, 'SELECT name FROM playlist WHERE playlist_id = 11'), [
+    { name: 'Busy' }
+  ])
 }
 
 function readAnlzOnlyDatabaseState(databasePath: string) {
@@ -110,7 +139,7 @@ function assertHistoryDeletion() {
     }),
     3
   )
-  assert.deepEqual(readUsbOneLibrarySnapshot(staged), before)
+  assert.deepEqual(readUsbOneLibrarySnapshot(copyPublishedOneLibrary(staged, directory)), before)
   assert.deepEqual(query(staged, 'SELECT name FROM history ORDER BY history_id'), [
     { name: 'Folder' },
     { name: 'Saturday' }
@@ -153,11 +182,14 @@ function runCases() {
   assert.throws(() => mutateUsbOneLibraryCopy(original, emptyUsbMutation(), root), /暂存副本/)
 
   const ordered = copyFixture('order')
+  const untouched = fs.readFileSync(ordered)
+  mutateUsbOneLibraryCopy(ordered, emptyUsbMutation(), root)
+  assert.deepEqual(fs.readFileSync(ordered), untouched)
   const reorder = emptyUsbMutation()
   reorder.reorders = [{ playlistId: 11, trackIds: [2, 1] }]
   mutateUsbOneLibraryCopy(ordered, reorder, root)
   assert.deepEqual(
-    readUsbOneLibrarySnapshot(ordered)
+    readUsbOneLibrarySnapshot(copyPublishedOneLibrary(ordered, directory))
       .entries.filter((entry) => entry.playlistId === 11)
       .map((entry) => [entry.trackId, entry.entryIndex]),
     [
@@ -176,6 +208,32 @@ function runCases() {
     ]
   )
   assertEncrypted(ordered)
+
+  const positions = copyFixture('positions')
+  const positionalDb = openUsbOneLibraryDatabase(positions, false)
+  try {
+    positionalDb.exec(`
+      DROP TABLE playlist_content;
+      CREATE TABLE playlist_content(playlist_id INTEGER,content_id INTEGER,sequenceNo INTEGER);
+      CREATE INDEX member_owner ON playlist_content(playlist_id);
+      INSERT INTO playlist_content(rowid,playlist_id,content_id,sequenceNo) VALUES
+        (2,11,1,1),(5,11,2,2),(8,12,2,1),(9,11,1,3),(11,11,3,4);
+    `)
+  } finally {
+    positionalDb.close()
+  }
+  mutateUsbOneLibraryCopy(
+    positions,
+    { ...emptyUsbMutation(), reorders: [{ playlistId: 11, trackIds: [1, 3, 2, 1] }] },
+    root
+  )
+  assert.deepEqual(query(positions, 'SELECT rowid, * FROM playlist_content ORDER BY rowid'), [
+    { rowid: 2, playlist_id: 11, content_id: 1, sequenceNo: 1 },
+    { rowid: 5, playlist_id: 11, content_id: 3, sequenceNo: 2 },
+    { rowid: 8, playlist_id: 12, content_id: 2, sequenceNo: 1 },
+    { rowid: 9, playlist_id: 11, content_id: 2, sequenceNo: 3 },
+    { rowid: 11, playlist_id: 11, content_id: 1, sequenceNo: 4 }
+  ])
 
   const repeated = copyFixture('repeated')
   const dbRepeated = openUsbOneLibraryDatabase(repeated, false)
@@ -215,14 +273,12 @@ function runCases() {
   fs.writeFileSync(`${wal}-shm`, Buffer.alloc(32768))
   mutateUsbOneLibraryCopy(wal, reorder, root)
   assert.deepEqual(
-    readUsbOneLibrarySnapshot(wal)
+    readUsbOneLibrarySnapshot(copyPublishedOneLibrary(wal, directory))
       .entries.filter((entry) => entry.playlistId === 11)
       .map((entry) => entry.trackId),
     [2, 1]
   )
   assertEncrypted(wal)
-  for (const suffix of ['-wal', '-shm', '-journal'])
-    assert.equal(fs.existsSync(`${wal}${suffix}`), false)
   fs.writeFileSync(`${wal}-wal`, Buffer.from('unmerged'))
   assert.throws(() => mutateUsbOneLibraryCopy(wal, reorder, root), /未合并/)
   fs.unlinkSync(`${wal}-wal`)
@@ -296,10 +352,10 @@ function runCases() {
     {
       trackId: 1,
       hotCues: [
-        { slot: 0, sec: 1, comment: 'updated', colorIndex: 5 },
-        { slot: 1, sec: 2, loopEndSec: 4, activeLoop: false, colorIndex: 9 }
+        { slot: 0, sec: 1, comment: 'updated', colorIndex: 5, color: '#ff0000' },
+        { slot: 1, sec: 2, loopEndSec: 4, activeLoop: false, color: '#00e0ff' }
       ],
-      memoryCues: [{ sec: 2, loopEndSec: 4, activeLoop: true }]
+      memoryCues: [{ sec: 2, loopEndSec: 4, activeLoop: true, color: '#00ff00' }]
     }
   ]
   mutateUsbOneLibraryCopy(cues, cueMutation, root)
@@ -310,6 +366,8 @@ function runCases() {
   assert.equal(cueRows[0].nativeMarker, 'native-point')
   assert.equal(cueRows[0].cueComment, 'updated')
   assert.equal(cueRows[0].colorTableIndex, 5)
+  assert.equal(cueRows[1].colorTableIndex, 5)
+  assert.equal(cueRows[2].colorTableIndex, 9)
   assert.equal(cueRows[1].isActiveLoop, 1)
   assert.equal(cueRows[2].outMpegAbs, 98765)
   assert.equal(cueRows[2].OutFileOffsetInBlock, 76)
@@ -439,6 +497,11 @@ function runCases() {
     }
   ]
   mutateUsbOneLibraryCopy(hotFromMemory, copyActiveLoopToHot, root)
+  assert.deepEqual(query(hotFromMemory, 'SELECT colorTableIndex FROM cue ORDER BY cue_id'), [
+    { colorTableIndex: 1 },
+    { colorTableIndex: 2 },
+    { colorTableIndex: 0 }
+  ])
   assert.deepEqual(query(hotFromMemory, 'SELECT kind, isActiveLoop FROM cue ORDER BY cue_id'), [
     { kind: 1, isActiveLoop: 0 },
     { kind: 0, isActiveLoop: 1 },
@@ -759,6 +822,7 @@ try {
     assertEncrypted(original)
     runCases()
     assertHistoryDeletion()
+    assertBusyCheckpointStopsPublication()
   }
   process.stdout.write(
     'OneLibrary encrypted fixture checks passed (default + SQLCipher legacy=4)\n'

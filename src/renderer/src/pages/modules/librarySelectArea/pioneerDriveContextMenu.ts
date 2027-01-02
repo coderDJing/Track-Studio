@@ -10,7 +10,8 @@ import { useRuntimeStore } from '@renderer/stores/runtime'
 import { deletePioneerUsbHistory, removeHistoryFromTree } from '@renderer/utils/pioneerUsbHistory'
 import type { IMenu, IPioneerPlaylistTreeNode } from '../../../../../types/globals'
 import PioneerUsbHistoryDialog from './PioneerUsbHistoryDialog.vue'
-import type { PioneerDriveIcon } from './useRekordboxSourceIcons'
+import type { PioneerDriveIcon, PioneerDriveItem } from './useRekordboxSourceIcons'
+import { driveImportTarget } from './groupPioneerDriveIcons'
 
 export const buildSourceBusyMenuItem = (
   menuName: IMenu['menuName'],
@@ -25,7 +26,7 @@ export function showPioneerDriveContextMenu(
   event: MouseEvent,
   sourceBusy: boolean,
   importArtistsItem: IMenu,
-  drive: PioneerDriveIcon
+  drive: PioneerDriveItem
 ) {
   const readingReason = 'pioneer.sourceReadingBusyReason'
   const ejectItem = buildSourceBusyMenuItem(
@@ -35,6 +36,12 @@ export function showPioneerDriveContextMenu(
   )
   if (drive.legacyEngineVersion)
     return rightClickMenu({ menuArr: [[ejectItem]], clickEvent: event })
+  const importItem = buildSourceBusyMenuItem('tracks.importTracks', sourceBusy, readingReason)
+  if (drive.libraryType === 'blank')
+    return rightClickMenu({
+      menuArr: [[{ ...importItem, labelKey: 'pioneerUsb.newDrive' }], [ejectItem]],
+      clickEvent: event
+    })
   const syncItem = {
     ...buildSourceBusyMenuItem('pioneerUsb.manage', sourceBusy, readingReason),
     labelKey: usbSyncTitleKey(drive.syncState)
@@ -46,6 +53,7 @@ export function showPioneerDriveContextMenu(
         : [
             [
               syncItem,
+              ...(driveImportTarget(drive) ? [importItem] : []),
               buildSourceBusyMenuItem('usbCleanup.title', sourceBusy, readingReason),
               buildSourceBusyMenuItem('usbCompatibility.title', sourceBusy, readingReason)
             ]

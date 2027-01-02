@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useHorizontalBrowseDeckHotCues } from './useHorizontalBrowseDeckHotCues'
 import { useHorizontalBrowseDeckMemoryCues } from './useHorizontalBrowseDeckMemoryCues'
+import { activeLoopInput } from './horizontalBrowseActiveLoop'
+import { resolveCueSourceTimes } from '@shared/songCueTimeBasis'
 import type { ISongInfo, ISongHotCue, ISongMemoryCue } from 'src/types/globals'
 const { invoke, showError } = vi.hoisted(() => ({ invoke: vi.fn(), showError: vi.fn() }))
 vi.mock('@renderer/utils/pioneerUsbWrite', () => ({
@@ -70,6 +72,66 @@ const fixture = () => {
   }
 }
 describe('existing player Cue and Loop buttons write directly to USB', () => {
+  it('keeps the same playhead position after writing and reloading an offset MP3', async () => {
+    const state = fixture()
+    state.song().timeBasisOffsetMs = 25
+    const times = { sec: 29.975, loopEndSec: 33.975 }
+    const stored = { ...times, isLoop: true, activeLoop: true, source: 'rekordbox' }
+    invoke.mockResolvedValue({ ok: true, result: { memoryCues: [stored], hotCues: [] } })
+    await state.hot.handleDeckHotCuePress('top', 0)
+    await state.memory.handleDeckMemoryCueCreate('top')
+    for (const [, payload] of invoke.mock.calls) expect(payload.edit.cue).toMatchObject(times)
+    expect(resolveCueSourceTimes(stored, 25)).toEqual(times)
+    expect(activeLoopInput(state.song())).toMatchObject({
+      activeLoopStartSec: 30,
+      activeLoopEndSec: 34
+    })
+  })
+  it.each(['deviceLibrary', 'oneLibrary'] as const)(
+    'switches Active Loop only after a successful %s edit',
+    async (libraryType) => {
+      const state = fixture()
+      state.song().pioneerUsbSource!.libraryType = libraryType
+      const loop = { sec: 30, loopEndSec: 34, isLoop: true, activeLoop: false }
+      state.song().memoryCues = [loop]
+      invoke.mockResolvedValueOnce({ ok: false, error: 'Drive changed' })
+      await state.memory.handleDeckActiveLoop('top', 30, 34, true)
+      expect(state.song().memoryCues?.[0].activeLoop).toBe(false)
+      invoke.mockResolvedValueOnce({
+        ok: true,
+        result: { memoryCues: [{ ...loop, activeLoop: true }] }
+      })
+      await state.memory.handleDeckActiveLoop('top', 30, 34, true)
+      expect(invoke.mock.lastCall?.[1].edit).toEqual({
+        kind: 'set-active-loop',
+        sec: 30,
+        loopEndSec: 34,
+        activeLoop: true
+      })
+      expect(state.song().memoryCues?.[0].activeLoop).toBe(true)
+    }
+  )
+  it('keeps beat fractions on both local saves and switches the exact memory loop', async () => {
+    const state = fixture()
+    const song = state.song()
+    delete song.pioneerUsbSource
+    delete song.externalSourceKind
+    const cue = { sec: 30, loopEndSec: 34, isLoop: true, loopNumerator: 8, loopDenominator: 1 }
+    invoke.mockResolvedValueOnce({ hotCues: [{ ...cue, slot: 0 }] })
+    const hot = state.hot.handleDeckHotCuePress('top', 0)
+    expect(state.song().hotCues?.[0]).toMatchObject(cue)
+    await hot
+    expect(invoke).toHaveBeenCalledWith('song:set-hot-cue', expect.objectContaining(cue))
+    invoke.mockResolvedValueOnce({ memoryCues: [cue] })
+    const memory = state.memory.handleDeckMemoryCueCreate('top')
+    expect(state.song().memoryCues?.[0]).toMatchObject(cue)
+    await memory
+    expect(invoke).toHaveBeenCalledWith('song:add-memory-cue', expect.objectContaining(cue))
+    invoke.mockResolvedValueOnce({ memoryCues: [{ ...cue, activeLoop: true }] })
+    await state.memory.handleDeckActiveLoop('top', 30, 34, true)
+    expect(invoke.mock.lastCall?.[1]).toMatchObject({ activeLoop: true, sec: 30, loopEndSec: 34 })
+    expect(state.song().memoryCues?.[0]).toMatchObject({ ...cue, activeLoop: true })
+  })
   it('recalls, updates and deletes the specific Engine slot when two loops share a start', async () => {
     const state = fixture()
     const song = state.song()

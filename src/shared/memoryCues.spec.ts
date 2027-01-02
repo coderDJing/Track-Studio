@@ -4,10 +4,34 @@ import {
   areSongMemoryCuesEqual,
   formatSongMemoryCueTime,
   normalizeSongMemoryCues,
+  resolveSongMemoryCueDisplayColor,
+  setSongActiveLoop,
   upsertSongMemoryCueDefinition
 } from './memoryCues'
 
 describe('memory cue active loop state', () => {
+  it('uses a device palette index when there is no RGB without changing Engine colors', () => {
+    const point = { sec: 4, colorIndex: 5 }
+    expect(resolveSongMemoryCueDisplayColor(point)).toBe('#41d36f')
+    expect(resolveSongMemoryCueDisplayColor({ ...point, color: '#008833' })).toBe('#008833')
+    expect(resolveSongMemoryCueDisplayColor({ ...point, colorIndex: 0 })).toBe('#df4d4d')
+    expect(resolveSongMemoryCueDisplayColor({ ...point, engineCue: { kind: 'main' } })).toBe(
+      '#df4d4d'
+    )
+  })
+
+  it('switches one exact range without modifying other metadata or adding a stale loop', () => {
+    const point = { sec: 1 }
+    const old = { sec: 1, isLoop: true, loopEndSec: 2, activeLoop: true, comment: '  A  ' }
+    const next = { sec: 1, isLoop: true, loopEndSec: 3, loopNumerator: 4, loopDenominator: 1 }
+    const cues = setSongActiveLoop([point, old, next], 1, 3, true)
+    expect(cues).toEqual([point, { ...old, activeLoop: false }, { ...next, activeLoop: true }])
+    expect(cues[0]).toBe(point)
+    expect(old.activeLoop).toBe(true)
+    expect(setSongActiveLoop(cues, 1, 3, false).some((cue) => cue.activeLoop)).toBe(false)
+    expect(() => setSongActiveLoop(cues, 1, 4, true)).toThrow('Memory Loop')
+    expect(() => setSongActiveLoop(cues, 1, 1, true)).toThrow('Active Loop')
+  })
   it('preserves loop beat metadata through normalization and detects beat-only changes', () => {
     const cue = { sec: 1, isLoop: true, loopEndSec: 2, loopNumerator: 8, loopDenominator: 1 }
     expect(normalizeSongMemoryCues([cue])[0]).toMatchObject(cue)

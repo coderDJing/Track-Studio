@@ -414,6 +414,9 @@ fn external_same_file_state_does_not_rewind_playing_deck() {
       audition_original_key: None,
       cached_integrated_lufs: None,
       cached_peak_db: None,
+      active_loop_start_sec: None,
+      active_loop_end_sec: None,
+      active_loop_beats: None,
     },
   );
 

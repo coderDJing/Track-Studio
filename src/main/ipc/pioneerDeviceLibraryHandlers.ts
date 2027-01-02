@@ -55,6 +55,8 @@ import {
 import { withSetCustodyProgress } from './setCustodyProgress'
 import { readPioneerUsbSourceRevision } from '../services/pioneerDeviceLibrary/usbSourceRevision'
 import { readPioneerUsbUuid } from '../services/pioneerDeviceLibrary/usbIdentity'
+import { previewUsbImport, applyUsbImport } from '../services/pioneerDeviceLibrary/usbImport'
+import type { UsbImportInput } from '../../shared/usbImport'
 import type { PioneerUsbPlaylistImportRequest } from '../../shared/pioneerUsbPlaylistImport'
 import { importPioneerUsbPlaylistToSet } from '../services/pioneerDeviceLibrary/importPlaylistToSet'
 import { assertLibraryMergeMutationAllowed } from '../services/libraryMerge/runtime'
@@ -118,6 +120,19 @@ export function registerPioneerDeviceLibraryHandlers() {
   registerUsbOrderHandlers()
   registerUsbCleanupHandlers()
   registerUsbCompatibilityHandlers()
+  ipcMain.handle('pioneer-device-library:import-preview', (event, input: UsbImportInput) =>
+    previewUsbImport(input, event.sender.id)
+  )
+  ipcMain.handle(
+    'pioneer-device-library:import-apply',
+    async (event, token: string, id?: string) => {
+      const result = await trackUsbWrite(event.sender, id, () =>
+        applyUsbImport(token, event.sender.id)
+      )
+      for (const libraryType of result.libraries)
+        scheduleDjFrkbSourceVerify({ kind: 'usb', rootPath: result.root, libraryType }, true)
+    }
+  )
   ipcMain.handle(
     'pioneer-device-library:list-recordings',
     async (_, source: PioneerRecordingSource) => {

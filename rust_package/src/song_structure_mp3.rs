@@ -69,29 +69,46 @@ impl Channel {
   }
 }
 
+#[derive(Default)]
 struct LayerThree {
   channels: [Channel; 2],
   reservoir: Vec<u8>,
   data: Vec<u8>,
+  ready: bool,
 }
 impl LayerThree {
   fn frame(&mut self, frame: &[u8], output: &mut AudioFrames) -> Result<(), String> {
     let h = Header::parse(frame).ok_or("Invalid MPEG audio header")?;
+    if h.layer != 3 || frame.len() != h.bytes {
+      return Err("Invalid MPEG Layer III frame extent".into());
+    }
     let side = SideInfo::parse(frame, h)?;
     let payload = &frame[side.payload_offset..];
-    let start = self
-      .reservoir
-      .len()
-      .checked_sub(side.preceding)
-      .ok_or("MPEG bit reservoir underflow")?;
+    let start = self.reservoir.len().checked_sub(side.preceding);
     self.data.clear();
-    self.data.extend_from_slice(&self.reservoir[start..]);
-    self.data.extend_from_slice(payload);
+    if let Some(first) = start {
+      self.data.extend_from_slice(&self.reservoir[first..]);
+      self.data.extend_from_slice(payload);
+    } else if self.ready {
+      return Err("MPEG bit reservoir underflow".into());
+    }
     self.reservoir.extend_from_slice(payload);
     self
       .reservoir
       .drain(..self.reservoir.len().saturating_sub(511));
     let tables = tables();
+    if start.is_none() {
+      // A cut stream can start at a valid frame that refers to earlier main
+      // data. Keep its payload for the next frame. Synthesize empty granules
+      // so the polyphase bank advances by exactly the missing time.
+      for _ in side.granules {
+        for channel in &mut self.channels[..h.channels] {
+          channel.synthesize([0.0; 576], Granule::default(), 0, tables);
+        }
+        output.append(std::iter::repeat([0.0; 2]).take(576))?;
+      }
+      return Ok(());
+    }
     let mut previous = [[0; 39]; 2];
     let mut position = 0;
     for mut rows in side.granules {
@@ -136,6 +153,7 @@ impl LayerThree {
         (0..576).map(|i| [pcm[0][i], pcm[h.channels - 1][i]].map(|x| f32::from(x) / 32768.0)),
       )?;
     }
+    self.ready = true;
     Ok(())
   }
 }
@@ -197,19 +215,57 @@ pub(super) fn decode(path: &Path) -> Result<StructureAudio, String> {
   let mut out = AudioFrames::new(map.header.rate, map.header.channels as u16, 16)?;
   out.append(std::iter::repeat([0.0; 2]).take(map.leading))?;
   if map.header.layer == 3 {
-    let mut decoder = LayerThree {
-      channels: Default::default(),
-      reservoir: Vec::new(),
-      data: Vec::new(),
-    };
+    let mut decoder = LayerThree::default();
     for (i, Range { start, end }) in map.audio.iter().enumerate() {
       let frame = raw.get(*start..*end).ok_or("Truncated MPEG audio frame")?;
       decoder
         .frame(frame, &mut out)
         .map_err(|e| format!("MPEG frame {i}: {e}"))?;
     }
+    if !decoder.ready {
+      return Err("MPEG stream has no complete Layer III data".into());
+    }
   } else {
     legacy_layers(&raw, &map, &mut out)?;
   }
   out.finish(Some(map.frames))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn packet(previous: usize) -> Vec<u8> {
+    let header = [0xff, 0xfb, 0x90, 0x00];
+    let mut frame = vec![0; Header::parse(&header).unwrap().bytes];
+    frame[..4].copy_from_slice(&header);
+    frame[4..6].copy_from_slice(&((previous as u16) << 7).to_be_bytes());
+    frame
+  }
+
+  #[test]
+  fn prime_only_complete_initial_packets_with_unavailable_back_references() {
+    let mut decoder = LayerThree::default();
+    let mut out = AudioFrames::new(44_100, 2, 16).unwrap();
+    let mut first = packet(137);
+    *first.last_mut().unwrap() = 42;
+    decoder.frame(&first, &mut out).unwrap();
+    assert!(!decoder.ready);
+    assert_eq!(decoder.reservoir.last(), Some(&42));
+    decoder.frame(&packet(1), &mut out).unwrap();
+    assert!(decoder.ready);
+    assert_eq!(decoder.data[0], 42);
+    let audio = out.finish(None).unwrap();
+    assert_eq!(audio.source_frames, 2304);
+    assert!(audio.samples.iter().all(|&v| v == 0));
+  }
+
+  #[test]
+  fn invalid_extent_and_midstream_underflow_still_fail() {
+    let mut decoder = LayerThree::default();
+    let mut out = AudioFrames::new(44_100, 2, 16).unwrap();
+    assert!(decoder.frame(&packet(5)[..41], &mut out).is_err());
+    decoder.frame(&packet(0), &mut out).unwrap();
+    assert!(decoder.frame(&packet(511), &mut out).is_err());
+  }
 }

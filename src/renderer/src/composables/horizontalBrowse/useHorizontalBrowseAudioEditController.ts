@@ -898,6 +898,8 @@ export const useHorizontalBrowseAudioEditController = (
     setHotCue: (slot: number) => runMarkerMutation(() => session.setHotCue(slot)),
     deleteHotCue: (slot: number) => runMarkerMutation(() => session.deleteHotCue(slot)),
     setMemoryCue: () => runMarkerMutation(() => session.setMemoryCue()),
+    setActiveLoop: (sec: number, loopEndSec: number, activeLoop: boolean) =>
+      runMarkerMutation(() => session.setActiveLoop(sec, loopEndSec, activeLoop)),
     deleteMemoryCue: (sec: number, identity?: { isLoop?: boolean; loopEndSec?: number }) =>
       runMarkerMutation(() => session.deleteMemoryCue(sec, identity)),
     isDirty,

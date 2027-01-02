@@ -1,3 +1,5 @@
+import { normalizePioneerUsbLoopBeatFields } from '@shared/pioneerUsbLoopBeats'
+import { resolveCueSourceTimes } from '@shared/songCueTimeBasis'
 import { matchesUsbEditScope } from '@shared/pioneerUsbEditing'
 import { previewSetHotCues } from '@renderer/utils/setHotCuePreview'
 import { rendererFilePathKey, sameRendererFilePath } from '@renderer/utils/filePathComparison'
@@ -36,7 +38,10 @@ type UseHorizontalBrowseDeckHotCuesParams = {
   resolveTransportDeckSnapshot: (deck: DeckKey) => HorizontalBrowseTransportDeckSnapshot
   buildDeckStoredCueDefinition: (
     deck: DeckKey
-  ) => Pick<ISongHotCue, 'sec' | 'isLoop' | 'loopEndSec'> | null
+  ) => Pick<
+    ISongHotCue,
+    'sec' | 'isLoop' | 'loopEndSec' | 'loopNumerator' | 'loopDenominator'
+  > | null
   handleDeckHotCueRecall: (
     deck: DeckKey,
     cue: Pick<ISongHotCue, 'sec' | 'isLoop' | 'loopEndSec' | 'source'>
@@ -173,8 +178,9 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
 
     const definition = params.buildDeckStoredCueDefinition(deck)
     if (!definition) return
+    const engine = song.pioneerUsbSource?.libraryType === 'engineLibrary'
     const cueDefinition =
-      definition.isLoop && song.pioneerUsbSource?.libraryType !== 'engineLibrary'
+      definition.isLoop && !engine
         ? definition
         : { sec: params.resolveDeckMarkerPlacementSec(deck), isLoop: false, loopEndSec: undefined }
 
@@ -184,11 +190,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
         cue: {
           slot,
           ...cueDefinition,
-          sec: Math.round(cueDefinition.sec * 1000) / 1000,
-          loopEndSec:
-            cueDefinition.loopEndSec === undefined
-              ? undefined
-              : Math.round(cueDefinition.loopEndSec * 1000) / 1000
+          ...resolveCueSourceTimes(cueDefinition, engine ? 0 : song.timeBasisOffsetMs)
         }
       })
       if (!result || !matchesUsbEditScope(params.resolveDeckSong(deck), result.usbScope)) return
@@ -210,6 +212,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
               slot,
               sec: cueDefinition.sec,
               isLoop: true,
+              ...normalizePioneerUsbLoopBeatFields(cueDefinition, true),
               loopEndSec: cueDefinition.loopEndSec
             },
             durationSec
@@ -229,6 +232,7 @@ export const useHorizontalBrowseDeckHotCues = (params: UseHorizontalBrowseDeckHo
           slot,
           sec: cueDefinition.sec,
           isLoop: cueDefinition.isLoop,
+          ...normalizePioneerUsbLoopBeatFields(cueDefinition, Boolean(cueDefinition.isLoop)),
           loopEndSec: cueDefinition.loopEndSec,
           durationSec
         }) as Promise<{ hotCues?: ISongHotCue[] } | null>

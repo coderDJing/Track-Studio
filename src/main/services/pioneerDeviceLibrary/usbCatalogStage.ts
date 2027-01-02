@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { baseName, catalogNames, oneName, sidecars } from './usbCatalogFiles'
 import {
+  checkpointUsbOneLibraryWal,
   openUsbOneLibraryDatabase,
   validateUsbOneLibraryIntegrity
 } from './usbOneLibraryConnection'
@@ -51,7 +52,7 @@ function checkpointOneLibrary(copy: string, walSize: number) {
   const db = openUsbOneLibraryDatabase(copy, false)
   try {
     const pageSize = db.pragma('page_size', { simple: true })
-    const result = db.prepare('PRAGMA wal_checkpoint(FULL)').get()
+    const result = db.prepare('PRAGMA main.wal_checkpoint(FULL)').get()
     if (
       typeof pageSize !== 'number' ||
       result?.busy !== 0 ||
@@ -61,8 +62,7 @@ function checkpointOneLibrary(copy: string, walSize: number) {
       !validWalTail(copy + '-wal', walSize, pageSize, result.log)
     )
       throw new UsbCatalogTransactionError(oneWal)
-    if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete')
-      throw new UsbCatalogTransactionError(oneWal)
+    checkpointUsbOneLibraryWal(db)
     validateUsbOneLibraryIntegrity(db)
   } finally {
     db.close()

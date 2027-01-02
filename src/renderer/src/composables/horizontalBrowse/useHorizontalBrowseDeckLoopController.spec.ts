@@ -62,6 +62,18 @@ const createController = (overrides: Partial<ISongInfo> = {}) => {
 }
 
 describe('deck loop quantize', () => {
+  it('allows exact stored ranges and exit without a detected beat grid', async () => {
+    const { controller, transport } = createController({ bpm: 0, beatGridMap: undefined })
+    await controller.applyDeckStoredCueDefinition('top', {
+      sec: 1.23,
+      isLoop: true,
+      loopEndSec: 1.48
+    })
+    expect(transport.setLoopFromRange).toHaveBeenCalledWith('top', 1.23, 1.48, true)
+    expect(controller.resolveDeckLoopDisabled('top')).toBe(false)
+    await controller.toggleDeckLoopState('top')
+    expect(controller.isDeckLoopActive('top')).toBe(false)
+  })
   it('keeps the current grid snapping when quantize is enabled', async () => {
     const { controller, transport } = createController()
     await controller.toggleDeckLoopState('top')

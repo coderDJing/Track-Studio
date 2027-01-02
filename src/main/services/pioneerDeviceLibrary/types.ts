@@ -34,6 +34,7 @@ export type PioneerRemovableDriveInfo = {
   frkbUsbIdFilePath?: string
   frkbUsbIdPersisted?: boolean
   isPioneerDeviceLibrary: boolean
+  isPioneerImportCandidate?: boolean
   supportedLibraryTypes: PioneerLibraryKind[]
   pioneer: PioneerDeviceLibraryProbe
 }

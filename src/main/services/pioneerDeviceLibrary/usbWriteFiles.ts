@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { log } from '../../log'
+import { isUsbArtworkTarget } from '../../../shared/pioneerUsbCleanup'
 
 export const usbFileHash = async (filePath: string): Promise<string> => {
   const hash = createHash('sha256')
@@ -82,10 +83,11 @@ export const syncUsbFile = async (filePath: string): Promise<void> => {
   }
 }
 
-export type UsbReplacement = { target: string; staged: string }
+export type UsbReplacement = { target: string; staged: string; mediaRepair?: boolean }
 type JournalEntry = { relative: string; before: string | null; after: string | null }
 type UsbJournal = {
   operationId?: string
+  mediaRepair?: boolean
   version: 1
   status: 'committing' | 'committed'
   entries: JournalEntry[]
@@ -104,10 +106,61 @@ const writeJournal = async (directory: string, journal: UsbJournal): Promise<voi
   await fs.rename(temporary, path.join(directory, 'journal.json'))
 }
 
-const isNewCatalogFile = (relative: string) =>
-  /^PIONEER\/rekordbox\/export(?:\.pdb|Ext\.pdb|Library\.db|SyncCore\.db)(?:-wal|-shm|-journal)?$/.test(
-    relative.replace(/\\/g, '/')
+// Recovery may remove a newly published file only in these exact device namespaces.
+const isNewUsbFile = (relative: string) => {
+  const name = relative.replace(/\\/g, '/')
+  return (
+    /^PIONEER\/rekordbox\/export(?:\.pdb|Ext\.pdb|Library\.db|SyncCore\.db)(?:-wal|-shm|-journal)?$/.test(
+      name
+    ) ||
+    /^PIONEER\/USBANLZ\/P[0-9a-f]{3}\/[0-9a-f]{8}\/ANLZ\d{4}\.(DAT|EXT|2EX)$/i.test(name) ||
+    /^PIONEER\/Artwork\/\d{5}\/[abc]\d+(_m)?\.jpg$/.test(name) ||
+    /^Contents\/[^/:]+\/[^/:]+\/[^/:]+\.(mp3|flac|wav)$/i.test(name)
   )
+}
+
+// A repair transaction may only add missing standard covers, or move the
+// identical bytes of an audio file within its original folder. Do not extend
+// the namespaces accepted by ordinary import or recovery journals.
+export function isRepairAudioPath(relative: string) {
+  const name = relative.replace(/\\/g, '/')
+  return (
+    /^Contents\/(?:[^/]+\/)*[^/]+\.(?:mp3|flac|wav|aiff?|m4a|mp4)$/i.test(name) &&
+    !name
+      .split('/')
+      .some((part) =>
+        /^\.|[. ]$|[<>:"|?*\x00-\x1f\ufffd]|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(part)
+      )
+  )
+}
+
+export function validateMediaEntries(entries: JournalEntry[]) {
+  const added = new Map<string, number>()
+  const destinations = new Map<number, number>()
+  const invalid = '资源修复计划包含无关文件或未配对的音频'
+  for (const [index, { relative, before, after }] of entries.entries()) {
+    if ((before === null) === (after === null)) throw new Error(invalid)
+    const name = relative.replace(/\\/g, '/')
+    if (before === null && isUsbArtworkTarget(name.replace(/_m\.jpg$/i, '.jpg'))) continue
+    if (!isRepairAudioPath(name)) throw new Error(invalid)
+    const key = JSON.stringify([
+      path.posix.dirname(name),
+      path.posix.extname(name).toLowerCase(),
+      before ?? after
+    ])
+    if (before === null) {
+      if (added.has(key)) throw new Error(invalid)
+      added.set(key, index)
+    } else {
+      const destination = added.get(key)
+      if (destination === undefined) throw new Error(invalid)
+      destinations.set(index, destination)
+      added.delete(key)
+    }
+  }
+  if (added.size) throw new Error(invalid)
+  return destinations
+}
 
 const readJournal = (value: unknown): UsbJournal => {
   if (!value || typeof value !== 'object') throw new Error('U 盘恢复记录无效')
@@ -124,7 +177,7 @@ const readJournal = (value: unknown): UsbJournal => {
     if (
       typeof item.relative !== 'string' ||
       (item.before === null
-        ? !isNewCatalogFile(item.relative) || item.after === null
+        ? (data.mediaRepair !== true && !isNewUsbFile(item.relative)) || item.after === null
         : typeof item.before !== 'string' || !/^[a-f0-9]{64}$/.test(item.before)) ||
       (item.after !== null &&
         (typeof item.after !== 'string' || !/^[a-f0-9]{64}$/.test(item.after)))
@@ -138,11 +191,26 @@ const readJournal = (value: unknown): UsbJournal => {
   })
   if (new Set(entries.map((item) => item.relative.toLowerCase())).size !== entries.length)
     throw new Error('恢复记录包含重复路径')
-  return { version: 1, status: data.status as UsbJournal['status'], entries }
+  if (data.mediaRepair === true) validateMediaEntries(entries)
+  return {
+    version: 1,
+    status: data.status as UsbJournal['status'],
+    entries,
+    mediaRepair: data.mediaRepair === true,
+    operationId: typeof data.operationId === 'string' ? data.operationId : undefined
+  }
 }
 
-/** A interrupted write is restored before preparing another operation on that volume. */
-export const recoverUsbWrite = async (root: string, engine = false): Promise<void> => {
+// On a live failure, hashes alone cannot tell us who created a colliding
+// file. Roll back only the entries this attempt actually published.
+type ActiveRepair = { operationId?: string; entries: JournalEntry[]; touched: Set<number> }
+export class UsbMediaRolledBack extends Error {}
+
+export async function recoverUsbWrite(root: string, engine = false): Promise<void> {
+  await restoreJournal(root, engine)
+}
+
+async function restoreJournal(root: string, engine: boolean, repair?: ActiveRepair) {
   const directory = journalFolder(root, engine)
   await assertUsbFileContainment(root, directory)
   try {
@@ -163,8 +231,26 @@ export const recoverUsbWrite = async (root: string, engine = false): Promise<voi
     await fs.rm(directory, { recursive: true, maxRetries: 3, retryDelay: 100 })
     return
   }
+  if (
+    repair &&
+    (!journal.mediaRepair ||
+      journal.operationId !== repair.operationId ||
+      journal.status !== 'committing' ||
+      JSON.stringify(journal.entries) !== JSON.stringify(repair.entries))
+  )
+    throw new Error('设备上的修复记录已变化，无法撤回')
+  // Restore the old audio names before removing any new copies.
+  const indexes = journal.entries.map((_, i) => i).filter((i) => !repair || repair.touched.has(i))
+  if (journal.mediaRepair) indexes.reverse()
+  // Even a name that we never removed can disappear in another application
+  // while its copy is being published. Do not delete the last correct copy.
+  const sources = new Map<number, JournalEntry>()
+  if (journal.mediaRepair && journal.status === 'committing') {
+    for (const [source, destination] of validateMediaEntries(journal.entries))
+      sources.set(destination, journal.entries[source])
+  }
   // Validate every path and hash before restoring even one file.
-  for (let index = 0; index < journal.entries.length; index++) {
+  for (const index of indexes) {
     const entry = journal.entries[index]
     const target = resolveUsbFile(root, entry.relative)
     if (usbRelativePath(root, target).replace(/\\/g, '/') !== entry.relative.replace(/\\/g, '/'))
@@ -182,13 +268,20 @@ export const recoverUsbWrite = async (root: string, engine = false): Promise<voi
       throw new Error('已提交的 U 盘文件发生变化，保留恢复记录供检查')
   }
   if (journal.status === 'committing') {
-    for (let index = 0; index < journal.entries.length; index++) {
+    for (const index of indexes) {
       const target = resolveUsbFile(root, journal.entries[index].relative)
       const entry = journal.entries[index]
       const current = await optionalUsbFileHash(target)
       if (current === entry.before) continue
       if (current !== null && current !== entry.after) throw new Error('恢复期间设备文件被修改')
       if (entry.before === null) {
+        const source = sources.get(index)
+        if (source) {
+          const original = resolveUsbFile(root, source.relative)
+          await assertUsbFileContainment(root, original)
+          if ((await optionalUsbFileHash(original)) !== source.before)
+            throw new Error('原音频已变化，保留修复副本供核对')
+        }
         await fs.unlink(target)
         continue
       }
@@ -196,10 +289,15 @@ export const recoverUsbWrite = async (root: string, engine = false): Promise<voi
       await fs.copyFile(path.join(directory, 'before', String(index)), temporary)
       await syncUsbFile(temporary)
       if ((await usbFileHash(temporary)) !== entry.before) throw new Error('恢复副本校验失败')
-      await fs.rename(temporary, target)
+      if (journal.mediaRepair) {
+        await fs.copyFile(temporary, target, fs.constants.COPYFILE_EXCL)
+        await syncUsbFile(target)
+        if ((await usbFileHash(target)) !== entry.before) throw new Error('原音频恢复校验失败')
+      } else await fs.rename(temporary, target)
     }
   }
-  for (const entry of journal.entries) {
+  for (const index of indexes) {
+    const entry = journal.entries[index]
     if (
       (await optionalUsbFileHash(resolveUsbFile(root, entry.relative))) !==
       (journal.status === 'committed' ? entry.after : entry.before)
@@ -207,6 +305,7 @@ export const recoverUsbWrite = async (root: string, engine = false): Promise<voi
       throw new Error('恢复后文件校验失败')
   }
   await fs.rm(directory, { recursive: true, maxRetries: 3, retryDelay: 100 })
+  return true
 }
 
 export const commitUsbFiles = async (
@@ -216,7 +315,8 @@ export const commitUsbFiles = async (
   expected: Map<string, string | null>,
   engine = false,
   operationId?: string,
-  checkedDependencies?: ReadonlySet<string>
+  checkedDependencies?: ReadonlySet<string>,
+  beforePublish?: () => Promise<void>
 ): Promise<void> => {
   const directory = journalFolder(root, engine)
   await assertUsbFileContainment(root, directory)
@@ -229,9 +329,13 @@ export const commitUsbFiles = async (
       throw new Error('U 盘内容在预览后发生变化，请重新预览')
   }
   const targets = [...replacements.map((item) => item.target), ...deletions]
+  const mediaRepair = replacements.some((item) => item.mediaRepair) || undefined
+  if (mediaRepair && (engine || replacements.some((item) => !item.mediaRepair)))
+    throw new Error('资源修复不能与其他写入混合提交')
   if (new Set(targets.map((item) => item.toLowerCase())).size !== targets.length)
     throw new Error('写入计划包含重复文件')
   await fs.mkdir(directory, { recursive: false })
+  let activeRepair: ActiveRepair | undefined
   try {
     await fs.mkdir(path.join(directory, 'before'))
     await fs.mkdir(path.join(directory, 'after'))
@@ -242,7 +346,8 @@ export const commitUsbFiles = async (
       if (
         before === undefined ||
         (before === null &&
-          (index >= replacements.length || !isNewCatalogFile(usbRelativePath(root, target))))
+          (index >= replacements.length ||
+            (!mediaRepair && !isNewUsbFile(usbRelativePath(root, target)))))
       )
         throw new Error('写入目标缺少原始文件校验')
       if (before !== null) {
@@ -262,7 +367,15 @@ export const commitUsbFiles = async (
       }
       entries.push({ relative: usbRelativePath(root, target), before, after })
     }
-    await writeJournal(directory, { operationId, version: 1, status: 'committing', entries })
+    const destinations = mediaRepair ? validateMediaEntries(entries) : undefined
+    await writeJournal(directory, {
+      operationId,
+      mediaRepair,
+      version: 1,
+      status: 'committing',
+      entries
+    })
+    if (mediaRepair) activeRepair = { operationId, entries, touched: new Set() }
     // Recheck after all backups, immediately before modifying the first library file.
     await mapUsbFiles(
       [...expected],
@@ -273,9 +386,40 @@ export const commitUsbFiles = async (
       },
       2
     )
+    await beforePublish?.()
     reportUsbProgress({ stage: 'publish', completed: 0, total: targets.length })
     for (const [index, target] of targets.entries()) {
-      if (index < replacements.length)
+      if (entries[index].before === null) {
+        await assertUsbFileContainment(root, target)
+        await fs.mkdir(path.dirname(target), { recursive: true })
+        await assertUsbFileContainment(root, target)
+        if ((await optionalUsbFileHash(target)) !== null)
+          throw new Error('新建文件已被占用，请重新预览')
+      }
+      if (mediaRepair && index < replacements.length) {
+        // Never let rename() replace a file that appeared after the absence
+        // check. Verify the new bytes before removing any old audio name.
+        await fs.copyFile(
+          path.join(directory, 'after', String(index)),
+          target,
+          fs.constants.COPYFILE_EXCL
+        )
+        activeRepair!.touched.add(index)
+        await syncUsbFile(target)
+        if ((await usbFileHash(target)) !== entries[index].after)
+          throw new Error('新建资源校验失败')
+      } else if (mediaRepair) {
+        await assertUsbFileContainment(root, target)
+        if ((await usbFileHash(target)) !== entries[index].before)
+          throw new Error('原音频在修复期间发生变化')
+        const destination = destinations?.get(index)
+        if (destination === undefined) throw new Error('未找到恢复的音频')
+        await assertUsbFileContainment(root, targets[destination])
+        if ((await usbFileHash(targets[destination])) !== entries[index].before)
+          throw new Error('修复后的音频在写入期间发生变化')
+        activeRepair!.touched.add(index)
+        await fs.unlink(target)
+      } else if (index < replacements.length)
         await fs.rename(path.join(directory, 'after', String(index)), target)
       else await fs.unlink(target)
       reportUsbProgress({ stage: 'publish', completed: index + 1, total: targets.length })
@@ -284,7 +428,13 @@ export const commitUsbFiles = async (
       if ((await optionalUsbFileHash(targets[index])) !== entry.after)
         throw new Error('设备写入后读回校验失败')
     }
-    await writeJournal(directory, { operationId, version: 1, status: 'committed', entries })
+    await writeJournal(directory, {
+      operationId,
+      mediaRepair,
+      version: 1,
+      status: 'committed',
+      entries
+    })
     // A durable committed journal means the operation succeeded. Cleanup errors
     // must not report a failed write or trigger an impossible rollback afterwards.
     try {
@@ -293,14 +443,19 @@ export const commitUsbFiles = async (
       log.error('[pioneer-usb-write] committed backup cleanup failed', { root, error })
     }
   } catch (error) {
+    let restored: boolean
     try {
-      await recoverUsbWrite(root, engine)
+      restored = !!(await restoreJournal(root, engine, activeRepair))
     } catch (recoveryError) {
       throw new Error(
         `U 盘写入失败，恢复未完成：${String(recoveryError)}；请重新连接此 U 盘后重试。原始错误：${String(error)}`,
         { cause: recoveryError }
       )
     }
+    if (restored && activeRepair)
+      throw new UsbMediaRolledBack(error instanceof Error ? error.message : String(error), {
+        cause: error
+      })
     throw error
   }
 }

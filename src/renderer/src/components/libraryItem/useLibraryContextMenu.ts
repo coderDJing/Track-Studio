@@ -12,6 +12,7 @@ import {
   showFolderExportSummary
 } from '@renderer/utils/folderExport'
 import { handleDjPlaylistExport } from './handleDjPlaylistExport'
+import { handleUsbPlaylistExport } from './handleUsbPlaylistExport'
 import { externalDjWriteMenuKind } from '@shared/externalLibrary'
 import { t } from '@renderer/utils/translate'
 import libraryUtils from '@renderer/utils/libraryUtils'
@@ -45,6 +46,7 @@ import {
   collectOrderedSongsForMixtape,
   collectSongsForSimilarBatch,
   loadSetPlaylistSongs,
+  resolveUsbPlaylistSource,
   scanSongListsForSongs,
   scanSongListsForFiles,
   uniqueFilePaths
@@ -105,13 +107,14 @@ export function useLibraryContextMenu({
   }
 
   const rightClickMenuShow = ref(false)
-  const buildMenuArr = (): IMenu[][] =>
-    buildLibraryContextMenuArr({
-      dirData: getDirData(),
-      libraryAreaSelected: runtime.libraryAreaSelected,
-      libraryName: props.libraryName,
-      creatingSongListUUID: runtime.creatingSongListUUID
-    })
+  const menuOptions = () => ({
+    dirData: getDirData(),
+    libraryAreaSelected: runtime.libraryAreaSelected,
+    libraryName: props.libraryName,
+    creatingSongListUUID: runtime.creatingSongListUUID,
+    multiple: runtime.selectedPlaylistIds.length > 1
+  })
+  const buildMenuArr = (): IMenu[][] => buildLibraryContextMenuArr(menuOptions())
 
   const menuArr = ref<IMenu[][]>(buildMenuArr())
 
@@ -618,6 +621,12 @@ export function useLibraryContextMenu({
         dirChildRendered.value = true
         dirChildShow.value = true
         await importSetPackageIntoLibrary(runtime, currentDirData)
+        break
+      }
+      case 'usbImport.menu': {
+        const source = resolveUsbPlaylistSource(menuOptions())
+        if (!source || source.uuid !== props.uuid || source.uuid !== dirData.uuid) break
+        await handleUsbPlaylistExport(source, runtime, confirmTaskBusy)
         break
       }
       case 'rekordboxXmlExport.menuExportPlaylist': {

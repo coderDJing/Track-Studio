@@ -16,8 +16,10 @@ import {
   verifyResources
 } from './usbSyncDisk'
 import { type UsbReplacement, resolveUsbFile, usbFileHash } from './usbWriteFiles'
-import { readSqlCatalog, catalogDigest } from './usbCatalog'
+import { readSqlCatalog, catalogDigest, createSqlCatalog } from './usbCatalog'
 import { readDeviceCatalog } from './usbDeviceCatalog'
+import { alignVerifiedUsbSort } from './usbPdbSettings'
+import { UsbPdbContainer } from './usbPdbContainer'
 import { synchronizedCatalogs } from './usbReconcile'
 import { readPioneerUsbUuid } from './usbIdentity'
 import { removeDeviceLibraryHistory, removeOneLibraryHistoryCopy } from './usbHistoryWrite'
@@ -117,7 +119,14 @@ export async function prepareUsbCatalog(
           const changes = await stageSyncCatalog(disk, catalog, 'sync')
           const next = (target: string) =>
             changes.replacements.find((item) => item.target === target)?.staged
-          if (next(extPath)) throw new Error('请先补齐设备扩展曲库')
+          const companion = next(extPath)
+          if (
+            companion &&
+            (!disk.ext ||
+              !(await fs.readFile(companion)).equals(UsbPdbContainer.closeCompanion(disk.ext)))
+          ) {
+            throw new Error('请先补齐设备扩展曲库')
+          }
           pdbBytes = next(pdbPath) ? await fs.readFile(next(pdbPath)!) : disk.pdb
           await fs.copyFile(
             next(onePath) ?? path.join(stage, 'source-' + oneName),
@@ -139,19 +148,42 @@ export async function prepareUsbCatalog(
   if (pdbBytes) validate(pdbBytes)
   async function finalize(replacements: UsbReplacement[]) {
     const deletions = replacements.some((item) => item.target === onePath) ? clean(oneName) : []
+    const device = replacements.find((item) => item.target === pdbPath)?.staged
+    const extension = replacements.find((item) => item.target === extPath)?.staged
+    let companion: Buffer | undefined =
+      hashes.get(extName) && (unified || device)
+        ? await fs.readFile(extension ?? extPath)
+        : undefined
+    if (device && companion && !extension) {
+      const closed = UsbPdbContainer.closeCompanion(companion)
+      if (closed !== companion) {
+        const staged = path.join(stage, 'closed-' + extName)
+        await fs.writeFile(staged, closed, { flag: 'wx' })
+        replacements.push({ target: extPath, staged })
+        companion = closed
+      }
+    }
     if (unified) {
-      const device = replacements.find((item) => item.target === pdbPath)?.staged ?? pdbPath
-      const ext = replacements.find((item) => item.target === extPath)?.staged ?? extPath
-      const legacy = readDeviceCatalog(
-        await fs.readFile(device),
-        hashes.get(extName) ? await fs.readFile(ext) : undefined
-      )
-      const sql = readSqlCatalog(stagedOneLibrary)
+      let legacyOne = false
+      const sql = readSqlCatalog(stagedOneLibrary, {
+        onLegacy: () => {
+          legacyOne = true
+        }
+      })
+      const base = readSqlCatalog(path.join(stage, 'source-' + baseName))
+      const bytes = await fs.readFile(device ?? pdbPath)
+      const checked = device ? alignVerifiedUsbSort(bytes, sql, base) : bytes
+      if (device && checked !== bytes) {
+        validate(checked)
+        await fs.writeFile(device, checked)
+      }
+      const legacy = readDeviceCatalog(checked, companion)
       if (!synchronizedCatalogs(legacy, sql)) throw new Error('保存后两套曲库的内容不一致')
-      if (
-        catalogDigest(sql) !== catalogDigest(readSqlCatalog(path.join(stage, 'source-' + baseName)))
-      ) {
-        replacements.push({ target: basePath, staged: stagedOneLibrary })
+      if (catalogDigest(sql) !== catalogDigest(base)) {
+        // A managed six-column OneLibrary must never replace the eight-column snapshot.
+        const staged = legacyOne ? path.join(stage, baseName) : stagedOneLibrary
+        if (legacyOne) createSqlCatalog(staged, sql)
+        replacements.push({ target: basePath, staged })
         deletions.push(...clean(baseName))
       }
     }

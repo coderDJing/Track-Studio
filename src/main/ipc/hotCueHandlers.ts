@@ -83,6 +83,8 @@ export function registerHotCueHandlers() {
         durationSec?: number
         isLoop?: boolean
         loopEndSec?: number
+        loopNumerator?: number
+        loopDenominator?: number
       }
     ) => {
       assertLibraryMergeMutationAllowed()
@@ -105,7 +107,9 @@ export function registerHotCueHandlers() {
                   slot,
                   sec,
                   isLoop: true,
-                  loopEndSec: payload?.loopEndSec
+                  loopEndSec: payload.loopEndSec,
+                  loopNumerator: payload.loopNumerator,
+                  loopDenominator: payload.loopDenominator
                 },
                 payload?.durationSec
               )

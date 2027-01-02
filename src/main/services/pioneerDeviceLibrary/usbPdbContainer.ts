@@ -5,6 +5,11 @@
  * https://github.com/fragmede/rekordbox-pdb/blob/main/FORMAT.md
  * Writes are format-checked; CDJ/XDJ interoperability still requires device validation.
  */
+import { UsbPdbAvailablePages } from './usbPdbAvailablePages'
+import { finishPageEvents, inspectPlaylistEvents, type UsbPlaylistEventIssue } from './usbPdbEvents'
+import { alignedDictionaryRecord, inspectDeviceTrackLayout } from './usbPdbTrackLayout'
+import { singleExportHistory } from './usbPdbExportHistory'
+
 const PAGE_SIZE = 4096
 const HEAP_START = 0x28
 const DIRECTORY_START = 0x1c
@@ -21,6 +26,7 @@ type PdbPage = {
   index: number
   tableType: number
   isIndex: boolean
+  sequence: number
   slots: number
   rows: UsbPdbRow[]
 }
@@ -31,9 +37,23 @@ type PdbTable = {
   pages: PdbPage[]
 }
 
-type PageTransaction = { firstSlot: number }
-
 const directoryBytes = (slots: number) => 2 * slots + 4 * Math.ceil(slots / 16)
+
+/** Replacing a track writes each frame separately, leaving a previous
+ * occupant's bytes in the alignment gaps before long text frames. */
+function recycledTrackBytes(record: Buffer, previous: Buffer) {
+  const { used } = inspectDeviceTrackLayout(record)
+  const output = Buffer.from(record.subarray(0, used))
+  let cursor = 136
+  for (let pointer = 94; pointer < 136; pointer += 2) {
+    const offset = record.readUInt16LE(pointer)
+    const kind = record[offset]
+    if (!(kind & 1) && offset === Math.ceil(cursor / 4) * 4 && offset > cursor)
+      previous.copy(output, cursor, cursor, offset)
+    cursor = offset + (kind & 1 ? kind >>> 1 : record.readUInt16LE(offset + 1))
+  }
+  return output
+}
 
 export class TruncatedDeviceDatabase extends Error {
   constructor(message: string) {
@@ -44,20 +64,21 @@ const ensure = (condition: boolean, message: string): void => {
   if (!condition) throw new Error(`Invalid USB DeviceSQL database: ${message}`)
 }
 
-const countBits = (value: number): number => {
-  let count = 0
-  for (let bits = value; bits; bits >>>= 1) count += bits & 1
-  return count
-}
-
 export class UsbPdbContainer {
   private bytes: Buffer
   private tables = new Map<number, PdbTable>()
-  private touched = new Map<number, PageTransaction>()
+  private touched = new Set<number>()
+  private available = new Map<number, UsbPdbAvailablePages>()
+  private allocated = new Map<number, number>()
+  private searchCells = new Map<number, number>()
+  private modifiedTables = new Set<number>()
   private generations = new Map<number, number>()
   private changed = false
 
-  constructor(bytes: Buffer) {
+  constructor(
+    bytes: Buffer,
+    private readonly mode: 'edit' | 'export' = 'edit'
+  ) {
     this.bytes = Buffer.from(bytes)
     this.parse()
   }
@@ -119,7 +140,8 @@ export class UsbPdbContainer {
     ensure(this.bytes.readUInt32LE(start + 4) === index, `page ${index} self pointer`)
     ensure(this.bytes.readUInt32LE(start + 8) === tableType, `page ${index} table mismatch`)
     const isIndex = (this.bytes[start + 0x1b] & 0x40) !== 0
-    if (isIndex) return { index, tableType, isIndex, slots: 0, rows: [] }
+    const sequence = this.bytes.readUInt32LE(start + 16)
+    if (isIndex) return { index, tableType, isIndex, sequence, slots: 0, rows: [] }
     // Kaitai specifies 13 slot bits + 11 live-row bits. In particular, byte
     // 0x22 describes a previous transaction and is NOT the current slot count.
     const packed = this.bytes.readUIntLE(start + 0x18, 3)
@@ -168,7 +190,7 @@ export class UsbPdbContainer {
         end: start + HEAP_START + (offsets[slot + 1] ?? used)
       })
     }
-    return { index, tableType, isIndex, slots, rows }
+    return { index, tableType, isIndex, sequence, slots, rows }
   }
 
   tableTypes(): number[] {
@@ -258,35 +280,71 @@ export class UsbPdbContainer {
     return generation
   }
 
-  private touchPage(pageIndex: number, type: number): PageTransaction {
-    const existing = this.touched.get(pageIndex)
-    if (existing) return existing
+  /** Historical event inconsistencies are diagnostic, not a reason to rewrite unrelated pages. */
+  playlistEventIssues(): UsbPlaylistEventIssue[] {
+    const issues: UsbPlaylistEventIssue[] = []
+    if (this.bytes.readUInt32LE(8) !== 20) return issues
+    for (const type of [7, 8]) {
+      for (const page of this.tables.get(type)?.pages ?? []) {
+        if (page.isIndex) continue
+        const result = inspectPlaylistEvents(this.bytes, type, page.index)
+        if (result) issues.push(result)
+      }
+    }
+    return issues
+  }
+
+  private pageIndex(type: number) {
+    const known = this.available.get(type)
+    if (known) return known
+    const state = this.bytes.readUInt32LE(16)
+    const table = this.tables.get(type)!
+    // A header without a transactional directory is a different layout.
+    if (!state && this.bytes.readUInt32LE(table.pages[0].index * PAGE_SIZE + 32) === 0)
+      return undefined
+    ensure([1, 4, 5].includes(state), 'unsupported or recovering database')
+    const index = new UsbPdbAvailablePages(() => this.bytes, table.pages)
+    this.available.set(type, index)
+    return index
+  }
+
+  private touchPage(pageIndex: number, type: number): void {
+    if (this.touched.has(pageIndex)) return
+    this.pageIndex(type)
     const start = pageIndex * PAGE_SIZE
     const slots = this.bytes.readUIntLE(start + 0x18, 3) & 0x1fff
     for (let group = 0; group < Math.ceil(slots / 16); group++) {
       this.bytes.writeUInt16LE(0, start + PAGE_SIZE - group * 0x24 - 2)
     }
-    const transaction = { firstSlot: slots }
-    this.touched.set(pageIndex, transaction)
+    this.touched.add(pageIndex)
+    this.modifiedTables.add(type)
     this.bytes.writeUInt32LE(this.bytes.readUInt32LE(20), start + 16)
     this.bytes.writeUInt32LE(this.bytes.readUInt32LE(24), start + 20)
     this.changed = true
-    return transaction
+  }
+
+  private markUpdated(row: UsbPdbRow) {
+    this.touchPage(row.pageIndex, row.tableType)
+    const base = row.pageIndex * PAGE_SIZE + PAGE_SIZE - Math.floor(row.slot / 16) * 0x24
+    this.bytes.writeUInt16LE(this.bytes.readUInt16LE(base - 2) | (1 << (row.slot % 16)), base - 2)
   }
 
   patchU32(row: UsbPdbRow, relativeOffset: number, value: number): void {
     ensure(Number.isInteger(value) && value >= 0 && value <= 0xffffffff, 'u32 value out of range')
     const offset = this.requireRowBytes(row, relativeOffset, 4)
     if (this.bytes.readUInt32LE(offset) === value) return
-    const transaction = this.touchPage(row.pageIndex, row.tableType)
-    transaction.firstSlot = Math.min(transaction.firstSlot, row.slot)
+    this.markUpdated(row)
     this.bytes.writeUInt32LE(value, offset)
-    const base = row.pageIndex * PAGE_SIZE + PAGE_SIZE - Math.floor(row.slot / 16) * 0x24
-    this.bytes.writeUInt16LE(this.bytes.readUInt16LE(base - 2) | (1 << (row.slot % 16)), base - 2)
   }
 
-  replaceRecord(row: UsbPdbRow, fields: Record<number, number>): void {
-    const record = Buffer.from(this.bytes.subarray(row.offset, row.end))
+  replaceRecord(row: UsbPdbRow, fields: Record<number, number>, indexed = false): void {
+    // Bytes beyond a playlist name belong to its old slot, not the new row.
+    const used =
+      this.mode === 'export' && row.tableType === 7 && this.bytes.readUInt32LE(8) === 20
+        ? 20 + this.rawStringBytes(row, 20).length
+        : row.end - row.offset
+    const record = this.rowBytes(row, 0, Math.ceil(used / 4) * 4)
+    record.fill(0, used)
     let changed = false
     for (const [offset, value] of Object.entries(fields)) {
       if (this.u32(row, Number(offset)) === value) continue
@@ -295,7 +353,7 @@ export class UsbPdbContainer {
     }
     if (!changed) return
     this.deleteRow(row)
-    this.appendRow(row.tableType, record)
+    this.appendRow(row.tableType, record, indexed)
   }
 
   deleteRow(row: UsbPdbRow): void {
@@ -304,8 +362,8 @@ export class UsbPdbContainer {
     const mask = this.bytes.readUInt16LE(base - 4)
     const bit = 1 << (row.slot % 16)
     if (!(mask & bit)) return
-    const transaction = this.touchPage(row.pageIndex, row.tableType)
-    transaction.firstSlot = Math.min(transaction.firstSlot, row.slot)
+    this.touchPage(row.pageIndex, row.tableType)
+    this.available.get(row.tableType)?.register(row.pageIndex)
     this.bytes.writeUInt16LE(mask & ~bit, base - 4)
     this.bytes.writeUInt16LE(this.bytes.readUInt16LE(base - 2) ^ bit, base - 2)
     this.bytes[start + 0x1b] |= 0x10
@@ -313,12 +371,123 @@ export class UsbPdbContainer {
     this.bytes.writeUIntLE(packed - (1 << 13), start + 0x18, 3)
   }
 
-  appendRow(type: number, content: Buffer, indexed = false): void {
+  private writeRecord(offset: number, slot: number, content: Buffer, indexed: boolean) {
+    content.copy(this.bytes, offset)
+    if (indexed) {
+      ensure(slot < 0x800, 'device record index overflow')
+      this.bytes.writeUInt32LE(((content.readUInt32LE(0) & 0x1fffff) | (slot << 21)) >>> 0, offset)
+    }
+  }
+
+  private reuseSlot(page: number, content: Buffer, indexed: boolean, index: UsbPdbAvailablePages) {
+    const start = page * PAGE_SIZE
+    const packed = this.bytes.readUIntLE(start + 24, 3)
+    const slots = packed & 0x1fff
+    const offsetOf = (slot: number) => {
+      const base = start + PAGE_SIZE - Math.floor(slot / 16) * 0x24
+      return this.bytes.readUInt16LE(base - 6 - (slot % 16) * 2)
+    }
+    for (let slot = 0; slot < slots; slot++) {
+      const base = start + PAGE_SIZE - Math.floor(slot / 16) * 0x24
+      const bit = 1 << (slot % 16)
+      const live = this.bytes.readUInt16LE(base - 4)
+      const written = this.bytes.readUInt16LE(base - 2)
+      if ((live | written) & bit) continue
+      const offset = offsetOf(slot)
+      const end = slot + 1 === slots ? this.bytes.readUInt16LE(start + 30) : offsetOf(slot + 1)
+      if (end - offset < content.length) continue
+      // In an export, a recycled track slot retains its earlier alignment
+      // slack. Only the serialized fields up to the last string are copied.
+      const destination = start + HEAP_START + offset
+      let payload = content
+      if (this.mode === 'export' && this.bytes.readUInt32LE(8) === 20) {
+        const type = this.bytes.readUInt32LE(start + 8)
+        if (type === 0)
+          payload = recycledTrackBytes(
+            content,
+            this.bytes.subarray(destination, destination + end - offset)
+          )
+        if (type === 7) {
+          const kind = content[20]
+          const used = 20 + (kind & 1 ? kind >>> 1 : content.readUInt16LE(21))
+          ensure(used > 20 && used <= content.length, 'invalid playlist name length')
+          payload = content.subarray(0, used)
+        }
+      }
+      this.writeRecord(destination, slot, payload, indexed)
+      if (this.mode === 'export') index.reused()
+      this.bytes.writeUInt16LE(live | bit, base - 4)
+      this.bytes.writeUInt16LE(written | bit, base - 2)
+      this.bytes.writeUIntLE(packed + (1 << 13), start + 24, 3)
+      if ((packed >>> 13) + 1 === slots) {
+        this.bytes[start + 27] &= ~0x10
+        index.consume(page)
+      } else if (this.mode === 'export') {
+        // A replacement can consume the last previously committed hole
+        // while retiring a new slot on the same page. The new hole is
+        // eligible only after this transaction. Retire the old directory
+        // entry and register its successor separately, restarting the scan.
+        let settledHole = false
+        for (let i = 0; i < slots; i += 16) {
+          const group = start + PAGE_SIZE - (i / 16) * 0x24
+          const mask = (1 << Math.min(slots - i, 16)) - 1
+          const occupied = this.bytes.readUInt16LE(group - 4) | this.bytes.readUInt16LE(group - 2)
+          if ((occupied & mask) !== mask) {
+            settledHole = true
+            break
+          }
+        }
+        if (!settledHole) {
+          index.consume(page)
+          index.register(page)
+          this.searchCells.delete(this.bytes.readUInt32LE(start + 8))
+        }
+      }
+      return {
+        tableType: this.bytes.readUInt32LE(start + 8),
+        pageIndex: page,
+        slot,
+        offset: start + HEAP_START + offset,
+        end: start + HEAP_START + end
+      }
+    }
+  }
+
+  appendRow(type: number, content: Buffer, indexed = false): UsbPdbRow {
     const table = this.tables.get(type)
     ensure(!!table, `missing table ${type}`)
     ensure(content.length > 0 && content.length % 4 === 0, 'row allocation must be aligned')
     ensure(HEAP_START + content.length + directoryBytes(1) <= PAGE_SIZE, 'row too large')
-    let pageIndex = this.bytes.readUInt32LE(table!.directoryOffset + 12)
+    const index = this.pageIndex(type)
+    let pageIndex = this.allocated.get(type)
+    if (index) {
+      let tries = 0
+      // A continuous export restarts at the last directory cell inspected,
+      // even when that attempt failed, then wraps around once.
+      for (const { page, cell } of index.candidates(this.searchCells.get(type))) {
+        if (++tries > 2) break
+        if (this.mode === 'export') this.searchCells.set(type, cell)
+        this.touchPage(page, type)
+        const address = page * PAGE_SIZE
+        const n = this.bytes.readUIntLE(address + 24, 3) & 0x1fff
+        if (this.bytes.readUInt16LE(address + 28) >= content.length + (n % 16 ? 2 : 6)) {
+          pageIndex = page
+          break
+        }
+        const reused = this.reuseSlot(page, content, indexed, index)
+        if (reused) return reused
+      }
+    }
+    if (pageIndex === undefined) {
+      const tail = this.bytes.readUInt32LE(table!.directoryOffset + 12)
+      // An in-progress append may still have an active single-page carrier.
+      // When reopening a file, only settled directory entries are reusable.
+      const continuing =
+        this.bytes.readUInt32LE(16) === 1 &&
+        table!.pages.length === 2 &&
+        table!.pages[1].sequence + 1 === this.bytes.readUInt32LE(20)
+      pageIndex = !index || continuing ? tail : this.allocatePage(table!)
+    }
     let start = pageIndex * PAGE_SIZE
     let slots = this.bytes.readUIntLE(start + 0x18, 3) & 0x1fff
     let used = this.bytes.readUInt16LE(start + 0x1e)
@@ -335,14 +504,7 @@ export class UsbPdbContainer {
     const base = start + PAGE_SIZE - Math.floor(slots / 16) * 0x24
     const bit = slots % 16
     if (!bit) this.bytes.fill(0, base - 4, base)
-    content.copy(this.bytes, start + HEAP_START + used)
-    if (indexed) {
-      ensure(slots < 0x800, 'device record index overflow')
-      this.bytes.writeUInt32LE(
-        ((content.readUInt32LE(0) & 0x1fffff) | (slots << 21)) >>> 0,
-        start + HEAP_START + used
-      )
-    }
+    this.writeRecord(start + HEAP_START + used, slots, content, indexed)
     this.bytes.writeUInt16LE(used, base - 6 - bit * 2)
     this.bytes.writeUInt16LE(this.bytes.readUInt16LE(base - 4) | (1 << bit), base - 4)
     this.bytes.writeUInt16LE(this.bytes.readUInt16LE(base - 2) | (1 << bit), base - 2)
@@ -353,6 +515,8 @@ export class UsbPdbContainer {
       PAGE_SIZE - HEAP_START - used - content.length - directoryBytes(slots + 1),
       start + 0x1c
     )
+    const offset = start + HEAP_START + used
+    return { tableType: type, pageIndex, slot: slots, offset, end: offset + content.length }
   }
 
   private allocatePage(table: PdbTable): number {
@@ -386,11 +550,13 @@ export class UsbPdbContainer {
         'unsupported empty-table index layout'
       )
       this.bytes.writeUInt32LE(index, oldStart + HEAP_START + 4)
-      this.bytes.writeUInt32LE(generation, oldStart + 0x10)
+      if (!this.available.has(table.type)) this.bytes.writeUInt32LE(generation, oldStart + 0x10)
     }
     this.bytes.writeUInt32LE(index, directory + 12)
     this.bytes.writeUInt32LE(nextUnused, directory + 4)
     this.bytes.writeUInt32LE(nextUnused + 1, 12)
+    this.allocated.set(table.type, index)
+    table.pages.push(this.readPage(index, table.type))
     this.changed = true
     return index
   }
@@ -400,26 +566,276 @@ export class UsbPdbContainer {
     this.parse()
   }
 
-  toBuffer(): Buffer {
-    if (!this.changed) return Buffer.from(this.bytes)
-    for (const [pageIndex, transaction] of this.touched) {
-      const start = pageIndex * PAGE_SIZE
-      const slots = this.bytes.readUIntLE(start + 0x18, 3) & 0x1fff
-      let written = 0
-      for (let group = 0; group < Math.ceil(slots / 16); group++) {
-        written += countBits(this.bytes.readUInt16LE(start + PAGE_SIZE - group * 0x24 - 2))
-      }
-      const flags = this.bytes.readUInt32LE(start + 32) & 0xc000c000
-      this.bytes.writeUInt32LE(
-        (flags | (written ? written | (transaction.firstSlot << 16) : 0x1fff1fff)) >>> 0,
-        start + 32
-      )
+  /** Native operations can span several page transactions. Only the final
+   * catalog is eligible for publication, all intermediate states stay here. */
+  finishTransaction(): void {
+    if (!this.changed) return
+    for (const page of this.touched) {
+      finishPageEvents(this.bytes, page)
+      const type = this.bytes.readUInt32LE(page * PAGE_SIZE + 8)
+      ensure(!inspectPlaylistEvents(this.bytes, type, page), 'invalid new playlist events')
     }
-    ensure(this.bytes.readUInt32LE(0x14) < 0xffffffff, 'file sequence exhausted')
+    for (const index of this.available.values()) index.finish()
+    const sequence = this.bytes.readUInt32LE(20)
+    ensure(sequence < 0xffffffff, 'file sequence exhausted')
+    if (this.bytes.readUInt32LE(16) === 4) this.bytes.writeUInt32LE(1, 16)
+    this.bytes.writeUInt32LE(sequence + 1, 20)
+    for (const table of this.tables.values()) {
+      if (!this.modifiedTables.has(table.type)) continue
+      for (const [i, page] of table.pages.entries()) {
+        if (this.touched.has(page.index)) table.pages[i] = this.readPage(page.index, table.type)
+      }
+    }
+    this.touched.clear()
+    this.available.clear()
+    // During a continuous export the writer keeps each table's newly
+    // allocated tail open across individual dictionary/track commits.
+    // Reopening the file never grants this privilege on old pages.
+    if (this.mode !== 'export') this.allocated.clear()
+    this.generations.clear()
+    this.changed = false
+  }
+
+  /** Re-create the per-track transitions of a first export. Only a genuinely
+   * single-slot log is eligible. Existing logs retain their actual history. */
+  activateExportHistory(startFirstTrack = false): boolean {
+    if (this.bytes.readUInt32LE(8) !== 20 || ![1, 4, 5].includes(this.bytes.readUInt32LE(16)))
+      return false
+    const table = this.tables.get(19)
+    if (!table || table.pages.length !== 2 || table.pages[1].slots !== 1) return false
+    const [index, page] = table.pages
+    const row = page.rows[0]
+    const start = page.index * PAGE_SIZE
+    if (
+      !row ||
+      row.slot ||
+      row.offset !== start + HEAP_START ||
+      this.bytes[start + 27] !== 0x24 ||
+      this.bytes.readUInt32LE(start + 32) !== 1 ||
+      this.bytes.readUInt32LE(start + 36) !== 0 ||
+      this.bytes.readUInt32LE(start + PAGE_SIZE - 4) !== 0x10001 ||
+      this.bytes.readUInt16LE(index.index * PAGE_SIZE + 38) !== 0
+    )
+      return false
+    const count = this.rows(0).length
+    if (!count && !startFirstTrack) return false
+    const record = this.bytes.subarray(row.offset, row.end)
+    const layout = singleExportHistory(record, this.rawStringBytes(row, this.u8(row, 24)))
+    if (!layout) return false
+    ensure([0, count].includes(this.u32(row, 4)), 'export count conflicts with live tracks')
+    const { initial, active } = layout
+    // A valid, reopened empty template can take its first update on the
+    // template page itself. Other old tables must use the settled directory.
+    if (!count && record.equals(initial)) {
+      this.allocated.set(19, page.index)
+      return true
+    }
+    ensure(
+      initial.length + 2 * active.length + HEAP_START + directoryBytes(3) <= PAGE_SIZE,
+      'device label too large for safe count updates'
+    )
+    this.touchPage(page.index, 19)
+    record.fill(0)
+    initial.copy(record)
+    this.bytes.writeUInt16LE(
+      PAGE_SIZE - HEAP_START - initial.length - directoryBytes(1),
+      start + 28
+    )
+    this.bytes.writeUInt16LE(initial.length, start + 30)
+    // A first export continues on the template page. It is not yet in the
+    // directory of reusable pages until the first record is retired.
+    this.allocated.set(19, page.index)
+    for (let n = active.equals(initial) ? 1 : 0; n <= count; n++) {
+      active.writeUInt32LE(n, 4)
+      this.deleteRow(this.rows(19)[0])
+      this.appendRow(19, active, true)
+      this.finishTransaction()
+    }
+    const saved = this.rows(19)
+    ensure(saved.length === 1 && this.u32(saved[0], 4) === count, 'invalid final export count')
+    return true
+  }
+
+  /** A batch of imports changes the export counter once per new track. */
+  appendExportCounts(previous: number, next: number) {
+    this.finishTransaction()
+    const rows = this.rows(19)
+    ensure(
+      rows.length === 1 &&
+        this.u32(rows[0], 4) === previous &&
+        this.rows(0).length === next &&
+        next > previous,
+      'invalid export count transition'
+    )
+    if (!previous && this.activateExportHistory()) return
+    for (let count = previous + 1; count <= next; count++) {
+      this.replaceRecord(this.rows(19)[0], { 4: count }, true)
+      this.finishTransaction()
+    }
+    const saved = this.rows(19)
+    ensure(saved.length === 1 && this.u32(saved[0], 4) === next, 'invalid new export count')
+  }
+
+  private alignDictionaryNames() {
+    if (this.bytes.readUInt32LE(8) !== 20) return
+    for (const type of [2, 3] as const) {
+      for (const row of this.rows(type)) {
+        const original = this.bytes.subarray(row.offset, row.end)
+        const aligned = alignedDictionaryRecord(original, type, row.slot)
+        if (!aligned) continue
+        const pointer = type === 2 ? 9 : 21
+        const name = this.rawStringBytes(row, original[pointer])
+        this.markUpdated(row)
+        aligned.copy(this.bytes, row.offset)
+        ensure(
+          this.rawStringBytes(row, aligned[pointer]).equals(name),
+          'dictionary payload changed'
+        )
+      }
+    }
+  }
+
+  /** Old exports aligned only the end of the record. This repair is confined to
+   * the private candidate of a real edit. Keep every encoded field, including
+   * the unmodelled strings, and verify the complete record after relocation. */
+  private reserveTrackSpace() {
+    if (this.bytes.readUInt32LE(8) !== 20 || !this.hasTable(0) || !this.bytes.readUInt32LE(16))
+      return
+    const rows = this.rows(0)
+    const short = new Map<UsbPdbRow, number>()
+    for (const row of rows) {
+      const record = this.bytes.subarray(row.offset, row.end)
+      const { capacity } = inspectDeviceTrackLayout(record)
+      if (capacity > record.length) short.set(row, capacity)
+    }
+    if (!short.size) return
+
+    const table = this.tables.get(0)!
+    const pages = table.pages.slice(1)
+    const head = table.pages[0].index * PAGE_SIZE
+    const dense =
+      short.size === rows.length &&
+      this.bytes.readUInt16LE(head + 38) === 0 &&
+      pages.every(
+        (page) =>
+          !page.isIndex &&
+          this.bytes[page.index * PAGE_SIZE + 27] === 0x24 &&
+          this.bytes.readUInt32LE(page.index * PAGE_SIZE + 36) === 0 &&
+          page.rows.length === page.slots &&
+          page.slots > 0
+      )
+    const records = new Map<number, Buffer>()
+    for (const [row, capacity] of short) {
+      const id = this.u32(row, 72)
+      ensure(id > 0 && !records.has(id), 'duplicate track during slot allocation')
+      const record = Buffer.alloc(capacity)
+      this.bytes.copy(record, 0, row.offset, row.end)
+      records.set(id, record)
+    }
+    if (dense) {
+      // A dense compact table has no deleted records or free-page history.
+      // Reuse its linked pages in order. Keep at least one row per existing
+      // page even if the source had deliberately under-filled pages.
+      const items = [...records.values()]
+      let current = 0
+      for (const [i, page] of pages.entries()) {
+        this.touchPage(page.index, 0)
+        const start = page.index * PAGE_SIZE
+        this.bytes.fill(0, start + HEAP_START, start + PAGE_SIZE)
+        this.bytes.writeUIntLE(0, start + 24, 3)
+        this.bytes.writeUInt16LE(PAGE_SIZE - HEAP_START, start + 28)
+        this.bytes.writeUInt16LE(0, start + 30)
+        this.allocated.set(0, page.index)
+        const limit = items.length - (pages.length - i - 1)
+        while (current < limit) {
+          const slots = this.bytes.readUIntLE(start + 24, 3) & 0x1fff
+          const free = this.bytes.readUInt16LE(start + 28)
+          if (free < items[current].length + (slots % 16 ? 2 : 6)) break
+          this.appendRow(0, items[current++], true)
+        }
+      }
+      while (current < items.length) this.appendRow(0, items[current++], true)
+    } else {
+      // Mixed native and compact tables may contain unrelated tombstones.
+      // Use the normal replacement path only for the affected live records.
+      for (const row of short.keys()) {
+        const copy = records.get(this.u32(row, 72))!
+        this.deleteRow(row)
+        this.appendRow(0, copy, true)
+      }
+    }
+    this.finishTransaction()
+    const saved = this.rows(0)
+    ensure(saved.length === rows.length, 'track count changed during slot allocation')
+    for (const row of saved) {
+      const id = this.u32(row, 72)
+      const previous = records.get(id)
+      if (!previous) continue
+      const actual = this.bytes.subarray(row.offset, row.end)
+      ensure(
+        actual.length >= previous.length &&
+          actual.readUInt32LE(0) >>> 21 === row.slot &&
+          (actual.readUInt32LE(0) & 0x1fffff) === (previous.readUInt32LE(0) & 0x1fffff) &&
+          previous.subarray(4).equals(actual.subarray(4, previous.length)),
+        'track payload changed during slot allocation'
+      )
+      records.delete(id)
+    }
+    ensure(!records.size, 'missing relocated track')
+  }
+
+  toBuffer(): Buffer {
+    if (!this.modifiedTables.size) return Buffer.from(this.bytes)
+    this.finishTransaction()
     const result = Buffer.from(this.bytes)
-    result.writeUInt32LE(result.readUInt32LE(0x14) + 1, 0x14)
     // Revalidate the exact output, including newly linked pages and masks.
-    new UsbPdbContainer(result)
+    const verified = new UsbPdbContainer(result)
+    for (const type of this.modifiedTables) verified.pageIndex(type)
     return result
+  }
+
+  /** Expand old dense track tables before the first insert, edit or delete
+   * creates a mixed table. Otherwise even one added song would leave the
+   * entire old heap behind as deleted records. Discard the private migration
+   * if the requested edit turns out to be a no-op. */
+  static editTracks(bytes: Buffer, edit: (input: Buffer) => Buffer) {
+    const staged = new UsbPdbContainer(bytes)
+    staged.activateExportHistory()
+    staged.reserveTrackSpace()
+    const input = staged.modifiedTables.size ? staged.toBuffer() : bytes
+    const result = edit(input)
+    return result.equals(input) ? bytes : result
+  }
+
+  /** On a real main-catalog write close its known 9-table companion too.
+   * Do not manufacture transactions in a body that did not change. */
+  static closeCompanion(bytes: Buffer) {
+    if (bytes.length < PAGE_SIZE || bytes.readUInt32LE(8) !== 9) return bytes
+    if (![1, 4].includes(bytes.readUInt32LE(16))) return bytes
+    const db = new UsbPdbContainer(bytes)
+    for (let type = 0; type < 9; type++) db.pageIndex(type)
+    const closed = Buffer.from(bytes)
+    closed.writeUInt32LE(5, 16)
+    return closed
+  }
+
+  /** Only the final private output of a real disk write is closed or repacked.
+   * A read, a no-op and the intermediate transactions must preserve the input. */
+  static preparePublication(bytes: Buffer, original?: Buffer) {
+    if (original && bytes.equals(original)) return bytes
+    const staged = new UsbPdbContainer(bytes)
+    const state = bytes.readUInt32LE(16)
+    if (state === 0 && bytes.readUInt32LE(8) !== 20) return bytes
+    ensure([1, 4, 5].includes(state), 'unsupported database state for publication')
+    staged.activateExportHistory()
+    staged.alignDictionaryNames()
+    staged.reserveTrackSpace()
+    const output = staged.toBuffer()
+    const checked = new UsbPdbContainer(output)
+    for (const type of checked.tableTypes()) checked.pageIndex(type)
+    // The application stores intermediate mutations in state 1. An exported
+    // file is handed to the player closed, with no pending writer.
+    output.writeUInt32LE(5, 16)
+    return output
   }
 }

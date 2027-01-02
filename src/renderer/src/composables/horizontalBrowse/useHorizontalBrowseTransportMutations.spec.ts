@@ -1,14 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
+import { nextTick, ref } from 'vue'
+import type { ISongInfo } from 'src/types/globals'
 import { useHorizontalBrowseTransportController } from './useHorizontalBrowseTransportController'
 import { useHorizontalBrowseTransportMutations } from './useHorizontalBrowseTransportMutations'
 
-const setup = () => {
+const setup = (resolveDeckSong: (deck: 'top' | 'bottom') => ISongInfo | null = () => null) => {
   const controller = useHorizontalBrowseTransportController()
   const transport = controller.nativeTransport
   const mutations = useHorizontalBrowseTransportMutations({
     ...controller,
     touchDeckInteraction: vi.fn(),
-    resolveDeckSong: () => null,
+    resolveDeckSong,
     resolveDeckMasterTempoEnabled: () => true,
     resolveDeckDurationSeconds: () => 60
   })
@@ -16,6 +18,44 @@ const setup = () => {
 }
 
 describe('双轨状态提交', () => {
+  it('sends exact active ranges from late cue updates without changing sync or resending unrelated edits', async () => {
+    const song = ref({ filePath: 'deck.wav', timeBasisOffsetMs: 25 } as ISongInfo)
+    const { mutations } = setup((deck) => (deck === 'top' ? song.value : null))
+    const invoke = vi.fn().mockResolvedValue(null)
+    vi.stubGlobal('window', { electron: { ipcRenderer: { invoke } } })
+    try {
+      const cue = {
+        sec: 1,
+        loopEndSec: 1.25,
+        source: 'rekordbox',
+        isLoop: true,
+        activeLoop: true,
+        loopNumerator: 1,
+        loopDenominator: 2
+      }
+      song.value.memoryCues = [cue]
+      await nextTick()
+      const expected = { activeLoopStartSec: 1.025, activeLoopEndSec: 1.275, activeLoopBeats: 0.5 }
+      expect(invoke.mock.lastCall?.[1]).toMatchObject({ top: expected, allowPhaseAlignment: false })
+      song.value.memoryCues = [{ ...cue, comment: 'updated' }]
+      await nextTick()
+      expect(invoke).toHaveBeenCalledOnce()
+      await mutations.commitDeckStateToNative('top')
+      expect(invoke.mock.lastCall?.[3]).toMatchObject(expected)
+      song.value.memoryCues = [{ ...cue, source: 'frkb', loopNumerator: 0, loopDenominator: 0 }]
+      await nextTick()
+      expect(invoke.mock.lastCall?.[1].top).toMatchObject({
+        activeLoopStartSec: 1,
+        activeLoopEndSec: 1.25
+      })
+      expect(invoke.mock.lastCall?.[1].top).not.toHaveProperty('activeLoopBeats')
+      song.value.memoryCues = [{ ...cue, activeLoop: false }]
+      await nextTick()
+      expect(invoke.mock.lastCall?.[1].top).not.toHaveProperty('activeLoopStartSec')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it('Master 交接使用当前实时倍率，显式指定的倍率仍优先', async () => {
     const { transport, mutations } = setup()
     const commit = vi.spyOn(transport, 'setState').mockResolvedValue(transport.state)

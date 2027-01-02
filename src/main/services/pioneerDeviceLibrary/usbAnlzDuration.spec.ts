@@ -36,3 +36,18 @@ it('rejects conflicting, missing, truncated or unknown detail metadata', () => {
   unknown.writeUInt32BE(0x970000, 28 + 20)
   expect(() => readUsbAnlzDurationMs([unknown])).toThrow('未知')
 })
+
+it('accepts only a single shorter BLUE frame with two agreeing color clocks', () => {
+  const family = (blue: number, rgb: number, three: number) => [
+    document('PWV7', 3, three),
+    document('PWV5', 2, rgb),
+    document('PWV3', 1, blue)
+  ]
+  expect(readUsbAnlzDurationMs(family(450, 451, 451))).toBeCloseTo(451000 / 150)
+  expect(() => readUsbAnlzDurationMs(family(450, 451, 450))).toThrow('不一致')
+  expect(() => readUsbAnlzDurationMs(family(451, 450, 450))).toThrow('不一致')
+  expect(() => readUsbAnlzDurationMs(family(449, 451, 451))).toThrow('不一致')
+  expect(() => readUsbAnlzDurationMs([...family(450, 451, 451), document('PWV3', 1, 451)])).toThrow(
+    '不一致'
+  )
+})

@@ -3,6 +3,8 @@ import type { PioneerUsbWriteOperation } from '../../../shared/pioneerUsbWrite'
 import { UsbPdbContainer } from './usbPdbContainer'
 import {
   assertUsbOneLibraryStagedCopy,
+  checkpointUsbOneLibraryWal,
+  enableUsbOneLibraryWal,
   openUsbOneLibraryDatabase,
   quoteUsbSqlIdentifier,
   requireUsbOneLibraryColumns,
@@ -54,7 +56,10 @@ export function removeDeviceLibraryHistory(bytes: Buffer, operation: DeleteHisto
   for (const row of entries) database.deleteRow(row)
   database.deleteRow(target[0])
   database.refresh()
-  return { bytes: database.toBuffer(), trackCount: entries.length }
+  return {
+    bytes: UsbPdbContainer.preparePublication(database.toBuffer(), bytes),
+    trackCount: entries.length
+  }
 }
 
 export function removeOneLibraryHistoryCopy(
@@ -91,9 +96,6 @@ export function removeOneLibraryHistoryCopy(
         }
       }
     }
-    if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete') {
-      throw new Error('无法将 OneLibrary 暂存副本转换为独立数据库文件')
-    }
     let trackCount = 0
     db.transaction(() => {
       const target = db
@@ -125,6 +127,8 @@ export function removeOneLibraryHistoryCopy(
       if (deleted.changes !== 1) throw new Error('OneLibrary 目标演出历史不唯一')
       validateUsbOneLibraryIntegrity(db)
     }).immediate()
+    enableUsbOneLibraryWal(db)
+    checkpointUsbOneLibraryWal(db)
     return trackCount
   } finally {
     db.close()

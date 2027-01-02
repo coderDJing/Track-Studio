@@ -9,6 +9,147 @@ fn loop_engine() -> HorizontalBrowseTransportEngine {
   engine
 }
 
+fn memory_loop_payload() -> HorizontalBrowseTransportDeckInput {
+  HorizontalBrowseTransportDeckInput {
+    file_path: Some("memory.wav".into()),
+    title: None,
+    bpm: Some(120.0),
+    first_beat_ms: Some(0.0),
+    downbeat_beat_offset: None,
+    beat_grid_clips: None,
+    rekordbox_beat_grid_entries: None,
+    time_basis_offset_ms: None,
+    duration_sec: 2.0,
+    current_sec: 0.8,
+    last_observed_at_ms: -1.0,
+    playing: true,
+    playback_rate: 1.0,
+    master_tempo_enabled: false,
+    pitch_semitones: None,
+    audition_original_key: None,
+    cached_integrated_lufs: None,
+    cached_peak_db: None,
+    active_loop_start_sec: Some(0.912),
+    active_loop_end_sec: Some(0.919),
+    active_loop_beats: Some(1.0 / 64.0),
+  }
+}
+
+fn memory_loop_player(master_tempo: bool) -> HorizontalBrowseTransportEngine {
+  let mut engine = loop_engine();
+  engine.output_sample_rate = 44_100;
+  let mut payload = memory_loop_payload();
+  payload.master_tempo_enabled = master_tempo;
+  engine.apply_external_deck_state(DeckId::Top, 0.0, payload);
+  let top = &mut engine.top;
+  top.loaded_file_path = top.file_path.clone();
+  top.sample_rate = 44_100;
+  top.channels = 1;
+  top.pcm_data = std::sync::Arc::new(vec![0.5; 2 * 44_100]);
+  engine
+}
+
+#[test]
+fn active_memory_loop_enters_on_audio_crossing_wraps_and_respects_exit() {
+  for master_tempo in [false, true] {
+    let mut engine = memory_loop_player(master_tempo);
+    let deck = DeckId::Top;
+    for _ in 0..4410 {
+      engine.sample_deck(deck);
+    }
+    assert!(!engine.top.loop_active);
+    assert!((engine.top.current_sec - 0.9).abs() < 1e-9);
+    for _ in 0..4410 {
+      engine.sample_deck(deck);
+    }
+    assert!(engine.top.loop_from_memory && engine.top.loop_active);
+    assert!((engine.top.current_sec - 0.916).abs() < 1e-8);
+    assert_eq!(engine.top.loop_beat_value, 1.0 / 64.0);
+    engine.clear_loop(deck);
+    for _ in 0..4410 {
+      engine.sample_deck(deck);
+    }
+    assert!(!engine.top.loop_active);
+    assert!((engine.top.current_sec - 1.016).abs() < 1e-8);
+    engine.seek(deck, 1.0, 0.91);
+    for _ in 0..200 {
+      engine.sample_deck(deck);
+    }
+    assert!(engine.top.loop_from_memory && engine.top.loop_active);
+  }
+}
+
+#[test]
+fn exit_exactly_on_wrapped_in_point_stays_out_until_another_pass() {
+  let deck = DeckId::Top;
+  let mut engine = memory_loop_player(false);
+  engine.top.bpm = None;
+  engine.seek(deck, 1.0, 0.912);
+  engine.sample_deck(deck);
+  assert!(engine.top.loop_from_memory);
+  engine.top.current_sec = 0.912;
+  engine.clear_loop(deck);
+  for _ in 0..500 {
+    engine.sample_deck(deck);
+  }
+  assert!(!engine.top.loop_active && engine.top.current_sec > 0.919);
+  engine.seek(deck, 2.0, 0.912);
+  engine.sample_deck(deck);
+  assert!(engine.top.loop_from_memory);
+  assert!(engine.set_loop_from_range(deck, 0.912, 0.919, true));
+  assert!(!engine.top.loop_from_memory);
+  assert_eq!(engine.top.loop_beat_value, 1.0 / 64.0);
+}
+
+#[test]
+fn memory_loop_change_disarms_only_its_own_playback() {
+  let deck = DeckId::Top;
+  let mut engine = memory_loop_player(false);
+  let mut payload = memory_loop_payload();
+  payload.active_loop_start_sec = None;
+  for _ in 0..6000 {
+    engine.sample_deck(deck);
+  }
+  engine.apply_external_deck_state(deck, 1.0, payload);
+  assert!(!engine.top.loop_active);
+  engine.apply_external_deck_state(deck, 2.0, memory_loop_payload());
+  engine.seek(deck, 3.0, 0.85);
+  assert!(engine.set_loop_from_range(deck, 0.85, 1.35, true));
+  for _ in 0..6000 {
+    engine.sample_deck(deck);
+  }
+  assert_eq!(engine.top.loop_start_sec, 0.85);
+  assert!(!engine.top.loop_from_memory);
+  let mut payload = memory_loop_payload();
+  payload.active_loop_end_sec = None;
+  engine.apply_external_deck_state(deck, 4.0, payload);
+  assert!(engine.top.loop_active);
+  let mut replacement = memory_loop_payload();
+  replacement.file_path = Some("other.wav".into());
+  replacement.active_loop_end_sec = Some(0.7);
+  engine.apply_external_deck_state(deck, 5.0, replacement);
+  assert!(!engine.top.loop_active);
+  assert!(engine.top.memory_loop.is_none());
+}
+
+#[test]
+fn seeks_over_memory_loop_and_paused_frames_do_not_activate_it() {
+  let mut engine = memory_loop_player(false);
+  let deck = DeckId::Top;
+  engine.seek(deck, 1.0, 0.914);
+  engine.sample_deck(deck);
+  assert!(!engine.top.loop_active);
+  engine.top.playing = false;
+  engine.seek(deck, 2.0, 0.912);
+  engine.sample_deck(deck);
+  assert!(!engine.top.loop_active);
+  engine.top.playing = true;
+  engine.top.bpm = None;
+  engine.sample_deck(deck);
+  assert!(engine.top.loop_active);
+  assert_eq!(engine.top.loop_start_sec, 0.912);
+}
+
 #[test]
 fn exact_loop_keeps_supplied_start_and_end_through_grid_refresh() {
   let mut engine = loop_engine();

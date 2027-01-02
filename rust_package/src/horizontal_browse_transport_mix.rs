@@ -103,6 +103,16 @@ impl HorizontalBrowseTransportEngine {
     // Scrubbing, suspended output and missing PCM must not look like playback.
     if was_playing && !scrub_rendering && after_sec != before_sec {
       self.deck_mut(deck).rendered_playback_sec += 1.0 / output_sample_rate;
+      if let Some(marker) = self.deck(deck).memory_loop {
+        let skipped = std::mem::take(&mut self.deck_mut(deck).skip_memory_entry_frame);
+        if !skipped
+          && !self.deck(deck).loop_active
+          && before_sec <= marker.start
+          && after_sec > marker.start
+        {
+          self.enter_active_memory_loop(deck, marker);
+        }
+      }
     }
     let program_gain = self.deck(deck).gain;
     let monitor_gain = self.deck(deck).cue_monitor_gain;

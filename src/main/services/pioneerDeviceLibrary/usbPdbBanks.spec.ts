@@ -3,6 +3,9 @@ import { UsbPdbContainer } from './usbPdbContainer'
 import { UsbPdbEditor } from './usbPdbEditor'
 import { pdbEntry, pdbFixture, pdbPlaylist, pdbTrack } from './usbPdbFixtures'
 import { emptyUsbMutation } from './usbWriteModel'
+import { addImportBank } from './usbImportBank'
+import { emptyUsbCatalog } from './usbImportCatalog'
+import { appendDeviceBanks } from './usbDeviceGeneration'
 
 // Raw native rows: IDs intentionally differ from Bank IDs and slot numbers.
 const members = [
@@ -32,6 +35,56 @@ const fixture = (
   ])
 const payloads = (bytes: Buffer, type: number) =>
   new UsbPdbContainer(bytes).rows(type).map((row) => bytes.subarray(row.offset, row.end))
+
+it('imports sparse, cross-track bank slots matching the native point and loop records', async () => {
+  const c = emptyUsbCatalog()
+  const media = [
+    {
+      source: { file: 'song1.mp3' },
+      cues: {
+        hotCues: [
+          { slot: 0, sec: 9.907 },
+          { slot: 7, sec: 30.005, isLoop: true, loopEndSec: 33.315 },
+          { slot: 3, sec: 14.873 }
+        ],
+        memoryCues: []
+      }
+    },
+    {
+      source: { file: 'song2.wav' },
+      cues: { hotCues: [{ slot: 1, sec: 10.043 }], memoryCues: [] }
+    }
+  ]
+  const add = (name: string, slots: number[][]) =>
+    addImportBank(
+      '',
+      {
+        name,
+        slots: slots.map(([slot, track, hotCueSlot]) => ({
+          slot,
+          filePath: media[track].source.file,
+          hotCueSlot
+        }))
+      },
+      c,
+      media,
+      [1, 2],
+      new Map()
+    )
+  await add('A', [
+    [0, 0, 0],
+    [1, 0, 7]
+  ])
+  await add('B', [
+    [5, 1, 1],
+    [7, 0, 3]
+  ])
+  const db = new UsbPdbContainer(fixture([], [], []))
+  appendDeviceBanks(db, c)
+  const bytes = db.toBuffer()
+  expect(payloads(bytes, 10)).toEqual(members)
+  expect(payloads(bytes, 15)).toEqual(cues)
+})
 
 describe('native legacy Bank track deletion', () => {
   it('clears only WAV F and retains Bank nodes, MP3 A/B/H and their raw payloads', () => {

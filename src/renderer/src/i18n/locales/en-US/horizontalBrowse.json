@@ -126,6 +126,8 @@
     "deleteNativeCue": "Delete {name}",
     "deleteHotCue": "Delete Hot Cue",
     "deleteMemoryCue": "Delete Memory Cue",
+    "enableActiveLoop": "Enable Active Loop to loop automatically at the start point (one per track)",
+    "disableActiveLoop": "Disable Active Loop to stop automatic looping at the start point",
     "waveformLoading": "Loading detailed waveform…",
     "waveformUnavailable": "Detailed waveform unavailable for this track",
     "masterTempo": "Master Tempo",

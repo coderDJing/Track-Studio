@@ -27,10 +27,16 @@ import { usbPathKey } from './usbWritePlan'
 type Metadata = Pick<UsbCleanupItem, 'title' | 'artist' | 'durationSec' | 'playCount' | 'hasCue'>
 type History = NonNullable<UsbCleanupItem['history']>[number]
 type Library = NonNullable<UsbCleanupItem['libraryType']>
+type FileInfo = { fileSize?: number; fileName?: string }
+export type CleanupAudioRecord = FileInfo & {
+  library: Library
+  relative: string
+  analysis: string
+}
 type LibraryData = {
   source: Library
   snapshot: UsbLibrarySnapshot
-  metadata: Map<number, Metadata>
+  metadata: Map<number, Metadata & FileInfo>
   histories: Map<number, Map<string, History[]>>
   images: string[]
 }
@@ -52,8 +58,18 @@ export function issueTrack(file: string, info?: Metadata): UsbCleanupIssueTrack 
   return { title: info?.title?.trim() || path.posix.basename(file), artist: info?.artist?.trim() }
 }
 
-function cleanupRelative(root: string, raw: string) {
-  if (!raw || /^[\\/]{2}/.test(raw) || /[\u0000\ufffd]/.test(raw))
+function cleanupRelative(root: string, raw: string, audio = false) {
+  // A literal U+FFFD can be part of an exported filename. Only defer that
+  // case to the raw directory comparison in collectFiles, never a folder.
+  if (
+    !raw ||
+    /^[\\/]{2}/.test(raw) ||
+    raw.includes('\0') ||
+    (raw.includes('\ufffd') &&
+      (!audio ||
+        !/^\/?Contents\//i.test(raw.replace(/\\/g, '/')) ||
+        path.posix.dirname(raw.replace(/\\/g, '/')).includes('\ufffd')))
+  )
     throw new Error('曲库中存在无效的设备路径')
   return usbRelativePath(root, resolveUsbFile(root, raw)).split(path.sep).join('/')
 }
@@ -84,10 +100,12 @@ function readDevice(bytes: Buffer): LibraryData {
   }
   const artists = new Map(db.rows(2).map((r) => [db.u32(r, 4), db.string(r, db.u8(r, 9))]))
   const cues = new Set(db.rows(15).map((row) => db.u32(row, 32)))
-  const metadata = new Map<number, Metadata>()
+  const metadata: LibraryData['metadata'] = new Map()
   for (const row of db.rows(0)) {
     const id = db.u32(row, 0x48)
     metadata.set(id, {
+      fileSize: db.u32(row, 16),
+      fileName: db.string(row, db.u16(row, 94 + 2 * 19)),
       title: db.string(row, db.u16(row, 94 + 2 * 17)),
       artist: artists.get(db.u32(row, 68)),
       durationSec: db.u16(row, 84),
@@ -111,7 +129,7 @@ function readOne(copy: string): LibraryData {
   const db = openUsbOneLibraryDatabase(copy, true)
   try {
     const schema = usbOneLibrarySchema(db)
-    const metadata = new Map<number, Metadata>()
+    const metadata: LibraryData['metadata'] = new Map()
     const histories: LibraryData['histories'] = new Map()
     const members = (sql: string) => db.prepare(sql).all()
     const property = members('SELECT numberOfContents FROM property')
@@ -126,11 +144,19 @@ function readOne(copy: string): LibraryData {
         : []
     )
     const columns = schema.get('content')!.map((c) => c.name)
-    const selected = ['content_id', 'artist_id_artist', 'title', 'length', 'djPlayCount'].filter(
-      (c) => columns.includes(c)
-    )
+    const selected = [
+      'content_id',
+      'artist_id_artist',
+      'title',
+      'length',
+      'djPlayCount',
+      'fileName',
+      'fileSize'
+    ].filter((c) => columns.includes(c))
     for (const row of members('SELECT ' + selected.join(',') + ' FROM content')) {
       metadata.set(Number(row.content_id), {
+        fileName: String(row.fileName ?? ''),
+        fileSize: Number(row.fileSize ?? 0),
         title: String(row.title ?? ''),
         artist: artists.get(row.artist_id_artist),
         durationSec: Number(row.length ?? 0),
@@ -209,6 +235,7 @@ async function enginePaths(root: string, digest: DigestFile) {
 function combine(root: string, libraries: LibraryData[], engine: Set<string>) {
   const referenced = new Set<string>()
   const tracks = new Map<string, CleanupTrack>()
+  const audioRecords = new Map<string, CleanupAudioRecord[]>()
   const analysis = new Map<string, { path: string; owners: Set<string> }>()
   const artwork = new Map<string, { path: string; owners: Map<string, UsbCleanupIssueTrack> }>()
   const byTrack = new Map<string, Map<string, History[]>>()
@@ -231,10 +258,19 @@ function combine(root: string, libraries: LibraryData[], engine: Set<string>) {
       if (!artwork.has(key)) artwork.set(key, { path: relative, owners: new Map() })
     }
     for (const row of snapshot.tracks) {
-      const relative = cleanupRelative(root, row.filePath)
+      const relative = cleanupRelative(root, row.filePath, true)
       const key = cleanupKey(relative)
       protect(usbPathKey(relative))
-      const info = metadata.get(row.id)
+      const { fileName, fileSize, ...info } = metadata.get(row.id) ?? {}
+      const records = audioRecords.get(key) ?? []
+      records.push({
+        library: source,
+        relative,
+        fileName,
+        fileSize,
+        analysis: row.analyzePath ? cleanupRelative(root, row.analyzePath) : ''
+      })
+      audioRecords.set(key, records)
       const track: CleanupTrack = tracks.get(key) ?? {
         ...info,
         path: relative,
@@ -249,6 +285,11 @@ function combine(root: string, libraries: LibraryData[], engine: Set<string>) {
       if (engineKeys.has(key)) track.protection = 'Engine DJ'
       if (banks.has(row.id)) track.protection = 'Hot Cue Bank'
       if (seen.has(key)) track.protection = '同一套曲库中有多条记录引用此音频'
+      if (key.includes('\ufffd')) {
+        if (track.path !== relative || fileName !== path.posix.basename(relative))
+          throw new Error('曲库无法确认含特殊字符的文件名')
+        track.protection = '保留含特殊字符的原始文件名'
+      }
       if (!key.startsWith('contents/') || usbPathKey(track.path) !== usbPathKey(relative))
         track.protection = '非标准音频路径或路径不唯一'
       seen.add(key)
@@ -281,7 +322,7 @@ function combine(root: string, libraries: LibraryData[], engine: Set<string>) {
     }
   }
   for (const [key, sessions] of byTrack) tracks.get(key)!.history = [...sessions.values()].flat()
-  return { referenced, tracks, analysis, artwork, engineKeys }
+  return { referenced, tracks, analysis, artwork, engineKeys, audioRecords }
 }
 
 export async function catalogStamp(file: string) {

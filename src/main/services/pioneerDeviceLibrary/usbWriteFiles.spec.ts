@@ -24,6 +24,34 @@ afterEach(async () => {
 })
 
 describe('USB multi-file transactions', () => {
+  it('rolls back the first catalog and new audio, artwork and analysis when the second catalog fails', async () => {
+    const { root, target, staged } = await fixture()
+    const one = path.join(path.dirname(target), 'exportLibrary.db')
+    await fs.writeFile(one, 'one-before')
+    const added = [
+      'Contents/Artist/Album/song.flac',
+      'PIONEER/USBANLZ/P001/00000001/ANLZ0000.EXT',
+      'PIONEER/Artwork/00001/b1_m.jpg',
+      'PIONEER/Artwork/00001/c2.jpg',
+      'PIONEER/Artwork/00001/c2_m.jpg'
+    ].map((name) => path.join(root, name))
+    const changes = [...added, target, one].map((target) => ({ target, staged }))
+    const expected = new Map<string, string | null>(added.map((file) => [file, null]))
+    expected.set(target, await usbFileHash(target))
+    expected.set(one, await usbFileHash(one))
+    const rename = fs.rename.bind(fs)
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (to === one) throw new Error('second catalog failed')
+      return rename(from, to)
+    })
+    await expect(commitUsbFiles(root, changes, [], expected)).rejects.toThrow(
+      'second catalog failed'
+    )
+    expect(await fs.readFile(target, 'utf8')).toBe('before')
+    expect(await fs.readFile(one, 'utf8')).toBe('one-before')
+    for (const file of added)
+      await expect(fs.access(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
   it('reports a durable commit as successful when only backup cleanup fails', async () => {
     const { root, target, staged, audio } = await fixture()
     const expected = new Map([

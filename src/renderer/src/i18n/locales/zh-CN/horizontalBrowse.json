@@ -137,6 +137,8 @@
     "deleteNativeCue": "删除 {name}",
     "deleteHotCue": "删除 Hot Cue",
     "deleteMemoryCue": "删除 Memory Cue",
+    "enableActiveLoop": "启用 Active Loop，播放到起点时自动循环（每首歌仅一个）",
+    "disableActiveLoop": "关闭 Active Loop，播放到起点时不再自动循环",
     "waveformLoading": "正在加载详细波形…",
     "waveformUnavailable": "此曲目的详细波形不可用",
     "masterTempo": "主调锁定（Master Tempo）",

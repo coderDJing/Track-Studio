@@ -16,6 +16,8 @@ import {
   EXTERNAL_COLLECTION_PLAYLIST_ID
 } from '@shared/djLibraryCollection'
 import { openUsbSync } from './openUsbSync'
+import { openUsbImport } from '@renderer/utils/openUsbImport'
+import { driveImportTarget } from './groupPioneerDriveIcons'
 import { openUsbCleanup } from './usbCleanup/openUsbCleanup'
 import { openCompatibility } from './usbCompatibility/openCompatibility'
 import {
@@ -25,7 +27,11 @@ import {
   showPioneerDriveContextMenu
 } from './pioneerDriveContextMenu'
 import type { ExternalDjSourceIcon } from './useExternalDjSourceIcons'
-import type { PioneerDriveIcon, RekordboxDesktopIcon } from './useRekordboxSourceIcons'
+import type {
+  PioneerDriveIcon,
+  PioneerDriveItem,
+  RekordboxDesktopIcon
+} from './useRekordboxSourceIcons'
 import type { IMenu, IPioneerPlaylistTreeNode, ISongInfo } from '../../../../../types/globals'
 
 type WholeLibraryArtistImportBusySource = {
@@ -40,8 +46,8 @@ type UseRekordboxSourceMenuActionsParams = {
   wholeLibraryArtistImportBusy: Ref<WholeLibraryArtistImportBusySource | null>
   isImportingDesktopLibraryIcon: ComputedRef<boolean>
   isWholeLibraryArtistImporting: () => boolean
-  isImportingPioneerDriveIcon: (item: PioneerDriveIcon) => boolean
-  isEjectingPioneerDriveIcon: (item: PioneerDriveIcon) => boolean
+  isImportingPioneerDriveIcon: (item: PioneerDriveItem) => boolean
+  isEjectingPioneerDriveIcon: (item: PioneerDriveItem) => boolean
   buildWholeLibraryImportMenuItem: () => IMenu
   runWithWholeLibraryArtistImporting: <T>(
     source: WholeLibraryArtistImportBusySource,
@@ -54,7 +60,7 @@ type UseRekordboxSourceMenuActionsParams = {
   ) => Promise<{ treeNodes: IPioneerPlaylistTreeNode[]; rootPath: string }>
   importPioneerDriveWholeLibraryArtists: (item: PioneerDriveIcon) => Promise<void>
   importDesktopWholeLibraryArtists: () => Promise<void>
-  ejectPioneerDriveIcon: (item: PioneerDriveIcon) => Promise<void>
+  ejectPioneerDriveIcon: (item: PioneerDriveItem) => Promise<void>
   refreshPioneerDriveIcons: (options?: { force?: boolean }) => Promise<void>
 }
 
@@ -186,7 +192,7 @@ export function useRekordboxSourceMenuActions(params: UseRekordboxSourceMenuActi
       })
     }, 'pioneer.loadTreeFailed')
 
-  const handlePioneerDriveContextmenu = async (event: MouseEvent, item: PioneerDriveIcon) => {
+  const handlePioneerDriveContextmenu = async (event: MouseEvent, item: PioneerDriveItem) => {
     if (isEjectingPioneerDriveIcon(item)) return
     event.preventDefault()
     const result = await showPioneerDriveContextMenu(
@@ -196,6 +202,13 @@ export function useRekordboxSourceMenuActions(params: UseRekordboxSourceMenuActi
       item
     )
     if (result === 'cancel') return
+    if (result.menuName === 'library.ejectUsbDrive') return ejectPioneerDriveIcon(item)
+    if (result.menuName === 'tracks.importTracks') {
+      const target = driveImportTarget(item)
+      if (target) await openUsbImport(target)
+      return
+    }
+    if (item.libraryType === 'blank') return
     if (result.menuName === 'pioneerUsb.manage') return openUsbSync(item, refreshPioneerDriveIcons)
     if (result.menuName === 'usbCleanup.title')
       return openUsbCleanup(item, refreshPioneerDriveIcons)
@@ -222,9 +235,6 @@ export function useRekordboxSourceMenuActions(params: UseRekordboxSourceMenuActi
     }
     if (result.menuName === 'pioneerUsb.clearFrkbAnalysis')
       return clearPioneerDriveFrkbAnalysis(item)
-    if (result.menuName === 'library.ejectUsbDrive') {
-      await ejectPioneerDriveIcon(item)
-    }
   }
 
   const isImportingExternalLibraryIcon = (icon: ExternalDjSourceIcon) =>

@@ -289,8 +289,8 @@ export async function loadPioneerPlaylistTreeByDrivePath(
   let loaded: PioneerPlaylistTreeLoadResult
   let history: PioneerHistorySession[]
   if (libraryType === 'oneLibrary') {
-    loaded = readOneLibraryPlaylistTree(databasePath)
-    history = readOneLibraryHistory(databasePath)
+    loaded = await readOneLibraryPlaylistTree(databasePath)
+    history = await readOneLibraryHistory(databasePath)
   } else {
     const result = await readPioneerPlaylistTreeInWorker<RustPioneerPlaylistTreeDump>(databasePath)
     if (result?.error) {
@@ -590,8 +590,8 @@ export async function loadPioneerPlaylistTracksByDrivePath(
     try {
       loaded =
         historyId === null
-          ? readOneLibraryPlaylistTracks(databasePath, safePlaylistId, false, options)
-          : readOneLibraryPlaylistTracks(databasePath, historyId, true)
+          ? await readOneLibraryPlaylistTracks(databasePath, safePlaylistId, false, options)
+          : await readOneLibraryPlaylistTracks(databasePath, historyId, true)
     } catch (error) {
       // Label only failures from the USB database, never errors from the local overlay.
       if (
@@ -698,7 +698,7 @@ export async function loadPioneerPlaylistTracksByDrivePath(
       (await canUseSynchronizedCompanion(rootPath))
     ) {
       try {
-        const oneLibrary = readOneLibraryPlaylistTracks(
+        const oneLibrary = await readOneLibraryPlaylistTracks(
           probe.oneLibraryDbPath,
           safePlaylistId,
           false,

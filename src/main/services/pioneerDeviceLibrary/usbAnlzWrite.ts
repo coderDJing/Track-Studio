@@ -3,7 +3,11 @@ import {
   type PioneerUsbCue,
   type PioneerUsbLibraryType
 } from '../../../shared/pioneerUsbWrite'
-import { pioneerUsbHotCueDisplayColor } from '../../../shared/pioneerUsbCueColors'
+import {
+  isPioneerUsbDefaultHotColor,
+  pioneerUsbCueColorIndex,
+  pioneerUsbHotCueDisplayColor
+} from '../../../shared/pioneerUsbCueColors'
 import { isValidPioneerUsbLoopBeatPair } from '../../../shared/pioneerUsbLoopBeats'
 import { validateUsbAnlzPhraseForGridShift } from './usbAnlzPhrase'
 import type { UsbFlacCueLocator } from './usbFlacCueLocator'
@@ -384,9 +388,11 @@ const encodeCue = (
     oldSuffix && oldSuffix.length >= 4 ? `#${oldSuffix.subarray(1, 4).toString('hex')}` : undefined
   )
   const colorChanged =
-    cue.color !== undefined && (!template || cue.color.toLowerCase() !== oldColor)
-  const indexChanged =
-    cue.colorIndex !== undefined && (!template || cue.colorIndex !== oldColorIndex)
+    hot &&
+    cue.color !== undefined &&
+    (template ? cue.color.toLowerCase() !== oldColor : !isPioneerUsbDefaultHotColor(cue))
+  const colorIndex = hot && !colorChanged ? cue.colorIndex : pioneerUsbCueColorIndex(cue, hot)
+  const indexChanged = colorIndex !== undefined && (!template || colorIndex !== oldColorIndex)
   const needsColor = hot && (indexChanged || colorChanged)
   // Older native PCP2 memory entries may stop at byte 40 or 44. Keep their
   // compact form until an actual new comment/RGB field requires the modern suffix.
@@ -435,7 +441,7 @@ const encodeCue = (
   if (!template) entry.writeUInt16BE(1000, 18)
   entry.writeUInt32BE(cueTime(cue.sec), 20)
   entry.writeUInt32BE(isLoop ? cueTime(cue.loopEndSec!) : 0xffffffff, 24)
-  if (!hot && cue.colorIndex !== undefined) entry[28] = cue.colorIndex
+  if (!hot && colorIndex !== undefined) entry[28] = colorIndex
   if (!template) entry[29] = 1
   // The paired BE u16 fields record quantized beats (native eight-beat loop:
   // 8/1). Preserve existing values when endpoints are unchanged, otherwise
@@ -454,7 +460,7 @@ const encodeCue = (
     comment.copy(entry, 44)
     const colorOffset = 44 + comment.length
     suffix.copy(entry, colorOffset)
-    if (hot && indexChanged) entry[colorOffset] = cue.colorIndex!
+    if (hot && indexChanged) entry[colorOffset] = colorIndex
     if (hot && colorChanged) Buffer.from(cue.color!.slice(1), 'hex').copy(entry, colorOffset + 1)
   }
   return entry

@@ -16,7 +16,11 @@ export const tr = (key: string, values?: Record<string, unknown>) =>
   t('usbCompatibility.' + key, values)
 type Preset = { name: string; devices: DeviceSelection[] }
 const storage = 'trackStudio.usbCompatibility.presets.v1'
-function readPresets(): Preset[] {
+let lastAssessedDevices: DeviceSelection[] = []
+export function recentUsbDeviceSelection() {
+  return lastAssessedDevices.map((d) => ({ ...d }))
+}
+export function readPresets(): Preset[] {
   try {
     const all: Preset[] = JSON.parse(localStorage.getItem(storage) ?? '[]')
     return all.filter(
@@ -137,7 +141,9 @@ export function useCompatibility(source: CatalogSource) {
       const language = i18n.global.locale.value === 'zh-CN' ? 'zh' : 'en'
       void evaluate(report.value, snapshot, language, abort.signal)
         .then((value) => {
-          if (!abort.signal.aborted) assessment.value = value
+          if (abort.signal.aborted) return
+          lastAssessedDevices = snapshot
+          assessment.value = value
         })
         .catch((err) => {
           if (!abort.signal.aborted) error.value = String(err)

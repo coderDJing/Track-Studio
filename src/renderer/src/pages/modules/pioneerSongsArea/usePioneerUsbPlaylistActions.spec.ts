@@ -83,7 +83,10 @@ describe('USB actions through the existing playlist interactions', () => {
       expect.any(String)
     )
     expect(state.refresh).toHaveBeenCalledOnce()
-    expect(state.refresh).toHaveBeenCalledWith({ reuseRuntime: true })
+    expect(state.refresh).toHaveBeenCalledWith({
+      reuseRuntime: true,
+      previousRowKeysInNewOrder: ['usb:11:2', 'usb:11:3', 'usb:11:1']
+    })
     expect(invoke.mock.calls.some((call) => call[0] === 'pioneer-device-library:load-tree')).toBe(
       false
     )
@@ -98,6 +101,10 @@ describe('USB actions through the existing playlist interactions', () => {
   it('removes only playlist membership for the existing remove action', async () => {
     const state = fixture()
     await state.removeUsbTracks([state.songs[0]])
+    expect(state.refresh).toHaveBeenCalledWith({
+      reuseRuntime: true,
+      previousRowKeysInNewOrder: ['usb:11:2', 'usb:11:3']
+    })
     expect(write).toHaveBeenCalledWith(
       expect.objectContaining({
         operation: {

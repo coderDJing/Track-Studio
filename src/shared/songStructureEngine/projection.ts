@@ -6,7 +6,7 @@ import type { StructureMood } from './rhythmicStyle'
 import { productSectionKind, sectionLabel, type ProductSectionKind } from './sectionNames'
 
 export const structureFormatVersion = 3
-export const structureAlgorithmVersion = 33
+export const structureAlgorithmVersion = 34
 
 export interface StructureInputIdentity {
   fileSize: number
@@ -59,14 +59,14 @@ export type StructureAttempt =
   | {
       status: 'omitted'
       formatVersion: 3
-      algorithmVersion: 33
+      algorithmVersion: typeof structureAlgorithmVersion
       input: StructureInputIdentity
       reason: string
     }
   | {
       status: 'failed'
       formatVersion: 3
-      algorithmVersion: 33
+      algorithmVersion: typeof structureAlgorithmVersion
       input: StructureInputIdentity
       reason: string
     }
@@ -86,7 +86,7 @@ export function projectStructure(
   const playback = (beat: number) => {
     const i = beat - 1
     const audio = i <= last ? beats[i] : beats[last] + (i - last) * tail
-    return millis(Math.min(audioDuration, audio) + grid.playbackOffsetSec)
+    return millis(Math.max(0, Math.min(audioDuration, audio) + grid.playbackOffsetSec))
   }
   const downbeat = (beat: number) => Math.max(0, Math.ceil((beat - grid.firstDownbeatPosition) / 4))
   let previous = 0

@@ -20,7 +20,10 @@ import { requiresPioneerUsbDeleteConfirmation } from '../../../shared/pioneerUsb
 import { isPioneerUsbWriteRoot } from './deviceDetection'
 import { isWindowsProcessRunning, probeWindowsUsbWriteRoot } from './windowsUsbWriteProbe'
 import { UsbPdbEditor, pruneUsbPdbExtTracks } from './usbPdbEditor'
+import { UsbPdbContainer } from './usbPdbContainer'
+import { planUsbArtworkRemoval } from './usbArtworkPaths'
 import {
+  readUsbOneLibraryArtworkPaths,
   readUsbOneLibraryKeys,
   readUsbOneLibrarySnapshot,
   mutateUsbOneLibraryCopy
@@ -377,18 +380,14 @@ const deleteCandidates = async (
         analyzed.forEach((file) => preserved.add(file))
       else analyzed.forEach((file) => files.add(file))
     }
-    if (track.artworkPath) {
-      const artwork = resolveUsbFile(root, track.artworkPath)
-      if (
-        retained.some(
-          (item) =>
-            item.artworkPath && usbPathKey(item.artworkPath) === usbPathKey(track.artworkPath)
-        ) ||
-        protectedArtwork.some((item) => usbPathKey(item) === usbPathKey(track.artworkPath))
-      )
-        preserved.add(artwork)
-      else files.add(artwork)
-    }
+  }
+  if (removed.some((track) => track.artworkPath)) {
+    const artwork = planUsbArtworkRemoval(
+      removed.map((track) => track.artworkPath),
+      [...protectedArtwork, ...retained.flatMap((t) => [t.artworkPath, t.filePath, t.analyzePath])]
+    )
+    for (const name of artwork.protectedPaths) preserved.add(resolveUsbFile(root, name))
+    for (const name of artwork.deletable) files.add(resolveUsbFile(root, name))
   }
   if (removed.length && (await remember(engineDatabasePath(root)))) {
     for (const name of ['m.db', 'hm.db', 'sm.db', 'stm.db'] as const) {
@@ -624,18 +623,32 @@ export const prepareUsbWriteFiles = async (
       await fs.writeFile(staged, bytes)
       if ((await usbFileHash(staged)) !== before) replacements.push({ target, staged })
     }
-    if (pdb && mutations.deviceLibrary) {
-      pdb.apply(mutations.deviceLibrary)
-      await addReplacement(pdbPath, pdb.toBuffer())
+    let editedDevice = pdb
+    if (pdb && pdbBytes && mutations.deviceLibrary) {
+      const mutation = mutations.deviceLibrary
+      const edit = (input: Buffer) => {
+        const writer = input === pdbBytes ? pdb : new UsbPdbEditor(input)
+        writer.apply(mutation)
+        editedDevice = writer
+        return writer.toBuffer()
+      }
+      const tracksChanged =
+        mutation.deleteTrackIds.length ||
+        mutation.attributeUpdates.length ||
+        mutation.commentUpdates.length ||
+        mutation.cueUpdates.length ||
+        mutation.gridUpdates.length ||
+        mutation.keyUpdates.length
+      const edited = tracksChanged ? UsbPdbContainer.editTracks(pdbBytes, edit) : edit(pdbBytes)
+      await addReplacement(pdbPath, UsbPdbContainer.preparePublication(edited, pdbBytes))
       if (mutations.deviceLibrary.deleteTrackIds.length && expected.get(extPath)) {
-        await addReplacement(
-          extPath,
-          pruneUsbPdbExtTracks(
-            await fs.readFile(extPath),
-            mutations.deviceLibrary.deleteTrackIds,
-            cleanupPaths ? snapshots.deviceLibrary?.tracks.map((track) => track.id) : undefined
-          )
+        const extension = await fs.readFile(extPath)
+        const updated = pruneUsbPdbExtTracks(
+          extension,
+          mutations.deviceLibrary.deleteTrackIds,
+          snapshots.deviceLibrary?.tracks.map((track) => track.id)
         )
+        await addReplacement(extPath, UsbPdbContainer.preparePublication(updated, extension))
       }
     }
     if (mutations.oneLibrary) {
@@ -734,17 +747,19 @@ export const prepareUsbWriteFiles = async (
         }
       }
     }
+    let artworkPaths: string[] = []
+    if (!cleanupPaths && removed.some((track) => track.artworkPath)) {
+      // Use both post-edit dictionaries, including an untouched library and
+      // rows retained for folders, albums or another size of the same image.
+      if (editedDevice) artworkPaths = editedDevice.readArtworkPaths()
+      if (snapshots.oneLibrary)
+        artworkPaths = artworkPaths.concat(readUsbOneLibraryArtworkPaths(stagedOneLibrary))
+    }
     // Space cleanup deletes only explicitly selected files, after publishing
     // both catalogs. Never stage, copy or fingerprint the audio here.
     const deletion = cleanupPaths
       ? { files: [] as string[], preserved: 0 }
-      : await deleteCandidates(
-          root,
-          removed,
-          retained,
-          Object.values(snapshots).flatMap((snapshot) => snapshot?.protectedArtworkPaths || []),
-          remember
-        )
+      : await deleteCandidates(root, removed, retained, artworkPaths, remember)
     const deletions = [...deletion.files, ...(await finalize(replacements))]
     return await finish(replacements, deletions, {
       libraries: Object.keys(active) as PioneerUsbLibraryType[],

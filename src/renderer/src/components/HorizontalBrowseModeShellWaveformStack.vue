@@ -132,6 +132,20 @@ const handleCuePanelHotCueDelete = async (payload: { deck: DeckKey; slot: number
   await model.handleDeckHotCueDelete(payload.deck, payload.slot)
 }
 
+const handleCuePanelActiveLoop = async (payload: {
+  deck: DeckKey
+  sec: number
+  loopEndSec: number
+  activeLoop: boolean
+}) => {
+  const { deck, sec, loopEndSec, activeLoop } = payload
+  if (useLocalEditor.value && deck === 'top') {
+    if (!shift.active) model.audioEdit.setActiveLoop(sec, loopEndSec, activeLoop)
+    return
+  }
+  await model.handleDeckActiveLoop(deck, sec, loopEndSec, activeLoop)
+}
+
 const handleCuePanelMemoryCueDelete = async (payload: {
   deck: DeckKey
   sec: number
@@ -684,17 +698,21 @@ onUnmounted(() => {
       "
       :bottom-memory-cues="bottomDisplayMemoryCues"
       :top-memory-cue-editable="
-        useLocalEditor
+        !previews.top.result &&
+        (useLocalEditor
           ? model.audioEdit.writable.value && !shift.active
-          : !model.audioEdit.saving.value && canEditSongCues(model.topDeckSong.value)
+          : !model.audioEdit.saving.value && canEditSongCues(model.topDeckSong.value))
       "
-      :bottom-memory-cue-editable="canEditSongCues(model.bottomDeckSong.value)"
+      :bottom-memory-cue-editable="
+        !previews.bottom.result && canEditSongCues(model.bottomDeckSong.value)
+      "
       :top-has-loop="Boolean(topDisplayLoopRange)"
       :bottom-has-loop="Boolean(model.resolveDeckLoopRange('bottom'))"
       @engine-cue-update="void model.handleDeckMemoryCueCreate($event.deck, $event.engineCue)"
       @hotcue-press="void handleCuePanelHotCuePress($event)"
       @hotcue-delete="void handleCuePanelHotCueDelete($event)"
       @memorycue-press="void handleCuePanelMemoryCuePress($event)"
+      @memorycue-active="void handleCuePanelActiveLoop($event)"
       @memorycue-delete="void handleCuePanelMemoryCueDelete($event)"
     >
       <template v-if="shift.available" #top-actions>

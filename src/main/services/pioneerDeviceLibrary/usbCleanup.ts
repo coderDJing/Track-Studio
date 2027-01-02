@@ -41,6 +41,7 @@ export type CleanupState = {
   proofs: DiskScan['proofs']
   referenced: DiskScan['referenced']
   stamps: DiskScan['stamps']
+  media: DiskScan['media']
 }
 const changed = 'U 盘内容已变化，请重新扫描'
 const aborted = '扫描未完成，无法执行清理'
@@ -110,6 +111,7 @@ export async function inspectCleanup(
     proofs: scan.proofs,
     referenced: scan.referenced,
     stamps: scan.stamps,
+    media: scan.media,
     report: { items, complete, totalBytes: scan.totalBytes, freeBytes: scan.freeBytes }
   }
 }

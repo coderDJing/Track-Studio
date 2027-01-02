@@ -125,6 +125,7 @@ const actions = {
   'tracks.reanalyzePlaylist': 'scan',
   'tracks.analyzeMissingTracks': 'scan',
   'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks': 'playlist',
+  'usbImport.menu': 'export',
   'rekordboxDesktop.menuCreatePlaylistFromPlaylist': 'playlist',
   'rekordboxXmlExport.menuExportSelectedTracks': 'code',
   'rekordboxXmlExport.menuExportPlaylist': 'code',

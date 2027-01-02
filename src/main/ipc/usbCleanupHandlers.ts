@@ -40,6 +40,7 @@ import {
 } from '../services/pioneerDeviceLibrary/usbCleanupPlaylist'
 import { readCleanupWaveform } from '../services/pioneerDeviceLibrary/usbCleanupWaveform'
 import { UsbArtworkRepair } from '../services/pioneerDeviceLibrary/usbCleanupArtwork'
+import { UsbMediaRepair } from '../services/pioneerDeviceLibrary/usbMediaRepair'
 
 type Session = {
   request: UsbCleanupRequest
@@ -50,6 +51,8 @@ type Session = {
   visible: Map<string, UsbCleanupItem>
   state?: CleanupState
   artwork?: UsbArtworkRepair
+  media?: UsbMediaRepair
+  checkingMedia?: boolean
   plan?: { ids: string[]; token: string; expires: number }
   busy: boolean
   progress: (p: Omit<UsbCleanupProgress, 'runId'>) => void
@@ -69,6 +72,7 @@ function session(sender: WebContents, request: { runId: string }, ready = true) 
   if (
     !run ||
     run.busy ||
+    run.checkingMedia ||
     run.request.runId !== request?.runId ||
     (ready && !run.state?.report.complete)
   )
@@ -203,6 +207,52 @@ export function registerUsbCleanupHandlers() {
           await checkVolume(run)
           return data
         })
+      })
+  )
+  ipcMain.handle(
+    'pioneer-device-library:cleanup-media-preview',
+    ({ sender }, req: { runId: string }) =>
+      result(async () => {
+        const run = session(sender, req)
+        run.checkingMedia = true
+        run.media = undefined
+        try {
+          await checkVolume(run)
+          const repair = new UsbMediaRepair(run.state!)
+          const preview = await withPioneerUsbRead(run.root, () =>
+            repair.preview(run.cancel.signal, run.progress)
+          )
+          await checkVolume(run)
+          if (preview.token) run.media = repair
+          return preview
+        } finally {
+          run.checkingMedia = false
+        }
+      })
+  )
+  ipcMain.handle(
+    'pioneer-device-library:cleanup-media-apply',
+    ({ sender }, req: { runId: string; token: string }) =>
+      result(async () => {
+        const run = session(sender, req)
+        const repair = run.media
+        if (!repair || typeof req.token !== 'string' || !req.token) throw new Error(unavailable)
+        run.media = undefined
+        return modify(run, (state, guard) =>
+          repair.apply(
+            req.token,
+            run.cancel.signal,
+            async () => {
+              await guard()
+              const drive = await assertUsbRoot(run.root, false)
+              if (drive.deviceIdentity !== run.identity || path.relative(drive.root, run.root))
+                throw new Error(unavailable)
+              if ([...state.hashes].some(([p, hash]) => hash && /^Engine Library[\\/]/i.test(p)))
+                await assertEditorClosed(true)
+            },
+            run.progress
+          )
+        )
       })
   )
   ipcMain.handle(

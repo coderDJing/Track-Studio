@@ -2,6 +2,8 @@ import { orderedUsbEntries, resolveUsbRemoval, usbMemberPermutation } from './us
 import type { UsbLibraryMutation, UsbLibrarySnapshot } from './usbWriteModel'
 import {
   assertUsbOneLibraryStagedCopy,
+  checkpointUsbOneLibraryWal,
+  enableUsbOneLibraryWal,
   openUsbOneLibraryDatabase,
   quoteUsbSqlIdentifier,
   requireUsbOneLibraryColumns,
@@ -219,6 +221,17 @@ export function readUsbOneLibrarySnapshot(databasePath: string): UsbLibrarySnaps
   }
 }
 
+// Include unreferenced image rows left by an older import. Deleting a file
+// still listed in the other dictionary would create a dangling image.
+export function readUsbOneLibraryArtworkPaths(databasePath: string): string[] {
+  const db = openUsbOneLibraryDatabase(databasePath, true)
+  try {
+    return usbOneLibraryRows(db, 'SELECT path FROM image').map((row) => String(row.path ?? ''))
+  } finally {
+    db.close()
+  }
+}
+
 function uniqueIds(ids: number[], label: string): number[] {
   ids.forEach((id) => integer(id, label))
   if (new Set(ids).size !== ids.length) throw new Error(`${label} 存在重复 ID`)
@@ -241,7 +254,12 @@ function orderedMembers(db: UsbOneLibraryDatabase, playlistId: number) {
   )
 }
 
-function setMemberOrder(db: UsbOneLibraryDatabase, playlistId: number, ids?: number[]): void {
+function setMemberOrder(
+  db: UsbOneLibraryDatabase,
+  playlistId: number,
+  ids?: number[],
+  positional = false
+): void {
   const rows = orderedMembers(db, playlistId)
   const current = rows.map((row) => row.trackId)
   const order = usbMemberPermutation(
@@ -249,7 +267,22 @@ function setMemberOrder(db: UsbOneLibraryDatabase, playlistId: number, ids?: num
     ids ?? current,
     '排序必须包含目标歌单的全部成员，不能增加或丢失曲目'
   )
-  if (order.every((index, i) => rows[index].entryIndex === i + 1)) return
+  const dense = rows.every((row, i) => row.entryIndex === i + 1)
+  if (dense && order.every((index, i) => index === i)) return
+  // The three-column export stores one row per position. Reordering substitutes
+  // the track at that position, preserving rowids even across interleaved lists.
+  if (ids && positional && dense) {
+    const change = db.prepare(
+      'UPDATE playlist_content SET content_id = ? WHERE playlist_id = ? AND sequenceNo = ? AND content_id = ?'
+    )
+    for (const [index, id] of ids.entries()) {
+      if (id === current[index]) continue
+      if (change.run(id, playlistId, index + 1, current[index]).changes !== 1)
+        throw new Error('歌单成员位置已变化')
+    }
+    return
+  }
+  // A schema with per-occurrence metadata must move that metadata with the song.
   // First evacuate all positions to keep the UNIQUE constraint valid throughout.
   const base = (rows.at(-1)?.entryIndex ?? 0) + rows.length + 1
   if (!Number.isSafeInteger(base + rows.length)) throw new Error('歌单顺序序号溢出')
@@ -364,6 +397,7 @@ export function mutateUsbOneLibraryCopy(
     validateUsbOneLibraryIntegrity(db)
     const schema = usbOneLibrarySchema(db)
     const snapshot = readSnapshot(db)
+    if (!changesLibrary && !mutation.cueUpdates.length && !mutation.gridUpdates.length) return
     // 在删除之前锁定保存方式；已识别 Bank List SQL 标点独立于普通歌曲 ANLZ 标点。
     const bankCueIds = readUsbOneLibraryBankCueIds(db, schema)
     const anlzOnlyAnalysis = isUsbOneLibraryAnlzCueProfile(db, schema, bankCueIds)
@@ -422,16 +456,12 @@ export function mutateUsbOneLibraryCopy(
       requireUsbOneLibraryColumns(schema, 'content', ['hasModified', 'cueUpdateCount'])
     if (mutation.gridUpdates.length && !anlzOnlyAnalysis)
       requireUsbOneLibraryColumns(schema, 'content', ['hasModified', 'analysisDataUpdateCount'])
+    // An ANLZ-only cue profile still stores ordinary track attributes in SQL.
+    // Use the same predicate that decides whether the connection is writable.
     const onlyAnlzChanges =
       anlzOnlyAnalysis &&
-      !mutation.gridUpdates.some((change) => change.bpm100 !== undefined) &&
-      !mutation.keyUpdates.length &&
-      !mutation.commentUpdates.length &&
-      !mutation.removals.length &&
-      !mutation.additions.length &&
-      !mutation.reorders.length &&
-      !mutation.deleteTrackIds.length &&
-      !mutation.deletePlaylistIds.length
+      !changesLibrary &&
+      !mutation.gridUpdates.some((change) => change.bpm100 !== undefined)
     if (onlyAnlzChanges) {
       // 已观测的空 SQL Cue profile 直接编辑标点或网格只改变 ANLZ。
       // 保持只读连接，避免 BEGIN IMMEDIATE 或 journal_mode 切换改写加密数据库文件。
@@ -452,11 +482,6 @@ export function mutateUsbOneLibraryCopy(
       const writableDb = openUsbOneLibraryDatabase(databasePath, false)
       db.close()
       db = writableDb
-    }
-    // 仅暂存副本改成单文件 rollback journal。原盘的 WAL 模式与 sidecar 不受影响，
-    // SQLCipher profile 也不变；拒绝未合并 WAL 的校验已在打开前完成。
-    if (db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete') {
-      throw new Error('无法将 OneLibrary 暂存副本转换为独立数据库文件')
     }
     db.transaction(() => {
       const changedPlaylists = new Set<number>()
@@ -498,7 +523,15 @@ export function mutateUsbOneLibraryCopy(
         additions.forEach((id) => add.run(change.playlistId, id, ++sequence))
         changedPlaylists.add(change.playlistId)
       }
-      for (const change of mutation.reorders) setMemberOrder(db, change.playlistId, change.trackIds)
+      if (mutation.reorders.length) {
+        const columns = schema.get('playlist_content')!
+        const positional =
+          columns.length === baseColumns.playlist_content.length &&
+          columns.every((col) => !col.pk) &&
+          usbOneLibraryRows(db, "PRAGMA index_list('playlist_content')").every((idx) => !idx.unique)
+        for (const change of mutation.reorders)
+          setMemberOrder(db, change.playlistId, change.trackIds, positional)
+      }
       const removePlaylistEntries = db.prepare('DELETE FROM playlist_content WHERE playlist_id = ?')
       const removePlaylist = db.prepare('DELETE FROM playlist WHERE playlist_id = ?')
       const remaining = new Set(deletedPlaylists)
@@ -514,6 +547,20 @@ export function mutateUsbOneLibraryCopy(
         }
       }
       const deletedTracks = new Set(mutation.deleteTrackIds)
+      if (deletedPlaylists.size) {
+        const parents = new Set(
+          snapshot.playlists.filter((r) => deletedPlaylists.has(r.id)).map((r) => r.parentId)
+        )
+        const shift = db.prepare(
+          'UPDATE playlist SET sequenceNo = ? WHERE playlist_id = ? AND sequenceNo <> ?'
+        )
+        // Folders use zero-based sibling positions. Song positions start at one.
+        for (const parent of parents) {
+          snapshot.playlists
+            .filter((r) => r.parentId === parent && !deletedPlaylists.has(r.id))
+            .forEach((row, position) => shift.run(position, row.id, position))
+        }
+      }
       snapshot.entries
         .filter(
           (entry) => deletedTracks.has(entry.trackId) && !deletedPlaylists.has(entry.playlistId)
@@ -738,8 +785,10 @@ export function mutateUsbOneLibraryCopy(
       readSnapshot(db)
       validateUsbOneLibraryIntegrity(db)
     }).immediate()
-    // 暂存副本必须独立包含所有写入，不能留下待提交 WAL 文件。
-    if (db.pragma('journal_mode', { simple: true }) === 'wal') db.pragma('wal_checkpoint(TRUNCATE)')
+    // 旧 DELETE 库只有在实际提交改动后才切换，校验拒绝或重复编辑不能改动文件头。
+    if (db.prepare('SELECT total_changes() AS changes').get()?.changes === 0) return
+    enableUsbOneLibraryWal(db)
+    checkpointUsbOneLibraryWal(db)
   } finally {
     db.close()
   }

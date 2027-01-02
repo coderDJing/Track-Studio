@@ -590,6 +590,7 @@ impl HorizontalBrowseTransportEngine {
       self.synced_grid_bpms = None;
       self.remember_played_deck(deck);
     }
+    self.update_active_memory_loop(deck, file_changed, &payload);
     let was_master_tempo_active =
       horizontal_browse_transport_audio::should_use_master_tempo(self.deck(deck));
 
@@ -815,6 +816,7 @@ impl HorizontalBrowseTransportEngine {
     {
       let target = self.deck_mut(deck);
       target.loop_pending_entry = false;
+      target.skip_memory_entry_frame = false;
       target.current_sec = if !current_sec.is_finite() {
         0.0
       } else if target.duration_sec.is_finite() && target.duration_sec > 0.0 {

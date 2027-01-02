@@ -10,6 +10,7 @@ export const hasPioneerUsbCueMillisecondPrecision = (sec: number): boolean =>
 /** Slots follow FRKB's zero-based A–H numbering. All times are seconds. */
 export type PioneerUsbCue = {
   engineCue?: EngineMemoryCueAddress
+  source?: string
   slot?: number
   sec: number
   loopEndSec?: number

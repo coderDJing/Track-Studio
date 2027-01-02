@@ -4,6 +4,8 @@ import { h, markRaw, reactive, ref } from 'vue'
 import { HostNode, renderer, nodes, text, flush } from '../../../../../../../tests/vueHost'
 import type {
   UsbArtworkApplied,
+  UsbMediaRepairPreview,
+  UsbMediaRepairApplied,
   UsbArtworkPreview,
   UsbCleanupResponse,
   UsbCleanupItem,
@@ -111,16 +113,19 @@ describe('USB cleanup selection', () => {
 })
 
 type ArtworkReply = UsbCleanupResponse<UsbArtworkPreview | UsbArtworkApplied | null>
+type MediaReply = UsbCleanupResponse<UsbMediaRepairPreview | UsbMediaRepairApplied>
 const mount = async (
   theme: string,
   scan: () => Promise<UsbCleanupReport>,
-  artwork?: (channel: string) => Promise<ArtworkReply>
+  artwork?: (channel: string) => Promise<ArtworkReply>,
+  media?: (channel: string) => Promise<MediaReply>
 ) => {
   let progress: (event: unknown, update: UsbCleanupProgress) => void = () => {}
   const unsubscribe = vi.fn()
   const invoke = vi.fn(async (name: string, _data: unknown) => {
     if (name === channel('scan')) return { ok: true, result: await scan() }
     if (name.startsWith(channel('artwork-')) && artwork) return artwork(name)
+    if (name.startsWith(channel('media-')) && media) return media(name)
     if (name === channel('prepare'))
       return {
         ok: true,
@@ -202,6 +207,76 @@ it.each(['theme-dark', 'theme-light'])(
     }
   }
 )
+
+it.each(['theme-light', 'theme-dark'])(
+  'previews automatic repairs, visualizes spaces and refreshes after a single token write in %s',
+  async (theme) => {
+    const from = 'Contents/Artist/Album/Song.mp3',
+      to = 'Contents/Artist/Album/ Song.mp3'
+    const issue: UsbCleanupItem = { ...items[4], issue: 'missingAudio', path: to }
+    let scans = 0
+    const preview: UsbMediaRepairPreview = {
+      token: 'repair-once',
+      renames: [{ from, to }],
+      artwork: [{ path: 'PIONEER/Artwork/00001/c1.jpg', source: 'embedded' }],
+      skipped: [{ path: 'Contents/Mix.mp3', reason: 'ambiguous' }]
+    }
+    const { root, app, click, invoke, button, runId } = await mount(
+      theme,
+      async () => ({ ...report, items: ++scans === 1 ? [issue] : [] }),
+      undefined,
+      async (name) => ({
+        ok: true,
+        result: name === channel('media-preview') ? preview : { renamed: 1, created: 1 }
+      })
+    )
+    try {
+      await click(button('media.open'))
+      expect(invoke).toHaveBeenCalledWith(channel('media-preview'), { runId })
+      expect(text(root)).toContain('usbCleanup.media.summary 1 1 1')
+      expect(text(root)).toContain('usbCleanup.media.spaceSong.mp3')
+      expect(text(root)).toContain('usbCleanup.media.reason.ambiguous')
+      expect(text(root)).toContain('usbCleanup.media.embedded')
+      await click(button('back'))
+      expect(invoke).not.toHaveBeenCalledWith(channel('media-apply'), expect.anything())
+      await click(button('media.open'))
+      await click(button('media.apply'))
+      expect(invoke).toHaveBeenCalledWith(channel('media-apply'), { runId, token: 'repair-once' })
+      expect(text(root)).toContain('usbCleanup.media.done 1 1 1')
+      expect(scans).toBe(2)
+      expect(button('media.open')).toBeUndefined()
+      expect(emit).toHaveBeenCalledWith('pioneerUsb/changed', { rootPath: drive.path })
+    } finally {
+      app.unmount()
+    }
+  }
+)
+
+it('keeps ambiguous repairs read-only and never offers an apply button', async () => {
+  const missing: UsbCleanupItem = { ...items[4], issue: 'missingAudio' }
+  const { root, app, click, button } = await mount(
+    'theme-dark',
+    async () => ({ ...report, items: [missing] }),
+    undefined,
+    async () => ({
+      ok: true,
+      result: {
+        token: '',
+        renames: [],
+        artwork: [],
+        skipped: [{ path: 'test', reason: 'catalog' }]
+      }
+    })
+  )
+  try {
+    await click(button('media.open'))
+    expect(text(root)).toContain('usbCleanup.media.none')
+    expect(button('media.apply')).toBeUndefined()
+    await click(button('back'))
+  } finally {
+    app.unmount()
+  }
+})
 
 it.each(['theme-light', 'theme-dark'])(
   'shows the linked titles, problem and path together on read-only issues in %s',

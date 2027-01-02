@@ -30,7 +30,10 @@ const externalPlaylistKinds = {
 type PlaylistAction =
   keyof typeof externalPlaylistKinds | 'rekordboxDesktop.menuCreatePlaylistFromSelectedTracks'
 type ExportAction =
-  PlaylistAction | 'tracks.exportTracks' | 'rekordboxXmlExport.menuExportSelectedTracks'
+  | PlaylistAction
+  | 'tracks.exportTracks'
+  | 'usbImport.menu'
+  | 'rekordboxXmlExport.menuExportSelectedTracks'
 
 interface ExportContext {
   songsAreaState: ISongsAreaPaneRuntimeState
@@ -331,6 +334,14 @@ export async function handleSongExportMenuAction(menuName: ExportAction, ctx: Ex
   switch (menuName) {
     case 'tracks.exportTracks':
       return exportToDirectory(ctx)
+    case 'usbImport.menu': {
+      const filePaths = ctx.resolveSelectedSongs().map((song) => song.filePath)
+      if (filePaths.length) {
+        const { openUsbImport } = await import('@renderer/utils/openUsbImport')
+        await openUsbImport({ filePaths })
+      }
+      return null
+    }
     case 'rekordboxXmlExport.menuExportSelectedTracks':
       return exportToXml(ctx)
     default:

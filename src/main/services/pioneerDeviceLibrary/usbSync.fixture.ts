@@ -11,6 +11,7 @@ import { baseName, oneName, pdbName, extName } from './usbCatalogFiles'
 import { withUsbProgress } from './usbProgress'
 import { inspectUsbSync } from './usbSyncDisk'
 import { openUsbOneLibraryDatabase } from './usbOneLibraryConnection'
+import { copyPublishedOneLibrary } from './usbOneLibraryFixtureSupport'
 import { prepareUsbWriteFiles } from './usbWrite'
 import { configureUsbRecovery, usbRecovery } from './usbLocalRecovery'
 import { usbFileHash, resolveUsbFile } from './usbWriteFiles'
@@ -24,6 +25,7 @@ async function run() {
     usbUuid = randomUUID()
   const database = path.join(root, 'PIONEER', 'rekordbox')
   const file = (name: string) => path.join(database, name)
+  const readPublished = (name: string) => readSqlCatalog(copyPublishedOneLibrary(file(name), dir))
   const catalog = testUsbCatalog(),
     grid = testUsbGridFiles()
   catalog.property[0].deviceName = 'Coder'
@@ -132,7 +134,7 @@ async function run() {
       'Coder'
     )
     for (const name of [oneName, baseName]) {
-      const saved = readSqlCatalog(file(name))
+      const saved = readPublished(name)
       assert.equal(saved.property[0].deviceName, '演出盘')
       assert.equal(saved.property[0].backGroundColorType, 2)
       assert.equal(saved.property[0].appVersion, '70301')
@@ -211,7 +213,7 @@ async function run() {
     await store.commit(write)
     assert.equal((await inspect()).state, 'unified')
     for (const name of [oneName, baseName]) {
-      const saved = readSqlCatalog(file(name))
+      const saved = readPublished(name)
       assert.ok(saved.playlist.some((row) => row.name === 'WAL Set'))
       assert.ok(saved.history.some((row) => row.name === 'WAL History'))
     }
@@ -238,7 +240,7 @@ async function run() {
     }
     assert.equal((await inspect()).state, 'single')
     await manage('complete')
-    assert.equal(readSqlCatalog(file(oneName)).property[0].deviceName, 'Coder')
+    assert.equal(readPublished(oneName).property[0].deviceName, 'Coder')
     await undo()
     await fs.access(file(oneName)).then(
       () => assert.fail('unexpected OneLibrary'),
@@ -428,16 +430,17 @@ async function run() {
     assert.ok(!repair.replacements.some((r) => r.target === file(pdbName)))
     await store.commit(repair)
     assert.deepEqual(await fs.readFile(file(pdbName)), altered.device)
-    assert.equal(readSqlCatalog(file(oneName)).playlist[0].name, 'Device edit')
+    assert.equal(readPublished(oneName).playlist[0].name, 'Device edit')
     assert.equal((await inspect()).state, 'unified')
     const saved = await prepare(request)
     await store.commit(saved)
     assert.equal((await inspect()).state, 'unified')
-    const copy = path.join(dir, 'readback.db')
-    await fs.copyFile(file(baseName), copy)
-    for (const name of [file(oneName), copy]) {
-      const updated = readSqlCatalog(name)
-      assert.equal(updated.content[0].bpmx100, 12800)
+    for (const name of [oneName, baseName]) {
+      const updated = readPublished(name)
+      assert.equal(
+        updated.content.find((row) => row.content_id === operation.trackId)?.bpmx100,
+        12800
+      )
       assert.equal(updated.property[0].deviceName, '改名盘')
       assert.equal(updated.category[0].isVisible, 0)
       assert.equal(updated.sort[0].sequenceNo, 5)
@@ -447,7 +450,12 @@ async function run() {
       readDeviceCatalog(await fs.readFile(file(pdbName))).property[0].deviceName,
       'Coder'
     )
-    assert.equal(readDeviceCatalog(await fs.readFile(file(pdbName))).content[0].bpmx100, 12800)
+    // A native grid update can relocate the track to a different physical page.
+    const savedDevice = readDeviceCatalog(await fs.readFile(file(pdbName)))
+    assert.equal(
+      savedDevice.content.find((row) => row.content_id === operation.trackId)?.bpmx100,
+      12800
+    )
     for (const name of [oneName + '-wal', oneName + '-journal', baseName + '-wal']) {
       await fs.writeFile(file(name), 'uncommitted')
       assert.equal((await inspect()).state, 'protected')
@@ -465,7 +473,7 @@ async function run() {
     assert.equal((await inspect()).state, 'unified')
     await fs.unlink(file(pdbName))
     await manage('repair')
-    const retained = readSqlCatalog(file(oneName))
+    const retained = readPublished(oneName)
     assert.equal(retained.content[0].djPlayCount, 27)
     assert.equal(retained.property[0].backGroundColorType, 1)
     assert.equal(retained.property[0].appVersion, '70301')

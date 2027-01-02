@@ -151,6 +151,9 @@ export interface HorizontalBrowseTransportDeckInput {
   auditionOriginalKey?: boolean
   cachedIntegratedLufs?: number
   cachedPeakDb?: number
+  activeLoopStartSec?: number
+  activeLoopEndSec?: number
+  activeLoopBeats?: number
 }
 export interface HorizontalBrowseTransportBeatGridInput {
   filePath?: string
@@ -627,6 +630,17 @@ export interface StructureAudioPcm {
   sourceFrames: number
 }
 export declare function decodeStructureAudio(path: string): StructureAudioPcm
+export interface UsbWaveforms {
+  pwav: Buffer
+  pwv2: Buffer
+  pwv3: Buffer
+  pwv4: Buffer
+  pwv5: Buffer
+  pwv6: Buffer
+  pwv7: Buffer
+  pwvc: Buffer
+}
+export declare function computeUsbWaveforms(samples: Int16Array, rate: number): UsbWaveforms
 export declare function structureDecimate(
   input: Float64Array,
   cascade: Float64Array,

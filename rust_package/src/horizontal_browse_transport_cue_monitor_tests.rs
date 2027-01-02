@@ -73,6 +73,9 @@ fn session_marks_only_sustained_program_audio_and_remembers_ejected_tracks() {
       audition_original_key: None,
       cached_integrated_lufs: None,
       cached_peak_db: None,
+      active_loop_start_sec: None,
+      active_loop_end_sec: None,
+      active_loop_beats: None,
     },
   );
   assert_eq!(
@@ -214,6 +217,9 @@ fn cue_monitor_survives_track_change_and_clears_when_deck_is_empty() {
       audition_original_key: None,
       cached_integrated_lufs: None,
       cached_peak_db: None,
+      active_loop_start_sec: None,
+      active_loop_end_sec: None,
+      active_loop_beats: None,
     },
   );
   assert!(engine.deck(DeckId::Top).cue_monitor_enabled);
@@ -240,6 +246,9 @@ fn cue_monitor_survives_track_change_and_clears_when_deck_is_empty() {
       audition_original_key: None,
       cached_integrated_lufs: None,
       cached_peak_db: None,
+      active_loop_start_sec: None,
+      active_loop_end_sec: None,
+      active_loop_beats: None,
     },
   );
   assert!(!engine.deck(DeckId::Top).cue_monitor_enabled);

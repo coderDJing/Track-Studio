@@ -213,6 +213,50 @@ it('freezes legacy Cue data on first display and never refills deliberately clea
   expect(result.scanData[1].hotCues).toMatchObject([{ slot: 0, sec: 5 }])
 })
 
+it('persists Hot and Memory loop fractions and a single Active Loop through the player IPC', async () => {
+  registerHotCueHandlers()
+  registerMemoryCueHandlers()
+  const { root, audio, rows } = await buildSource()
+  await syncLibraryTreeFromDisk(root, { coreDirNames })
+  const folder = 'Loops'
+  const localAudio = path.join(path.dirname(audio), folder, path.basename(audio))
+  await fs.copy(audio, localAudio)
+  insertLibraryNode({
+    uuid: randomUUID(),
+    parentUuid: loadLibraryNodes()!.find((node) => node.dirName === 'CuratedLibrary')!.uuid,
+    dirName: folder,
+    nodeType: 'songList',
+    order: 1
+  })
+  for (const setItemId of [undefined, rows[0].id]) {
+    const filePath = setItemId ? audio : localAudio
+    const invoke = (name: string, fields: Record<string, unknown> = {}) =>
+      cueHandlers.get('song:' + name)!(null, { filePath, setItemId, ...fields })
+    const short = { sec: 30, isLoop: true, loopEndSec: 30.25, loopNumerator: 1, loopDenominator: 2 }
+    const long = { ...short, loopEndSec: 34, loopNumerator: 8, loopDenominator: 1 }
+    await invoke('set-hot-cue', { slot: 3, ...short })
+    await invoke('add-memory-cue', short)
+    await invoke('add-memory-cue', long)
+    const toggle = (loopEndSec: number, activeLoop: boolean) =>
+      invoke('add-memory-cue', { sec: 30, isLoop: true, loopEndSec, activeLoop })
+    await toggle(30.25, true)
+    await toggle(34, true)
+    await expect(toggle(32, true)).rejects.toThrow('Memory Loop')
+    expect(await invoke('get-hot-cues')).toContainEqual(
+      expect.objectContaining({ slot: 3, ...short })
+    )
+    expect(await invoke('get-memory-cues')).toMatchObject([
+      { ...short, activeLoop: false },
+      { ...long, activeLoop: true }
+    ])
+    await toggle(34, false)
+    expect(await invoke('get-memory-cues')).toMatchObject([
+      { ...short, activeLoop: false },
+      { ...long, activeLoop: false }
+    ])
+  }
+})
+
 it('isolates SET Cue edits on repeated paths across refresh, sync and source updates', async () => {
   registerHotCueHandlers()
   registerMemoryCueHandlers()

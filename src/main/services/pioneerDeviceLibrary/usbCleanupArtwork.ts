@@ -71,6 +71,18 @@ async function sourceImage(
 async function missingTargets(state: CleanupState, group: UsbArtworkGroup, reserved: Set<string>) {
   const paths: string[] = []
   for (const item of group.items) {
+    if (item.artworkPrimary) {
+      if (
+        !isUsbArtworkTarget(item.artworkPrimary) ||
+        item.path !== item.artworkPrimary.slice(0, -4) + '_m.jpg' ||
+        state.referenced.has(cleanupKey(item.path)) ||
+        !(await checkScanFile(state, item.artworkPrimary))?.isFile() ||
+        (await checkScanFile(state, item.path))
+      )
+        throw new Error(changed)
+      paths.push(item.path)
+      continue
+    }
     if (
       !isUsbArtworkTarget(item.path) ||
       state.referenced.has(cleanupKey(item.path)) ||
